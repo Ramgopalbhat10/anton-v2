@@ -9,7 +9,7 @@ import type { Subscription } from '@/lib/api/plans';
 import { age, tokens } from '@/lib/format';
 import { logoFor } from '@/lib/provider-logos';
 import { FIELD, Note, SaveState } from './parts';
-import { day, Lead, Models, Named, PlanSettings, STATUS, useSaved, Windows } from './subscriptions-parts';
+import { day, Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, Windows } from './subscriptions-parts';
 
 const KEY_PLANS: Record<string, { tagline: string; lead: string; about: string; howTo: string; placeholder: string; pricedAs: string | null; terms?: string }> = {
 	'opencode-go': {
@@ -95,7 +95,7 @@ export function KeyPlan({ subscription }: { subscription: Subscription }) {
 		placeholder: 'Key',
 		pricedAs: null,
 	};
-	const { enabled, countAtApiPrices } = subscription.options;
+	const { countAtApiPrices } = subscription.options;
 	return (
 		<Card
 			title={`${subscription.name} plan`}
@@ -135,7 +135,7 @@ export function KeyPlan({ subscription }: { subscription: Subscription }) {
 							{ label: 'Account', value: subscription.email ?? 'Key accepted', title: subscription.email ?? undefined },
 							{ label: 'Key', value: subscription.keyHint ? `…${subscription.keyHint}` : '—' },
 							{ label: 'Connected', value: subscription.connectedAt ? day(subscription.connectedAt) : '—' },
-							{ label: 'Models', value: enabled ? `${subscription.models.length} in the picker` : 'Switched off', tone: enabled ? undefined : 'warning' },
+							pickerModelsStat(subscription),
 							{ label: 'This month', value: `${tokens(subscription.monthTokens)} tokens`, tone: 'accent' },
 							{ label: 'Counted as', value: copy.pricedAs && countAtApiPrices ? 'API prices' : '$0 per call' },
 						]}

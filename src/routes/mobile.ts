@@ -7,6 +7,7 @@ import { agentNow } from '../services/tasks/agent-now.ts';
 import { pullRequestView } from '../services/git/pull-requests.ts';
 import { spacesView, spaceView } from '../services/projects/spaces.ts';
 import { listModels, pinnedModels } from '../services/models/models.ts';
+import { enabledPickerModels } from '../services/models/subscriptions.ts';
 import { defaultModel } from '../services/models/general.ts';
 import { NotFoundError } from '../core/errors.ts';
 
@@ -141,7 +142,7 @@ export function mobileApi(agents: AgentRouter, coordinators?: AgentRouter) {
 	});
 
 	app.get('/models', async (c) =>
-		c.json({ models: await listModels(), default: await defaultModel(), pinned: await pinnedModels() }),
+		c.json({ models: await listModels(), default: await defaultModel(), pinned: await pinnedModels(), enabled: await enabledPickerModels() }),
 	);
 
 	return app;

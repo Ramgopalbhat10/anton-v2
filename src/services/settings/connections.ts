@@ -60,7 +60,12 @@ async function subscriptionChecks(): Promise<Check[]> {
 				off: view.state === 'signed-out' ? 'Not signed in. Sign in under Settings › Subscriptions to run tasks on your plan instead of per token.' : undefined,
 				run: async () => {
 					await accessToken(provider.id);
-					const models = view.options.enabled ? `${view.models.length} models in the picker` : 'its models are switched off';
+					const enabledCount = view.models.filter((model) => model.enabled).length;
+					const models = !view.options.enabled
+						? 'its models are switched off'
+						: enabledCount
+							? `${enabledCount} of ${view.models.length} models in the picker`
+							: 'no models enabled in the picker';
 					return `Signed in${view.email ? ` as ${view.email}` : ''}; ${models}.`;
 				},
 			};

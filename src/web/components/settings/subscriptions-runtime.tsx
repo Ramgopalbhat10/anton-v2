@@ -9,7 +9,7 @@ import type { Subscription } from '@/lib/api/plans';
 import { age, tokens } from '@/lib/format';
 import { logoFor } from '@/lib/provider-logos';
 import { FIELD, Note, SaveState } from './parts';
-import { Lead, Models, Named, PlanSettings, STATUS, useSaved, useSignIn, Windows } from './subscriptions-parts';
+import { Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, useSignIn, Windows } from './subscriptions-parts';
 
 function RuntimePending({ subscription, finish }: { subscription: Subscription; finish: ReturnType<typeof useRuntimeFinish> }) {
 	const saved = useSaved();
@@ -150,7 +150,7 @@ export function RuntimePlan({ subscription }: { subscription: Subscription }) {
 	const connected = subscription.state === 'connected';
 	const pending = !connected && Boolean(subscription.login);
 	const status = pending ? { tone: 'accent' as const, label: 'Signing in' } : STATUS[subscription.state];
-	const { enabled, countAtApiPrices } = subscription.options;
+	const { countAtApiPrices } = subscription.options;
 	return (
 		<Card
 			title={`${name} plan`}
@@ -199,7 +199,7 @@ export function RuntimePlan({ subscription }: { subscription: Subscription }) {
 							{ label: 'Account', value: subscription.email ?? 'Signed in', title: subscription.email ?? undefined },
 							{ label: 'Plan', value: subscription.plan ?? '—' },
 							{ label: name, value: subscription.version ?? '—' },
-							{ label: 'Models', value: enabled ? `${subscription.models.length} in the picker` : 'Switched off', tone: enabled ? undefined : 'warning' },
+							pickerModelsStat(subscription),
 							{ label: 'This month', value: `${tokens(subscription.monthTokens)} tokens`, tone: 'accent' },
 							{ label: 'Counted as', value: countAtApiPrices ? 'API prices' : '$0 per call' },
 						]}

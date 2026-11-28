@@ -497,11 +497,17 @@ export const ModelPicker = memo(function ModelPicker({
 	const [cursor, setCursor] = useState(0);
 	const list = useRef<HTMLDivElement>(null);
 
-	const everything = useMemo(() => (only ? (models.data?.models ?? []).filter(only) : (models.data?.models ?? [])), [models.data, only]);
+	const catalog = useMemo(() => (only ? (models.data?.models ?? []).filter(only) : (models.data?.models ?? [])), [models.data, only]);
+	const enabledIds = useMemo(() => (models.data?.enabled ? new Set(models.data.enabled) : null), [models.data?.enabled]);
+	// When the server supplies `enabled`, pickers list only enabled base models (and their variants) while still resolving the currently selected model from the full catalog.
+	const everything = useMemo(
+		() => (enabledIds ? catalog.filter((model) => enabledIds.has(model.variant ? model.variant.of : model.id)) : catalog),
+		[catalog, enabledIds],
+	);
 	// A plan model's larger context and fast mode are its controls along the bottom, not rows.
 	const all = useMemo(() => listedModels(everything), [everything]);
-	const selected = everything.find((model) => model.id === value.model);
-	const options = selected ? optionsOf(everything, selected) : undefined;
+	const selected = catalog.find((model) => model.id === value.model);
+	const options = selected ? optionsOf(catalog, selected) : undefined;
 	const shown = options?.base;
 	const reasoning = effectiveReasoning(selected, value.reasoning);
 	const sources = useMemo(
@@ -789,7 +795,15 @@ export const ModelPicker = memo(function ModelPicker({
 						) : models.isError ? (
 							<div className="px-2 py-4 text-small text-(--bad)">Could not load models: {models.error.message}</div>
 						) : flat.length === 0 ? (
-							unconnected.length ? null : <EmptyLine className="px-2 py-6 text-center">No models match.</EmptyLine>
+							all.length === 0 && enabledIds ? (
+								!unconnected.length || (plans.data?.subscriptions ?? []).some((plan) => plan.state === 'connected') ? (
+									<EmptyLine className="px-2 py-6 text-center">No models enabled. Turn models on under Settings › Subscriptions.</EmptyLine>
+								) : null
+							) : fromSource.length === 0 && source !== ALL && enabledIds && !unconnected.length ? (
+								<EmptyLine className="px-2 py-6 text-center">No models enabled for {source}. Turn models on under Settings › Subscriptions.</EmptyLine>
+							) : unconnected.length ? null : (
+								<EmptyLine className="px-2 py-6 text-center">No models match.</EmptyLine>
+							)
 						) : (
 							sections.map((section) => {
 								const start = offset;

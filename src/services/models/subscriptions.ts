@@ -33,6 +33,7 @@ import { logProblem } from '../../core/log.ts';
 export type SubscriptionOptions = { enabled: boolean; countAtApiPrices: boolean };
 
 type Stored = SubscriptionOptions & {
+	enabledModels: string[];
 	credential: SubscriptionCredential | null;
 	key: string | null;
 	account: string | null;
@@ -62,7 +63,7 @@ export type SubscriptionView = {
 	expiresAt: string | null;
 	options: SubscriptionOptions;
 	/** A model's larger context and fast mode are not rows of their own: their tokens count toward it, and `options` names them. */
-	models: Array<Pick<ModelInfo, 'id' | 'name' | 'contextLength' | 'vision' | 'reasoning' | 'defaultReasoning'> & { tokens: number; options: string[] } & GatewayFields>;
+	models: Array<Pick<ModelInfo, 'id' | 'name' | 'contextLength' | 'vision' | 'reasoning' | 'defaultReasoning'> & { tokens: number; options: string[]; enabled: boolean } & GatewayFields>;
 	monthTokens: number;
 	modelsAt: string | null;
 	login: { url: string; redirectUri: string; listening: boolean; startedAt: string } | null;
@@ -86,6 +87,7 @@ type GatewayFields = { vendor?: string; price?: Pick<ModelInfo['price'], 'input'
 
 const DEFAULTS: Stored = {
 	enabled: true,
+	enabledModels: [],
 	countAtApiPrices: false,
 	credential: null,
 	key: null,
@@ -156,7 +158,8 @@ const cache = new Map<string, Stored>();
 async function stored(id: string): Promise<Stored> {
 	const cached = cache.get(id);
 	if (cached) return cached;
-	const loaded = { ...DEFAULTS, ...(await getSetting<Partial<Stored>>(settingKey(id), {})) };
+	const raw = await getSetting<Partial<Stored>>(settingKey(id), {});
+	const loaded = { ...DEFAULTS, ...raw, enabledModels: Array.isArray(raw.enabledModels) ? raw.enabledModels : [] };
 	cache.set(id, cache.get(id) ?? loaded);
 	return cache.get(id)!;
 }
@@ -565,25 +568,67 @@ export async function disconnect(id: string): Promise<SubscriptionView> {
 	return subscriptionView(provider);
 }
 
-export async function setSubscriptionOptions(id: string, options: SubscriptionOptions): Promise<SubscriptionView> {
+const toggling = new Map<string, Promise<unknown>>();
+
+function subscriptionTarget(id: string): { gateway: string; view: () => Promise<SubscriptionView> } {
 	const runtime = runtimeById(id);
-	if (runtime) {
-		await save(id, options);
-		return runtimeView(runtime);
-	}
+	if (runtime) return { gateway: runtime.gateway, view: () => runtimeView(runtime) };
 	const keyed = keyPlanById(id);
-	if (keyed) {
-		await save(id, options);
-		return keyView(keyed);
-	}
+	if (keyed) return { gateway: keyed.gateway, view: () => keyView(keyed) };
 	const gateway = isGateway(id);
-	if (gateway) {
-		await save(id, options);
-		return gatewayView(gateway);
-	}
+	if (gateway) return { gateway: gateway.account.gateway, view: () => gatewayView(gateway) };
 	const provider = providerById(id);
+	return { gateway: provider.gateway, view: () => subscriptionView(provider) };
+}
+
+export async function setSubscriptionOptions(id: string, options: SubscriptionOptions): Promise<SubscriptionView> {
+	const target = subscriptionTarget(id);
 	await save(id, options);
-	return subscriptionView(provider);
+	return target.view();
+}
+
+/** Toggles whether one base model appears in model pickers; serialized per subscription so rapid clicks never clobber each other. */
+export async function setSubscriptionModelEnabled(id: string, model: string, enabled: boolean): Promise<SubscriptionView> {
+	const target = subscriptionTarget(id);
+	if (!model.startsWith(`${target.gateway}/`)) throw new InvalidInputError(`Model "${model}" does not belong to "${id}".`);
+	const previous = toggling.get(id) ?? Promise.resolve();
+	const run = previous.then(async () => {
+		const current = await stored(id);
+		const next = new Set(current.enabledModels);
+		if (enabled) next.add(model);
+		else next.delete(model);
+		await save(id, { enabledModels: [...next] });
+		return target.view();
+	});
+	const settled = run.catch(() => undefined);
+	toggling.set(id, settled);
+	try {
+		return await run;
+	} finally {
+		if (toggling.get(id) === settled) toggling.delete(id);
+	}
+}
+
+/** Base model ids toggled on across connected, plan-enabled subscriptions and gateways. */
+export async function enabledPickerModels(): Promise<string[]> {
+	const enabled: string[] = [];
+	for (const provider of subscriptionProviders()) {
+		const current = await stored(provider.id);
+		if (current.enabled && current.credential) enabled.push(...current.enabledModels);
+	}
+	for (const runtime of agentRuntimes()) {
+		const current = await stored(runtime.id);
+		if (current.enabled && (await runtimeSignedIn(runtime, current))) enabled.push(...current.enabledModels);
+	}
+	for (const plan of keyPlans()) {
+		const current = await stored(plan.id);
+		if (current.enabled && current.key) enabled.push(...current.enabledModels);
+	}
+	for (const gateway of gateways()) {
+		const current = await gatewayStored(gateway);
+		if (current.enabled && gateway.key.source() !== null) enabled.push(...current.enabledModels);
+	}
+	return [...new Set(enabled)];
 }
 
 /** An empty client id removes the client. A sign-in already waiting started on the old client, so it ends. */
@@ -660,7 +705,7 @@ function startOfMonth(now = new Date()): Date {
 export async function subscriptionView(provider: SubscriptionProvider): Promise<SubscriptionView> {
 	const current = await stored(provider.id);
 	const attempt = attempts.get(provider.id);
-	const models = await withTokens(current.models);
+	const models = await withTokens(current.models, current.enabledModels);
 	return {
 		id: provider.id,
 		name: provider.name,
@@ -689,10 +734,11 @@ export async function subscriptionView(provider: SubscriptionProvider): Promise<
 	};
 }
 
-async function withTokens(models: SubscriptionModel[]): Promise<SubscriptionView['models']> {
+async function withTokens(models: SubscriptionModel[], enabledModels: string[]): Promise<SubscriptionView['models']> {
 	// Usage is logged under `<gateway>/<model>`, the way tasks name the plan's models.
 	const spent = models.length ? await spendBy('model', startOfMonth()).catch(() => []) : [];
 	const tokensOf = (id: string) => spent.find((row) => row.key === id)?.tokens ?? 0;
+	const enabled = new Set(enabledModels);
 	return models
 		.filter((model) => !model.variant)
 		.map(({ id, name, contextLength, vision, reasoning, defaultReasoning }) => {
@@ -707,6 +753,7 @@ async function withTokens(models: SubscriptionModel[]): Promise<SubscriptionView
 				defaultReasoning,
 				tokens: tokensOf(id) + variants.reduce((sum, model) => sum + tokensOf(model.id), 0),
 				options: [...contexts, ...(variants.some((model) => model.variant?.fast) ? ['Fast'] : [])],
+				enabled: enabled.has(id),
 			};
 		});
 }
@@ -715,7 +762,7 @@ export async function runtimeView(runtime: AgentRuntime): Promise<SubscriptionVi
 	const [current, status] = await Promise.all([stored(runtime.id), runtime.status()]);
 	const attempt = runtimeAttempts.get(runtime.id);
 	const [models, windows] = status.signedIn
-		? await Promise.all([withTokens(await freshModels(runtimePlan(runtime), current)), runtime.windows?.() ?? Promise.resolve(null)])
+		? await Promise.all([withTokens(await freshModels(runtimePlan(runtime), current), current.enabledModels), runtime.windows?.() ?? Promise.resolve(null)])
 		: [[], null];
 	return {
 		id: runtime.id,
@@ -767,7 +814,7 @@ export async function keyView(plan: KeyPlan): Promise<SubscriptionView> {
 	const current = await stored(plan.id);
 	const connected = Boolean(current.key);
 	const [models, windows] = await Promise.all([
-		connected && current.enabled ? withTokens(await freshModels(keyedPlan(plan), current)) : withTokens(current.models),
+		connected && current.enabled ? withTokens(await freshModels(keyedPlan(plan), current), current.enabledModels) : withTokens(current.models, current.enabledModels),
 		connected && !current.problem ? planWindows(plan, current.key!) : Promise.resolve(null),
 	]);
 	return {
@@ -852,9 +899,10 @@ async function connectGatewayKey(gateway: Gateway, input: string): Promise<Subsc
 	return gatewayView(gateway);
 }
 
-async function gatewayModels(models: ModelInfo[]): Promise<SubscriptionView['models']> {
+async function gatewayModels(models: ModelInfo[], enabledModels: string[]): Promise<SubscriptionView['models']> {
 	const spent = models.length ? await spendBy('model', startOfMonth()).catch(() => []) : [];
 	const tokensOf = new Map(spent.map((row) => [row.key, row.tokens]));
+	const enabled = new Set(enabledModels);
 	return models.map(({ id, name, vendor, contextLength, vision, reasoning, defaultReasoning, price }) => ({
 		id,
 		name,
@@ -865,6 +913,7 @@ async function gatewayModels(models: ModelInfo[]): Promise<SubscriptionView['mod
 		defaultReasoning,
 		tokens: tokensOf.get(id) ?? 0,
 		options: [],
+		enabled: enabled.has(id),
 		price: { input: price.input, output: price.output },
 	}));
 }
@@ -883,7 +932,7 @@ export async function gatewayView(gateway: Gateway): Promise<SubscriptionView> {
 				planWindows(account, key),
 			])
 		: [[], null];
-	const models = await gatewayModels(listed.filter((model) => model.id.startsWith(`${account.gateway}/`)));
+	const models = await gatewayModels(listed.filter((model) => model.id.startsWith(`${account.gateway}/`)), current.enabledModels);
 	return {
 		id: account.id,
 		name: account.name,
@@ -1025,6 +1074,7 @@ export async function planUsage(now = new Date()): Promise<PlanUsage[]> {
 export function resetSubscriptionsForTests(): void {
 	for (const id of attempts.keys()) endAttempt(id);
 	cache.clear();
+	toggling.clear();
 	retryAt.clear();
 	listedHere.clear();
 	signedInHere.clear();

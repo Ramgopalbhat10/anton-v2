@@ -62,6 +62,7 @@ export type Subscription = {
 		Pick<ModelInfo, 'id' | 'name' | 'contextLength' | 'vision' | 'reasoning' | 'defaultReasoning'> & {
 			tokens: number;
 			options?: string[];
+			enabled: boolean;
 			vendor?: string;
 			price?: Pick<ModelInfo['price'], 'input' | 'output'>;
 		}
@@ -95,13 +96,15 @@ export type ImageModelInfo = { id: string; name: string; vendor: string; descrip
 
 export const plansApi = {
 	/** `pinned` are the models you pinned to the top of the picker, in the order you pinned them. */
-	models: () => json<{ models: ModelInfo[]; default: string; pinned?: string[] }>('/api/models'),
+	models: () => json<{ models: ModelInfo[]; default: string; pinned?: string[]; enabled?: string[] }>('/api/models'),
 	imageModels: () => json<{ models: ImageModelInfo[]; default: string; available: boolean }>('/api/image-models'),
 	modelEndpoints: (model: string) => json<{ endpoints: ModelEndpoint[] }>(`/api/models/endpoints?model=${encodeURIComponent(model)}`),
 	setPinnedModels: (pinned: string[]) => json<{ pinned: string[] }>('/api/models/pinned', { method: 'PUT', body: JSON.stringify({ pinned }) }),
 	subscriptions: () => json<{ subscriptions: Subscription[] }>('/api/subscriptions'),
 	setSubscriptionOptions: (id: string, options: SubscriptionOptions) =>
 		json<Subscription>(`/api/subscriptions/${id}`, { method: 'PUT', body: JSON.stringify(options) }),
+	setSubscriptionModelEnabled: (id: string, model: string, enabled: boolean) =>
+		json<Subscription>(`/api/subscriptions/${id}/models`, { method: 'PUT', body: JSON.stringify({ model, enabled }) }),
 	beginSubscriptionLogin: (id: string) => post<Subscription>(`/api/subscriptions/${id}/login`),
 	cancelSubscriptionLogin: (id: string) => json<Subscription>(`/api/subscriptions/${id}/login`, { method: 'DELETE' }),
 	finishSubscriptionLogin: (id: string, callbackUrl: string) => post<Subscription>(`/api/subscriptions/${id}/login/complete`, { callbackUrl }),
