@@ -503,6 +503,57 @@ describe('Subscriptions', () => {
 		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('true'));
 	});
 
+	it('rolls back and refetches when three overlapping clicks on one row reject together', async () => {
+		let delayRefetch = true;
+		let releaseRefetch!: () => void;
+		api.subscriptions
+			.mockResolvedValueOnce({ subscriptions: [connected] })
+			.mockImplementation(
+				() =>
+					new Promise((resolve) => {
+						if (!delayRefetch) return resolve({ subscriptions: [connected] });
+						releaseRefetch = () => resolve({ subscriptions: [connected] });
+					}),
+			);
+		api.generalSettings.mockResolvedValue({ ...general, model: 'openai/gpt-6.1-sol' });
+		api.models.mockResolvedValue({ models: [], default: 'openai/gpt-6.1-sol', enabled: [] });
+		let reject1!: (error: Error) => void;
+		let reject2!: (error: Error) => void;
+		let reject3!: (error: Error) => void;
+		api.setSubscriptionModelEnabled
+			.mockImplementationOnce(() => new Promise<Subscription>((_resolve, reject) => { reject1 = reject; }))
+			.mockImplementationOnce(() => new Promise<Subscription>((_resolve, reject) => { reject2 = reject; }))
+			.mockImplementationOnce(() => new Promise<Subscription>((_resolve, reject) => { reject3 = reject; }));
+		renderWithQueries(<SubscriptionsPage />);
+
+		const switch0 = await screen.findByRole('switch', { name: 'Show GPT-6.1-Sol in model pickers' });
+		expect(switch0.getAttribute('aria-checked')).toBe('false');
+
+		// off -> on -> off -> on with all three requests still in flight.
+		fireEvent.click(switch0);
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('true'));
+		fireEvent.click(switch0);
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('false'));
+		fireEvent.click(switch0);
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('true'));
+
+		const callsBefore = api.subscriptions.mock.calls.length;
+		// Reject all three together in the same turn.
+		reject1(new Error('Fail 1'));
+		reject2(new Error('Fail 2'));
+		reject3(new Error('Fail 3'));
+
+		// Immediate rollback applies even before the reconciliation refetch resolves.
+		await waitFor(() => {
+			expect(screen.getByText('Fail 3')).toBeTruthy();
+			expect(switch0.getAttribute('aria-checked')).toBe('false');
+			expect(api.subscriptions.mock.calls.length).toBeGreaterThan(callsBefore);
+		});
+		delayRefetch = false;
+		releaseRefetch();
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('false'));
+	});
+
 	it('notes when the subscription is switched off globally', async () => {
 		api.subscriptions.mockResolvedValue({ subscriptions: [{ ...connected, options: { enabled: false, countAtApiPrices: false } }] });
 		page();
