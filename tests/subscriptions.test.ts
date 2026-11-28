@@ -565,3 +565,114 @@ test('per-model picker toggles default off, serialize concurrent updates, surviv
 		stop();
 	}
 });
+
+test('concurrent model toggles and subscription options serialize without overwriting, and failed DB writes do not poison cache', async () => {
+	const modelA: SubscriptionModel = {
+		id: 'openai/gpt-6-a',
+		name: 'GPT-6 A',
+		vendor: 'OpenAI',
+		description: '',
+		createdAt: 0,
+		contextLength: 200_000,
+		maxOutput: null,
+		vision: true,
+		reasoning: ['low', 'medium'],
+		defaultReasoning: 'medium',
+		listPrice: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+	};
+	const modelB: SubscriptionModel = { ...modelA, id: 'openai/gpt-6-b', name: 'GPT-6 B' };
+	const plan = fakePlan();
+	plan.provider.listModels = async () => [modelA, modelB];
+	setProviders({
+		sandbox: {} as never,
+		store: {} as never,
+		git: {} as never,
+		models: fakeCatalog,
+		subscriptions: [plan.provider],
+	});
+
+	await subscriptions.beginLogin('chatgpt');
+	await subscriptions.finishLogin('chatgpt', 'http://127.0.0.1:1/auth/callback?code=ok');
+
+	const { appDb } = await import('../src/db/client.ts');
+	const db = await appDb();
+	const originalExecute = db.execute.bind(db);
+	const isSubWrite = (stmt: unknown) =>
+		typeof stmt === 'object' &&
+		stmt !== null &&
+		'sql' in stmt &&
+		typeof stmt.sql === 'string' &&
+		stmt.sql.includes('INSERT INTO settings') &&
+		'args' in stmt &&
+		Array.isArray(stmt.args) &&
+		stmt.args[0] === 'subscription.chatgpt';
+
+	try {
+		// Delay the first write so toggle + options overlap deterministically.
+		let delayNext = true;
+		db.execute = (async (stmt: Parameters<typeof db.execute>[0], ...rest: unknown[]) => {
+			if (delayNext && isSubWrite(stmt)) {
+				delayNext = false;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+			return (originalExecute as (...args: unknown[]) => ReturnType<typeof db.execute>)(stmt, ...rest);
+		}) as typeof db.execute;
+
+		await Promise.all([
+			subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-a', true),
+			subscriptions.setSubscriptionOptions('chatgpt', { enabled: true, countAtApiPrices: true }),
+		]);
+
+		let view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+		assert.equal(view.options.countAtApiPrices, true);
+		assert.equal(view.models.find((m) => m.id === 'openai/gpt-6-a')?.enabled, true);
+		assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+
+		subscriptions.resetSubscriptionsForTests();
+		view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+		assert.equal(view.options.countAtApiPrices, true);
+		assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+
+		// Reverse order: options write starts first while model toggle is queued behind it.
+		delayNext = true;
+		await Promise.all([
+			subscriptions.setSubscriptionOptions('chatgpt', { enabled: true, countAtApiPrices: false }),
+			subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', true),
+		]);
+
+		subscriptions.resetSubscriptionsForTests();
+		view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+		assert.equal(view.options.countAtApiPrices, false);
+		assert.deepEqual((await subscriptions.enabledPickerModels()).sort(), ['openai/gpt-6-a', 'openai/gpt-6-b']);
+
+		// Failed DB write must reject, leave cache unchanged, emit no change event, and leave queue healthy.
+		let failNext = true;
+		db.execute = (async (stmt: Parameters<typeof db.execute>[0], ...rest: unknown[]) => {
+			if (failNext && isSubWrite(stmt)) {
+				failNext = false;
+				throw new Error('disk full');
+			}
+			return (originalExecute as (...args: unknown[]) => ReturnType<typeof db.execute>)(stmt, ...rest);
+		}) as typeof db.execute;
+
+		const changes: unknown[] = [];
+		const stop = onChange((change) => changes.push(change));
+		try {
+			await assert.rejects(subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', false), /disk full/);
+			assert.deepEqual((await subscriptions.enabledPickerModels()).sort(), ['openai/gpt-6-a', 'openai/gpt-6-b']);
+			view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+			assert.equal(view.models.find((m) => m.id === 'openai/gpt-6-b')?.enabled, true);
+			assert.equal(changes.filter((change) => (change as { kind: string }).kind === 'subscriptions').length, 0);
+
+			// Subsequent write succeeds and updates both memory and SQLite.
+			await subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', false);
+			assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+			subscriptions.resetSubscriptionsForTests();
+			assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+		} finally {
+			stop();
+		}
+	} finally {
+		db.execute = originalExecute;
+	}
+});

@@ -154,6 +154,18 @@ function runtimeById(id: string): AgentRuntime | undefined {
 
 /** Read once and written through, so lookups while the agent renders stay cheap. */
 const cache = new Map<string, Stored>();
+/** Serializes writes per subscription so concurrent settings, refresh, and model-toggle saves never clobber each other. */
+const writing = new Map<string, Promise<unknown>>();
+
+function serializeWrite<T>(id: string, task: () => Promise<T>): Promise<T> {
+	const previous = writing.get(id) ?? Promise.resolve();
+	const run = previous.then(task);
+	const settled = run.catch(() => undefined);
+	writing.set(id, settled);
+	return run.finally(() => {
+		if (writing.get(id) === settled) writing.delete(id);
+	});
+}
 
 async function stored(id: string): Promise<Stored> {
 	const cached = cache.get(id);
@@ -164,10 +176,14 @@ async function stored(id: string): Promise<Stored> {
 	return cache.get(id)!;
 }
 
-async function save(id: string, patch: Partial<Stored>): Promise<Stored> {
-	const next = { ...(await stored(id)), ...patch };
-	cache.set(id, next);
-	await setSetting(settingKey(id), next);
+async function save(id: string, patch: Partial<Stored> | ((current: Stored) => Partial<Stored>)): Promise<Stored> {
+	const next = await serializeWrite(id, async () => {
+		const current = await stored(id);
+		const updated = { ...current, ...(typeof patch === 'function' ? patch(current) : patch) };
+		await setSetting(settingKey(id), updated);
+		cache.set(id, updated);
+		return updated;
+	});
 	announce({ kind: 'subscriptions' });
 	return next;
 }
@@ -568,8 +584,6 @@ export async function disconnect(id: string): Promise<SubscriptionView> {
 	return subscriptionView(provider);
 }
 
-const toggling = new Map<string, Promise<unknown>>();
-
 function subscriptionTarget(id: string): { gateway: string; view: () => Promise<SubscriptionView> } {
 	const runtime = runtimeById(id);
 	if (runtime) return { gateway: runtime.gateway, view: () => runtimeView(runtime) };
@@ -587,26 +601,17 @@ export async function setSubscriptionOptions(id: string, options: SubscriptionOp
 	return target.view();
 }
 
-/** Toggles whether one base model appears in model pickers; serialized per subscription so rapid clicks never clobber each other. */
+/** Toggles whether one base model appears in model pickers; writes share the per-subscription queue so concurrent saves never clobber each other. */
 export async function setSubscriptionModelEnabled(id: string, model: string, enabled: boolean): Promise<SubscriptionView> {
 	const target = subscriptionTarget(id);
 	if (!model.startsWith(`${target.gateway}/`)) throw new InvalidInputError(`Model "${model}" does not belong to "${id}".`);
-	const previous = toggling.get(id) ?? Promise.resolve();
-	const run = previous.then(async () => {
-		const current = await stored(id);
+	await save(id, (current) => {
 		const next = new Set(current.enabledModels);
 		if (enabled) next.add(model);
 		else next.delete(model);
-		await save(id, { enabledModels: [...next] });
-		return target.view();
+		return { enabledModels: [...next] };
 	});
-	const settled = run.catch(() => undefined);
-	toggling.set(id, settled);
-	try {
-		return await run;
-	} finally {
-		if (toggling.get(id) === settled) toggling.delete(id);
-	}
+	return target.view();
 }
 
 /** Base model ids toggled on across connected, plan-enabled subscriptions and gateways. */
@@ -1074,7 +1079,7 @@ export async function planUsage(now = new Date()): Promise<PlanUsage[]> {
 export function resetSubscriptionsForTests(): void {
 	for (const id of attempts.keys()) endAttempt(id);
 	cache.clear();
-	toggling.clear();
+	writing.clear();
 	retryAt.clear();
 	listedHere.clear();
 	signedInHere.clear();
