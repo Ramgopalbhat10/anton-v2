@@ -87,7 +87,7 @@ function BackgroundModel({
 			)}
 			<Switch
 				checked={value !== null}
-				disabled={disabled || !fallback}
+				disabled={disabled || (!value && !fallback)}
 				onChange={(on) => onChange(on ? fallback : null, null)}
 				label={<span className="sr-only">{title} uses a model picked here</span>}
 			/>

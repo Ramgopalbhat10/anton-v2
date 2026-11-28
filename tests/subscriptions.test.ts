@@ -334,7 +334,9 @@ test('signing in by pasting the return address connects the plan, offers its mod
 		await addSessionUsage('on-plan', { inputTokens: 900, outputTokens: 100, cost: 0 }, new Date(), 'openai/gpt-5.5', 'turn-1');
 		const [withUsage] = await subscriptions.subscriptionsView();
 		assert.equal(withUsage.models[0].tokens, 1000);
+		assert.equal(withUsage.models[0].enabled, false);
 		assert.equal(withUsage.monthTokens, 1000);
+		assert.deepEqual(await subscriptions.enabledPickerModels(), [], 'all subscription models are off in the picker by default');
 
 		const [listed] = await listModels();
 		assert.equal(listed.id, 'openai/gpt-5.5');
@@ -408,4 +410,335 @@ test('a sign-in from another computer is read from pi’s auth.json or OpenAI’
 	assert.equal(subscriptions.parseImported(JSON.stringify({ client_id: 'oaiapp_2', refresh_token: 'r2', access_token: 'a2', scopes: ['x'] })).clientId, 'oaiapp_2');
 	assert.throws(() => subscriptions.parseImported('nope'), /as JSON/);
 	assert.throws(() => subscriptions.parseImported('{"openai":{"type":"api_key","key":"sk"}}'), /no refresh token/);
+});
+
+test('per-model picker toggles default off, serialize concurrent updates, survive refreshes, and respect plan enabled state', async () => {
+	const modelA: SubscriptionModel = {
+		id: 'openai/gpt-6-a',
+		name: 'GPT-6 A',
+		vendor: 'OpenAI',
+		description: '',
+		createdAt: 0,
+		contextLength: 200_000,
+		maxOutput: null,
+		vision: true,
+		reasoning: ['low', 'medium'],
+		defaultReasoning: 'medium',
+		listPrice: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+	};
+	const modelB: SubscriptionModel = { ...modelA, id: 'openai/gpt-6-b', name: 'GPT-6 B' };
+	const plan = fakePlan();
+	plan.provider.listModels = async () => [modelA, modelB];
+	const runtime: import('../src/core/ports.ts').AgentRuntime = {
+		id: 'antigravity',
+		name: 'Antigravity',
+		gateway: 'antigravity',
+		signInCommand: 'agy auth login',
+		status: async () => ({ signedIn: true, email: 'user@example.com', plan: 'Pro', version: '1.0', problem: null }),
+		listModels: async () => [
+			{ ...modelA, id: 'antigravity/gemini-4-neon', name: 'Gemini 4 Neon', vendor: 'Google' },
+		],
+		open: (() => {
+			throw new Error('unused');
+		}) as never,
+	};
+	const keyPlan: import('../src/core/ports.ts').KeyPlan = {
+		id: 'opencode-go',
+		name: 'OpenCode Go',
+		gateway: 'opencode-go',
+		keyPage: 'https://opencode.ai/auth',
+		check: async () => ({ email: 'go@example.com' }),
+		listModels: async () => [{ ...modelA, id: 'opencode-go/glm-5', name: 'GLM 5', vendor: 'Zhipu' }],
+	};
+	setProviders({
+		sandbox: {} as never,
+		store: {} as never,
+		git: {} as never,
+		models: fakeCatalog,
+		subscriptions: [plan.provider],
+		runtimes: [runtime],
+		keyPlans: [keyPlan],
+	});
+
+	await subscriptions.beginLogin('chatgpt');
+	await subscriptions.finishLogin('chatgpt', 'http://127.0.0.1:1/auth/callback?code=ok');
+	await subscriptions.connectKey('opencode-go', 'sk-go-1');
+
+	// Legacy setting without enabledModels defaults all models to false.
+	const { getSetting, setSetting } = await import('../src/db/settings.ts');
+	const legacy = await getSetting<Record<string, unknown>>('subscription.chatgpt', {});
+	delete legacy.enabledModels;
+	await setSetting('subscription.chatgpt', legacy);
+	subscriptions.resetSubscriptionsForTests();
+
+	const initialViews = await subscriptions.subscriptionsView();
+	for (const view of initialViews) {
+		assert.ok(view.models.length > 0);
+		assert.ok(view.models.every((entry) => entry.enabled === false));
+	}
+	assert.deepEqual(await subscriptions.enabledPickerModels(), []);
+	assert.equal((await listModels()).length, 4, 'listModels still keeps the full active catalog');
+
+	// Unknown subscription or wrong gateway model is rejected.
+	await assert.rejects(subscriptions.setSubscriptionModelEnabled('missing', 'openai/gpt-6-a', true), /No subscription/);
+	await assert.rejects(subscriptions.setSubscriptionModelEnabled('chatgpt', 'antigravity/gemini-4-neon', true), /does not belong/);
+
+	const changes: unknown[] = [];
+	const stop = onChange((change) => changes.push(change));
+	try {
+		// Concurrent toggles on the same subscription do not overwrite each other.
+		const [resA, resB] = await Promise.all([
+			subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-a', true),
+			subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', true),
+		]);
+		assert.equal(resA.models.find((m) => m.id === 'openai/gpt-6-a')?.enabled, true);
+		assert.equal(resB.models.find((m) => m.id === 'openai/gpt-6-b')?.enabled, true);
+		assert.ok(changes.some((change) => (change as { kind: string }).kind === 'subscriptions'));
+
+		await subscriptions.setSubscriptionModelEnabled('antigravity', 'antigravity/gemini-4-neon', true);
+		await subscriptions.setSubscriptionModelEnabled('opencode-go', 'opencode-go/glm-5', true);
+		assert.deepEqual((await subscriptions.enabledPickerModels()).sort(), [
+			'antigravity/gemini-4-neon',
+			'openai/gpt-6-a',
+			'openai/gpt-6-b',
+			'opencode-go/glm-5',
+		]);
+
+		// Persists across cache reset and model refresh.
+		subscriptions.resetSubscriptionsForTests();
+		await subscriptions.refreshSubscriptionModels('chatgpt');
+		const afterRefresh = (await subscriptions.subscriptionsView()).find((view) => view.id === 'chatgpt')!;
+		assert.equal(afterRefresh.models.every((entry) => entry.enabled), true);
+
+		// Toggling one off and disabling the whole plan both filter enabledPickerModels().
+		await subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', false);
+		await subscriptions.setSubscriptionOptions('opencode-go', { enabled: false, countAtApiPrices: false });
+		assert.deepEqual((await subscriptions.enabledPickerModels()).sort(), [
+			'antigravity/gemini-4-neon',
+			'openai/gpt-6-a',
+		]);
+
+		await subscriptions.setSubscriptionOptions('opencode-go', { enabled: true, countAtApiPrices: false });
+		assert.deepEqual((await subscriptions.enabledPickerModels()).sort(), [
+			'antigravity/gemini-4-neon',
+			'openai/gpt-6-a',
+			'opencode-go/glm-5',
+		]);
+
+		// Route checks: /api/models, PUT /api/subscriptions/:id/models, and mobile /models.
+		const { Hono } = await import('hono');
+		const { statusOf } = await import('../src/core/errors.ts');
+		const { modelRoutes } = await import('../src/routes/models.ts');
+		const { mobileApi } = await import('../src/routes/mobile.ts');
+		const router = new Hono();
+		router.onError((error, c) => c.json({ error: error.message }, statusOf(error) as 400));
+		router.route('/', modelRoutes);
+
+		const bad = await router.request('/api/subscriptions/chatgpt/models', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ model: '', enabled: true }),
+		});
+		assert.equal(bad.status, 400);
+
+		const toggleRes = await router.request('/api/subscriptions/chatgpt/models', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ model: 'openai/gpt-6-b', enabled: true }),
+		});
+		assert.equal(toggleRes.status, 200);
+		const toggledView = (await toggleRes.json()) as { models: Array<{ id: string; enabled: boolean }> };
+		assert.equal(toggledView.models.find((m) => m.id === 'openai/gpt-6-b')?.enabled, true);
+
+		const apiModels = (await (await router.request('/api/models')).json()) as { models: ModelInfo[]; enabled: string[] };
+		assert.equal(apiModels.models.length, 4);
+		assert.deepEqual(apiModels.enabled.sort(), [
+			'antigravity/gemini-4-neon',
+			'openai/gpt-6-a',
+			'openai/gpt-6-b',
+			'opencode-go/glm-5',
+		]);
+
+		const mobileModels = (await (await mobileApi({} as never).request('/models')).json()) as { enabled: string[] };
+		assert.deepEqual(mobileModels.enabled.sort(), apiModels.enabled.sort());
+	} finally {
+		stop();
+	}
+});
+
+test('concurrent model toggles and subscription options serialize without overwriting, and failed DB writes do not poison cache', async () => {
+	const modelA: SubscriptionModel = {
+		id: 'openai/gpt-6-a',
+		name: 'GPT-6 A',
+		vendor: 'OpenAI',
+		description: '',
+		createdAt: 0,
+		contextLength: 200_000,
+		maxOutput: null,
+		vision: true,
+		reasoning: ['low', 'medium'],
+		defaultReasoning: 'medium',
+		listPrice: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+	};
+	const modelB: SubscriptionModel = { ...modelA, id: 'openai/gpt-6-b', name: 'GPT-6 B' };
+	const plan = fakePlan();
+	plan.provider.listModels = async () => [modelA, modelB];
+	setProviders({
+		sandbox: {} as never,
+		store: {} as never,
+		git: {} as never,
+		models: fakeCatalog,
+		subscriptions: [plan.provider],
+	});
+
+	await subscriptions.beginLogin('chatgpt');
+	await subscriptions.finishLogin('chatgpt', 'http://127.0.0.1:1/auth/callback?code=ok');
+
+	const { appDb } = await import('../src/db/client.ts');
+	const db = await appDb();
+	const originalExecute = db.execute.bind(db);
+	const isSubWrite = (stmt: unknown) =>
+		typeof stmt === 'object' &&
+		stmt !== null &&
+		'sql' in stmt &&
+		typeof stmt.sql === 'string' &&
+		stmt.sql.includes('INSERT INTO settings') &&
+		'args' in stmt &&
+		Array.isArray(stmt.args) &&
+		stmt.args[0] === 'subscription.chatgpt';
+
+	try {
+		// Delay the first write so toggle + options overlap deterministically.
+		let delayNext = true;
+		db.execute = (async (stmt: Parameters<typeof db.execute>[0], ...rest: unknown[]) => {
+			if (delayNext && isSubWrite(stmt)) {
+				delayNext = false;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+			return (originalExecute as (...args: unknown[]) => ReturnType<typeof db.execute>)(stmt, ...rest);
+		}) as typeof db.execute;
+
+		await Promise.all([
+			subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-a', true),
+			subscriptions.setSubscriptionOptions('chatgpt', { enabled: true, countAtApiPrices: true }),
+		]);
+
+		let view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+		assert.equal(view.options.countAtApiPrices, true);
+		assert.equal(view.models.find((m) => m.id === 'openai/gpt-6-a')?.enabled, true);
+		assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+
+		subscriptions.resetSubscriptionsForTests();
+		view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+		assert.equal(view.options.countAtApiPrices, true);
+		assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+
+		// Reverse order: options write starts first while model toggle is queued behind it.
+		delayNext = true;
+		await Promise.all([
+			subscriptions.setSubscriptionOptions('chatgpt', { enabled: true, countAtApiPrices: false }),
+			subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', true),
+		]);
+
+		subscriptions.resetSubscriptionsForTests();
+		view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+		assert.equal(view.options.countAtApiPrices, false);
+		assert.deepEqual((await subscriptions.enabledPickerModels()).sort(), ['openai/gpt-6-a', 'openai/gpt-6-b']);
+
+		// Failed DB write must reject, leave cache unchanged, emit no change event, and leave queue healthy.
+		let failNext = true;
+		db.execute = (async (stmt: Parameters<typeof db.execute>[0], ...rest: unknown[]) => {
+			if (failNext && isSubWrite(stmt)) {
+				failNext = false;
+				throw new Error('disk full');
+			}
+			return (originalExecute as (...args: unknown[]) => ReturnType<typeof db.execute>)(stmt, ...rest);
+		}) as typeof db.execute;
+
+		const changes: unknown[] = [];
+		const stop = onChange((change) => changes.push(change));
+		try {
+			await assert.rejects(subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', false), /disk full/);
+			assert.deepEqual((await subscriptions.enabledPickerModels()).sort(), ['openai/gpt-6-a', 'openai/gpt-6-b']);
+			view = (await subscriptions.subscriptionsView()).find((item) => item.id === 'chatgpt')!;
+			assert.equal(view.models.find((m) => m.id === 'openai/gpt-6-b')?.enabled, true);
+			assert.equal(changes.filter((change) => (change as { kind: string }).kind === 'subscriptions').length, 0);
+
+			// Subsequent write succeeds and updates both memory and SQLite.
+			await subscriptions.setSubscriptionModelEnabled('chatgpt', 'openai/gpt-6-b', false);
+			assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+			subscriptions.resetSubscriptionsForTests();
+			assert.deepEqual(await subscriptions.enabledPickerModels(), ['openai/gpt-6-a']);
+		} finally {
+			stop();
+		}
+	} finally {
+		db.execute = originalExecute;
+	}
+});
+
+test('a failing runtime source does not turn /api/models or mobile /models into a 500 when another gateway works', async () => {
+	const openRouterModel: ModelInfo = {
+		id: 'openrouter/acme/fast',
+		name: 'Fast',
+		vendor: 'Acme',
+		description: '',
+		createdAt: 0,
+		contextLength: 128_000,
+		maxOutput: null,
+		price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+		vision: false,
+		reasoning: ['low', 'high'],
+		defaultReasoning: 'low',
+	};
+	const gatewayAccount: import('../src/core/ports.ts').GatewayAccount = {
+		id: 'openrouter',
+		name: 'OpenRouter',
+		gateway: 'openrouter',
+		keyPage: 'https://openrouter.ai/settings/keys',
+		envVar: 'OPENROUTER_API_KEY',
+		check: async () => ({ email: null }),
+	};
+	const brokenRuntime: import('../src/core/ports.ts').AgentRuntime = {
+		id: 'claude-code',
+		name: 'Claude Code',
+		gateway: 'claude-code',
+		signInCommand: 'claude auth login',
+		status: async () => {
+			throw new Error('runtime crashed');
+		},
+		listModels: async () => [],
+		open: (() => {
+			throw new Error('unused');
+		}) as never,
+	};
+	setProviders({
+		sandbox: {} as never,
+		store: {} as never,
+		git: {} as never,
+		models: { name: 'openrouter', list: async () => [openRouterModel] },
+		gatewayAccount,
+		runtimes: [brokenRuntime],
+	});
+
+	await subscriptions.connectKey('openrouter', 'sk-or-test');
+	await subscriptions.setSubscriptionModelEnabled('openrouter', openRouterModel.id, true);
+
+	const { Hono } = await import('hono');
+	const { modelRoutes } = await import('../src/routes/models.ts');
+	const { mobileApi } = await import('../src/routes/mobile.ts');
+	const router = new Hono();
+	router.route('/', modelRoutes);
+
+	const apiRes = await router.request('/api/models');
+	assert.equal(apiRes.status, 200);
+	const apiBody = (await apiRes.json()) as { models: ModelInfo[]; enabled: string[] };
+	assert.deepEqual(apiBody.models.map((m) => m.id), [openRouterModel.id]);
+	assert.deepEqual(apiBody.enabled, [openRouterModel.id]);
+
+	const mobileRes = await mobileApi({} as never).request('/models');
+	assert.equal(mobileRes.status, 200);
+	const mobileBody = (await mobileRes.json()) as { models: ModelInfo[]; enabled: string[] };
+	assert.deepEqual(mobileBody.models.map((m) => m.id), [openRouterModel.id]);
+	assert.deepEqual(mobileBody.enabled, [openRouterModel.id]);
 });

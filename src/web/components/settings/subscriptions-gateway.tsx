@@ -1,34 +1,27 @@
 import { unrouted } from '../../../core/model-route';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { KeyRound, RotateCw } from '@/lib/icons';
 import { useState } from 'react';
 import { PlanLinkArt } from '@/components/marks/illustrations';
 import { Card, CardFooter, CardSection, SpecGrid, Status, Well } from '@/components/kit/instrument';
 import { EffortRange } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
-import { Btn, EmptyLine, InlineCode, SearchField } from '@/components/kit/signal';
+import { Btn, EmptyLine, InlineCode, SearchField, Switch } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Subscription } from '@/lib/api/plans';
 import { age, dollars, tokens } from '@/lib/format';
 import { logoFor } from '@/lib/provider-logos';
 import { useGeneralSettings } from './general';
 import { Note, SaveState } from './parts';
-import { day, Lead, MODEL_PAGE_SIZE, ModelPager, Named, PlanSettings, rankedModels, STATUS, useSaved, Windows } from './subscriptions-parts';
+import { day, Lead, MODEL_PAGE_SIZE, ModelPager, Named, pickerModelsStat, PlanSettings, rankedModels, STATUS, useSaved, useToggleModel, Windows } from './subscriptions-parts';
 import { KeyForm } from './subscriptions-key';
 
 function GatewayModels({ subscription }: { subscription: Subscription }) {
-	const queryClient = useQueryClient();
 	const settings = useGeneralSettings();
 	const models = useModels();
 	const [query, setQuery] = useState('');
 	const [page, setPage] = useState(0);
-	const makeDefault = useMutation({
-		mutationFn: (model: string) => api.saveGeneralSettings({ ...settings.data!, model, reasoning: null }),
-		onSuccess: (saved) => {
-			queryClient.setQueryData(['general-settings'], saved);
-			void queryClient.invalidateQueries({ queryKey: ['models'] });
-		},
-	});
+	const toggle = useToggleModel(subscription.id);
 	const current = unrouted(settings.data?.model ?? models.data?.default ?? '');
 	const ranked = rankedModels(subscription.models, query);
 	const pages = Math.max(1, Math.ceil(ranked.length / MODEL_PAGE_SIZE));
@@ -42,7 +35,7 @@ function GatewayModels({ subscription }: { subscription: Subscription }) {
 		);
 	}
 	return (
-		<CardSection label={`Models · ${subscription.models.length}`} hint="Effort · context · $ per 1M in / out · tokens this month">
+		<CardSection label={`Models · ${subscription.models.length}`} hint="Effort · context · $ per 1M in / out · tokens this month · in picker">
 			<SearchField
 				value={query}
 				onChange={(next) => {
@@ -53,6 +46,9 @@ function GatewayModels({ subscription }: { subscription: Subscription }) {
 				label={`Search ${subscription.name} models`}
 				className="w-full max-w-[320px]"
 			/>
+			{!subscription.options.enabled ? (
+				<p className="m-0 text-small text-(--warn)">Turn on “Use {subscription.name} models” below to show enabled models in the picker.</p>
+			) : null}
 			{shown.length ? (
 				<ul aria-label={`${subscription.name} models`} className="m-0 -mx-2 flex list-none flex-col p-0">
 					{shown.map((model) => (
@@ -61,9 +57,16 @@ function GatewayModels({ subscription }: { subscription: Subscription }) {
 							className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-card px-2 py-1.5 hover:bg-(--bg-hover) sm:grid-cols-[minmax(0,1.1fr)_auto_2.5rem_6.5rem_2.5rem_auto]"
 						>
 							<div className="flex min-w-0 flex-col">
-								<span className="truncate text-body text-(--text)">
-									{model.vendor ? <span className="text-(--text-3)">{model.vendor}: </span> : null}
-									{model.name}
+								<span className="flex min-w-0 items-center gap-1.5">
+									<span className="truncate text-body text-(--text)">
+										{model.vendor ? <span className="text-(--text-3)">{model.vendor}: </span> : null}
+										{model.name}
+									</span>
+									{model.id === current ? (
+										<span className="shrink-0 rounded-control bg-(--accent-soft) px-1 py-px text-nano font-medium text-(--accent-text)">
+											Default
+										</span>
+									) : null}
 								</span>
 								<span className="truncate text-micro text-(--text-4)">{model.id.slice(model.id.indexOf('/') + 1)}</span>
 							</div>
@@ -73,20 +76,12 @@ function GatewayModels({ subscription }: { subscription: Subscription }) {
 								{model.price ? `${dollars(model.price.input)} / ${dollars(model.price.output)}` : '—'}
 							</span>
 							<span className="in-num hidden text-right text-micro text-(--text-2) sm:inline">{tokens(model.tokens)}</span>
-							<div className="flex w-[124px] justify-end">
-								{model.id === current ? (
-									<Status tone="accent">Default</Status>
-								) : (
-									<Btn
-										size="xs"
-										variant="ghost"
-										disabled={!settings.data || makeDefault.isPending}
-										onClick={() => makeDefault.mutate(model.id)}
-										title="New tasks and automations start on this model"
-									>
-										Use for new tasks
-									</Btn>
-								)}
+							<div className="flex justify-end">
+								<Switch
+									checked={model.enabled}
+									onChange={(next) => toggle.mutate({ model: model.id, enabled: next })}
+									label={<span className="sr-only">Show {model.vendor ? `${model.vendor}: ${model.name}` : model.name} in model pickers</span>}
+								/>
 							</div>
 						</li>
 					))}
@@ -95,7 +90,7 @@ function GatewayModels({ subscription }: { subscription: Subscription }) {
 				<EmptyLine className="p-0">No models match “{query}”.</EmptyLine>
 			)}
 			<ModelPager total={ranked.length} at={at} pages={pages} shown={shown.length} onPage={setPage} />
-			<SaveState pending={makeDefault.isPending} success={false} error={makeDefault.error} />
+			<SaveState pending={false} success={false} error={toggle.error} />
 		</CardSection>
 	);
 }
@@ -130,7 +125,6 @@ export function GatewayPlan({ subscription }: { subscription: Subscription }) {
 	const pasted = subscription.keySource === 'settings';
 	const fromServer = subscription.keySource === 'environment';
 	const envVar = subscription.envVar ?? 'OPENROUTER_API_KEY';
-	const { enabled } = subscription.options;
 	return (
 		<Card
 			title={subscription.name}
@@ -176,7 +170,7 @@ export function GatewayPlan({ subscription }: { subscription: Subscription }) {
 								title: fromServer ? `From ${envVar} on the server` : 'Pasted in Settings',
 							},
 							{ label: 'Connected', value: pasted && subscription.connectedAt ? day(subscription.connectedAt) : fromServer ? 'From the server' : '—' },
-							{ label: 'Models', value: enabled ? `${subscription.models.length} in the picker` : 'Switched off', tone: enabled ? undefined : 'warning' },
+							pickerModelsStat(subscription),
 							{ label: 'This month', value: `${tokens(subscription.monthTokens)} tokens`, tone: 'accent' },
 							{ label: 'Counted as', value: subscription.gateway === 'vercel' ? 'Vercel prices' : 'OpenRouter prices' },
 						]}

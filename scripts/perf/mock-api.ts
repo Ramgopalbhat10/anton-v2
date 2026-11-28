@@ -226,8 +226,53 @@ const projects = [
 	{ id: 'p-mobile', repoFullName: 'acme/mobile', defaultBranch: 'main', memory: '', warmedAt: ago(60 * 24 * 5), envKeys: [], setupScript: '', checkCommand: '', previewPorts: [], baseImage: null, followUps: true, reviewOthers: false, fullVm: false },
 ];
 
-const models = Array.from({ length: 300 }, (_, index) => ({
-	id: index === 0 ? session.model : `vendor-${index % 20}/model-${index}`,
+const antigravityModels = [
+	{
+		id: 'antigravity/gemini-4-neon',
+		name: 'Gemini 4 Neon',
+		vendor: 'Google',
+		description: 'Gemini 4 Neon',
+		createdAt: 1_700_000_301,
+		contextLength: 1_048_576,
+		maxOutput: 65_536,
+		price: { input: 0, output: 0 },
+		vision: true,
+		reasoning: ['low', 'medium', 'high', 'xhigh'],
+		defaultReasoning: 'medium',
+		subscription: 'Antigravity',
+	},
+	{
+		id: 'antigravity/gemini-pro-orchestrator-neon',
+		name: 'Orchestrator (Neon)',
+		vendor: 'Google',
+		description: 'Orchestrator (Neon)',
+		createdAt: 1_700_000_302,
+		contextLength: 1_048_576,
+		maxOutput: 65_536,
+		price: { input: 0, output: 0 },
+		vision: true,
+		reasoning: [],
+		defaultReasoning: 'off',
+		subscription: 'Antigravity',
+	},
+	{
+		id: 'antigravity/claude-opus-5-5',
+		name: 'Claude Opus 5.5',
+		vendor: 'Anthropic',
+		description: 'Claude Opus 5.5',
+		createdAt: 1_700_000_303,
+		contextLength: 204_800,
+		maxOutput: 32_768,
+		price: { input: 0, output: 0 },
+		vision: true,
+		reasoning: ['low', 'medium', 'high'],
+		defaultReasoning: 'medium',
+		subscription: 'Antigravity',
+	},
+];
+
+const openRouterModels = Array.from({ length: 300 }, (_, index) => ({
+	id: index === 0 ? session.model : `openrouter/vendor-${index % 20}/model-${index}`,
 	name: `Model ${index}`,
 	vendor: `vendor-${index % 20}`,
 	description: 'A model',
@@ -240,8 +285,102 @@ const models = Array.from({ length: 300 }, (_, index) => ({
 	defaultReasoning: 'low',
 }));
 
+const models = [...antigravityModels, ...openRouterModels];
+
 export function mockApi({ working = true }: { working?: boolean } = {}): Plugin {
 	const spaceTodos = new Map<string, SpaceTodo[]>([['space-billing', billingTodos.map((item) => ({ ...item }))]]);
+	const enabledModels = new Set<string>();
+	const subscriptionEnabled = new Map<string, { enabled: boolean; countAtApiPrices: boolean }>([
+		['antigravity', { enabled: true, countAtApiPrices: false }],
+		['openrouter', { enabled: true, countAtApiPrices: true }],
+	]);
+	const subscriptionsView = () => {
+		const antiOpts = subscriptionEnabled.get('antigravity')!;
+		const orOpts = subscriptionEnabled.get('openrouter')!;
+		return [
+			{
+				id: 'antigravity',
+				name: 'Antigravity',
+				kind: 'runtime',
+				gateway: 'antigravity',
+				state: 'connected',
+				email: 'dev@example.com',
+				connectedAt: null,
+				problem: null,
+				expiresAt: null,
+				options: antiOpts,
+				models: antigravityModels.map((model, index) => ({
+					id: model.id,
+					name: model.name,
+					contextLength: model.contextLength,
+					vision: model.vision,
+					reasoning: model.reasoning,
+					defaultReasoning: model.defaultReasoning,
+					tokens: index === 0 ? 116_300_000 : index === 1 ? 30_000_000 : 0,
+					options: [],
+					enabled: enabledModels.has(model.id),
+				})),
+				monthTokens: 146_300_000,
+				modelsAt: new Date().toISOString(),
+				login: null,
+				plan: 'Pro',
+				version: '1.0.0',
+				signIn: null,
+				limitHitAt: null,
+				extraUsageAt: null,
+				keyPage: null,
+				keyHint: null,
+				windows: [
+					{ label: 'Claude & GPT (shared) · Weekly', usedPercent: 0, resetsAt: null, limited: false },
+					{ label: 'Claude & GPT (shared) · 5-hour', usedPercent: 0, resetsAt: null, limited: false },
+				],
+				isolation: 'sidecar',
+				oauthClient: null,
+			},
+			{
+				id: 'openrouter',
+				name: 'OpenRouter',
+				kind: 'gateway',
+				gateway: 'openrouter',
+				state: 'connected',
+				email: null,
+				connectedAt: null,
+				problem: null,
+				expiresAt: null,
+				options: orOpts,
+				models: openRouterModels.map((model) => ({
+					id: model.id,
+					name: model.name,
+					vendor: model.vendor,
+					contextLength: model.contextLength,
+					vision: model.vision,
+					reasoning: model.reasoning,
+					defaultReasoning: model.defaultReasoning,
+					tokens: 0,
+					options: [],
+					enabled: enabledModels.has(model.id),
+					price: model.price,
+				})),
+				monthTokens: 0,
+				modelsAt: new Date().toISOString(),
+				login: null,
+				plan: null,
+				version: null,
+				signIn: null,
+				limitHitAt: null,
+				extraUsageAt: null,
+				keyPage: 'https://openrouter.ai/settings/keys',
+				keyHint: '9999',
+				windows: null,
+				keySource: 'environment',
+				envVar: 'OPENROUTER_API_KEY',
+			},
+		];
+	};
+	const enabledPickerList = () =>
+		subscriptionsView()
+			.filter((sub) => sub.options.enabled)
+			.flatMap((sub) => sub.models.filter((model) => model.enabled).map((model) => model.id));
 	const tree = paths();
 	const patch = execSync('git diff HEAD~10 HEAD -- src/web/components/thread/thread.tsx src/web/components/thread/subagents.tsx src/web/components/workspace/files-tab.tsx src/web/lib', { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
 	// Anchor scripted review threads to lines the generated patch really shows, so they render inline in the PR tab.
@@ -410,8 +549,63 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === `${task}/skills`) return json(res, { skills: [] });
 		if (path === '/api/budget') return json(res, { limits: { dailyUsd: 20, taskUsd: null }, today: 1.2, task: 0.4, blocked: null });
 		if (path === '/api/usage') return json(res, { since: session.createdAt, today: 1.2, month: 20, byRepo: [], byModel: [], daily: [], plans: [] });
-		if (path === '/api/models') return json(res, { models, default: session.model, pinned: [] });
-		if (path === '/api/subscriptions') return json(res, { subscriptions: [] });
+		if (path === '/api/models') return json(res, { models, default: session.model, pinned: [], enabled: enabledPickerList() });
+		if (path === '/api/subscriptions') return json(res, { subscriptions: subscriptionsView() });
+		const readJsonObject = (onReady: (body: Record<string, unknown>) => void) => {
+			const chunks: Buffer[] = [];
+			req.on('data', (chunk: Buffer) => chunks.push(chunk));
+			req.on('end', () => {
+				let parsed: unknown;
+				try {
+					parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+				} catch {
+					parsed = null;
+				}
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					res.statusCode = 400;
+					return json(res, { error: 'Expected a JSON object' });
+				}
+				onReady(parsed as Record<string, unknown>);
+			});
+		};
+		const subModelMatch = path.match(/^\/api\/subscriptions\/([^/]+)\/models$/);
+		if (subModelMatch && req.method === 'PUT') {
+			const subId = decodeURIComponent(subModelMatch[1]);
+			readJsonObject((body) => {
+				const model = typeof body.model === 'string' ? body.model : '';
+				if (model) {
+					if (body.enabled) enabledModels.add(model);
+					else enabledModels.delete(model);
+				}
+				const found = subscriptionsView().find((item) => item.id === subId);
+				if (!found) {
+					res.statusCode = 404;
+					return json(res, { error: 'Not found' });
+				}
+				json(res, found);
+			});
+			return;
+		}
+		const subOptsMatch = path.match(/^\/api\/subscriptions\/([^/]+)$/);
+		if (subOptsMatch && req.method === 'PUT') {
+			const subId = decodeURIComponent(subOptsMatch[1]);
+			readJsonObject((body) => {
+				const current = subscriptionEnabled.get(subId);
+				if (current) {
+					subscriptionEnabled.set(subId, {
+						enabled: typeof body.enabled === 'boolean' ? body.enabled : current.enabled,
+						countAtApiPrices: typeof body.countAtApiPrices === 'boolean' ? body.countAtApiPrices : current.countAtApiPrices,
+					});
+				}
+				const found = subscriptionsView().find((item) => item.id === subId);
+				if (!found) {
+					res.statusCode = 404;
+					return json(res, { error: 'Not found' });
+				}
+				json(res, found);
+			});
+			return;
+		}
 		if (path === '/api/settings/commands') return json(res, { commands: [] });
 		if (path === '/api/settings/background-models') return json(res, { defaults: { webDigest: null, vision: null, compaction: null } });
 		if (path === '/api/settings/general')

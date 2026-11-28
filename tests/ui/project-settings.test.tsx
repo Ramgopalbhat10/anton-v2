@@ -25,7 +25,11 @@ const api = vi.hoisted(() => ({
 	subscriptions: vi.fn(async () => ({ subscriptions: [] })),
 	editSpace: vi.fn(async (_id: string, change: object) => change),
 	generalSettings: vi.fn(),
-	models: vi.fn(async () => ({ models: [model('openrouter/acme/model', 'Model'), model('openrouter/acme/fast', 'Fast')], default: 'openrouter/acme/model' })),
+	models: vi.fn(async () => ({
+		models: [model('openrouter/acme/model', 'Model'), model('openrouter/acme/fast', 'Fast')],
+		default: 'openrouter/acme/model',
+		enabled: ['openrouter/acme/model', 'openrouter/acme/fast'],
+	})),
 	projects: vi.fn(async () => ({ projects: [] })),
 	spaceUsage: vi.fn(async () => ({ today: 0, month: 0, byThread: [], byModel: [], daily: [] })),
 	deleteSpace: vi.fn(async () => undefined),

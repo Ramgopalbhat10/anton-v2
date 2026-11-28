@@ -12,7 +12,9 @@ const SAVED_KEY = 'anton.models';
 function savedModels(): ModelList | undefined {
 	try {
 		const raw = localStorage.getItem(SAVED_KEY);
-		return raw ? (JSON.parse(raw) as ModelList) : undefined;
+		if (!raw) return undefined;
+		const parsed = JSON.parse(raw) as ModelList;
+		return Array.isArray(parsed?.enabled) ? parsed : undefined;
 	} catch {
 		return undefined;
 	}

@@ -5,12 +5,27 @@ import { InvalidInputError } from '../core/errors.ts';
 import { listModels, modelEndpoints, pinnedModels, setPinnedModels } from '../services/models/models.ts';
 import { imageModels, imagesAvailable } from '../services/artifacts/images.ts';
 import { defaultModel } from '../services/models/general.ts';
-import { beginLogin, cancelLogin, connectKey, disconnect, finishLogin, importLogin, refreshSubscriptionModels, setRuntimeClient, setSubscriptionOptions, subscriptionsView } from '../services/models/subscriptions.ts';
+import {
+	beginLogin,
+	cancelLogin,
+	connectKey,
+	disconnect,
+	enabledPickerModels,
+	finishLogin,
+	importLogin,
+	refreshSubscriptionModels,
+	setRuntimeClient,
+	setSubscriptionModelEnabled,
+	setSubscriptionOptions,
+	subscriptionsView,
+} from '../services/models/subscriptions.ts';
 import { body } from './shared.ts';
 
 const app = new Hono();
 
-app.get('/api/models', async (c) => c.json({ models: await listModels(), default: await defaultModel(), pinned: await pinnedModels() }));
+app.get('/api/models', async (c) =>
+	c.json({ models: await listModels(), default: await defaultModel(), pinned: await pinnedModels(), enabled: await enabledPickerModels() }),
+);
 app.get('/api/models/endpoints', async (c) => {
 	const model = c.req.query('model') ?? '';
 	if (!model) throw new InvalidInputError('Name a model.');
@@ -26,6 +41,13 @@ app.get('/api/subscriptions', async (c) => c.json({ subscriptions: await subscri
 app.put('/api/subscriptions/:id', async (c) => {
 	const options = await body(c, v.object({ enabled: v.boolean(), countAtApiPrices: v.boolean() }));
 	return c.json(await setSubscriptionOptions(c.req.param('id'), options));
+});
+app.put('/api/subscriptions/:id/models', async (c) => {
+	const { model, enabled } = await body(
+		c,
+		v.object({ model: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200)), enabled: v.boolean() }),
+	);
+	return c.json(await setSubscriptionModelEnabled(c.req.param('id'), model, enabled));
 });
 app.delete('/api/subscriptions/:id', async (c) => c.json(await disconnect(c.req.param('id'))));
 app.post('/api/subscriptions/:id/login', async (c) => c.json(await beginLogin(c.req.param('id'))));

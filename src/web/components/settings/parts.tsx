@@ -188,7 +188,7 @@ export function HelperModel({
 			)}
 			<Switch
 				checked={value !== null}
-				disabled={disabled || !fallback}
+				disabled={disabled || (!value && !fallback)}
 				onChange={(on) => onChange(on ? { model: fallback, reasoning: null } : null)}
 				label={<span className="sr-only">{title} uses its own model</span>}
 			/>

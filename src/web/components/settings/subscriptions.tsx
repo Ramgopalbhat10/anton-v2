@@ -11,7 +11,7 @@ import { age, tokens, until } from '@/lib/format';
 import { logoFor } from '@/lib/provider-logos';
 import { cn } from '@/lib/utils';
 import { FIELD, Note, PageHeading, SaveState } from './parts';
-import { day, Lead, Models, Named, PlanSettings, STATUS, useSaved, useSignIn } from './subscriptions-parts';
+import { day, Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, useSignIn } from './subscriptions-parts';
 import { RuntimePlan } from './subscriptions-runtime';
 import { KeyPlan } from './subscriptions-key';
 import { GatewayPlan } from './subscriptions-gateway';
@@ -147,7 +147,7 @@ function Connected({ subscription }: { subscription: Subscription }) {
 	const [confirming, setConfirming] = useState(false);
 	const refresh = useMutation({ mutationFn: () => api.refreshSubscriptionModels(subscription.id), onSuccess: saved });
 	const disconnect = useMutation({ mutationFn: () => api.disconnectSubscription(subscription.id), onSuccess: saved });
-	const { enabled, countAtApiPrices } = subscription.options;
+	const { countAtApiPrices } = subscription.options;
 	return (
 		<>
 			<SpecGrid
@@ -155,7 +155,7 @@ function Connected({ subscription }: { subscription: Subscription }) {
 					{ label: 'Account', value: subscription.email ?? 'Signed in', title: subscription.email ?? undefined },
 					{ label: 'Connected', value: subscription.connectedAt ? day(subscription.connectedAt) : '—' },
 					{ label: 'Token renews', value: subscription.expiresAt ? until(subscription.expiresAt) : '—', tone: 'success' },
-					{ label: 'Models', value: enabled ? `${subscription.models.length} in the picker` : 'Switched off', tone: enabled ? undefined : 'warning' },
+					pickerModelsStat(subscription),
 					{ label: 'This month', value: `${tokens(subscription.monthTokens)} tokens`, tone: 'accent' },
 					{ label: 'Counted as', value: countAtApiPrices ? 'API prices' : '$0 per call' },
 				]}

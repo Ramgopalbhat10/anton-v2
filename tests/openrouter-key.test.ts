@@ -176,12 +176,21 @@ test('OpenRouter models are offered only while it has a key, pasted or the serve
 	const fromServer = (await subscriptions.subscriptionsView())[0];
 	assert.deepEqual([fromServer.state, fromServer.keySource, fromServer.keyHint, fromServer.envVar], ['connected', 'environment', '9999', 'OPENROUTER_API_KEY']);
 	assert.deepEqual(
-		fromServer.models.map((model) => [model.id, model.vendor, model.price]),
-		[['openrouter/lab/model', 'Lab', { input: 1, output: 4 }]],
+		fromServer.models.map((model) => [model.id, model.vendor, model.price, model.enabled]),
+		[['openrouter/lab/model', 'Lab', { input: 1, output: 4 }, false]],
 	);
+	assert.deepEqual(await subscriptions.enabledPickerModels(), [], 'gateway models are off in the picker by default');
 	assert.deepEqual(fromServer.windows, [{ label: 'Credits', usedPercent: 10, resetsAt: null, limited: false }]);
 	assert.deepEqual((await listModels()).map((model) => model.id), ['openrouter/lab/model'], 'the server’s key still works as it did');
 	assert.equal(subscriptions.onPlan('openrouter/lab/model'), false, 'OpenRouter bills per token, not a plan');
+
+	const enabledView = await subscriptions.setSubscriptionModelEnabled('openrouter', 'openrouter/lab/model', true);
+	assert.equal(enabledView.models[0].enabled, true);
+	assert.deepEqual(await subscriptions.enabledPickerModels(), ['openrouter/lab/model']);
+	await subscriptions.setSubscriptionOptions('openrouter', { enabled: false, countAtApiPrices: true });
+	assert.deepEqual(await subscriptions.enabledPickerModels(), [], 'switching off OpenRouter hides its enabled models');
+	await subscriptions.setSubscriptionOptions('openrouter', { enabled: true, countAtApiPrices: true });
+	assert.deepEqual(await subscriptions.enabledPickerModels(), ['openrouter/lab/model']);
 });
 
 test('a pasted OpenRouter key is kept once OpenRouter accepts it, wins over the server’s, and gives way to it when removed', async () => {

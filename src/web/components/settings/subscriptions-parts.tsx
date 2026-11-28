@@ -1,6 +1,6 @@
 import { unrouted } from '../../../core/model-route';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { Caption, CardSection, SegmentMeter, Status, usedTone } from '@/components/kit/instrument';
 import { EffortRange } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
@@ -106,19 +106,133 @@ export function ModelPager({ total, at, pages, shown, onPage }: { total: number;
 	);
 }
 
-export function Models({ subscription }: { subscription: Subscription }) {
+export function pickerModelsStat(subscription: Subscription) {
+	if (!subscription.options.enabled) return { label: 'Models', value: 'Switched off', tone: 'warning' as const };
+	const count = subscription.models.filter((model) => model.enabled).length;
+	return {
+		label: 'Models',
+		value: count ? `${count} of ${subscription.models.length} in the picker` : 'None in the picker',
+		tone: count ? undefined : ('warning' as const),
+	};
+}
+
+/** Optimistically toggles one model in the picker without clobbering concurrent toggles on the same subscription. */
+export function useToggleModel(subscriptionId: string) {
 	const queryClient = useQueryClient();
+	const latestSeq = useRef(new Map<string, number>());
+	const confirmedSeq = useRef(new Map<string, number>());
+	const confirmed = useRef(new Map<string, boolean>());
+	const inFlight = useRef(new Map<string, number>());
+	const pendingBySub = useRef(new Map<string, number>());
+	const failedLatest = useRef(new Set<string>());
+	const [errors, setErrors] = useState<Map<string, Error>>(() => new Map());
+	const setModelEnabled = (model: string, enabled: boolean) => {
+		queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
+			data
+				? {
+						subscriptions: data.subscriptions.map((item) =>
+							item.id === subscriptionId
+								? { ...item, models: item.models.map((entry) => (entry.id === model ? { ...entry, enabled } : entry)) }
+								: item,
+						),
+					}
+				: data,
+		);
+	};
+	const mutation = useMutation({
+		mutationKey: ['subscription-model', subscriptionId],
+		mutationFn: ({ model, enabled }: { model: string; enabled: boolean }) => api.setSubscriptionModelEnabled(subscriptionId, model, enabled),
+		onMutate: ({ model, enabled }) => {
+			void queryClient.cancelQueries({ queryKey: ['subscriptions'] });
+			const key = `${subscriptionId}:${model}`;
+			const seq = (latestSeq.current.get(key) ?? 0) + 1;
+			latestSeq.current.set(key, seq);
+			failedLatest.current.delete(key);
+			setErrors((current) => {
+				if (!current.has(key)) return current;
+				const next = new Map(current);
+				next.delete(key);
+				return next;
+			});
+			const pending = inFlight.current.get(key) ?? 0;
+			if (pending === 0) {
+				const current = queryClient.getQueryData<{ subscriptions: Subscription[] }>(['subscriptions']);
+				const previous = current?.subscriptions
+					.find((item) => item.id === subscriptionId)
+					?.models.find((entry) => entry.id === model)?.enabled;
+				if (previous !== undefined) confirmed.current.set(key, previous);
+			}
+			inFlight.current.set(key, pending + 1);
+			pendingBySub.current.set(subscriptionId, (pendingBySub.current.get(subscriptionId) ?? 0) + 1);
+			setModelEnabled(model, enabled);
+			return { seq };
+		},
+		onSuccess: (saved, { model }, context) => {
+			const key = `${subscriptionId}:${model}`;
+			const seq = context?.seq ?? 0;
+			const persisted = saved.models.find((entry) => entry.id === model)?.enabled;
+			if (persisted !== undefined && seq >= (confirmedSeq.current.get(key) ?? 0)) {
+				confirmed.current.set(key, persisted);
+				confirmedSeq.current.set(key, seq);
+				if (failedLatest.current.has(key)) setModelEnabled(model, persisted);
+			}
+			if (seq === latestSeq.current.get(key)) {
+				setErrors((current) => {
+					if (!current.has(key)) return current;
+					const next = new Map(current);
+					next.delete(key);
+					return next;
+				});
+			}
+			void queryClient.invalidateQueries({ queryKey: ['models'] });
+		},
+		onError: (err, { model }, context) => {
+			const key = `${subscriptionId}:${model}`;
+			if (context?.seq !== latestSeq.current.get(key)) return;
+			const error = err instanceof Error ? err : new Error(String(err));
+			failedLatest.current.add(key);
+			setErrors((current) => {
+				const next = new Map(current);
+				next.delete(key);
+				next.set(key, error);
+				return next;
+			});
+			const fallback = confirmed.current.get(key);
+			if (fallback !== undefined) setModelEnabled(model, fallback);
+		},
+		onSettled: (_saved, _error, { model }) => {
+			const key = `${subscriptionId}:${model}`;
+			const remaining = (inFlight.current.get(key) ?? 1) - 1;
+			if (remaining <= 0) {
+				inFlight.current.delete(key);
+				confirmed.current.delete(key);
+				confirmedSeq.current.delete(key);
+				failedLatest.current.delete(key);
+			} else {
+				inFlight.current.set(key, remaining);
+			}
+			const subRemaining = (pendingBySub.current.get(subscriptionId) ?? 1) - 1;
+			if (subRemaining <= 0) {
+				pendingBySub.current.delete(subscriptionId);
+				void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
+			} else {
+				pendingBySub.current.set(subscriptionId, subRemaining);
+			}
+		},
+	});
+	let error: Error | null = null;
+	for (const [key, entry] of errors) {
+		if (key.startsWith(`${subscriptionId}:`)) error = entry;
+	}
+	return { ...mutation, error };
+}
+
+export function Models({ subscription }: { subscription: Subscription }) {
 	const settings = useGeneralSettings();
 	const models = useModels();
 	const [query, setQuery] = useState('');
 	const [page, setPage] = useState(0);
-	const makeDefault = useMutation({
-		mutationFn: (model: string) => api.saveGeneralSettings({ ...settings.data!, model, reasoning: null }),
-		onSuccess: (saved) => {
-			queryClient.setQueryData(['general-settings'], saved);
-			void queryClient.invalidateQueries({ queryKey: ['models'] });
-		},
-	});
+	const toggle = useToggleModel(subscription.id);
 	const current = unrouted(settings.data?.model ?? models.data?.default ?? '');
 	const ranked = rankedModels(subscription.models, query);
 	const pages = Math.max(1, Math.ceil(ranked.length / MODEL_PAGE_SIZE));
@@ -133,7 +247,7 @@ export function Models({ subscription }: { subscription: Subscription }) {
 		);
 	}
 	return (
-		<CardSection label={`By model · ${subscription.models.length}`} hint="Effort · context · tokens this month">
+		<CardSection label={`By model · ${subscription.models.length}`} hint="Effort · context · tokens this month · in picker">
 			<SearchField
 				value={query}
 				onChange={(next) => {
@@ -144,6 +258,9 @@ export function Models({ subscription }: { subscription: Subscription }) {
 				label={`Search ${subscription.name} models`}
 				className="w-full max-w-[320px]"
 			/>
+			{!subscription.options.enabled ? (
+				<p className="m-0 text-small text-(--warn)">Turn on “Use {subscription.name} models” below to show enabled models in the picker.</p>
+			) : null}
 			{shown.length ? (
 				<ul aria-label={`${subscription.name} models`} className="m-0 -mx-2 flex list-none flex-col p-0">
 					{shown.map((model) => (
@@ -154,6 +271,11 @@ export function Models({ subscription }: { subscription: Subscription }) {
 						<div className="flex min-w-0 flex-col">
 							<span className="flex min-w-0 items-center gap-1.5">
 								<span className="truncate text-body text-(--text)">{model.name}</span>
+								{model.id === current ? (
+									<span className="shrink-0 rounded-control bg-(--accent-soft) px-1 py-px text-nano font-medium text-(--accent-text)">
+										Default
+									</span>
+								) : null}
 								{model.options?.map((option) => (
 									<span key={option} className="shrink-0 rounded-control bg-(--bg-active) px-1 py-px text-nano text-(--text-3)">
 										{option}
@@ -170,20 +292,12 @@ export function Models({ subscription }: { subscription: Subscription }) {
 							</div>
 							<span className="in-num w-10 shrink-0 text-right text-micro text-(--text-2)">{tokens(model.tokens)}</span>
 						</div>
-						<div className="flex w-[124px] justify-end">
-							{model.id === current ? (
-								<Status tone="accent">Default</Status>
-							) : (
-								<Btn
-									size="xs"
-									variant="ghost"
-									disabled={!settings.data || makeDefault.isPending}
-									onClick={() => makeDefault.mutate(model.id)}
-									title="New tasks and automations start on this model"
-								>
-									Use for new tasks
-								</Btn>
-							)}
+						<div className="flex justify-end">
+							<Switch
+								checked={model.enabled}
+								onChange={(next) => toggle.mutate({ model: model.id, enabled: next })}
+								label={<span className="sr-only">Show {model.name} in model pickers</span>}
+							/>
 						</div>
 					</li>
 				))}
@@ -192,7 +306,7 @@ export function Models({ subscription }: { subscription: Subscription }) {
 				<EmptyLine className="p-0">No models match “{query}”.</EmptyLine>
 			)}
 			<ModelPager total={ranked.length} at={at} pages={pages} shown={shown.length} onPage={setPage} />
-			<SaveState pending={makeDefault.isPending} success={false} error={makeDefault.error} />
+			<SaveState pending={false} success={false} error={toggle.error} />
 		</CardSection>
 	);
 }
@@ -216,7 +330,7 @@ export function PlanSettings({ subscription, error, pricedAs }: { subscription: 
 			<div className="flex flex-col">
 				<SettingRow
 					title={`Use ${subscription.name} models`}
-					help="Off hides them from the model picker."
+					help="Off hides all of them from the model picker."
 					info="Tasks already set to one of them stop until you pick another model."
 				>
 					<Switch
