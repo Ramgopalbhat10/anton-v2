@@ -616,22 +616,28 @@ export async function setSubscriptionModelEnabled(id: string, model: string, ena
 
 /** Base model ids toggled on across connected, plan-enabled subscriptions and gateways. */
 export async function enabledPickerModels(): Promise<string[]> {
+	const parts = await Promise.allSettled([
+		...subscriptionProviders().map(async (provider) => {
+			const current = await stored(provider.id);
+			return current.enabled && current.credential ? current.enabledModels : [];
+		}),
+		...agentRuntimes().map(async (runtime) => {
+			const current = await stored(runtime.id);
+			return current.enabled && (await runtimeSignedIn(runtime, current)) ? current.enabledModels : [];
+		}),
+		...keyPlans().map(async (plan) => {
+			const current = await stored(plan.id);
+			return current.enabled && current.key ? current.enabledModels : [];
+		}),
+		...gateways().map(async (gateway) => {
+			const current = await gatewayStored(gateway);
+			return current.enabled && gateway.key.source() !== null ? current.enabledModels : [];
+		}),
+	]);
 	const enabled: string[] = [];
-	for (const provider of subscriptionProviders()) {
-		const current = await stored(provider.id);
-		if (current.enabled && current.credential) enabled.push(...current.enabledModels);
-	}
-	for (const runtime of agentRuntimes()) {
-		const current = await stored(runtime.id);
-		if (current.enabled && (await runtimeSignedIn(runtime, current))) enabled.push(...current.enabledModels);
-	}
-	for (const plan of keyPlans()) {
-		const current = await stored(plan.id);
-		if (current.enabled && current.key) enabled.push(...current.enabledModels);
-	}
-	for (const gateway of gateways()) {
-		const current = await gatewayStored(gateway);
-		if (current.enabled && gateway.key.source() !== null) enabled.push(...current.enabledModels);
+	for (const part of parts) {
+		if (part.status === 'fulfilled') enabled.push(...part.value);
+		else logProblem('warn', 'Could not read enabled picker models for a source', part.reason);
 	}
 	return [...new Set(enabled)];
 }

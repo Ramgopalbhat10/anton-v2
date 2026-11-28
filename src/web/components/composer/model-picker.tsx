@@ -519,8 +519,9 @@ export const ModelPicker = memo(function ModelPicker({
 			),
 		[all, plans.data],
 	);
-	const unconnected = sources.filter((entry) => entry.plan && !entry.connected && (source === ALL || source === entry.name));
-	const fromSource = useMemo(() => (source === ALL ? all : all.filter((model) => sourceOf(model) === source)), [all, source]);
+	const activeSource = source === ALL || sources.some((entry) => entry.name === source) ? source : ALL;
+	const unconnected = sources.filter((entry) => entry.plan && !entry.connected && (activeSource === ALL || activeSource === entry.name));
+	const fromSource = useMemo(() => (activeSource === ALL ? all : all.filter((model) => sourceOf(model) === activeSource)), [all, activeSource]);
 	const providers = useMemo(() => {
 		const byVendor = new Map<string, { vendor: string; count: number; model: ModelInfo }>();
 		for (const model of fromSource) {
@@ -530,15 +531,27 @@ export const ModelPicker = memo(function ModelPicker({
 		}
 		return [...byVendor.values()].sort((a, b) => b.count - a.count || a.vendor.localeCompare(b.vendor));
 	}, [fromSource]);
-	const ofVendor = (model: ModelInfo) => vendors.size === 0 || vendors.has(model.vendor);
-	const inSource = useMemo(() => fromSource.filter(ofVendor), [fromSource, vendors]);
+	const availableVendors = useMemo(() => new Set(providers.map((entry) => entry.vendor)), [providers]);
+	const activeVendors = useMemo(() => {
+		if (vendors.size === 0) return vendors;
+		const next = new Set([...vendors].filter((vendor) => availableVendors.has(vendor)));
+		return next.size === vendors.size ? vendors : next;
+	}, [vendors, availableVendors]);
+	useEffect(() => {
+		if (!models.isPending && activeVendors.size !== vendors.size) setVendors(activeVendors);
+	}, [models.isPending, activeVendors, vendors]);
+	useEffect(() => {
+		if (open && !models.isPending && !plans.isPending && activeSource !== source) setSource(ALL);
+	}, [open, models.isPending, plans.isPending, activeSource, source]);
+	const ofVendor = useCallback((model: ModelInfo) => activeVendors.size === 0 || activeVendors.has(model.vendor), [activeVendors]);
+	const inSource = useMemo(() => fromSource.filter(ofVendor), [fromSource, ofVendor]);
 	const browsing = !query && filters.size === 0;
 	const matching = useMemo(() => visibleModels(inSource, query, filters, sort), [inSource, query, filters, sort]);
 	const pinnedIds = useMemo(() => models.data?.pinned ?? [], [models.data]);
-	const sections = useMemo(() => sectionsFor(all.filter(ofVendor), matching, browsing, source, pinnedIds), [all, vendors, matching, browsing, source, pinnedIds]);
+	const sections = useMemo(() => sectionsFor(all.filter(ofVendor), matching, browsing, activeSource, pinnedIds), [all, ofVendor, matching, browsing, activeSource, pinnedIds]);
 	const flat = sections.flatMap((section) => section.models);
 	const active = flat[Math.min(cursor, flat.length - 1)];
-	const narrowed = source !== ALL || filters.size > 0 || sort !== 'newest';
+	const narrowed = activeSource !== ALL || filters.size > 0 || sort !== 'newest';
 
 	const queryClient = useQueryClient();
 	// The list moves the moment you pin; the server's answer, or a failure, settles it.
@@ -573,11 +586,9 @@ export const ModelPicker = memo(function ModelPicker({
 
 	function toggleVendor(vendor: string) {
 		setCursor(0);
-		setVendors((current) => {
-			const next = new Set(current);
-			if (!next.delete(vendor)) next.add(vendor);
-			return next;
-		});
+		const next = new Set(activeVendors);
+		if (!next.delete(vendor)) next.add(vendor);
+		setVendors(next);
 	}
 
 	function toggle(filter: Filter) {
@@ -700,11 +711,11 @@ export const ModelPicker = memo(function ModelPicker({
 							aria-label="Search models"
 							className="min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-(--text) outline-none placeholder:text-(--text-4)"
 						/>
-						{models.isPending ? null : <Count>{browsing && vendors.size === 0 ? fromSource.length : `${matching.length}/${fromSource.length}`}</Count>}
+						{models.isPending ? null : <Count>{browsing && activeVendors.size === 0 ? fromSource.length : `${matching.length}/${fromSource.length}`}</Count>}
 						{providers.length > 1 ? (
 							<ProviderFilter
 								providers={providers}
-								chosen={vendors}
+								chosen={activeVendors}
 								onToggle={toggleVendor}
 								onClear={() => {
 									setVendors(new Set());
@@ -733,7 +744,7 @@ export const ModelPicker = memo(function ModelPicker({
 										{[{ name: ALL, plan: false, connected: true, count: all.length }, ...sources].map((entry) => (
 											<MenuItem
 												key={entry.name}
-												checked={source === entry.name}
+												checked={activeSource === entry.name}
 												hint={entry.count}
 												onSelect={() => {
 													setSource(entry.name);
@@ -799,8 +810,8 @@ export const ModelPicker = memo(function ModelPicker({
 								!unconnected.length || (plans.data?.subscriptions ?? []).some((plan) => plan.state === 'connected') ? (
 									<EmptyLine className="px-2 py-6 text-center">No models enabled. Turn models on under Settings › Subscriptions.</EmptyLine>
 								) : null
-							) : fromSource.length === 0 && source !== ALL && enabledIds && !unconnected.length ? (
-								<EmptyLine className="px-2 py-6 text-center">No models enabled for {source}. Turn models on under Settings › Subscriptions.</EmptyLine>
+							) : fromSource.length === 0 && activeSource !== ALL && enabledIds && !unconnected.length ? (
+								<EmptyLine className="px-2 py-6 text-center">No models enabled for {activeSource}. Turn models on under Settings › Subscriptions.</EmptyLine>
 							) : unconnected.length ? null : (
 								<EmptyLine className="px-2 py-6 text-center">No models match.</EmptyLine>
 							)

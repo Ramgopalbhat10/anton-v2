@@ -676,3 +676,69 @@ test('concurrent model toggles and subscription options serialize without overwr
 		db.execute = originalExecute;
 	}
 });
+
+test('a failing runtime source does not turn /api/models or mobile /models into a 500 when another gateway works', async () => {
+	const openRouterModel: ModelInfo = {
+		id: 'openrouter/acme/fast',
+		name: 'Fast',
+		vendor: 'Acme',
+		description: '',
+		createdAt: 0,
+		contextLength: 128_000,
+		maxOutput: null,
+		price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+		vision: false,
+		reasoning: ['low', 'high'],
+		defaultReasoning: 'low',
+	};
+	const gatewayAccount: import('../src/core/ports.ts').GatewayAccount = {
+		id: 'openrouter',
+		name: 'OpenRouter',
+		gateway: 'openrouter',
+		keyPage: 'https://openrouter.ai/settings/keys',
+		envVar: 'OPENROUTER_API_KEY',
+		check: async () => ({ email: null }),
+	};
+	const brokenRuntime: import('../src/core/ports.ts').AgentRuntime = {
+		id: 'claude-code',
+		name: 'Claude Code',
+		gateway: 'claude-code',
+		signInCommand: 'claude auth login',
+		status: async () => {
+			throw new Error('runtime crashed');
+		},
+		listModels: async () => [],
+		open: (() => {
+			throw new Error('unused');
+		}) as never,
+	};
+	setProviders({
+		sandbox: {} as never,
+		store: {} as never,
+		git: {} as never,
+		models: { name: 'openrouter', list: async () => [openRouterModel] },
+		gatewayAccount,
+		runtimes: [brokenRuntime],
+	});
+
+	await subscriptions.connectKey('openrouter', 'sk-or-test');
+	await subscriptions.setSubscriptionModelEnabled('openrouter', openRouterModel.id, true);
+
+	const { Hono } = await import('hono');
+	const { modelRoutes } = await import('../src/routes/models.ts');
+	const { mobileApi } = await import('../src/routes/mobile.ts');
+	const router = new Hono();
+	router.route('/', modelRoutes);
+
+	const apiRes = await router.request('/api/models');
+	assert.equal(apiRes.status, 200);
+	const apiBody = (await apiRes.json()) as { models: ModelInfo[]; enabled: string[] };
+	assert.deepEqual(apiBody.models.map((m) => m.id), [openRouterModel.id]);
+	assert.deepEqual(apiBody.enabled, [openRouterModel.id]);
+
+	const mobileRes = await mobileApi({} as never).request('/models');
+	assert.equal(mobileRes.status, 200);
+	const mobileBody = (await mobileRes.json()) as { models: ModelInfo[]; enabled: string[] };
+	assert.deepEqual(mobileBody.models.map((m) => m.id), [openRouterModel.id]);
+	assert.deepEqual(mobileBody.enabled, [openRouterModel.id]);
+});

@@ -119,14 +119,25 @@ export function pickerModelsStat(subscription: Subscription) {
 /** Optimistically toggles one model in the picker without clobbering concurrent toggles on the same subscription. */
 export function useToggleModel(subscriptionId: string) {
 	const queryClient = useQueryClient();
+	const latestSeq = useRef(new Map<string, number>());
+	const confirmedSeq = useRef(new Map<string, number>());
 	const confirmed = useRef(new Map<string, boolean>());
 	const inFlight = useRef(new Map<string, number>());
-	return useMutation({
+	const [errors, setErrors] = useState<Map<string, Error>>(() => new Map());
+	const mutation = useMutation({
 		mutationKey: ['subscription-model', subscriptionId],
 		mutationFn: ({ model, enabled }: { model: string; enabled: boolean }) => api.setSubscriptionModelEnabled(subscriptionId, model, enabled),
 		onMutate: ({ model, enabled }) => {
 			void queryClient.cancelQueries({ queryKey: ['subscriptions'] });
 			const key = `${subscriptionId}:${model}`;
+			const seq = (latestSeq.current.get(key) ?? 0) + 1;
+			latestSeq.current.set(key, seq);
+			setErrors((current) => {
+				if (!current.has(key)) return current;
+				const next = new Map(current);
+				next.delete(key);
+				return next;
+			});
 			const pending = inFlight.current.get(key) ?? 0;
 			if (pending === 0) {
 				const current = queryClient.getQueryData<{ subscriptions: Subscription[] }>(['subscriptions']);
@@ -147,34 +158,52 @@ export function useToggleModel(subscriptionId: string) {
 						}
 					: data,
 			);
+			return { seq };
 		},
-		onSuccess: (saved, { model }) => {
+		onSuccess: (saved, { model }, context) => {
 			const key = `${subscriptionId}:${model}`;
+			const seq = context?.seq ?? 0;
 			const persisted = saved.models.find((entry) => entry.id === model)?.enabled;
-			if (persisted !== undefined) confirmed.current.set(key, persisted);
-			void queryClient.invalidateQueries({ queryKey: ['models'] });
-			if (queryClient.isMutating({ mutationKey: ['subscription-model', subscriptionId] }) <= 1) {
-				queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
-					data ? { subscriptions: data.subscriptions.map((item) => (item.id === saved.id ? saved : item)) } : data,
-				);
+			if (persisted !== undefined && seq >= (confirmedSeq.current.get(key) ?? 0)) {
+				confirmed.current.set(key, persisted);
+				confirmedSeq.current.set(key, seq);
 			}
+			if (seq === latestSeq.current.get(key)) {
+				setErrors((current) => {
+					if (!current.has(key)) return current;
+					const next = new Map(current);
+					next.delete(key);
+					return next;
+				});
+			}
+			void queryClient.invalidateQueries({ queryKey: ['models'] });
 		},
-		onError: (_error, { model }) => {
+		onError: (err, { model }, context) => {
 			const key = `${subscriptionId}:${model}`;
-			if ((inFlight.current.get(key) ?? 1) > 1) return;
-			const fallback = confirmed.current.get(key);
-			if (fallback === undefined) return;
-			queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
-				data
-					? {
-							subscriptions: data.subscriptions.map((item) =>
-								item.id === subscriptionId
-									? { ...item, models: item.models.map((entry) => (entry.id === model ? { ...entry, enabled: fallback } : entry)) }
-									: item,
-							),
-						}
-					: data,
-			);
+			if (context?.seq !== latestSeq.current.get(key)) return;
+			const error = err instanceof Error ? err : new Error(String(err));
+			setErrors((current) => {
+				const next = new Map(current);
+				next.delete(key);
+				next.set(key, error);
+				return next;
+			});
+			if ((inFlight.current.get(key) ?? 1) <= 1) {
+				const fallback = confirmed.current.get(key);
+				if (fallback !== undefined) {
+					queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
+						data
+							? {
+									subscriptions: data.subscriptions.map((item) =>
+										item.id === subscriptionId
+											? { ...item, models: item.models.map((entry) => (entry.id === model ? { ...entry, enabled: fallback } : entry)) }
+											: item,
+									),
+								}
+							: data,
+					);
+				}
+			}
 		},
 		onSettled: (_saved, _error, { model }) => {
 			const key = `${subscriptionId}:${model}`;
@@ -182,11 +211,20 @@ export function useToggleModel(subscriptionId: string) {
 			if (remaining <= 0) {
 				inFlight.current.delete(key);
 				confirmed.current.delete(key);
+				confirmedSeq.current.delete(key);
 			} else {
 				inFlight.current.set(key, remaining);
 			}
+			if (queryClient.isMutating({ mutationKey: ['subscription-model', subscriptionId] }) <= 1) {
+				void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
+			}
 		},
 	});
+	let error: Error | null = null;
+	for (const [key, entry] of errors) {
+		if (key.startsWith(`${subscriptionId}:`)) error = entry;
+	}
+	return { ...mutation, error };
 }
 
 export function Models({ subscription }: { subscription: Subscription }) {

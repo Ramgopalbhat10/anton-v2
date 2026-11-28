@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -295,7 +296,8 @@ describe('Subscriptions', () => {
 	});
 
 	it('shows all models toggled off by default without Use for new tasks, toggles them concurrently, and rolls back errors', async () => {
-		api.subscriptions.mockResolvedValue({ subscriptions: [connected] });
+		let serverState = connected;
+		api.subscriptions.mockImplementation(async () => ({ subscriptions: [serverState] }));
 		api.generalSettings.mockResolvedValue({ ...general, model: 'openai/gpt-6.1-sol' });
 		api.models.mockResolvedValue({ models: [], default: 'openai/gpt-6.1-sol', enabled: [] });
 		let resolveFirst!: (value: Subscription) => void;
@@ -329,6 +331,10 @@ describe('Subscriptions', () => {
 		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(1, 'chatgpt', 'openai/gpt-6.1-sol', true);
 		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(2, 'chatgpt', 'openai/gpt-6-luna', true);
 
+		serverState = {
+			...connected,
+			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, true)],
+		};
 		resolveFirst({
 			...connected,
 			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, false)],
@@ -336,10 +342,7 @@ describe('Subscriptions', () => {
 		await waitFor(() => expect(api.models).toHaveBeenCalled());
 		expect(switch1.getAttribute('aria-checked')).toBe('true');
 
-		resolveSecond({
-			...connected,
-			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, true)],
-		});
+		resolveSecond(serverState);
 		await waitFor(() => expect(switch1.getAttribute('aria-checked')).toBe('true'));
 
 		// Error rolls back only the failed toggle.
@@ -351,8 +354,102 @@ describe('Subscriptions', () => {
 		expect(switch0.getAttribute('aria-checked')).toBe('true');
 	});
 
+	it('reconciles reverse-order toggle responses via fresh subscription refetch', async () => {
+		let serverState = connected;
+		api.subscriptions.mockImplementation(async () => ({ subscriptions: [serverState] }));
+		api.generalSettings.mockResolvedValue({ ...general, model: 'openai/gpt-6.1-sol' });
+		api.models.mockResolvedValue({ models: [], default: 'openai/gpt-6.1-sol', enabled: [] });
+		let resolveA!: (value: Subscription) => void;
+		let resolveB!: (value: Subscription) => void;
+		api.setSubscriptionModelEnabled
+			.mockImplementationOnce(() => new Promise<Subscription>((resolve) => { resolveA = resolve; }))
+			.mockImplementationOnce(() => new Promise<Subscription>((resolve) => { resolveB = resolve; }));
+		renderWithQueries(<SubscriptionsPage />);
+
+		const list = await screen.findByRole('list', { name: 'ChatGPT models' });
+		const switch0 = within(list).getByRole('switch', { name: 'Show GPT-6.1-Sol in model pickers' });
+		const switch1 = within(list).getByRole('switch', { name: 'Show GPT-6-Luna in model pickers' });
+
+		fireEvent.click(switch0);
+		fireEvent.click(switch1);
+		await waitFor(() => {
+			expect(switch0.getAttribute('aria-checked')).toBe('true');
+			expect(switch1.getAttribute('aria-checked')).toBe('true');
+		});
+
+		const bothOn = {
+			...connected,
+			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, true)],
+		};
+		serverState = bothOn;
+		// B completes first with both enabled, then A's older snapshot arrives last with B still false.
+		resolveB(bothOn);
+		await waitFor(() => expect(api.models).toHaveBeenCalled());
+		const callsBeforeA = api.subscriptions.mock.calls.length;
+		resolveA({
+			...connected,
+			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, false)],
+		});
+
+		await waitFor(() => expect(api.subscriptions.mock.calls.length).toBeGreaterThan(callsBeforeA));
+		expect(switch0.getAttribute('aria-checked')).toBe('true');
+		expect(switch1.getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByText('2 of 2 in the picker', { selector: 'dd' })).toBeTruthy();
+	});
+
+	it('retains an earlier row toggle error when a later row toggle succeeds', async () => {
+		let serverState = connected;
+		api.subscriptions.mockImplementation(async () => ({ subscriptions: [serverState] }));
+		api.generalSettings.mockResolvedValue({ ...general, model: 'openai/gpt-6.1-sol' });
+		api.models.mockResolvedValue({ models: [], default: 'openai/gpt-6.1-sol', enabled: [] });
+		let rejectA!: (error: Error) => void;
+		let resolveB!: (value: Subscription) => void;
+		api.setSubscriptionModelEnabled
+			.mockImplementationOnce(() => new Promise<Subscription>((_resolve, reject) => { rejectA = reject; }))
+			.mockImplementationOnce(() => new Promise<Subscription>((resolve) => { resolveB = resolve; }))
+			.mockImplementationOnce(async (_id, _model, enabled) => ({
+				...serverState,
+				models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, enabled), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, true)],
+			}));
+		renderWithQueries(<SubscriptionsPage />);
+
+		const list = await screen.findByRole('list', { name: 'ChatGPT models' });
+		const switch0 = within(list).getByRole('switch', { name: 'Show GPT-6.1-Sol in model pickers' });
+		const switch1 = within(list).getByRole('switch', { name: 'Show GPT-6-Luna in model pickers' });
+
+		fireEvent.click(switch0);
+		fireEvent.click(switch1);
+		await waitFor(() => {
+			expect(switch0.getAttribute('aria-checked')).toBe('true');
+			expect(switch1.getAttribute('aria-checked')).toBe('true');
+		});
+
+		rejectA(new Error('Model A failed'));
+		serverState = {
+			...connected,
+			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, false), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, true)],
+		};
+		resolveB(serverState);
+
+		expect(await screen.findByText('Model A failed')).toBeTruthy();
+		await waitFor(() => {
+			expect(switch0.getAttribute('aria-checked')).toBe('false');
+			expect(switch1.getAttribute('aria-checked')).toBe('true');
+		});
+
+		// Retrying row A clears the retained error.
+		serverState = {
+			...connected,
+			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, true)],
+		};
+		fireEvent.click(switch0);
+		await waitFor(() => expect(screen.queryByText('Model A failed')).toBeNull());
+		expect(switch0.getAttribute('aria-checked')).toBe('true');
+	});
+
 	it('reconciles rapid overlapping clicks on the same switch to confirmed server state on failure', async () => {
-		api.subscriptions.mockResolvedValue({ subscriptions: [connected] });
+		let serverState = connected;
+		api.subscriptions.mockImplementation(async () => ({ subscriptions: [serverState] }));
 		api.generalSettings.mockResolvedValue({ ...general, model: 'openai/gpt-6.1-sol' });
 		api.models.mockResolvedValue({ models: [], default: 'openai/gpt-6.1-sol', enabled: [] });
 		let reject1!: (error: Error) => void;
@@ -394,10 +491,11 @@ describe('Subscriptions', () => {
 		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(3, 'chatgpt', 'openai/gpt-6.1-sol', true);
 		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(4, 'chatgpt', 'openai/gpt-6.1-sol', false);
 
-		resolve3({
+		serverState = {
 			...connected,
 			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, false)],
-		});
+		};
+		resolve3(serverState);
 		await waitFor(() => expect(api.models).toHaveBeenCalled());
 		expect(switch0.getAttribute('aria-checked')).toBe('false');
 		reject4(new Error('Toggle off failed'));
@@ -719,6 +817,74 @@ describe('Model picker', () => {
 		expect(screen.getByRole('radiogroup', { name: 'Context window' })).toBeTruthy();
 		expect(within(list).queryByText('Fast')).toBeNull();
 	});
+
+	it('drops stale vendor and gateway source filters when their last enabled model is turned off', async () => {
+		const alpha = model({ id: 'openrouter/alpha/m1', name: 'Nebula', vendor: 'Alpha' });
+		const beta = model({ id: 'openrouter/beta/m2', name: 'Quasar', vendor: 'Beta' });
+		const catalog = [gpt, alpha, beta];
+		let enabled = [alpha.id, beta.id];
+		api.subscriptions.mockResolvedValue({ subscriptions: [connected] });
+		api.models.mockImplementation(async () => ({ models: catalog, default: beta.id, pinned: [], enabled }));
+
+		function Host() {
+			const [value, setValue] = useState<ModelChoice>({ model: beta.id, reasoning: null });
+			const queryClient = useQueryClient();
+			return (
+				<>
+					<button
+						type="button"
+						onClick={() => queryClient.setQueryData(['models'], { models: catalog, default: beta.id, pinned: [], enabled })}
+					>
+						Sync models
+					</button>
+					<ModelPicker value={value} onChange={(change) => setValue((current) => ({ ...current, ...change }))} side="bottom" />
+				</>
+			);
+		}
+
+		renderWithQueries(<Host />, [[['models'], { models: catalog, default: beta.id, pinned: [], enabled }]]);
+		const trigger = () => screen.getByRole('button', { name: /^Model and reasoning/ });
+
+		// 1. Filter to vendor Alpha, then turn Alpha off leaving only Beta.
+		fireEvent.click(trigger());
+		const providerBtn = await screen.findByRole('button', { name: 'Filter by provider' });
+		fireEvent.pointerDown(providerBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+		fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /Alpha/ }));
+		await userEvent.keyboard('{Escape}');
+		let list = screen.getByRole('listbox', { name: 'Models' });
+		expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Nebula')]);
+		fireEvent.click(trigger());
+
+		enabled = [beta.id];
+		fireEvent.click(screen.getByRole('button', { name: 'Sync models' }));
+		fireEvent.click(trigger());
+		list = await screen.findByRole('listbox', { name: 'Models' });
+		expect(screen.queryByRole('button', { name: 'Filter by provider' })).toBeNull();
+		expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Quasar')]);
+		fireEvent.click(trigger());
+
+		// Re-enabling Alpha later must not revive the dropped filter.
+		enabled = [alpha.id, beta.id, gpt.id];
+		fireEvent.click(screen.getByRole('button', { name: 'Sync models' }));
+		fireEvent.click(trigger());
+		list = await screen.findByRole('listbox', { name: 'Models' });
+		expect(within(list).getAllByRole('option')).toHaveLength(3);
+
+		// 2. Filter Source to OpenRouter, then turn all OpenRouter models off leaving only ChatGPT.
+		const menu = await openMenu();
+		fireEvent.click(within(menu).getByRole('menuitem', { name: /OpenRouter/ }));
+		list = await screen.findByRole('listbox', { name: 'Models' });
+		expect(within(list).getAllByRole('option')).toHaveLength(2);
+		fireEvent.click(trigger());
+
+		enabled = [gpt.id];
+		fireEvent.click(screen.getByRole('button', { name: 'Sync models' }));
+		fireEvent.click(trigger());
+		list = await screen.findByRole('listbox', { name: 'Models' });
+		await waitFor(() =>
+			expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('GPT-6.1-Sol')]),
+		);
+	});
 });
 
 describe('Plans used with a key', () => {
@@ -820,8 +986,12 @@ describe('OpenRouter', () => {
 			...connected,
 			models: connected.models.map((entry) => (entry.id === 'openrouter/lab/model-30' ? { ...entry, enabled: true } : entry)),
 		};
-		api.subscriptions.mockResolvedValue({ subscriptions: [connected] });
-		api.setSubscriptionModelEnabled.mockResolvedValue(updated);
+		let serverState = connected;
+		api.subscriptions.mockImplementation(async () => ({ subscriptions: [serverState] }));
+		api.setSubscriptionModelEnabled.mockImplementation(async () => {
+			serverState = updated;
+			return updated;
+		});
 		page();
 		expect(await screen.findByText('None in the picker', { selector: 'dd' })).toBeTruthy();
 		const rows = within(screen.getByRole('list', { name: 'OpenRouter models' })).getAllByRole('listitem');
