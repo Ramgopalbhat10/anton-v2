@@ -551,16 +551,31 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/usage') return json(res, { since: session.createdAt, today: 1.2, month: 20, byRepo: [], byModel: [], daily: [], plans: [] });
 		if (path === '/api/models') return json(res, { models, default: session.model, pinned: [], enabled: enabledPickerList() });
 		if (path === '/api/subscriptions') return json(res, { subscriptions: subscriptionsView() });
-		const subModelMatch = path.match(/^\/api\/subscriptions\/([^/]+)\/models$/);
-		if (subModelMatch && req.method === 'PUT') {
-			const subId = decodeURIComponent(subModelMatch[1]);
+		const readJsonObject = (onReady: (body: Record<string, unknown>) => void) => {
 			const chunks: Buffer[] = [];
 			req.on('data', (chunk: Buffer) => chunks.push(chunk));
 			req.on('end', () => {
-				const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { model?: string; enabled?: boolean };
-				if (body.model) {
-					if (body.enabled) enabledModels.add(body.model);
-					else enabledModels.delete(body.model);
+				let parsed: unknown;
+				try {
+					parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+				} catch {
+					parsed = null;
+				}
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					res.statusCode = 400;
+					return json(res, { error: 'Expected a JSON object' });
+				}
+				onReady(parsed as Record<string, unknown>);
+			});
+		};
+		const subModelMatch = path.match(/^\/api\/subscriptions\/([^/]+)\/models$/);
+		if (subModelMatch && req.method === 'PUT') {
+			const subId = decodeURIComponent(subModelMatch[1]);
+			readJsonObject((body) => {
+				const model = typeof body.model === 'string' ? body.model : '';
+				if (model) {
+					if (body.enabled) enabledModels.add(model);
+					else enabledModels.delete(model);
 				}
 				const found = subscriptionsView().find((item) => item.id === subId);
 				if (!found) {
@@ -574,12 +589,14 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		const subOptsMatch = path.match(/^\/api\/subscriptions\/([^/]+)$/);
 		if (subOptsMatch && req.method === 'PUT') {
 			const subId = decodeURIComponent(subOptsMatch[1]);
-			const chunks: Buffer[] = [];
-			req.on('data', (chunk: Buffer) => chunks.push(chunk));
-			req.on('end', () => {
-				const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { enabled?: boolean; countAtApiPrices?: boolean };
+			readJsonObject((body) => {
 				const current = subscriptionEnabled.get(subId);
-				if (current) subscriptionEnabled.set(subId, { enabled: body.enabled ?? current.enabled, countAtApiPrices: body.countAtApiPrices ?? current.countAtApiPrices });
+				if (current) {
+					subscriptionEnabled.set(subId, {
+						enabled: typeof body.enabled === 'boolean' ? body.enabled : current.enabled,
+						countAtApiPrices: typeof body.countAtApiPrices === 'boolean' ? body.countAtApiPrices : current.countAtApiPrices,
+					});
+				}
 				const found = subscriptionsView().find((item) => item.id === subId);
 				if (!found) {
 					res.statusCode = 404;

@@ -351,6 +351,60 @@ describe('Subscriptions', () => {
 		expect(switch0.getAttribute('aria-checked')).toBe('true');
 	});
 
+	it('reconciles rapid overlapping clicks on the same switch to confirmed server state on failure', async () => {
+		api.subscriptions.mockResolvedValue({ subscriptions: [connected] });
+		api.generalSettings.mockResolvedValue({ ...general, model: 'openai/gpt-6.1-sol' });
+		api.models.mockResolvedValue({ models: [], default: 'openai/gpt-6.1-sol', enabled: [] });
+		let reject1!: (error: Error) => void;
+		let reject2!: (error: Error) => void;
+		let resolve3!: (value: Subscription) => void;
+		let reject4!: (error: Error) => void;
+		api.setSubscriptionModelEnabled
+			.mockImplementationOnce(() => new Promise<Subscription>((_resolve, reject) => { reject1 = reject; }))
+			.mockImplementationOnce(() => new Promise<Subscription>((_resolve, reject) => { reject2 = reject; }))
+			.mockImplementationOnce(() => new Promise<Subscription>((resolve) => { resolve3 = resolve; }))
+			.mockImplementationOnce(() => new Promise<Subscription>((_resolve, reject) => { reject4 = reject; }));
+		renderWithQueries(<SubscriptionsPage />);
+
+		const switch0 = await screen.findByRole('switch', { name: 'Show GPT-6.1-Sol in model pickers' });
+		expect(switch0.getAttribute('aria-checked')).toBe('false');
+
+		// Case 1: off -> on -> off before either finishes, and both fail in order -> settles at false.
+		fireEvent.click(switch0);
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('true'));
+		fireEvent.click(switch0);
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('false'));
+		expect(api.setSubscriptionModelEnabled).toHaveBeenCalledTimes(2);
+		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(1, 'chatgpt', 'openai/gpt-6.1-sol', true);
+		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(2, 'chatgpt', 'openai/gpt-6.1-sol', false);
+
+		reject1(new Error('First failed'));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(switch0.getAttribute('aria-checked')).toBe('false');
+		reject2(new Error('Second failed'));
+		await waitFor(() => expect(screen.getByText('Second failed')).toBeTruthy());
+		expect(switch0.getAttribute('aria-checked')).toBe('false');
+
+		// Case 2: off -> on -> off, first succeeds (true) and second fails -> settles at confirmed true.
+		fireEvent.click(switch0);
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('true'));
+		fireEvent.click(switch0);
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('false'));
+		expect(api.setSubscriptionModelEnabled).toHaveBeenCalledTimes(4);
+		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(3, 'chatgpt', 'openai/gpt-6.1-sol', true);
+		expect(api.setSubscriptionModelEnabled).toHaveBeenNthCalledWith(4, 'chatgpt', 'openai/gpt-6.1-sol', false);
+
+		resolve3({
+			...connected,
+			models: [planModel('openai/gpt-6.1-sol', 'GPT-6.1-Sol', 1_200_000, true), planModel('openai/gpt-6-luna', 'GPT-6-Luna', 300_000, false)],
+		});
+		await waitFor(() => expect(api.models).toHaveBeenCalled());
+		expect(switch0.getAttribute('aria-checked')).toBe('false');
+		reject4(new Error('Toggle off failed'));
+		await waitFor(() => expect(screen.getByText('Toggle off failed')).toBeTruthy());
+		await waitFor(() => expect(switch0.getAttribute('aria-checked')).toBe('true'));
+	});
+
 	it('notes when the subscription is switched off globally', async () => {
 		api.subscriptions.mockResolvedValue({ subscriptions: [{ ...connected, options: { enabled: false, countAtApiPrices: false } }] });
 		page();

@@ -1,6 +1,6 @@
 import { unrouted } from '../../../core/model-route';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { Caption, CardSection, SegmentMeter, Status, usedTone } from '@/components/kit/instrument';
 import { EffortRange } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
@@ -119,15 +119,23 @@ export function pickerModelsStat(subscription: Subscription) {
 /** Optimistically toggles one model in the picker without clobbering concurrent toggles on the same subscription. */
 export function useToggleModel(subscriptionId: string) {
 	const queryClient = useQueryClient();
+	const confirmed = useRef(new Map<string, boolean>());
+	const inFlight = useRef(new Map<string, number>());
 	return useMutation({
 		mutationKey: ['subscription-model', subscriptionId],
 		mutationFn: ({ model, enabled }: { model: string; enabled: boolean }) => api.setSubscriptionModelEnabled(subscriptionId, model, enabled),
 		onMutate: ({ model, enabled }) => {
 			void queryClient.cancelQueries({ queryKey: ['subscriptions'] });
-			const current = queryClient.getQueryData<{ subscriptions: Subscription[] }>(['subscriptions']);
-			const previous = current?.subscriptions
-				.find((item) => item.id === subscriptionId)
-				?.models.find((entry) => entry.id === model)?.enabled;
+			const key = `${subscriptionId}:${model}`;
+			const pending = inFlight.current.get(key) ?? 0;
+			if (pending === 0) {
+				const current = queryClient.getQueryData<{ subscriptions: Subscription[] }>(['subscriptions']);
+				const previous = current?.subscriptions
+					.find((item) => item.id === subscriptionId)
+					?.models.find((entry) => entry.id === model)?.enabled;
+				if (previous !== undefined) confirmed.current.set(key, previous);
+			}
+			inFlight.current.set(key, pending + 1);
 			queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
 				data
 					? {
@@ -139,28 +147,43 @@ export function useToggleModel(subscriptionId: string) {
 						}
 					: data,
 			);
-			return { model, previous };
 		},
-		onError: (_error, _vars, context) => {
-			if (context?.previous === undefined) return;
+		onSuccess: (saved, { model }) => {
+			const key = `${subscriptionId}:${model}`;
+			const persisted = saved.models.find((entry) => entry.id === model)?.enabled;
+			if (persisted !== undefined) confirmed.current.set(key, persisted);
+			void queryClient.invalidateQueries({ queryKey: ['models'] });
+			if (queryClient.isMutating({ mutationKey: ['subscription-model', subscriptionId] }) <= 1) {
+				queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
+					data ? { subscriptions: data.subscriptions.map((item) => (item.id === saved.id ? saved : item)) } : data,
+				);
+			}
+		},
+		onError: (_error, { model }) => {
+			const key = `${subscriptionId}:${model}`;
+			if ((inFlight.current.get(key) ?? 1) > 1) return;
+			const fallback = confirmed.current.get(key);
+			if (fallback === undefined) return;
 			queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
 				data
 					? {
 							subscriptions: data.subscriptions.map((item) =>
 								item.id === subscriptionId
-									? { ...item, models: item.models.map((entry) => (entry.id === context.model ? { ...entry, enabled: context.previous! } : entry)) }
+									? { ...item, models: item.models.map((entry) => (entry.id === model ? { ...entry, enabled: fallback } : entry)) }
 									: item,
 							),
 						}
 					: data,
 			);
 		},
-		onSuccess: (saved) => {
-			void queryClient.invalidateQueries({ queryKey: ['models'] });
-			if (queryClient.isMutating({ mutationKey: ['subscription-model', subscriptionId] }) <= 1) {
-				queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (data) =>
-					data ? { subscriptions: data.subscriptions.map((item) => (item.id === saved.id ? saved : item)) } : data,
-				);
+		onSettled: (_saved, _error, { model }) => {
+			const key = `${subscriptionId}:${model}`;
+			const remaining = (inFlight.current.get(key) ?? 1) - 1;
+			if (remaining <= 0) {
+				inFlight.current.delete(key);
+				confirmed.current.delete(key);
+			} else {
+				inFlight.current.set(key, remaining);
 			}
 		},
 	});
