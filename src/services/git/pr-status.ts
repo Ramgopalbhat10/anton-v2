@@ -28,6 +28,9 @@ export async function savePullRequestStatus(session: SessionRecord, status: Pull
 	// A task is done when its pull request merges or closes, once: a message later reopens it for good, even with the pull request still merged.
 	const finishedNow = (status.state === 'merged' || status.state === 'closed') && status.state !== session.pullRequest?.state;
 	if (finishedNow && !session.resolvedAt) await updateSession(session.id, { resolvedAt: new Date().toISOString() });
+	// Reopened, it is open work again.
+	const reopened = session.pullRequest?.state === 'closed' && (status.state === 'open' || status.state === 'draft');
+	if (reopened && session.resolvedAt) await updateSession(session.id, { resolvedAt: null });
 	// A project's thread tells its coordinator.
 	await threadChanged(session.id).catch((error: unknown) => logProblem('warn', 'Could not report the thread', error, session.id));
 }
@@ -56,9 +59,21 @@ export async function readPullRequest(session: SessionRecord & { prUrl: string }
 
 export const finished = (session: SessionRecord) => session.pullRequest?.state === 'merged' || session.pullRequest?.state === 'closed';
 
+/** A closed pull request can be reopened, so one closed lately is still read now and then; a merged one is final. */
+const CLOSED_EVERY_MS = 60 * 60_000;
+const CLOSED_FOR_MS = 14 * 24 * 60 * 60_000;
+
+function due(session: SessionRecord, now: number): boolean {
+	if (!session.prUrl || session.pullRequest?.state === 'merged') return false;
+	const since = now - (readAt.get(session.id) ?? 0);
+	if (session.pullRequest?.state !== 'closed') return since > FRESH_MS;
+	const last = Math.max(...[session.lastInputAt, session.checkpointAt, session.createdAt].map((at) => (at ? Date.parse(at) : 0)));
+	return since > CLOSED_EVERY_MS && now - last < CLOSED_FOR_MS;
+}
+
 export async function refreshPullRequests(now = Date.now()): Promise<void> {
-	const due = (await listSessionRecords()).filter((session) => session.prUrl && !finished(session) && now - (readAt.get(session.id) ?? 0) > FRESH_MS);
-	for (const session of due) {
+	const due_ = (await listSessionRecords()).filter((session) => due(session, now));
+	for (const session of due_) {
 		await readPullRequest(session as SessionRecord & { prUrl: string }).catch((error: unknown) =>
 			logProblem('warn', 'Could not read the pull request', error, session.id),
 		);

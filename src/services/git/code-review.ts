@@ -169,9 +169,9 @@ async function reviewTheirs(id: string, url: string): Promise<void> {
 	if (!session) return;
 	const base = await checkOutPullRequest(session, info, machine);
 	reviewing.set(id, info.headSha);
-	// Recorded only once the head is in the sandbox, so a review that failed to start is tried again.
-	if (session.review) await updateSession(id, { errorMessage: null, reviewJson: JSON.stringify({ ...session.review, reviewedHead: info.headSha }) });
 	await sendToAgent(id, theirReviewMessage(info, base));
+	// Recorded only once the agent has the review, so one that failed to start (a spending cap, a restore) is tried again.
+	if (session.review) await updateSession(id, { errorMessage: null, reviewJson: JSON.stringify({ ...session.review, reviewedHead: info.headSha }) });
 }
 
 /** The machine holds no credentials, so its files come through the host's API under a stand-in commit on its merge base. Returns the merge base. */

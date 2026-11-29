@@ -135,13 +135,17 @@ export async function gitHubDelivery(event: string, delivery: Delivery): Promise
 	// An issue comment on an issue, not a pull request.
 	if (event === 'issue_comment' && numbers.length === 0) return 0;
 	const prefix = `https://github.com/${repo}/pull/`;
+	// A closed pull request that is reopened is read again; anything else finished is left alone.
+	const reopened = event === 'pull_request' && delivery.action === 'reopened';
 	const tasks = (await listSessionRecords()).filter((session) => {
 		const url = session.prUrl?.toLowerCase();
-		if (!url?.startsWith(prefix) || finished(session)) return false;
+		if (!url?.startsWith(prefix)) return false;
+		if (finished(session) && !(reopened && session.pullRequest?.state === 'closed')) return false;
 		return numbers.length === 0 || numbers.includes(Number(url.slice(prefix.length)));
 	});
 	const pushed = event === 'pull_request' && PUSHED.has(delivery.action ?? '');
 	for (const task of tasks) {
+		if (finished(task)) await readPullRequest({ ...task, prUrl: task.prUrl! }).catch((error: unknown) => logProblem('warn', 'Could not read the reopened pull request', error, task.id));
 		if (pushed) watchPullRequest(task.id);
 		checkPullRequestSoon(task.id);
 	}
