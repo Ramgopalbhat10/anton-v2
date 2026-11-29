@@ -4,7 +4,7 @@ import { announce } from '../../core/changes.ts';
 import { withEnv, withSignal } from '../../core/machine-env.ts';
 import type { Project, SessionRecord } from '../../core/types.ts';
 import { getProject } from '../../db/projects.ts';
-import { getSessionRecord, updateSession } from '../../db/sessions.ts';
+import { clearFailure, getSessionRecord, updateSession } from '../../db/sessions.ts';
 import { applyFiles, copyLibrary, readCheckpoint } from '../git/checkpoints.ts';
 import { isWorking } from '../tasks/activity.ts';
 import { logProblem } from '../../core/log.ts';
@@ -101,7 +101,10 @@ async function provision(id: string): Promise<Machine> {
 		return await work;
 	} catch (error) {
 		// Only while no newer start owns the task, whose record holds its own machine.
-		if (controller.signal.aborted && setups.get(id) === setup) await updateSession(id, { machineState: null, failed: false, errorMessage: null });
+		if (controller.signal.aborted && setups.get(id) === setup) {
+			await updateSession(id, { machineState: null });
+			await clearFailure(id, 'setup');
+		}
 		throw error;
 	} finally {
 		if (setups.get(id) === setup) setups.delete(id);
@@ -123,7 +126,9 @@ async function provisionWith(id: string, signal: AbortSignal): Promise<Machine> 
 	const variables = session.review ? (project?.env ?? {}) : await envFor(project);
 	const setupMachine = withEnv(acquired.machine, { ...ports, ...variables });
 	const machine = session.review && !session.review.trusted ? withEnv(acquired.machine, ports) : setupMachine;
-	await updateSession(id, { machineState: acquired.state, failed: false, errorMessage: null });
+	await updateSession(id, { machineState: acquired.state });
+	// A reply's failure stays: only its next reply clears it.
+	await clearFailure(id, 'setup');
 	const acquiredAt = Date.now();
 	// Beside the repo, so copied while it is set up.
 	const files = Promise.all([
@@ -143,7 +148,7 @@ async function provisionWith(id: string, signal: AbortSignal): Promise<Machine> 
 			await runnerFor(session.runOn).stop(acquired.state).catch((stopError: unknown) => logProblem('warn', 'Could not stop a machine stopped during its setup', stopError, id));
 			throw signal.reason ?? error;
 		}
-		await updateSession(id, { failed: true, errorMessage: error instanceof Error ? error.message : String(error) });
+		await updateSession(id, { failure: 'setup', errorMessage: error instanceof Error ? error.message : String(error) });
 		notifySandboxFailed(session, error);
 		throw error;
 	}

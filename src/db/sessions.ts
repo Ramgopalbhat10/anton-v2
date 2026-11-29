@@ -5,6 +5,9 @@ import { announce } from '../core/changes.ts';
 import { appDb } from './client.ts';
 
 type Row = Record<string, unknown>;
+/** A reply's failure, kept apart from a sandbox setup's (`error`) so starting a sandbox never clears it. */
+const REPLY_ERROR = 'reply-error';
+const FAILURE_STATUS = { setup: 'error', reply: REPLY_ERROR } as const;
 const optional = (value: unknown) => (value == null ? null : String(value));
 
 function toRecord(row: Row): SessionRecord {
@@ -25,7 +28,8 @@ function toRecord(row: Row): SessionRecord {
 		errorMessage: optional(row.error_message),
 		checkpointAt: optional(row.checkpoint_at),
 		createdAt: String(row.created_at),
-		failed: row.status === 'error',
+		failed: row.status === 'error' || row.status === REPLY_ERROR,
+		failure: row.status === REPLY_ERROR ? 'reply' : row.status === 'error' ? 'setup' : null,
 		machineState: optional(row.machine_state),
 		followState: optional(row.follow_json),
 		usage: { inputTokens: Number(row.input_tokens ?? 0), outputTokens: Number(row.output_tokens ?? 0), cost: Number(row.cost_usd ?? 0), cachedTokens: Number(row.cached_tokens ?? 0) },
@@ -227,15 +231,18 @@ const columns = {
 	runOn: 'run_on',
 } as const;
 
-export type SessionUpdate = Partial<{ [K in keyof typeof columns]: string | null }> & { failed?: boolean; planMode?: boolean };
+/** `failed: false` clears either failure; `failure` sets one. */
+export type SessionUpdate = Partial<{ [K in keyof typeof columns]: string | null }> & { failed?: false; failure?: Failure; planMode?: boolean };
+
+export type Failure = keyof typeof FAILURE_STATUS;
 
 export async function updateSession(id: string, update: SessionUpdate): Promise<void> {
 	const entries = Object.entries(columns).filter(([key]) => key in update);
 	const sets = entries.map(([, column]) => `${column} = ?`);
 	const args: Array<string | number | null> = entries.map(([key]) => update[key as keyof typeof columns] ?? null);
-	if (update.failed !== undefined) {
+	if (update.failure !== undefined || update.failed !== undefined) {
 		sets.push('status = ?');
-		args.push(update.failed ? 'error' : 'stopped');
+		args.push(update.failure ? FAILURE_STATUS[update.failure] : 'stopped');
 	}
 	if (update.planMode !== undefined) {
 		sets.push('plan_mode = ?');
@@ -286,6 +293,13 @@ export async function requeueHandedBriefs(): Promise<Array<{ id: string; spaceId
 		`UPDATE sessions SET brief = CASE WHEN brief IS NULL THEN handing_brief ELSE handing_brief || char(10) || char(10) || brief END, handing_brief = NULL WHERE handing_brief IS NOT NULL RETURNING id, space_id`,
 	);
 	return result.rows.map((row) => ({ id: String(row.id), spaceId: optional(row.space_id) }));
+}
+
+/** Clears the failure only when it is of this kind, with its message. */
+export async function clearFailure(id: string, kind: Failure): Promise<void> {
+	const db = await appDb();
+	const result = await db.execute({ sql: "UPDATE sessions SET status = 'stopped', error_message = NULL WHERE id = ? AND status = ?", args: [id, FAILURE_STATUS[kind]] });
+	if (result.rowsAffected > 0) announce({ kind: 'task', id, what: 'state' });
 }
 
 /** Kept apart from the record, which every page reads. */

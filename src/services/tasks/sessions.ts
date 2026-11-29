@@ -52,7 +52,7 @@ function statusOf(record: SessionRecord, running: Set<string>): SessionStatus {
 }
 
 export function present(record: SessionRecord, running: Set<string>): Session {
-	const { failed: _failed, machineState: _state, followState: _follow, legacySetup: _legacy, reportedState: _reported, ...session } = record;
+	const { failed: _failed, failure: _failure, machineState: _state, followState: _follow, legacySetup: _legacy, reportedState: _reported, ...session } = record;
 	const shown = { ...session, status: statusOf(record, running), working: isWorking(record.id), workspace: record.machineState !== null };
 	return { ...shown, threadState: threadState(shown) };
 }
