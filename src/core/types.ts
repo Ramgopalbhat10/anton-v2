@@ -104,6 +104,8 @@ export type Usage = { inputTokens: number; outputTokens: number; cost: number; c
 export type SessionRecord = Omit<Session, 'status' | 'working' | 'workspace' | 'threadState'> & {
 	reportedState: string | null;
 	failed: boolean;
+	/** What failed: the sandbox's setup or a reply. Each is cleared only by what fixes it. */
+	failure: 'setup' | 'reply' | null;
 	machineState: string | null;
 	followState: string | null;
 	/** Created before setup wrote a marker, so a machine without one may still be set up. */

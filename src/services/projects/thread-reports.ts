@@ -154,7 +154,7 @@ async function replyRunning(id: string): Promise<void> {
 export async function threadFailed(id: string, message: string): Promise<void> {
 	const record = await getSessionRecord(id);
 	if (!record) return;
-	await updateSession(id, { failed: true, errorMessage: clip(message, MAX_ERROR) });
+	await updateSession(id, { failure: 'reply', errorMessage: clip(message, MAX_ERROR) });
 	if (!record.spaceId) return;
 	launched(id);
 	await threadChanged(id);

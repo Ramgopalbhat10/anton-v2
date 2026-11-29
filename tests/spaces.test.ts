@@ -786,6 +786,12 @@ test('a thread whose agent fails to start is Failed rather than Done, and frees 
 	assert.equal(failed.status, 'error');
 	assert.equal(failed.threadState, 'waiting', 'it needs the user, not Done');
 	assert.match(failed.errorMessage ?? '', /already in use/);
+	// Starting its sandbox, as typing a reply wakes it, leaves a reply's failure for the user.
+	await sessions.resumeSession(first.id);
+	assert.equal((await sessions.getSession(first.id)).status, 'error');
+	assert.equal((await sessions.getSession(first.id)).threadState, 'waiting');
+	assert.match((await sessions.getSession(first.id)).errorMessage ?? '', /already in use/);
+	await sessions.stopSession(first.id);
 	// Sent again, its next reply clears the failure.
 	reports.noteReplyOutcome({ type: 'submission_running', instanceId: first.id, agentName: 'Coder' });
 	for (let tries = 0; (await getSessionRecord(first.id))?.failed && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
