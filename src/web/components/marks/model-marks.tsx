@@ -1,7 +1,15 @@
+import { type CSSProperties, useId, useMemo } from 'react';
 import type { ModelInfo } from '@/lib/api/plans';
 import { vendorHue } from '@/lib/model-catalog';
-import { logoFor, vendorSlug } from '@/lib/provider-logos';
+import { logoFor, scopeSvgIds, vendorSlug } from '@/lib/provider-logos';
 import { cn } from '@/lib/utils';
+
+/** Renders an inlined provider SVG with render-unique internal IDs so masks/filters/gradients never collide across rows. */
+export function ProviderSvg({ svg, className, style }: { svg: string; className?: string; style?: CSSProperties }) {
+	const id = useId();
+	const scoped = useMemo(() => scopeSvgIds(svg, id), [svg, id]);
+	return <span aria-hidden className={className} style={style} dangerouslySetInnerHTML={{ __html: scoped }} />;
+}
 
 /** Its logo when the set has one, else two letters in the vendor's hue; a model on your plan gets a lit corner. */
 export function ModelMark({ model, size = 16 }: { model: ModelInfo; size?: number }) {
@@ -20,7 +28,7 @@ export function ModelMark({ model, size = 16 }: { model: ModelInfo; size?: numbe
 		>
 			{logo ? (
 				// The set's own files, sized by font size and drawn in the text colour where they have one colour.
-				<span className="flex text-(--text)" dangerouslySetInnerHTML={{ __html: logo }} />
+				<ProviderSvg svg={logo} className="flex text-(--text)" />
 			) : (
 				model.vendor.replace(/[^a-z0-9]/gi, '').slice(0, 2)
 			)}
@@ -44,7 +52,7 @@ export function ModelLogo({ model, size = 16, title }: { model: string; size?: n
 					: { width: size, height: size, fontSize: size * 0.45, color: hue, background: `${hue}1f`, boxShadow: `inset 0 0 0 1px ${hue}33` }
 			}
 		>
-			{logo ? <span className="flex text-(--text)" dangerouslySetInnerHTML={{ __html: logo }} /> : vendor.replace(/[^a-z0-9]/gi, '').slice(0, 2)}
+			{logo ? <ProviderSvg svg={logo} className="flex text-(--text)" /> : vendor.replace(/[^a-z0-9]/gi, '').slice(0, 2)}
 		</span>
 	);
 }

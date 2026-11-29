@@ -146,6 +146,14 @@
 	--grid-mark: rgba(255, 255, 255, 0.14);
 	--line-art: rgba(255, 255, 255, 0.34);
 	--line-art-faint: rgba(255, 255, 255, 0.14);
+
+	/* Provider brand marks whose color switches between dark and light backgrounds. */
+	--logo-openrouter: #c8ff00;
+	--logo-ibm: #4589ff;
+	--logo-atlascloud: #8f5bff;
+	--logo-baseten: #19e76e;
+	--logo-nebius: #daff33;
+	--logo-dotsstudio: #a3e6d9;
 }
 
 /* ---- Tier 2: semantic, light. A peer theme: the same names resolve to paper neutrals. ---- */
@@ -216,6 +224,13 @@
 	--grid-mark: rgba(0, 0, 0, 0.16);
 	--line-art: rgba(0, 0, 0, 0.4);
 	--line-art-faint: rgba(0, 0, 0, 0.16);
+
+	--logo-openrouter: #7624f4;
+	--logo-ibm: #0f62fe;
+	--logo-atlascloud: #7036f0;
+	--logo-baseten: #0e9f4d;
+	--logo-nebius: #5a7000;
+	--logo-dotsstudio: #1f8a78;
 }
 
 /* ---- Scales. The same in both themes. ---- */

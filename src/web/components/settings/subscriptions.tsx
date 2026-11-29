@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, Copy, ExternalLink, RotateCw } from '@/lib/icons';
 import { useState } from 'react';
 import { PlanLinkArt } from '@/components/marks/illustrations';
+import { ProviderSvg } from '@/components/marks/model-marks';
 import { Card, CardFooter, CardSection, SpecGrid, Status, StatusDot, Tab, Tabs, Well } from '@/components/kit/instrument';
 import { AREA } from '@/components/settings/repo-settings';
 import { Btn, Icon, InlineCode, Spinner } from '@/components/kit/signal';
@@ -255,8 +256,8 @@ function PlanTab({ subscription, on, onSelect }: { subscription: Subscription; o
 	return (
 		<Tab on={on} onSelect={onSelect} id={`plan-tab-${subscription.id}`} controls={`plan-panel-${subscription.id}`}>
 			{logo ? (
-				// LobeHub's one-colour logos take the text colour, sized by the font size.
-				<span aria-hidden className={cn('flex text-h3', on ? 'text-(--text)' : 'text-(--text-2)')} dangerouslySetInnerHTML={{ __html: logo }} />
+				// Monochrome logos take the text colour; multi-colour logos keep theirs.
+				<ProviderSvg svg={logo} className={cn('flex text-h3', on ? 'text-(--text)' : 'text-(--text-2)')} />
 			) : null}
 			{subscription.name}
 			<StatusDot title={connected ? 'Connected' : STATUS[subscription.state].label} tone={connected ? 'success' : subscription.state === 'expired' ? 'danger' : 'off'} />

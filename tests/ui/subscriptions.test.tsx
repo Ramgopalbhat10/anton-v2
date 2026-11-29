@@ -76,7 +76,7 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/
 const { SubscriptionsPage } = await import('@/components/settings/subscriptions');
 const { ModelPicker } = await import('@/components/composer/model-picker');
 const { sourcesOf, visibleModels } = await import('@/lib/model-catalog');
-const { logoFor, vendorSlug } = await import('@/lib/provider-logos');
+const { hostLogo, logoFor, scopeSvgIds, vendorSlug } = await import('@/lib/provider-logos');
 
 function page() {
 	api.generalSettings.mockResolvedValue(general);
@@ -148,7 +148,7 @@ describe('Subscriptions', () => {
 		const tabs = within(await screen.findByRole('tablist', { name: 'Plans' })).getAllByRole('tab');
 		expect(tabs.map((tab) => [tab.getAttribute('aria-selected'), tab.querySelector('svg title')?.textContent])).toEqual([
 			['true', 'OpenAI'],
-			['false', 'Anthropic'],
+			['false', 'Claude'],
 		]);
 		expect(screen.getByRole('tab', { name: 'Claude' })).toBe(tabs[1]);
 		fireEvent.click(tabs[1]);
@@ -707,8 +707,34 @@ describe('Model picker', () => {
 	it('marks each row with its vendor’s logo, and with initials when there is none', async () => {
 		expect(vendorSlug({ id: 'openrouter/~anthropic/claude-latest' })).toBe('anthropic');
 		expect(vendorSlug({ id: 'openai/gpt-6.1-sol' })).toBe('openai');
+		expect(vendorSlug({ id: 'claude-code/claude-opus-5' })).toBe('claude-code');
 		expect(logoFor({ id: 'openrouter/mistralai/large' })).toContain('<title>Mistral</title>');
 		expect(logoFor({ id: 'openrouter/acme/fast' })).toBeUndefined();
+		expect(logoFor({ id: 'antigravity/' })).toContain('#3186FF');
+		expect(logoFor({ id: 'antigravity/' })).toContain('#FC413D');
+		expect(logoFor({ id: 'devin/' })).toContain('#3969CA');
+		expect(logoFor({ id: 'devin/' })).toContain('#21C19A');
+		expect(logoFor({ id: 'devin/' })).toContain('#0294DE');
+		expect(logoFor({ id: 'claude-code/' })).toContain('<title>Claude</title>');
+		expect(logoFor({ id: 'claude-code/' })).toContain('#D97757');
+		expect(logoFor({ id: 'openrouter/anthropic/claude-sonnet' })).toContain('<title>Anthropic</title>');
+		expect(logoFor({ id: 'openrouter/anthropic/claude-sonnet' })).toContain('#D97757');
+		expect(logoFor({ id: 'openrouter/' })).toContain('var(--logo-openrouter');
+		expect(logoFor({ id: 'openrouter/ai21/jamba' })).toContain('#E91E63');
+		expect(logoFor({ id: 'openrouter/ibm-granite/granite' })).toContain('var(--logo-ibm');
+		expect(hostLogo('groq')).toContain('#F55036');
+		expect(hostLogo('baseten')).toContain('var(--logo-baseten');
+		expect(hostLogo('nebius')).toContain('var(--logo-nebius');
+		expect(hostLogo('atlas-cloud')).toContain('var(--logo-atlascloud');
+
+		const plainSvg = '<svg><path d="M0 0h1v1z" fill="#D97757"/></svg>';
+		expect(scopeSvgIds(plainSvg, 'r1')).toBe(plainSvg);
+		const antiFirst = scopeSvgIds(logoFor({ id: 'antigravity/' })!, 'r:1');
+		const antiSecond = scopeSvgIds(logoFor({ id: 'antigravity/' })!, 'r:2');
+		expect(antiFirst).toContain('id="lobe-icons-antigravity-0-_R_0_-r1"');
+		expect(antiFirst).toContain('url(#lobe-icons-antigravity-1-_R_0_-r1)');
+		expect(antiSecond).toContain('id="lobe-icons-antigravity-0-_R_0_-r2"');
+		expect(antiFirst).not.toBe(antiSecond);
 
 		openPicker({ model: gpt.id, reasoning: null });
 		const list = await screen.findByRole('listbox', { name: 'Models' });
@@ -792,6 +818,23 @@ describe('Model picker', () => {
 			return screen.findByRole('menu');
 		})();
 		expect(within(menu).queryByRole('button', { name: /Clear/ })).toBeNull();
+	});
+
+	it('scopes repeated Antigravity SVG ids across picker rows and prefers direct vendor marks in ProviderFilter', async () => {
+		const antiOne = model({ id: 'antigravity/gemini-4-neon', name: 'Gemini 4 Neon', vendor: 'Google', subscription: 'Antigravity' });
+		const antiTwo = model({ id: 'antigravity/gemini-4-argon', name: 'Gemini 4 Argon', vendor: 'Google', subscription: 'Antigravity' });
+		const googleDirect = model({ id: 'openrouter/google/gemini-3-pro', name: 'Gemini 3 Pro', vendor: 'Google' });
+		const antiPlan = plan({ id: 'antigravity', name: 'Antigravity', kind: 'runtime', gateway: 'antigravity', state: 'connected' });
+		openPicker({ model: antiOne.id, reasoning: null }, [antiPlan], [antiOne, antiTwo, googleDirect, routed]);
+		const list = await screen.findByRole('listbox', { name: 'Models' });
+		const svgIds = [...list.querySelectorAll('svg [id]')].map((el) => el.getAttribute('id'));
+		expect(svgIds.length).toBeGreaterThan(2);
+		expect(new Set(svgIds).size).toBe(svgIds.length);
+
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Filter by provider' }), { button: 0, ctrlKey: false, pointerType: 'mouse' });
+		const menu = await screen.findByRole('menu');
+		const googleFilterItem = within(menu).getByRole('menuitem', { name: /Google/ });
+		expect(googleFilterItem.querySelector('svg title')?.textContent).toBe('Google');
 	});
 
 	it('sets the effort along the bottom, by click or with the arrow keys', async () => {
@@ -1126,5 +1169,15 @@ describe('Plan link drawing', () => {
 		expect(view.container.querySelector('.fa-spark')).toBeTruthy();
 		expect(screen.getByRole('img', { name: 'Anton linked to your Claude plan' })).toBeTruthy();
 		await waitFor(() => expect(view.container.querySelector('.fa-seat')).toBeNull(), { timeout: 2000 });
+	});
+
+	it('scopes SVG ids when Antigravity renders in both PlanTab and PlanLinkArt on SubscriptionsPage', async () => {
+		const anti = plan({ id: 'antigravity', name: 'Antigravity', kind: 'runtime', gateway: 'antigravity', state: 'connected', email: 'dev@example.com' });
+		api.subscriptions.mockResolvedValue({ subscriptions: [anti] });
+		const { container } = page();
+		await screen.findByRole('img', { name: 'Anton linked to your Antigravity plan' });
+		const svgIds = [...container.querySelectorAll('svg [id]')].map((el) => el.getAttribute('id'));
+		expect(svgIds.length).toBeGreaterThan(10);
+		expect(new Set(svgIds).size).toBe(svgIds.length);
 	});
 });
