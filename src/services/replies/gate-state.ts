@@ -49,6 +49,9 @@ export type GateState = {
 	answersAsked?: boolean;
 	/** The user was told a push failed; cleared with the error once one goes through. */
 	pushFailed?: boolean;
+	/** What the reply asked with `ask` (or a call waiting on Run or Send), and the plan it proposed: kept here so a restart before the reply ends loses neither (`asks.ts`). */
+	ask?: string;
+	plan?: string;
 };
 
 export type GateName = 'todo' | 'stall' | 'jobs' | 'check' | 'review' | 'completion' | 'bugs' | 'answers' | 'push';

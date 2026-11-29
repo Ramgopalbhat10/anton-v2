@@ -54,6 +54,16 @@ export async function listToolApprovals(sessionId: string): Promise<ToolApproval
 	return (await db.execute({ sql: 'SELECT * FROM tool_approvals WHERE session_id = ? ORDER BY created_at', args: [sessionId] })).rows.map(toApproval);
 }
 
+/** At startup: a call a stopped server was running may or may not have run, so it ends failed and is never run again on its own. */
+export async function recoverRunningToolApprovals(): Promise<number> {
+	const db = await appDb();
+	const update = await db.execute({
+		sql: "UPDATE tool_approvals SET state = 'failed', error = ?, decided_at = ? WHERE state = 'running'",
+		args: ['Anton restarted while this call ran, so it may or may not have gone through. Check the app before running it again.', new Date().toISOString()],
+	});
+	return update.rowsAffected;
+}
+
 /** False when it was no longer in `from`, as when another press got there first. */
 export async function moveToolApproval(id: string, from: ToolApprovalState, to: ToolApprovalState, result: { result?: string | null; error?: string | null } = {}): Promise<boolean> {
 	const db = await appDb();

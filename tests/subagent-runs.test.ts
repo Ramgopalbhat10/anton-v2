@@ -11,6 +11,9 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { recordSubagentEvent, resetSubagentRunsForTests, subagentRuns } = await import('../src/services/tasks/subagent-runs.ts');
 const { onChange } = await import('../src/core/changes.ts');
 const { getSetting } = await import('../src/db/settings.ts');
+const { recordAgentEvent } = await import('../src/services/tasks/activity.ts');
+/** A subagent runs inside its task's reply; these tests hold that reply open. */
+const replying = (instanceId: string) => recordAgentEvent({ type: 'submission_running', instanceId, submissionId: `reply-${instanceId}` });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const usage = (input: number, output: number) => ({ input, output, cacheRead: 0, cacheWrite: 0, totalTokens: input + output, cost: { total: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
@@ -19,6 +22,7 @@ const inTask = { instanceId: 'task-1', taskId: 'sub-1' };
 test('a subagent run is kept from the runtime events: its brief, model, tokens, each step, what it writes, and its answer', async () => {
 	const told: unknown[] = [];
 	const stop = onChange((change) => told.push(change));
+	replying('task-1');
 	recordSubagentEvent({ type: 'task_start', instanceId: 'task-1', taskId: 'sub-1', agent: 'browser', prompt: 'Count the blog posts on mrgb.in', toolCallId: 'call-9', timestamp: '2026-10-09T10:00:00.000Z' });
 	recordSubagentEvent({ type: 'turn_request', ...inTask, request: { requestedModel: 'gpt-6-luna' } });
 	recordSubagentEvent({ type: 'tool_start', ...inTask, toolName: 'browser', toolCallId: 't1', args: { action: 'open', url: 'mrgb.in', note: 'x'.repeat(5000) } });
@@ -63,12 +67,27 @@ test('a subagent run is kept from the runtime events: its brief, model, tokens, 
 });
 
 test('runs are listed newest first, and a failed run keeps why', async () => {
+	replying('task-3');
 	recordSubagentEvent({ type: 'task_start', instanceId: 'task-3', taskId: 'a', agent: 'explorer', prompt: 'Map the code' });
 	recordSubagentEvent({ type: 'task_start', instanceId: 'task-3', taskId: 'b', agent: 'tester', prompt: 'Run the tests' });
 	recordSubagentEvent({ type: 'task', instanceId: 'task-3', taskId: 'b', isError: true, result: 'npm test exited 1', durationMs: 900 });
 	await settle();
 	const list = await subagentRuns('task-3');
 	assert.deepEqual(list.map((run) => [run.id, run.status, run.result]), [['b', 'failed', 'npm test exited 1'], ['a', 'running', null]]);
+});
+
+test('a run still marked running once its reply is over (a restart the runtime did not resume) ends stopped when read', async () => {
+	replying('task-o');
+	recordSubagentEvent({ type: 'task_start', instanceId: 'task-o', taskId: 'orphan', agent: 'explorer', prompt: 'Map the code' });
+	await settle();
+	assert.equal((await subagentRuns('task-o'))[0].status, 'running', 'running while its reply is');
+	recordAgentEvent({ type: 'submission_settled', instanceId: 'task-o', submissionId: 'reply-task-o' });
+	const [run] = await subagentRuns('task-o');
+	assert.equal(run.status, 'stopped');
+	assert.match(run.result ?? '', /Ended without its reply/);
+	// The runtime's own end, should it come, still wins.
+	recordSubagentEvent({ type: 'task', instanceId: 'task-o', taskId: 'orphan', isError: false, result: 'Mapped.', durationMs: 100 });
+	assert.equal((await subagentRuns('task-o'))[0].status, 'done');
 });
 
 test('what a tool did inside a step is kept on that step, even when it says so before the step is recorded', async () => {

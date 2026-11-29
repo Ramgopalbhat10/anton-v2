@@ -1,14 +1,24 @@
-/** At the reply's end `checkReply` marks the task waiting on you with the question, without judging the reply's words. */
+import { changeGate, gate } from './gate-state.ts';
 
-const asked = new Map<string, string>();
+/**
+ * At the reply's end `checkReply` marks the task waiting on you with the question, without judging the reply's words.
+ * The question and plan ride the checks' saved state, so a restart between the tool call and the reply's end keeps them.
+ */
 
 export function noteAsk(id: string, question: string): void {
-	asked.set(id, question);
+	changeGate(id, (state) => {
+		state.ask = question;
+	});
 }
 
+/** `checkReply` loads the checks' state before it takes these. */
 export function takeAsk(id: string): string | null {
-	const question = asked.get(id) ?? null;
-	asked.delete(id);
+	const question = gate(id).ask ?? null;
+	if (question !== null) {
+		changeGate(id, (state) => {
+			delete state.ask;
+		});
+	}
 	return question;
 }
 
@@ -34,14 +44,18 @@ export function endsOnUser(id: string, calls: readonly { tool: string }[]): bool
 }
 
 /** At the reply's end `checkReply` keeps it with the task; a reply that proposes none leaves no plan waiting. */
-const plans = new Map<string, string>();
-
 export function notePlan(id: string, plan: string): void {
-	plans.set(id, plan);
+	changeGate(id, (state) => {
+		state.plan = plan;
+	});
 }
 
 export function takePlan(id: string): string | null {
-	const plan = plans.get(id) ?? null;
-	plans.delete(id);
+	const plan = gate(id).plan ?? null;
+	if (plan !== null) {
+		changeGate(id, (state) => {
+			delete state.plan;
+		});
+	}
 	return plan;
 }
