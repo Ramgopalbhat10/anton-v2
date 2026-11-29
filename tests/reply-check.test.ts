@@ -16,7 +16,7 @@ const { upsertProject } = await import('../src/db/projects.ts');
 const { insertSession, getSessionRecord } = await import('../src/db/sessions.ts');
 
 const project = await upsertProject('acme/demo', 'main');
-for (const id of ['a', 'b', 'c']) {
+for (const id of ['a', 'b', 'c', 'r']) {
 	await insertSession({ id, projectId: project.id, title: 'T', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
 }
 const reply = (id: string, text: string, patch: Record<string, unknown> = {}) =>
@@ -117,6 +117,26 @@ test('a plan proposed in the reply waits on your approval, until a reply propose
 	reply('c', 'Built it. Tests pass.');
 	await checkReply('c');
 	assert.equal((await getSessionRecord('c'))?.plan, null);
+});
+
+test('a question or plan the reply made survives a restart before the reply ends', async () => {
+	const { noteAsk, notePlan } = await import('../src/services/replies/asks.ts');
+	const { loadGate, restartGates } = await import('../src/services/replies/gate-state.ts');
+	providers(null);
+	// A reply's checks read their saved state as it starts.
+	await loadGate('r');
+	reply('r', 'Here is the plan.');
+	noteAsk('r', 'Postgres or SQLite?');
+	notePlan('r', '1. Add the schema');
+	await restartGates();
+	// What a new server reads back from the task's row.
+	const { gate } = await import('../src/services/replies/gate-state.ts');
+	await loadGate('r');
+	assert.deepEqual([gate('r').ask, gate('r').plan], ['Postgres or SQLite?', '1. Add the schema']);
+	await checkReply('r');
+	const record = await getSessionRecord('r');
+	assert.equal(record?.asking, 'Postgres or SQLite?');
+	assert.equal(record?.plan, '1. Add the schema');
 });
 
 test('a reply judged after you already sent the next message leaves the task working on it', async () => {

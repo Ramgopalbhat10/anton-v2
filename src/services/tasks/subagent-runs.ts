@@ -4,6 +4,7 @@ import { unrouted } from '../../core/model-route.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { logProblem } from '../../core/log.ts';
 import { toUsage } from '../models/usage.ts';
+import { isWorking } from './activity.ts';
 
 /** The runtime never shows a subagent's conversation to the client, so Anton records it from the runtime's events; saved per task. */
 
@@ -252,14 +253,28 @@ export async function noteStep(id: string, toolCallId: string, detail: StepDetai
 	changed(id);
 }
 
+/**
+ * A subagent runs inside its reply, so one still marked running once no reply of its task is in flight was cut off (a
+ * restart the runtime did not resume it from). It ends stopped when next read; a resumed run's own end still wins.
+ */
+function endOrphans(id: string, list: SubagentRun[]): void {
+	if (isWorking(id)) return;
+	for (const run of list) if (run.status === 'running') endStopped(id, run, ENDED_WITHOUT_REPLY);
+}
+
+const ENDED_WITHOUT_REPLY = 'Ended without its reply: Anton restarted or the reply stopped before this subagent finished.';
+
 export async function currentBrief(id: string, agent: string): Promise<string | null> {
 	const list = await runsOf(id);
+	endOrphans(id, list);
 	for (let index = list.length - 1; index >= 0; index--) if (list[index].agent === agent && list[index].status === 'running') return list[index].prompt;
 	return null;
 }
 
 export async function subagentRuns(id: string): Promise<SubagentRun[]> {
-	return [...(await runsOf(id))].reverse();
+	const list = await runsOf(id);
+	endOrphans(id, list);
+	return [...list].reverse();
 }
 
 export async function forgetSubagentRuns(id: string): Promise<void> {

@@ -54,6 +54,12 @@ export async function listApprovals(sessionId: string): Promise<MailApproval[]> 
 	return (await db.execute({ sql: 'SELECT * FROM mail_approvals WHERE session_id = ? ORDER BY created_at', args: [sessionId] })).rows.map(toApproval);
 }
 
+/** At startup: an email a stopped server was sending waits again; a draft that went is gone, so a second press fails rather than sends twice. */
+export async function recoverSendingApprovals(): Promise<number> {
+	const db = await appDb();
+	return (await db.execute("UPDATE mail_approvals SET state = 'pending' WHERE state = 'sending'")).rowsAffected;
+}
+
 /** False when it was no longer in `from`, as when another press got there first. */
 export async function moveApproval(id: string, from: ApprovalState, to: ApprovalState, sentId: string | null = null): Promise<boolean> {
 	const db = await appDb();

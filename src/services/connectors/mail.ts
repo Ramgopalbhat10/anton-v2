@@ -123,6 +123,7 @@ export async function decideSend(sessionId: string, approvalId: string, send: bo
 	if (!(await mailboxAccess(approval.connector))?.send) throw new ConflictError('Sending is turned off for this mailbox in Settings › Connectors.');
 	// Held while it goes, so a second press, here or in another tab, cannot send it twice.
 	if (!(await moveApproval(approvalId, 'pending', 'sending'))) throw new ConflictError('Someone answered this email already.');
+	let sentId: string | null = null;
 	try {
 		const { mailbox, token } = await tokenFor(approval.connector);
 		const current = await mailbox.draft(token, approval.draftId);
@@ -131,11 +132,12 @@ export async function decideSend(sessionId: string, approvalId: string, send: bo
 			await finish();
 			throw new ConflictError(done('changed'));
 		}
-		const sent = await mailbox.sendDraft(token, approval.draftId);
-		await moveApproval(approvalId, 'sending', 'sent', sent.id);
+		sentId = (await mailbox.sendDraft(token, approval.draftId)).id;
+		await moveApproval(approvalId, 'sending', 'sent', sentId);
 	} catch (error) {
-		// Not sent: it waits again, so it can be pressed once whatever stopped it is fixed.
-		await moveApproval(approvalId, 'sending', 'pending');
+		// Not sent: it waits again, so it can be pressed once whatever stopped it is fixed. Sent, it never waits again.
+		if (sentId === null) await moveApproval(approvalId, 'sending', 'pending');
+		else await moveApproval(approvalId, 'sending', 'sent', sentId).catch(() => undefined);
 		throw error;
 	}
 	const view = await finish();

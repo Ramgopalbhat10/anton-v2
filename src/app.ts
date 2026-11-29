@@ -28,6 +28,8 @@ import { recordContext } from './services/context/context-usage.ts';
 import { type DeliveredImage, primeAllAgents, setAgentDelivery } from './services/tasks/agent-runner.ts';
 import { scheduleHeadlessWork } from './services/automations/headless.ts';
 import { scheduleIdleStops } from './services/tasks/idle-stop.ts';
+import { recoverSendingApprovals } from './db/mail-approvals.ts';
+import { recoverRunningToolApprovals } from './db/tool-approvals.ts';
 import { requeueInterruptedBriefs } from './services/projects/spaces.ts';
 import { loadComposioKey } from './services/connectors/composio.ts';
 import { stopIfOverBudget } from './services/models/budget.ts';
@@ -88,6 +90,8 @@ observeRuntime((event) => {
 // Migrate at boot, so a broken database shows in the log now rather than on the first request.
 appDb()
 	.then(() => backfillLatestInputs())
+	// An email or connector call a stopped server was carrying out is never left showing as under way.
+	.then(() => Promise.all([recoverSendingApprovals(), recoverRunningToolApprovals()]))
 	// Background work (titles, web digests, compaction) reads Settings › General's models without waiting on the database.
 	.then(() => generalSettings())
 	.catch((error: unknown) => logProblem('error', 'Database migration failed', error));
