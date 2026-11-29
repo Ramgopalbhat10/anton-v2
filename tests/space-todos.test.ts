@@ -163,6 +163,17 @@ test('a to-do started as a thread follows it: in progress while it works, done o
 	assert.deepEqual([back.status, back.assignee], ['open', null], 'its only thread deleted, it waits again');
 });
 
+test('two presses of Start at once start a to-do once', async () => {
+	const space = await spaces.createSpace({ name: 'Todo double start', repoIds: [apiRepo.id] });
+	const item = await todos.createTodo(space.id, { title: 'Add caching' });
+	const results = await Promise.allSettled([todos.startTodo(space.id, item.id, 'thread'), todos.startTodo(space.id, item.id, 'thread'), todos.startTodo(space.id, item.id, 'coordinator')]);
+	assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+	for (const result of results) if (result.status === 'rejected') assert.match(String(result.reason), /already started/);
+	const [todo] = await todos.listTodos(space.id);
+	assert.equal(todo.status, 'in_progress');
+	assert.ok(todo.threads <= 1);
+});
+
 test('a to-do handed to the coordinator is sent as the user’s words, links the threads it starts, and is done when they all resolve', async () => {
 	const space = await spaces.createSpace({ name: 'Todo coordinator', repoIds: [apiRepo.id], autonomy: 'propose' });
 	const item = await todos.createTodo(space.id, { title: 'Migrate billing webhooks', description: 'Use the new signing secret.' });
