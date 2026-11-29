@@ -167,7 +167,22 @@ export function nextFollowUp(
 	};
 }
 
-export async function followUp(session: SessionRecord, read?: PullRequestActivity): Promise<boolean> {
+/** The 5-minute poll and the pull request watcher both follow up; one at a time per task, so the same comments never go twice. */
+const following = new Set<string>();
+
+export async function followUp(given: SessionRecord, read?: PullRequestActivity): Promise<boolean> {
+	if (following.has(given.id)) return false;
+	following.add(given.id);
+	try {
+		// Read again once it holds the turn: the poll lists every task before it reaches this one.
+		const session = await getSessionRecord(given.id);
+		return session ? await followUpNow(session, read) : false;
+	} finally {
+		following.delete(given.id);
+	}
+}
+
+async function followUpNow(session: SessionRecord, read?: PullRequestActivity): Promise<boolean> {
 	// A task reviewing someone else's pull request has nothing to fix there; its reviews follow pushes instead.
 	if (!session.prUrl || session.review || isWorking(session.id)) return false;
 	// The user stopped the agent: new comments wait on the pull request until their next message starts a reply,
@@ -175,7 +190,9 @@ export async function followUp(session: SessionRecord, read?: PullRequestActivit
 	if (session.stoppedAt) return false;
 	const project = await getProject(session.projectId);
 	const state = stateFor(session);
-	if (!project?.followUps || state.done || state.sent >= MAX_FOLLOW_UPS) return false;
+	// Done while it stays merged or closed; a closed pull request reopened (its status read open again) is followed again.
+	const reopened = session.pullRequest?.state === 'open' || session.pullRequest?.state === 'draft';
+	if (!project?.followUps || (state.done && !reopened) || state.sent >= MAX_FOLLOW_UPS) return false;
 	const activity = read ?? (await readPullRequest({ ...session, prUrl: session.prUrl }));
 	const save = (next: FollowState) => updateSession(session.id, { followState: JSON.stringify({ ...next, url: session.prUrl }) });
 	if (activity.state === 'merged' || activity.state === 'closed') {

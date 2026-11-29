@@ -1262,6 +1262,35 @@ test('follow-ups tell the agent about failed checks and new comments on its pull
 	assert.equal(delivered.length, 5);
 });
 
+test('a closed pull request that is reopened is read again, reopens its thread and is followed up again; follow-ups at once send once', async () => {
+	const { refreshPullRequests } = await import('../src/services/git/pr-status.ts');
+	const project = await addProject('acme/reopened');
+	const session = await sessions.createSession({ projectId: project.id, title: 'Reopen' });
+	const record = async () => (await getSessionRecord(session.id))!;
+	delivered.length = 0;
+	await updateSession(session.id, { prUrl: 'https://example.test/pull/41' });
+	activity = { state: 'open', headSha: 'sha-1', checks: [], comments: [{ id: 'line-1', author: 'reviewer', body: 'Rename this', path: 'src/a.ts', line: 1, at: '' }] };
+	const both = await Promise.all([followUp(await record()), followUp(await record())]);
+	assert.deepEqual(both.sort(), [false, true]);
+	assert.equal(delivered.length, 1, 'the poll and the watcher together send the comments once');
+
+	activity = { ...activity, state: 'closed', comments: [] };
+	await refreshPullRequests(Date.now() + 10 * 60_000);
+	assert.equal((await record()).pullRequest?.state, 'closed');
+	assert.ok((await record()).resolvedAt, 'closing it resolves the thread');
+	assert.equal(await followUp(await record()), false);
+
+	const failing = { name: 'test', status: 'failed', summary: '1 test failed', url: 'https://example.test/checks/2' } as const;
+	activity = { state: 'open', headSha: 'sha-2', checks: [failing], comments: [] };
+	await refreshPullRequests(Date.now() + 30 * 60_000);
+	assert.equal((await record()).pullRequest?.state, 'closed', 'a closed one is read only now and then');
+	await refreshPullRequests(Date.now() + 2 * 60 * 60_000);
+	assert.equal((await record()).pullRequest?.state, 'open', 'reopened, it is read again');
+	assert.equal((await record()).resolvedAt, null, 'and its thread is open again');
+	assert.equal(await followUp(await record()), true, 'and followed up again');
+	assert.match(delivered[1].text, /Checks failed[\s\S]*sha-2/);
+});
+
 test('each task keeps its pull request state and checks, read in the background until it is finished', async () => {
 	const { refreshPullRequests } = await import('../src/services/git/pr-status.ts');
 	const project = await addProject('acme/status');
