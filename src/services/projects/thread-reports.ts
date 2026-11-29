@@ -82,10 +82,7 @@ async function flush(spaceId: string): Promise<void> {
 
 export async function threadChanged(id: string, delayMs = REPORT_DELAY_MS): Promise<void> {
 	const record = await getSessionRecord(id);
-	if (!record) return;
-	const pr = record.prUrl ? record.pullRequest : null;
-	if (!record.resolvedAt && (pr?.state === 'merged' || pr?.state === 'closed')) await updateSession(id, { resolvedAt: new Date().toISOString() });
-	if (!record.spaceId) return;
+	if (!record?.spaceId) return;
 	const spaceId = record.spaceId;
 	pending.set(spaceId, (pending.get(spaceId) ?? new Set()).add(id));
 	// A batch already waiting goes out with this note, sooner when this one is due first.

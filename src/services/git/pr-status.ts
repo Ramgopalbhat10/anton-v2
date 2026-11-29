@@ -25,7 +25,10 @@ export async function savePullRequestStatus(session: SessionRecord, status: Pull
 	// A pull request read for the first time is not news: only a change seen here is.
 	if (session.pullRequest) notifyPullRequest(session, session.pullRequest, status);
 	if (status.state !== session.pullRequest?.state) await setPullRequestState(session.prUrl, status.state);
-	// A task is done once its pull request merges or closes; a project's thread also tells its coordinator.
+	// A task is done when its pull request merges or closes, once: a message later reopens it for good, even with the pull request still merged.
+	const finishedNow = (status.state === 'merged' || status.state === 'closed') && status.state !== session.pullRequest?.state;
+	if (finishedNow && !session.resolvedAt) await updateSession(session.id, { resolvedAt: new Date().toISOString() });
+	// A project's thread tells its coordinator.
 	await threadChanged(session.id).catch((error: unknown) => logProblem('warn', 'Could not report the thread', error, session.id));
 }
 
