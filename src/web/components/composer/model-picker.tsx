@@ -526,8 +526,12 @@ export const ModelPicker = memo(function ModelPicker({
 		const byVendor = new Map<string, { vendor: string; count: number; model: ModelInfo }>();
 		for (const model of fromSource) {
 			const entry = byVendor.get(model.vendor);
-			if (entry) entry.count++;
-			else byVendor.set(model.vendor, { vendor: model.vendor, count: 1, model });
+			if (entry) {
+				entry.count++;
+				if (entry.model.subscription && !model.subscription) entry.model = model;
+			} else {
+				byVendor.set(model.vendor, { vendor: model.vendor, count: 1, model });
+			}
 		}
 		return [...byVendor.values()].sort((a, b) => b.count - a.count || a.vendor.localeCompare(b.vendor));
 	}, [fromSource]);

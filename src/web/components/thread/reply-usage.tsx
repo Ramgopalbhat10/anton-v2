@@ -2,6 +2,7 @@ import type { FlueConversationMessage } from '@flue/react';
 import { Check, Copy } from '@/lib/icons';
 import { useEffect, useState } from 'react';
 import { TraceIcon } from '@/components/marks/trace-icon';
+import { ProviderSvg } from '@/components/marks/model-marks';
 import { Btn, IconBtn } from '@/components/kit/signal';
 import { HoverPeek } from '@/components/kit/hover-peek';
 import { Caption, Chip, Figure, SplitBar } from '@/components/kit/instrument';
@@ -43,7 +44,7 @@ function PlanChip({ plan }: { plan: ReplyUsageView['plan'] }) {
 	const logo = plan ? logoFor({ id: `${plan.gateway}/` }) : undefined;
 	return (
 		<Chip tone="accent">
-			{logo ? <span aria-hidden className="flex text-small" dangerouslySetInnerHTML={{ __html: logo }} /> : null}
+			{logo ? <ProviderSvg svg={logo} className="flex text-small" /> : null}
 			{plan?.name ?? 'Your plan'}
 		</Chip>
 	);

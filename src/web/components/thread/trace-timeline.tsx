@@ -2,7 +2,7 @@ import type { IconComponent } from '@/lib/icons';
 import { ArrowLeftRight, ChevronDown, ChevronRight, FoldVertical, ListTree, Sparkles, X, Zap } from '@/lib/icons';
 import { type CSSProperties, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HoverPeek } from '@/components/kit/hover-peek';
-import { ModelLogo } from '@/components/marks/model-marks';
+import { ModelLogo, ProviderSvg } from '@/components/marks/model-marks';
 import { useModels } from '@/lib/models';
 import { Logo } from '@/components/marks/illustrations';
 import { Caption, Chip, Count, Status, type Tone } from '@/components/kit/instrument';
@@ -266,7 +266,7 @@ export function Provider({ gateway, size = 13 }: { gateway: string; size?: numbe
 	const logo = logoFor({ id: `${gateway}/` });
 	return (
 		<span className="inline-flex min-w-0 items-center gap-1">
-			{logo ? <span aria-hidden className="flex shrink-0" style={{ fontSize: size }} dangerouslySetInnerHTML={{ __html: logo }} /> : null}
+			{logo ? <ProviderSvg svg={logo} className="flex shrink-0" style={{ fontSize: size }} /> : null}
 			<span className="truncate">{gatewayName(gateway)}</span>
 		</span>
 	);

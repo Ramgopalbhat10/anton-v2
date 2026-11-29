@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ArrowDownWideNarrow, CircleDollarSign, Gauge, type IconComponent, Server, Timer } from '@/lib/icons';
 import { Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Spinner } from '@/components/kit/signal';
+import { ProviderSvg } from '@/components/marks/model-marks';
 import { api } from '@/lib/api';
 import type { ModelEndpoint, ModelInfo, ModelRoute, RouteSort } from '@/lib/api/plans';
 import { dollars, sourceOf, tokens, vendorHue } from '@/lib/model-catalog';
@@ -33,7 +34,7 @@ export function HostMark({ slug, name, size = 14 }: { slug: string; name: string
 					: { width: size, height: size, fontSize: size * 0.45, color: hue, background: `${hue}1f`, boxShadow: `inset 0 0 0 1px ${hue}33` }
 			}
 		>
-			{logo ? <span className="flex text-(--text)" dangerouslySetInnerHTML={{ __html: logo }} /> : name.replace(/[^a-z0-9]/gi, '').slice(0, 2)}
+			{logo ? <ProviderSvg svg={logo} className="flex text-(--text)" /> : name.replace(/[^a-z0-9]/gi, '').slice(0, 2)}
 		</span>
 	);
 }

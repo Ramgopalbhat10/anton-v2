@@ -1,5 +1,6 @@
 import { Check, GitPullRequest, ListTodo, type IconComponent, Rows3 } from '@/lib/icons';
 import { type CSSProperties, createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
+import { ProviderSvg } from '@/components/marks/model-marks';
 import { cn } from '@/lib/utils';
 
 /* Drawn in the text colour at a low strength with hairline edges; only the accent marks what is lit or at work. */
@@ -384,10 +385,9 @@ export function PlanLinkArt({ className, linked, plan, noun = 'plan', logo }: { 
 			{logo ? (
 				// The vendor's own logo, as its tab shows it; one-colour logos take the text colour.
 				<foreignObject x={194} y={18} width={56} height={56}>
-					<div
-						aria-hidden
+					<ProviderSvg
+						svg={logo}
 						className={cn('flex size-full items-center justify-center text-[28px] [&_svg]:block', linked ? 'text-(--text)' : 'text-(--text-3)')}
-						dangerouslySetInnerHTML={{ __html: logo }}
 					/>
 				</foreignObject>
 			) : (
