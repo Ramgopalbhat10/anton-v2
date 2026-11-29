@@ -49,6 +49,7 @@ const { setAgentDelivery } = await import('../src/services/tasks/agent-runner.ts
 const { recordAgentEvent } = await import('../src/services/tasks/activity.ts');
 const spaces = await import('../src/services/projects/spaces.ts');
 const reports = await import('../src/services/projects/thread-reports.ts');
+const { savePullRequestStatus } = await import('../src/services/git/pr-status.ts');
 const files = await import('../src/services/projects/space-files.ts');
 const { stateBlock } = await import('../src/services/projects/coordinator.ts');
 const sessions = await import('../src/services/tasks/sessions.ts');
@@ -255,12 +256,30 @@ test('reports reach the coordinator once per change of state, batched', async ()
 	assert.equal(mine().length, 1);
 
 	// A merged pull request resolves the thread and is reported.
-	await updateSession(done.id, { prUrl: 'https://github.com/acme/api/pull/7', pullRequestJson: JSON.stringify({ url: 'https://github.com/acme/api/pull/7', state: 'merged', checks: 'passed', runs: [] }) });
-	await reports.threadChanged(done.id, 5);
+	await updateSession(done.id, { prUrl: 'https://github.com/acme/api/pull/7', pullRequestJson: JSON.stringify({ url: 'https://github.com/acme/api/pull/7', state: 'open', checks: 'passed', runs: [] }) });
+	await savePullRequestStatus((await getSessionRecord(done.id))!, { state: 'merged', checks: 'passed', runs: [] });
 	await reports.flushReports();
 	assert.equal(mine().length, 2);
 	assert.match(mine()[1].text, /state="resolved" pr="#7 merged, checks passed"/);
 	assert.ok((await getSessionRecord(done.id))?.resolvedAt);
+});
+
+test('a thread reopened after its pull request merged stays open when its reply ends, and waits on you when it asks', async () => {
+	const space = await spaces.createSpace({ name: 'After the merge', repoIds: [api.id] });
+	const thread = await spaces.startThread(space.id, { title: 'Follow-up', brief: 'Ship it' });
+	const pr = 'https://github.com/acme/api/pull/8';
+	await updateSession(thread.id, { prUrl: pr, pullRequestJson: JSON.stringify({ url: pr, state: 'open', checks: null, runs: [] }) });
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'merged', checks: null, runs: [] });
+	assert.ok((await getSessionRecord(thread.id))?.resolvedAt, 'the merge resolves it');
+
+	// A new message reopens it; the same merged pull request, read again, leaves it open.
+	await updateSession(thread.id, { resolvedAt: null });
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'merged', checks: null, runs: [] });
+	await updateSession(thread.id, { asking: 'Should the docs change too?' });
+	await reports.threadFinished(thread.id, 'Should the docs change too?');
+	const record = await getSessionRecord(thread.id);
+	assert.equal(record?.resolvedAt, null);
+	assert.equal((await sessions.getSession(thread.id)).threadState, 'waiting');
 });
 
 test('each review round that pushes commits is reported, though the automatic review has the thread working again', async () => {
