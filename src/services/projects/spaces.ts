@@ -4,7 +4,7 @@ import { announce } from '../../core/changes.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { THREAD_STATES, type ThreadState } from '../../core/thread-state.ts';
 import { getProject, listProjects } from '../../db/projects.ts';
-import { getSessionRecord, updateSession } from '../../db/sessions.ts';
+import { appendBrief, getSessionRecord, requeueHandedBriefs, settleBrief, takeBrief, updateSession } from '../../db/sessions.ts';
 import { type Autonomy, deleteSpaceRecord, getSpace, insertSpace, listSpaces, type Space, type SpaceState, setSpaceRepos, spaceSpend, touchSpace, updateSpace } from '../../db/spaces.ts';
 import { noteSending, stopAgent } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
@@ -232,7 +232,10 @@ async function sendWithPictures(spaceId: string, threadId: string, message: stri
 
 const draining = new Map<string, Promise<unknown>>();
 
-type Claimed = { thread: Session; brief: string; turnedAway: () => void };
+/** Briefs being handed to their agents, by thread: never claimed twice, and a note sent meanwhile goes after its brief. */
+const handing = new Map<string, Promise<void>>();
+
+type Claimed = { thread: Session; brief: string; turnedAway: () => void; handed: () => void };
 
 /** Passes claim one at a time per project, so two never fill the same slot; handing briefs over runs behind. */
 function drainPass(spaceId: string, finishing?: string): { claimed: Promise<void>; started: Promise<void> } {
@@ -259,9 +262,13 @@ async function claim(spaceId: string, finishing?: string): Promise<Claimed[]> {
 		const at = launching.get(thread.id);
 		return at !== undefined && now - at < LAUNCH_MS;
 	}).length;
-	const queued = threads.filter((thread) => thread.brief && !thread.resolvedAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	const queued = threads.filter((thread) => thread.brief && !thread.resolvedAt && !handing.has(thread.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	const claimed: Claimed[] = [];
-	for (const thread of queued.slice(0, Math.max(0, space.maxParallel - busy))) {
+	for (const thread of queued) {
+		if (claimed.length >= space.maxParallel - busy) break;
+		// The brief as it stands now, with any note that joined it since the list was read; gone if it was started meanwhile.
+		const brief = await takeBrief(thread.id);
+		if (brief === null) continue;
 		launching.set(thread.id, now);
 		// A launch that never reports back frees its slot when the window ends; nothing else would wake the queue then.
 		setTimeout(() => {
@@ -269,30 +276,65 @@ async function claim(spaceId: string, finishing?: string): Promise<Claimed[]> {
 			launching.delete(thread.id);
 			void drainQueue(spaceId);
 		}, LAUNCH_MS).unref?.();
-		await updateSession(thread.id, { brief: null });
+		let handed = () => {};
+		handing.set(thread.id, new Promise<void>((resolve) => (handed = resolve)));
 		// Working from here, as a message you send is, while its agent is set up.
-		claimed.push({ thread, brief: thread.brief!, turnedAway: noteSending(thread.id) });
+		claimed.push({ thread, brief, turnedAway: noteSending(thread.id), handed });
 	}
 	if (claimed.length) announce({ kind: 'space', id: spaceId, what: 'threads' });
 	return claimed;
 }
 
+function doneHanding({ thread, handed }: Claimed): void {
+	handing.delete(thread.id);
+	handed();
+}
+
 /** One turned away puts its brief back, so they start once the reason (a spending cap, a restore) is gone. */
 async function handOver(spaceId: string, claimed: Claimed[]): Promise<void> {
-	for (const [index, { thread, brief }] of claimed.entries()) {
+	for (const [index, entry] of claimed.entries()) {
 		try {
-			await sendWithPictures(spaceId, thread.id, brief, thread.model);
+			await sendWithPictures(spaceId, entry.thread.id, entry.brief, entry.thread.model);
 		} catch (error) {
 			for (const left of claimed.slice(index)) {
 				launching.delete(left.thread.id);
 				left.turnedAway();
-				await updateSession(left.thread.id, { brief: left.brief });
+				await settleBrief(left.thread.id, false).catch((settleError: unknown) => logProblem('warn', 'Could not put a brief back in the queue', settleError, left.thread.id));
+				doneHanding(left);
 			}
-			logProblem('warn', 'A queued thread could not start', error, thread.id);
+			logProblem('warn', 'A queued thread could not start', error, entry.thread.id);
 			break;
 		}
+		await settleBrief(entry.thread.id, true).catch((error: unknown) => logProblem('warn', 'Could not note a brief as delivered', error, entry.thread.id));
+		doneHanding(entry);
 	}
 	announce({ kind: 'space', id: spaceId, what: 'threads' });
+}
+
+/** At startup: a brief a stopped server was handing over waits again, and its project's queue is drained. */
+export async function requeueInterruptedBriefs(): Promise<void> {
+	const threads = await requeueHandedBriefs();
+	for (const spaceId of new Set(threads.map((thread) => thread.spaceId))) {
+		if (spaceId) await drainQueue(spaceId);
+	}
+	for (const thread of threads) {
+		if (!thread.spaceId) await deliverBrief(thread.id).catch((error: unknown) => logProblem('warn', 'Could not deliver a brief', error, thread.id));
+	}
+}
+
+/** For a thread with a brief and no project to queue in: it is sent now. */
+async function deliverBrief(threadId: string): Promise<void> {
+	const brief = await takeBrief(threadId);
+	if (brief === null) return;
+	const turnedAway = noteSending(threadId);
+	try {
+		await sendToAgent(threadId, brief);
+	} catch (error) {
+		turnedAway();
+		await settleBrief(threadId, false);
+		throw error;
+	}
+	await settleBrief(threadId, true);
 }
 
 export async function nudgeThread(spaceId: string, threadId: string, text: string): Promise<Session> {
@@ -301,9 +343,12 @@ export async function nudgeThread(spaceId: string, threadId: string, text: strin
 	const message = text.trim();
 	if (!message) throw new InvalidInputError('Say what to send');
 	// A queued thread has not started yet: the note joins its brief.
-	if (record.brief) {
-		await updateSession(threadId, { brief: `${record.brief}\n\n${message}` });
-		return getSession(threadId);
+	if (await appendBrief(threadId, message)) return getSession(threadId);
+	// A brief on its way goes first; turned away, it is queued again and the note joins it.
+	const pending = handing.get(threadId);
+	if (pending) {
+		await pending;
+		if (await appendBrief(threadId, message)) return getSession(threadId);
 	}
 	if (record.resolvedAt) await updateSession(threadId, { resolvedAt: null });
 	await updateSession(threadId, { asking: null });
@@ -318,10 +363,15 @@ export async function moveToSpace(threadId: string, spaceId: string | null): Pro
 		const space = await existing(spaceId);
 		if (record.projectId && !space.repoIds.includes(record.projectId)) await setSpaceRepos(spaceId, [...space.repoIds, record.projectId]);
 	}
-	await updateSession(threadId, { spaceId, brief: null, reportedState: null });
+	await updateSession(threadId, { spaceId, reportedState: null });
 	announce({ kind: 'sessions' });
 	if (record.spaceId) announce({ kind: 'space', id: record.spaceId, what: 'threads' });
 	if (spaceId) announce({ kind: 'space', id: spaceId, what: 'threads' });
+	// A queued thread keeps its brief: it waits in its new project's queue, or, in none, starts now.
+	if (record.brief) {
+		if (spaceId) await drainQueue(spaceId);
+		else await deliverBrief(threadId);
+	}
 	return getSession(threadId);
 }
 

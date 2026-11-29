@@ -209,6 +209,8 @@ export const migrations: string[][] = [
 		`CREATE TABLE IF NOT EXISTS space_todo_handoffs (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, todo_id TEXT NOT NULL, run_on TEXT NOT NULL, body_hash TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, revoked_at TEXT)`,
 		`CREATE INDEX IF NOT EXISTS space_todo_handoffs_lookup ON space_todo_handoffs (space_id, todo_id, claimed_at, revoked_at)`,
 	],
+	// 53: a queued thread's brief while it is handed to its agent, put back in the queue if Anton restarts before it arrives.
+	[`ALTER TABLE sessions ADD COLUMN handing_brief TEXT`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {
