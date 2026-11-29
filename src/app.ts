@@ -28,6 +28,7 @@ import { recordContext } from './services/context/context-usage.ts';
 import { type DeliveredImage, primeAllAgents, setAgentDelivery } from './services/tasks/agent-runner.ts';
 import { scheduleHeadlessWork } from './services/automations/headless.ts';
 import { scheduleIdleStops } from './services/tasks/idle-stop.ts';
+import { requeueInterruptedBriefs } from './services/projects/spaces.ts';
 import { loadComposioKey } from './services/connectors/composio.ts';
 import { stopIfOverBudget } from './services/models/budget.ts';
 import { scheduleCleanup } from './services/settings/storage.ts';
@@ -100,6 +101,7 @@ await loadGatewayKey().catch((error: unknown) => logProblem('warn', 'Could not l
 await loadComposioKey().catch((error: unknown) => logProblem('warn', 'Could not load the Composio key', error));
 // Before the runtime resumes replies a restart cut off, so they run with their task's model and MCP servers.
 await primeAllAgents().catch((error: unknown) => logProblem('warn', 'Could not load task models', error));
+void requeueInterruptedBriefs().catch((error: unknown) => logProblem('warn', 'Could not requeue the briefs a restart cut off', error));
 scheduleHeadlessWork();
 scheduleIdleStops();
 

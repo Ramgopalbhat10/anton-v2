@@ -705,6 +705,56 @@ test('a reply the user stops leaves its thread waiting on them, never judged don
 	}
 });
 
+test('a note sent while a brief is on its way follows it as a message, never lost or sent first', async () => {
+	const space = await spaces.createSpace({ name: 'Note in flight', repoIds: [api.id], maxParallel: 1 });
+	let release = () => {};
+	holdDelivery = new Promise((resolve) => (release = resolve));
+	try {
+		const thread = await spaces.startThread(space.id, { title: 'First', brief: 'Do the first' }, { wait: false });
+		const note = spaces.nudgeThread(space.id, thread.id, 'Also the second');
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(toThreads.length, 0, 'nothing goes before the brief arrives');
+		release();
+		await note;
+		assert.deepEqual(
+			toThreads.map((sent) => sent.text),
+			['Do the first', 'Also the second'],
+		);
+	} finally {
+		holdDelivery = null;
+	}
+});
+
+test('a brief cut off by a restart while it was handed over goes back in the queue and starts', async () => {
+	const { takeBrief } = await import('../src/db/sessions.ts');
+	const space = await spaces.createSpace({ name: 'Restarted queue', repoIds: [api.id] });
+	await spaces.editSpace(space.id, { state: 'paused' });
+	const thread = await spaces.startThread(space.id, { title: 'Cut off', brief: 'Finish the job' });
+	// A server that took the brief and stopped before the agent had it.
+	assert.equal(await takeBrief(thread.id), 'Finish the job');
+	assert.equal((await sessions.getSession(thread.id)).brief, null);
+	await spaces.editSpace(space.id, { state: 'active' });
+	assert.equal(toThreads.length, 0, 'not queued while it is being handed over');
+	await spaces.requeueInterruptedBriefs();
+	assert.deepEqual(toThreads, [{ id: thread.id, text: 'Finish the job' }]);
+	assert.equal((await sessions.getSession(thread.id)).brief, null);
+});
+
+test('a queued thread moved to another project keeps its brief and starts there; moved out of any, it starts now', async () => {
+	const full = await spaces.createSpace({ name: 'Full', repoIds: [api.id], maxParallel: 1 });
+	await spaces.startThread(full.id, { title: 'Busy', brief: 'Keep busy' });
+	const waiting = await spaces.startThread(full.id, { title: 'Waiting', brief: 'Wait your turn' });
+	const leaving = await spaces.startThread(full.id, { title: 'Leaving', brief: 'Go it alone' });
+	assert.equal(waiting.threadState, 'queued');
+	toThreads.length = 0;
+	const roomy = await spaces.createSpace({ name: 'Roomy', repoIds: [api.id] });
+	await spaces.moveToSpace(waiting.id, roomy.id);
+	assert.deepEqual(toThreads, [{ id: waiting.id, text: 'Wait your turn' }]);
+	await spaces.moveToSpace(leaving.id, null);
+	assert.deepEqual(toThreads[1], { id: leaving.id, text: 'Go it alone' });
+	assert.equal((await sessions.getSession(leaving.id)).brief, null);
+});
+
 test('a thread finishing its reply frees its slot for a queued one at once', async () => {
 	const { recordAgentEvent } = await import('../src/services/tasks/activity.ts');
 	const space = await spaces.createSpace({ name: 'One at a time', repoIds: [], maxParallel: 1 });

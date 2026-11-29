@@ -247,6 +247,47 @@ export async function updateSession(id: string, update: SessionUpdate): Promise<
 	announce({ kind: 'task', id, what: 'state' });
 }
 
+/*
+ * A queued thread's brief moves to `handing_brief` while it is handed to its agent, in one write, so a note sent meanwhile
+ * either joins the brief before it goes or finds it gone, and a restart in between puts it back in the queue.
+ */
+
+/** The brief, now being handed over; null when the thread was no longer queued. */
+export async function takeBrief(id: string): Promise<string | null> {
+	const db = await appDb();
+	const result = await db.execute({ sql: 'UPDATE sessions SET handing_brief = brief, brief = NULL WHERE id = ? AND brief IS NOT NULL RETURNING handing_brief', args: [id] });
+	announce({ kind: 'task', id, what: 'state' });
+	return optional(result.rows[0]?.handing_brief);
+}
+
+/** False when the thread has no brief waiting, so the note goes as a message instead. */
+export async function appendBrief(id: string, note: string): Promise<boolean> {
+	const db = await appDb();
+	const result = await db.execute({ sql: "UPDATE sessions SET brief = brief || char(10) || char(10) || ? WHERE id = ? AND brief IS NOT NULL", args: [note, id] });
+	return result.rowsAffected > 0;
+}
+
+/** Delivered, the brief is let go; turned away, it goes back in the queue ahead of anything added since. */
+export async function settleBrief(id: string, delivered: boolean): Promise<void> {
+	const db = await appDb();
+	await db.execute({
+		sql: delivered
+			? 'UPDATE sessions SET handing_brief = NULL WHERE id = ?'
+			: `UPDATE sessions SET brief = CASE WHEN brief IS NULL THEN handing_brief ELSE handing_brief || char(10) || char(10) || brief END, handing_brief = NULL WHERE id = ? AND handing_brief IS NOT NULL`,
+		args: [id],
+	});
+	announce({ kind: 'task', id, what: 'state' });
+}
+
+/** At startup: briefs a stopped server was handing over go back to waiting. Returns those threads. */
+export async function requeueHandedBriefs(): Promise<Array<{ id: string; spaceId: string | null }>> {
+	const db = await appDb();
+	const result = await db.execute(
+		`UPDATE sessions SET brief = CASE WHEN brief IS NULL THEN handing_brief ELSE handing_brief || char(10) || char(10) || brief END, handing_brief = NULL WHERE handing_brief IS NOT NULL RETURNING id, space_id`,
+	);
+	return result.rows.map((row) => ({ id: String(row.id), spaceId: optional(row.space_id) }));
+}
+
 /** Kept apart from the record, which every page reads. */
 export async function getSessionTodos(id: string): Promise<string | null> {
 	const db = await appDb();
