@@ -925,6 +925,22 @@ test('a message that comes as the turn ends goes on in the same reply, not a pro
 	conv.close();
 });
 
+test('a message sent during a turn that fails opens the next prompt instead of being lost', async () => {
+	const { acp, conv, seen } = rig(async () => ({ content: [], isError: false }));
+	await started(acp, conv);
+	conv.send([{ type: 'text', text: 'use the existing theme' }]);
+	const first = parse(acp.sent).filter((m) => m.method === 'session/prompt').at(-1)!;
+	acp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: first.id, error: { code: -32603, message: 'model overloaded' } }));
+	await until(() => seen.some((e) => e.type === 'turn_end'), 'turn_end');
+	assert.ok(seen.some((e) => e.type === 'error'));
+	conv.send([{ type: 'text', text: 'try again' }]);
+	await until(() => parse(acp.sent).filter((m) => m.method === 'session/prompt').length === 2, 'the next prompt');
+	const next = parse(acp.sent).filter((m) => m.method === 'session/prompt')[1]!.params as { prompt: { text?: string }[] };
+	const text = next.prompt.map((part) => part.text ?? '').join('\n');
+	assert.match(text, /failed before you could read it[\s\S]*<user_message>\nuse the existing theme\n<\/user_message>[\s\S]*try again/);
+	conv.close();
+});
+
 test('the tool list names each tool as the agent calls it, with its arguments and first sentence', () => {
 	const tools = [
 		{ name: 'check_preview', description: 'Check a port through Preview. Long details follow.', inputSchema: { type: 'object', properties: { port: { type: 'number' } }, required: ['port'] } },

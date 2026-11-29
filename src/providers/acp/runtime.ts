@@ -792,6 +792,9 @@ class AcpConversation implements RuntimeConversation {
 		this.lastTotal = null;
 		this.stalled = false;
 		this.turnRunning = true;
+		// Words the user wrote during a turn that failed were never read: they open this prompt.
+		const held = this.steering.splice(0);
+		if (held.length) content = [...steerPrompt(held, 'failed'), ...content];
 		/** What earlier prompts of this reply measured as a total and no step booked; it goes on the reply's last step. */
 		let carried: RuntimeUsage = { ...ZERO_USAGE };
 		try {
@@ -811,7 +814,7 @@ class AcpConversation implements RuntimeConversation {
 				// A turn Anton cancelled for them goes on too, even when a command's output carried them meanwhile.
 				if ((this.steering.length || cancelled) && !this.closed) {
 					const said = this.steering.splice(0);
-					next = this.withInstructions(said.length ? steerPrompt(said, cancelled) : [{ type: 'text', text: 'Anton stopped your turn to pass on a message from the user, which you have read. Carry on with the task where you left off, as it asks.' }]);
+					next = this.withInstructions(said.length ? steerPrompt(said, cancelled ? 'cancelled' : 'working') : [{ type: 'text', text: 'Anton stopped your turn to pass on a message from the user, which you have read. Carry on with the task where you left off, as it asks.' }]);
 					this.turnMeasured = false;
 					this.turnBooked = { ...ZERO_USAGE };
 					continue;
@@ -826,7 +829,6 @@ class AcpConversation implements RuntimeConversation {
 			}
 		} catch (error) {
 			this.turnRunning = false;
-			this.steering = [];
 			this.closeSegment(null);
 			this.push({ type: 'error', message: error instanceof Error ? error.message : String(error), limit: false });
 			this.push({ type: 'turn_end' });
@@ -849,10 +851,12 @@ const addUsage = (a: RuntimeUsage, b: RuntimeUsage): RuntimeUsage => ({
 });
 
 /** The user's words that no tool result carried, as the prompt the reply goes on with. */
-function steerPrompt(said: RuntimeContent[], cancelled: boolean): RuntimeContent[] {
-	const lead = cancelled
-		? 'Anton stopped your turn so you could read a message the user wrote while you were working. Read it now and answer it; then carry on with the task where you left off, as it asks.'
-		: 'The user wrote this while you were working. Read it now and answer it; then carry on, as it asks.';
+function steerPrompt(said: RuntimeContent[], when: 'working' | 'cancelled' | 'failed'): RuntimeContent[] {
+	const lead = {
+		working: 'The user wrote this while you were working. Read it now and answer it; then carry on, as it asks.',
+		cancelled: 'Anton stopped your turn so you could read a message the user wrote while you were working. Read it now and answer it; then carry on with the task where you left off, as it asks.',
+		failed: 'The user wrote this while your last turn ran, and that turn failed before you could read it. Read it now and take it into account.',
+	}[when];
 	const texts = said.every((part) => part.type === 'text');
 	if (texts) return [{ type: 'text', text: `${lead}\n<user_message>\n${said.map((part) => (part.type === 'text' ? part.text : '')).join('\n\n')}\n</user_message>` }];
 	return [{ type: 'text', text: lead }, ...said];
