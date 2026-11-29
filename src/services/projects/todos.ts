@@ -19,6 +19,7 @@ import {
 	revokeSpaceClaimedHandoffGrants,
 	revokeTodoHandoffGrants,
 	updateSpaceTodo,
+	claimSpaceTodo,
 } from '../../db/space-todos.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { hostRunnerAvailable } from '../tasks/runners.ts';
@@ -271,20 +272,29 @@ export async function startTodoThreadsIn(todoId: string, repos: Project[], from:
 	return threads;
 }
 
+const STARTED = 'This to-do is already started or done';
+
 /** Starts an open to-do: a thread of its own with it as the brief, or the coordinator, which may split it over several. Its files go along as a message's would, images as pictures. */
 export async function startTodo(spaceId: string, todoId: string, target: 'thread' | 'coordinator'): Promise<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string }> {
 	const todo = await existingTodo(spaceId, todoId);
-	if (todo.status !== 'open') throw new ConflictError('This to-do is already started or done');
+	if (todo.status !== 'open') throw new ConflictError(STARTED);
 	const files = await attachedFiles(spaceId, todo);
 	if (target === 'thread') {
 		const runOn: RunOn = todo.runOn === 'host' && hostRunnerAvailable() ? 'host' : 'sandbox';
-		const plan = await todoThreadPlan(await existingSpace(spaceId), todo);
+		if (!(await claimSpaceTodo(todo.id, null))) throw new ConflictError(STARTED);
 		const threads: Session[] = [];
 		let latest = todo;
-		for (const entry of plan) {
-			const started = await startTodoThreadIn(todo, entry, files, plan.length > 1, runOn);
-			threads.push(started.thread);
-			latest = started.todo;
+		try {
+			const plan = await todoThreadPlan(await existingSpace(spaceId), todo);
+			for (const entry of plan) {
+				const started = await startTodoThreadIn(todo, entry, files, plan.length > 1, runOn);
+				threads.push(started.thread);
+				latest = started.todo;
+			}
+		} catch (error) {
+			// Nothing started: it waits again. Once one thread has, the to-do follows it.
+			if (threads.length === 0) await updateSpaceTodo(todo.id, { status: 'open', assignee: null });
+			throw error;
 		}
 		return { todo: latest, thread: threads[0], threads };
 	}
@@ -294,7 +304,7 @@ export async function startTodo(spaceId: string, todoId: string, target: 'thread
 	const { images, note } = await projectPictures(spaceId, spaceId, message, await coordinatorModel(space));
 	const delivered = note ? `${message}\n\n${note}` : message;
 	await checkThreadModel(todo.threadModel);
-	await updateSpaceTodo(todo.id, { status: 'in_progress', assignee: 'coordinator' });
+	if (!(await claimSpaceTodo(todo.id, 'coordinator'))) throw new ConflictError(STARTED);
 	const grantId = todo.runOn === 'host' && hostRunnerAvailable() ? `grant_${randomUUID()}` : null;
 	if (grantId) {
 		await insertTodoHandoffGrant({ id: grantId, spaceId, todoId: todo.id, runOn: 'host', bodyHash: bodyHash(delivered) });

@@ -65,7 +65,25 @@ function settled(row: Row): Partial<SpaceTodo> | null {
 	const threads = Number(row.threads ?? 0);
 	if (threads > 0 && Number(row.open_threads ?? 0) === 0) return { status: 'done', completedAt: new Date().toISOString() };
 	if (threads === 0 && row.assignee === 'thread') return { status: 'open', assignee: null };
+	// Claimed for threads that never came: a start cut off by a restart.
+	if (threads === 0 && row.assignee == null && Date.now() - Date.parse(String(row.updated_at)) > CLAIM_MS) return { status: 'open' };
 	return null;
+}
+
+/** Longer than any start of a to-do's threads takes. */
+const CLAIM_MS = 10 * 60_000;
+
+/**
+ * Open to in progress in one write, so two presses (or two tabs) never both start it. Claimed for threads, it has no
+ * assignee until its first thread links, so a list read meanwhile does not set it back to open.
+ */
+export async function claimSpaceTodo(id: string, assignee: 'coordinator' | null): Promise<boolean> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: "UPDATE space_todos SET status = 'in_progress', assignee = ?, completed_at = NULL, updated_at = ? WHERE id = ? AND status = 'open'",
+		args: [assignee, new Date().toISOString(), id],
+	});
+	return result.rowsAffected > 0;
 }
 
 export async function listSpaceTodos(spaceId: string): Promise<SpaceTodo[]> {
