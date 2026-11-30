@@ -5,18 +5,20 @@ import type { Session } from '../src/core/types.ts';
 
 const long = (word: string) => `${word} `.repeat(600);
 const task = (patch: Partial<Session>): Session =>
-	({ id: 't', projectId: 'p', repo: 'a/b', title: 'T', spaceId: null, lastReply: null, lastInput: null, brief: null, plan: null, asking: null, ...patch }) as Session;
+	({ id: 't', projectId: 'p', repo: 'a/b', title: 'T', spaceId: null, lastReply: null, lastInput: null, brief: null, handingBrief: null, plan: null, asking: null, ...patch }) as Session;
 
 test('a row cuts long texts to a row’s length and names them', () => {
-	const [row] = taskRows([task({ lastReply: long('reply'), lastInput: long('input'), brief: long('brief'), plan: long('plan'), asking: long('asking') })]);
+	const [row] = taskRows([task({ lastReply: long('reply'), lastInput: long('input'), brief: long('brief'), handingBrief: long('handing'), plan: long('plan'), asking: long('asking') })]);
 	assert.equal(row.lastReply!.length, ROW_TEXT_CHARS.lastReply);
 	assert.equal(row.lastInput!.length, ROW_TEXT_CHARS.lastInput);
 	assert.equal(row.brief!.length, ROW_TEXT_CHARS.brief);
+	assert.equal(row.handingBrief!.length, ROW_TEXT_CHARS.handingBrief);
 	assert.equal(row.plan!.length, ROW_TEXT_CHARS.plan);
 	assert.ok(long('reply').startsWith(row.lastReply!));
+	assert.ok(long('handing').startsWith(row.handingBrief!));
 	// A question is shown and notified whole.
 	assert.equal(row.asking, long('asking'));
-	assert.deepEqual(row.cut, ['lastReply', 'lastInput', 'brief', 'plan']);
+	assert.deepEqual(row.cut, ['lastReply', 'lastInput', 'brief', 'handingBrief', 'plan']);
 });
 
 test('a row with short texts is the task as it is', () => {

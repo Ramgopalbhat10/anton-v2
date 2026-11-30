@@ -94,4 +94,71 @@ describe('starting a task', () => {
 		expect(onDiscard).toHaveBeenCalled();
 		expect(screen.getByText('The task')).toBeTruthy();
 	});
+
+	it('remembers the server handingBrief or brief (including attachments) for attachment-only starts', async () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(['models'], { models: [] });
+		queryClient.setQueryData(['sessions'], { sessions: [] });
+		const id = newTaskId();
+		const answer = later<Session>();
+		const fullBrief = 'Look at the attached file.\n\n<attachment name="shot.png" path="shot.png" kind="PNG image" size="10" library="project">\nAn image.\n</attachment>';
+		startInBackground(queryClient, draftSession({ id, title: 'shot.png', prompt: '', spaceId: 'space_1', model: 'm' }), '', () => answer.promise);
+		await act(async () =>
+			answer.resolve(session({ id, spaceId: 'space_1', title: 'shot.png', working: true, threadState: 'working', brief: null, handingBrief: fullBrief })),
+		);
+		expect(openingPrompt(id)).toBe(fullBrief);
+	});
+
+	it('renders attachment previews on StartingTask, clears uploading spinners on error, and retains assembled opening', async () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(['models'], { models: [] });
+		queryClient.setQueryData(['sessions'], { sessions: [] });
+		const id = newTaskId();
+		const first = later<Session>();
+		const second = later<{ session: Session; opening?: string }>();
+		const make = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const fullBrief = 'Look at the attached files.\n\n<attachment name="shot.png" path="shot.png" kind="PNG image" size="10" library="project">\nAn image.\n</attachment>';
+		startInBackground(
+			queryClient,
+			draftSession({ id, title: 'shot.png', prompt: '', spaceId: 'space_1', model: 'm' }),
+			'',
+			make,
+			{
+				pictures: [{ src: 'data:image/png;base64,cG5n', name: 'shot.png' }],
+				files: [{ name: 'spec.txt', size: 12 }],
+			},
+		);
+		const view = render(
+			<QueryClientProvider client={queryClient}>
+				<Page id={id} />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.getByRole('button', { name: 'Uploading shot.png' })).toBeTruthy();
+		expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('src')).toBe('data:image/png;base64,cG5n');
+		expect(screen.getByText('spec.txt')).toBeTruthy();
+		expect(screen.getByText('Uploading · 12 B')).toBeTruthy();
+		expect(view.container.querySelector('[data-sent-body]')).toBeNull();
+
+		await act(async () => first.reject(new Error('Upload failed')));
+		expect(await screen.findByText('Could not start the thread: Upload failed')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Uploading shot.png' })).toBeNull();
+		expect(screen.getByRole('img', { name: 'shot.png' })).toBeTruthy();
+		expect(screen.getByText('spec.txt')).toBeTruthy();
+		expect(screen.getByText('12 B')).toBeTruthy();
+		expect(screen.queryByText('Uploading · 12 B')).toBeNull();
+
+		await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		expect(screen.getByRole('button', { name: 'Uploading shot.png' })).toBeTruthy();
+		expect(screen.getByText('Uploading · 12 B')).toBeTruthy();
+
+		await act(async () =>
+			second.resolve({
+				session: session({ id, spaceId: 'space_1', title: 'shot.png', working: true, threadState: 'working', brief: null, handingBrief: null }),
+				opening: fullBrief,
+			}),
+		);
+		expect(await screen.findByText('The task')).toBeTruthy();
+		expect(openingPrompt(id)).toBe(fullBrief);
+	});
 });

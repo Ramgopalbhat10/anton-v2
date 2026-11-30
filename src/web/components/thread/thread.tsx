@@ -8,7 +8,7 @@ import { field } from '@/components/thread/tool-describe';
 import { Composer } from '@/components/composer/composer';
 import { ErrorBoundary } from '@/components/kit/error-boundary';
 import { FileLinks, Markdown, OutputLinks } from '@/components/content/markdown';
-import { PendingMessage, SentText, useSends } from '@/components/thread/sent-text';
+import { PendingMessage, useSends } from '@/components/thread/sent-text';
 import { OutputCards } from '@/components/content/output-viewer';
 import { AskCard, PullRequestCard, type ReplyPlace, ReplyActions } from '@/components/thread/reply-cards';
 import { ShowCard } from '@/components/thread/show-card';
@@ -20,13 +20,14 @@ import { useReplyActivity } from '@/lib/reply-activity';
 import { Badge, EmptyState, Icon } from '@/components/kit/signal';
 import { TraceButton, TraceModal } from '@/components/thread/trace-modal';
 import { branchLabel, isChat, type Join, type WaitingMessage } from '@/lib/api/sessions';
+import { spaceFileUrl } from '@/lib/api/spaces';
 import { api } from '@/lib/api';
 import { deliveredImages, type ImageAttachment } from '@/lib/attachments';
-import { splitAttachments } from '../../../core/attachments';
+import { splitAttachments, withoutAgentNote } from '../../../core/attachments';
 import { addToComposer } from '@/lib/composer-inbox';
 import { registerThreadSend } from '@/lib/thread-send';
-import { peekPendingPrompt, takePendingPrompt } from '@/lib/pending-prompt';
-import { openingPrompt } from '@/lib/starting';
+import { peekPendingImages, peekPendingPrompt, takePendingPrompt } from '@/lib/pending-prompt';
+import { forgetOpeningPrompt, openingPrompt, rememberOpeningPrompt } from '@/lib/starting';
 import { HistorySkeleton, ReplySkeleton } from '@/components/thread/starting-task';
 import { cn } from '@/lib/utils';
 import { FOLLOW_SLACK, useFollowLatest } from '@/lib/use-follow-latest';
@@ -198,9 +199,29 @@ function copiedText(block: Block): string[] {
 
 const textOf = (message: FlueConversationMessage) => messageText(message).trim();
 
-function openingMessage(text: string): FlueConversationMessage {
-	return { id: 'opening', role: 'user', display: 'visible', parts: [{ type: 'text', text, state: 'done' }] } as FlueConversationMessage;
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
+/**
+ * The first message, shown as you sent it until the conversation has it: the pictures this page attached, else the
+ * project's image files it names, as you see them in the Library (what the agent is shown of them is the server's to say).
+ */
+function openingMessage(text: string, images: ImageAttachment[] = [], spaceId?: string | null): FlueConversationMessage {
+	const pictures = images.length
+		? images.map((image) => ({ type: 'file' as const, mediaType: image.mimeType, url: image.preview, filename: image.filename }))
+		: spaceId
+			? splitAttachments(text)
+					.files.filter((file) => file.place === 'project' && IMAGE_FILE.test(file.name))
+					.map((file) => ({ type: 'file' as const, mediaType: `image/${IMAGE_FILE.exec(file.name)![1].toLowerCase().replace('jpg', 'jpeg')}`, url: spaceFileUrl(spaceId, file.path), filename: file.name }))
+			: [];
+	return { id: 'opening', role: 'user', display: 'visible', parts: [{ type: 'text', text, state: 'done' }, ...pictures] } as FlueConversationMessage;
 }
+
+/** The opening as the server holds it while it waits: the same words, perhaps with a note added for the agent after them. */
+const isOpening = (text: string, opening: string) => {
+	const words = withoutAgentNote(opening).trim();
+	return words.length > 0 && withoutAgentNote(text).trim().startsWith(words);
+};
+
 const NO_JOINS: Join[] = [];
 const NO_WAITING: WaitingMessage[] = [];
 /** Ids for messages known only as waiting, apart from any the runtime gives. */
@@ -250,16 +271,40 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	// The runtime lists a message sent while Anton works only once Anton reads it; until then only the page that
 	// sent it shows it, so a thread opened again gets the ones still waiting from the server.
 	const unreadByServer = useQuery(taskQueries.waiting(sessionId)).data?.messages ?? NO_WAITING;
+	const history = useMemo(
+		() =>
+			conversation
+				.filter((message) => message.settlement || (message.display === 'visible' && message.role !== 'system'))
+				// One Stop settles the reply and every message queued behind it; it reads as one stop.
+				.filter((message, index, list) => !(message.settlement?.outcome === 'aborted' && list[index - 1]?.settlement?.outcome === 'aborted')),
+		[conversation],
+	);
+	// Read as the page draws, so a task or thread you just started shows what you asked from its first frame, as the page
+	// it opened from did, then the server's copy (`handingBrief` while a project hands it over, else `brief`), until the
+	// conversation has it. One the server stops holding is remembered here, so it never blinks out.
+	// A reply or a settled turn means the opening went in; a message you sent after it does not.
+	const pendingPrompt = peekPendingPrompt(sessionId);
+	const serverBrief = session.data?.handingBrief ?? session.data?.brief ?? undefined;
+	const asked = pendingPrompt ?? serverBrief ?? openingPrompt(sessionId);
+	const listedYours =
+		agent.settlements.length > 0 ||
+		history.some((message) => message.role === 'assistant' || message.settlement || (asked !== undefined && message.role === 'user' && isOpening(textOf(message), asked)));
+	const firstPrompt = listedYours ? undefined : asked;
+	const pendingImages = pendingPrompt ? peekPendingImages(sessionId) : undefined;
+	const spaceId = session.data?.spaceId;
+	const opening = useMemo(() => (firstPrompt ? openingMessage(firstPrompt, pendingImages, spaceId) : null), [firstPrompt, pendingImages, spaceId]);
+	const queuedBrief = session.data?.threadState === 'queued';
+	useEffect(() => {
+		if (listedYours) forgetOpeningPrompt(sessionId);
+		else if (serverBrief) rememberOpeningPrompt(sessionId, serverBrief);
+	}, [listedYours, serverBrief, sessionId]);
 	const messages = useMemo(() => {
-		const shown = conversation
-			.filter((message) => message.settlement || (message.display === 'visible' && message.role !== 'system'))
-			// One Stop settles the reply and every message queued behind it; it reads as one stop.
-			.filter((message, index, list) => !(message.settlement?.outcome === 'aborted' && list[index - 1]?.settlement?.outcome === 'aborted'));
 		// This page's own sends show until the runtime lists them, by their words before they have an id.
-		const listed = new Set(shown.flatMap((message) => (message.role !== 'user' ? [] : message.submissionId ? [message.submissionId] : [textOf(message)])));
-		const unread = unreadByServer.filter((message) => !listed.has(message.id) && !listed.has(message.text.trim()));
-		return unread.length ? [...shown, ...unread.map(waitingMessage)] : shown;
-	}, [conversation, unreadByServer]);
+		const listed = new Set(history.flatMap((message) => (message.role !== 'user' ? [] : message.submissionId ? [message.submissionId] : [textOf(message)])));
+		// The opening shows once, from its own copy, not again as a message the server holds.
+		const unread = unreadByServer.filter((message) => !listed.has(message.id) && !listed.has(message.text.trim()) && !(firstPrompt && isOpening(message.text, firstPrompt)));
+		return unread.length ? [...history, ...unread.map(waitingMessage)] : history;
+	}, [history, unreadByServer, firstPrompt]);
 	const repo = session.data && !isChat(session.data) ? session.data.repo : undefined;
 	const branch = session.data ? branchLabel(session.data) : undefined;
 	const meta = useMemo(() => (repo && branch ? [repo, branch] : []), [repo, branch]);
@@ -347,9 +392,6 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	const asking = planned || (last?.role === 'assistant' && toBlocks(last.parts).some((block) => block.kind === 'ask'));
 
 	const { pending, onPending, rises } = useSends();
-	// Read as the page draws, so a task or thread you just started shows what you asked from its first frame,
-	// as the page it opened from did, until the conversation lists it.
-	const firstPrompt = messages.length === 0 ? (peekPendingPrompt(sessionId) ?? openingPrompt(sessionId)) : undefined;
 	// A task this page just made has no history to wait for: its first message goes at once, as its history loads.
 	const sentEarly = useRef<Promise<void> | null>(null);
 	useEffect(() => {
@@ -426,30 +468,22 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 								Add an OpenRouter key under Settings › Subscriptions to run OpenRouter models. Models on a plan, Changes, Files, Library and Terminal still work.
 							</div>
 						) : null}
-						{firstPrompt ? (
+						{opening ? (
 							<div className="flex flex-col gap-5">
-								<UserMessage message={openingMessage(firstPrompt)} meta={meta} composer={sessionId} />
-								{busy ? null : session.data?.threadState === 'queued' ? (
-									<div className="flex items-center gap-2 text-small text-(--text-3)">
-										<Icon icon={Clock} size={12} className="text-(--text-3)" />
-										Queued: it starts when a slot frees.
-									</div>
-								) : (
+								<UserMessage message={opening} meta={meta} composer={sessionId} />
+								{queuedBrief ? (
+									busy ? null : (
+										<div className="flex items-center gap-2 text-small text-(--text-3)">
+											<Icon icon={Clock} size={12} className="text-(--text-3)" />
+											Queued: it starts when a slot frees.
+										</div>
+									)
+								) : busy || rows.length > 0 ? null : (
 									<ReplySkeleton />
 								)}
 							</div>
-						) : messages.length === 0 && !busy && !agent.historyReady ? (
+						) : messages.length === 0 && !agent.historyReady ? (
 							<HistorySkeleton />
-						) : messages.length === 0 && !busy && session.data?.brief ? (
-							<div className="flex flex-col gap-2.5">
-								<div className="flex flex-col items-end">
-									<SentText text={splitAttachments(session.data.brief).text || session.data.brief} className="max-w-[min(520px,100%)]" />
-								</div>
-								<div className="flex items-center gap-2 text-small text-(--text-3)">
-									<Icon icon={Clock} size={12} className="text-(--text-3)" />
-									{session.data.threadState === 'queued' ? 'Queued: it starts when a slot frees.' : 'Starting'}
-								</div>
-							</div>
 						) : messages.length === 0 && !busy ? (
 							<EmptyState
 								art={<SandboxArt className="w-full max-w-[300px]" label="ready" />}
@@ -485,13 +519,13 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 							),
 						)}
 						{pending ? <PendingMessage pending={pending} /> : null}
-						{working && !workingReply ? (
+						{working && !workingReply && (agent.historyReady || messages.length > 0 || Boolean(opening)) ? (
 							<div className="flex items-center gap-2">
 								<WorkingLogo active />
 								<div className="text-small font-medium text-(--text-3)">Anton</div>
 							</div>
 						) : null}
-						{busy ? <Waiting sessionId={sessionId} tail={tail} queued={rows[rows.length - 1]?.message.role === 'user' && !rows[rows.length - 1]?.joined} phase={liveReply ? 'replying' : rows[rows.length - 1]?.message.role === 'assistant' ? 'finishing' : 'starting'} /> : null}
+						{busy && (agent.historyReady || messages.length > 0 || Boolean(opening)) ? <Waiting sessionId={sessionId} tail={tail} queued={rows[rows.length - 1]?.message.role === 'user' && !rows[rows.length - 1]?.joined} phase={liveReply ? 'replying' : rows[rows.length - 1]?.message.role === 'assistant' ? 'finishing' : 'starting'} /> : null}
 						{agent.status === 'error' && !messages.some((message) => message.settlement) ? (
 							<Notice>
 								{agent.error?.message

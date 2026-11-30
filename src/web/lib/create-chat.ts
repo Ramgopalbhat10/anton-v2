@@ -42,16 +42,26 @@ export function useCreateChat(): (chat: NewChat) => void {
 			// The start of the prompt names it until a fast model gives it a short title.
 			const title = named ? titleFrom(named) : input.projectId ? 'New task' : 'New chat';
 			const draft = draftSession({ id, title, prompt: named, projectId: input.projectId, repo, branch: input.branch, model: input.model ?? '', reasoning: input.reasoning, planMode: input.planMode, runOn: input.runOn });
-			startInBackground(queryClient, draft, prompt, async () => {
-				const session = await api
-					.createSession({ id, ...input, title, ...(prompt ? { titleFrom: prompt } : {}) })
-					.catch((error: unknown) => madeAlready(id, error, api.session));
-				rememberProject(input.projectId ?? NO_REPO);
-				const attached = await Promise.all(files.map((file) => api.attachToTask(session.id, file.file)));
-				const message = withAttachments(prompt || (images.length && !attached.length ? 'Look at the attached image.' : ''), attached, 'task');
-				if (message) setPendingPrompt(session.id, message, images);
-				return session;
-			});
+			const preview = {
+				pictures: images.map((image) => ({ src: image.preview, name: image.filename })),
+				files: files.map((file) => ({ name: file.name, size: file.size })),
+			};
+			startInBackground(
+				queryClient,
+				draft,
+				prompt,
+				async () => {
+					const session = await api
+						.createSession({ id, ...input, title, ...(prompt ? { titleFrom: prompt } : {}) })
+						.catch((error: unknown) => madeAlready(id, error, api.session));
+					rememberProject(input.projectId ?? NO_REPO);
+					const attached = await Promise.all(files.map((file) => api.attachToTask(session.id, file.file)));
+					const message = withAttachments(prompt || (images.length && !attached.length ? 'Look at the attached image.' : ''), attached, 'task');
+					if (message) setPendingPrompt(session.id, message, images);
+					return { session, opening: message || undefined };
+				},
+				preview,
+			);
 			// A chat opens on the conversation alone; its workspace opens when the agent browses or you open it.
 			void navigate({ to: '/agents/$sessionId', params: { sessionId: id }, search: { app: input.projectId ? 'code' : 'closed' } });
 		},

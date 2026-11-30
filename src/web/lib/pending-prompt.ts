@@ -31,3 +31,8 @@ export function peekPendingPrompt(sessionId: string): string | undefined {
 		return undefined;
 	}
 }
+
+/** Images waiting for the thread to send its initial message, kept in memory until takePendingPrompt runs. */
+export function peekPendingImages(sessionId: string): ImageAttachment[] | undefined {
+	return pendingImages.get(sessionId);
+}

@@ -22,6 +22,7 @@ import { parseRouted, unrouted } from '../../../core/model-route';
 import { dollars, effectiveReasoning, REASONING_LABEL, shortName, tokens } from '@/lib/model-catalog';
 import { useModels } from '@/lib/models';
 import { threadActiveAt, threadLine } from '@/lib/spaces';
+import { rememberOpeningThread } from '@/lib/starting';
 import { cacheStartedTodo, canStartTodo, todoIsUnsaved, todoThreadStartKey, type TodoDraft, type TodoSaves } from './todo-saves';
 
 /** Thread states: threads move into these on their own, so only To do creates work. */
@@ -453,6 +454,7 @@ function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHa
 		onSuccess: (result) => {
 			cacheStartedTodo(queryClient, spaceId, result.todo);
 			void refresh();
+			for (const thread of result.threads ?? (result.thread ? [result.thread] : [])) rememberOpeningThread(queryClient, thread);
 			if (result.thread) openThread(result.thread);
 		},
 	});

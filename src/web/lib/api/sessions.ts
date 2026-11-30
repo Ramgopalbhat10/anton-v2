@@ -61,8 +61,10 @@ export type Session = {
 	stoppedAt?: string | null;
 	/** The brief a queued thread starts with once a slot frees. */
 	brief?: string | null;
+	/** The brief currently being handed over to a newly started thread's agent. */
+	handingBrief?: string | null;
 	/** In the task list, the texts cut to a row's length; `GET /api/sessions/:id` sends them whole. */
-	cut?: Array<'lastReply' | 'lastInput' | 'brief' | 'plan'>;
+	cut?: Array<'lastReply' | 'lastInput' | 'brief' | 'handingBrief' | 'plan'>;
 	/** The start of the thread's latest reply. */
 	lastReply?: string | null;
 	/** Someone else's pull request (`prUrl`) the task reviews; null for a task doing its own work. */

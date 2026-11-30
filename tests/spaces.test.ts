@@ -205,13 +205,17 @@ test('a thread started without waiting has its slot at once, and its brief follo
 		assert.equal(first.id, id, 'the page chose its id');
 		assert.equal(first.threadState, 'working', 'working while its agent is set up');
 		assert.equal(first.brief, null);
+		assert.equal(first.handingBrief, 'Do the first');
 		assert.equal(toThreads.length, 0, 'the brief is still on its way');
 		const second = await spaces.startThread(space.id, { title: 'Second', brief: 'Do the second' }, { wait: false });
 		assert.equal(second.threadState, 'queued', 'the slot is taken');
 		await assert.rejects(() => spaces.startThread(space.id, { id, title: 'Again', brief: 'Do it again' }), /already exists/);
 		release();
-		for (let tries = 0; toThreads.length === 0 && tries < 100; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
+		for (let tries = 0; (toThreads.length === 0 || (await sessions.getSession(id)).handingBrief !== null) && tries < 100; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
 		assert.deepEqual(toThreads, [{ id, text: 'Do the first' }]);
+		assert.equal((await sessions.getSession(id)).handingBrief, null);
 	} finally {
 		holdDelivery = null;
 	}
@@ -733,11 +737,13 @@ test('a brief cut off by a restart while it was handed over goes back in the que
 	// A server that took the brief and stopped before the agent had it.
 	assert.equal(await takeBrief(thread.id), 'Finish the job');
 	assert.equal((await sessions.getSession(thread.id)).brief, null);
+	assert.equal((await sessions.getSession(thread.id)).handingBrief, 'Finish the job');
 	await spaces.editSpace(space.id, { state: 'active' });
 	assert.equal(toThreads.length, 0, 'not queued while it is being handed over');
 	await spaces.requeueInterruptedBriefs();
 	assert.deepEqual(toThreads, [{ id: thread.id, text: 'Finish the job' }]);
 	assert.equal((await sessions.getSession(thread.id)).brief, null);
+	assert.equal((await sessions.getSession(thread.id)).handingBrief, null);
 });
 
 test('a queued thread moved to another project keeps its brief and starts there; moved out of any, it starts now', async () => {
