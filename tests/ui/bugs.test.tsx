@@ -43,17 +43,24 @@ const FINDINGS = [
 ];
 
 describe('Bugs', () => {
-	it('groups findings by whether they still need you, most severe first, and opens the first', () => {
+	it('ranks what needs you by severity on a ladder, opens the worst, and filters by verdict and severity', () => {
 		renderWithQueries(<BugsList sessionId="s1" findings={FINDINGS} canFix canPost />);
-		const attention = within(screen.getByRole('region', { name: 'Needs your attention' }));
-		const rows = attention.getAllByRole('listitem');
-		expect(rows.map((row) => row.querySelector('button')?.textContent)).toEqual(['Unverified ignores for local stateHigh·config.json', 'Stale cache after restartLow·src/cache.ts:12']);
+		const ladder = within(screen.getByRole('group', { name: 'Findings by severity' }));
+		expect((ladder.getByRole('button', { name: /Critical/ }) as HTMLButtonElement).disabled).toBe(true);
+		expect(ladder.getByRole('button', { name: /High/ }).textContent).toContain('1');
+		const list = () => within(screen.getByRole('list', { name: 'Findings' }));
+		const rows = list().getAllByRole('listitem');
+		expect(rows.map((row) => row.querySelector('[data-bug-row]')?.textContent)).toEqual(['Unverified ignores for local statebug-2config.json', 'Stale cache after restartbug-1src/cache.ts:12']);
 		expect(within(rows[0]).getByText('What is wrong and how to fix it.')).toBeTruthy();
-		expect(attention.getByText('src/cache.ts:12')).toBeTruthy();
-		expect(attention.getByText('Fix with Anton')).toBeTruthy();
-		const fixed = within(screen.getByRole('region', { name: 'Fixed' }));
-		expect(fixed.getByText('Fixed by Anton')).toBeTruthy();
-		expect(within(screen.getByRole('region', { name: 'Invalidated' })).getByText('Invalidated by you')).toBeTruthy();
+		expect(within(rows[0]).getByRole('img', { name: 'High severity' })).toBeTruthy();
+		expect(list().getByText('Fix with Anton')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('radio', { name: /Settled/ }));
+		expect(list().getByText('Fixed by Anton')).toBeTruthy();
+		expect(list().getByText('Invalid · you')).toBeTruthy();
+		fireEvent.click(screen.getByRole('radio', { name: /All/ }));
+		fireEvent.click(ladder.getByRole('button', { name: /Low/ }));
+		expect(list().getAllByRole('listitem').map((row) => row.querySelector('[data-bug-row]')?.textContent)).toEqual(['Stale cache after restartbug-1src/cache.ts:12']);
 	});
 
 	it('sends a fix to the thread, quotes into the composer, marks and posts', async () => {
@@ -68,11 +75,14 @@ describe('Bugs', () => {
 		expect(sent[0]).toMatch(/answer bug-2 with answer_review_comment\.$/);
 		fireEvent.click(screen.getByText('Quote in chat'));
 		expect(takeFromInbox('s1')).toEqual([{ kind: 'text', text: quoteOf(FINDINGS[1]) }]);
-		fireEvent.click(screen.getByText('Mark invalid'));
+		fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Verdict on bug-2' })).getByRole('radio', { name: 'Invalid' }));
 		await waitFor(() => expect(api.setFindingStatus).toHaveBeenCalledWith('s1', 2, 'invalid'));
 		stop();
 
-		fireEvent.click(screen.getByRole('button', { name: /Stale cache after restart/ }));
+		const stale = screen.getByRole('button', { name: /Stale cache after restart/ });
+		fireEvent.keyDown(stale, { key: 'd' });
+		await waitFor(() => expect(api.setFindingStatus).toHaveBeenCalledWith('s1', 1, 'fixed'));
+		fireEvent.click(stale);
 		fireEvent.click(screen.getByText('Post to GitHub'));
 		await waitFor(() => expect(api.postFinding).toHaveBeenCalledWith('s1', 1));
 	});
@@ -82,6 +92,7 @@ describe('Bugs', () => {
 		renderWithQueries(<BugsList sessionId="s2" findings={[FINDINGS[1]]} canFix={false} canPost={false} />);
 		expect(screen.queryByText('Fix with Anton')).toBeNull();
 		expect(screen.queryByText('Post to GitHub')).toBeNull();
-		expect(screen.getByText('Nothing fixed yet.')).toBeTruthy();
+		fireEvent.click(screen.getByRole('radio', { name: /Settled/ }));
+		expect(screen.getByText('Nothing settled yet.')).toBeTruthy();
 	});
 });

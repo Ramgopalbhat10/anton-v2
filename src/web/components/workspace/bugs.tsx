@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Bug, Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, Flag, Github, type IconComponent, MessageSquareText, RotateCcw, TriangleAlert, Wrench, X } from '@/lib/icons';
-import { type ReactNode, useContext, useState } from 'react';
+import { Copy, FileCode, Github, Shield, ShieldCheck, Wrench, MessageSquareText } from '@/lib/icons';
+import { type KeyboardEvent, useContext, useState } from 'react';
 import { Markdown } from '@/components/content/markdown';
-import { Btn, Icon, IconBtn } from '@/components/kit/signal';
+import { Caption, Chip, Pips, Segmented, SegmentedItem, type Tone } from '@/components/kit/instrument';
+import { Btn, Icon, IconBtn, Kbd } from '@/components/kit/signal';
+import { Logo } from '@/components/marks/illustrations';
 import { api } from '@/lib/api';
 import type { Finding, FindingStatus, Severity } from '@/lib/api/findings';
 import { addToComposer } from '@/lib/composer-inbox';
@@ -11,22 +13,33 @@ import { sendToThread } from '@/lib/thread-send';
 import { cn } from '@/lib/utils';
 import { focusChange, ShowPanel } from '@/lib/workspace';
 
-/** A finding's colour says how bad it is; Devin-style flags read at a glance down a list. */
-export const SEVERITY: Record<Severity, { label: string; tone: string }> = {
-	critical: { label: 'Critical', tone: 'var(--bad)' },
-	high: { label: 'High', tone: 'var(--conflict)' },
-	medium: { label: 'Medium', tone: 'var(--warn)' },
-	low: { label: 'Low', tone: 'var(--text-3)' },
+/** How bad a finding is: its colour, and how many of SeverityBars' four bars it lights, so it never rests on colour alone. */
+export const SEVERITY: Record<Severity, { label: string; tone: string; bars: number }> = {
+	critical: { label: 'Critical', tone: 'var(--bad)', bars: 4 },
+	high: { label: 'High', tone: 'var(--conflict)', bars: 3 },
+	medium: { label: 'Medium', tone: 'var(--warn)', bars: 2 },
+	low: { label: 'Low', tone: 'var(--info)', bars: 1 },
 };
-
-const GROUPS: Array<{ status: FindingStatus; label: string; icon: IconComponent; tone: string; empty: string }> = [
-	{ status: 'open', label: 'Needs your attention', icon: TriangleAlert, tone: 'var(--warn)', empty: 'Nothing needs you.' },
-	{ status: 'fixed', label: 'Fixed', icon: CircleCheck, tone: 'var(--text-3)', empty: 'Nothing fixed yet.' },
-	{ status: 'invalid', label: 'Invalidated', icon: CircleX, tone: 'var(--text-3)', empty: 'Nothing invalidated.' },
-];
 
 const SEVERITY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low'];
 const bySeverity = (a: Finding, b: Finding) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || a.number - b.number;
+
+/** Four rising bars, lit up to the severity: Anton's own mark for how bad a finding is. */
+export function SeverityBars({ severity, muted, size = 12, decorative }: { severity: Severity; muted?: boolean; size?: number; /** Beside the severity's name, where it would say it twice. */ decorative?: boolean }) {
+	const { label, tone, bars } = SEVERITY[severity];
+	const width = Math.max(2, Math.round(size / 5));
+	return (
+		<span {...(decorative ? { 'aria-hidden': true } : { role: 'img', 'aria-label': `${label} severity`, title: label })} className="inline-flex shrink-0 items-end gap-[1.5px]" style={{ height: size }}>
+			{[1, 2, 3, 4].map((bar) => (
+				<span
+					key={bar}
+					className="rounded-[1px]"
+					style={{ width, height: `${25 * bar}%`, background: bar <= bars ? (muted ? 'var(--text-4)' : tone) : 'var(--bg-active)' }}
+				/>
+			))}
+		</span>
+	);
+}
 
 export const where = (finding: Pick<Finding, 'path' | 'line'>) => (finding.path ? `${finding.path}${finding.line ? `:${finding.line}` : ''}` : null);
 
@@ -53,11 +66,18 @@ export function quoteOf(finding: Finding): string {
 
 const asMarkdown = (findings: Finding[]) => findings.map((finding) => `- ${quoteOf(finding).replace(/^> /gm, '').trim().replace(/\n/g, '\n  ')}`).join('\n');
 
-function settledBy(finding: Finding): string | null {
-	if (finding.status === 'open') return finding.note && finding.resolvedBy === null ? 'Asks you' : null;
+/** Where a finding stands, as the chip at the end of its row; null while it simply waits. */
+function verdictOf(finding: Finding): { label: string; tone: Tone } | null {
+	if (finding.status === 'open') return finding.note && finding.resolvedBy === null ? { label: 'Asks you', tone: 'attention' } : null;
 	const who = finding.resolvedBy === 'user' ? 'you' : 'Anton';
-	return finding.status === 'fixed' ? (finding.resolvedBy === 'user' ? 'Marked fixed by you' : `Fixed by ${who}`) : `Invalidated by ${who}`;
+	return finding.status === 'fixed' ? { label: `Fixed by ${who}`, tone: 'success' } : { label: `Invalid · ${who}`, tone: 'neutral' };
 }
+
+const VERDICTS: Array<{ status: FindingStatus; label: string }> = [
+	{ status: 'open', label: 'Open' },
+	{ status: 'fixed', label: 'Fixed' },
+	{ status: 'invalid', label: 'Invalid' },
+];
 
 function useFindingActions(sessionId: string) {
 	const queryClient = useQueryClient();
@@ -69,6 +89,12 @@ function useFindingActions(sessionId: string) {
 
 function copy(text: string) {
 	void navigator.clipboard?.writeText(text);
+}
+
+/** The arrow keys walk the rows of the list they are in. */
+function moveFocus(event: KeyboardEvent<HTMLButtonElement>, step: number) {
+	const rows = [...(event.currentTarget.closest('[data-bugs]')?.querySelectorAll<HTMLButtonElement>('[data-bug-row]') ?? [])];
+	rows[rows.indexOf(event.currentTarget) + step]?.focus();
 }
 
 type RowProps = {
@@ -84,108 +110,134 @@ type RowProps = {
 
 export function FindingRow({ sessionId, finding, canFix, canPost, onJump, open, onToggle }: RowProps) {
 	const { status, post } = useFindingActions(sessionId);
-	const severity = SEVERITY[finding.severity];
 	const place = where(finding);
 	const settled = finding.status !== 'open';
-	const by = settledBy(finding);
+	const verdict = verdictOf(finding);
 	const busy = status.isPending || post.isPending;
 	const error = status.error ?? post.error;
-	const setStatus = (to: FindingStatus) => status.mutate({ number: finding.number, to });
+	const setStatus = (to: FindingStatus) => to !== finding.status && status.mutate({ number: finding.number, to });
+	const fixable = canFix && !settled;
 	const fix = () => {
 		if (!sendToThread(sessionId, fixMessage(finding))) addToComposer(sessionId, { kind: 'text', text: fixMessage(finding) });
 	};
+	const quote = () => addToComposer(sessionId, { kind: 'text', text: quoteOf(finding) });
+	const postable = !finding.url && canPost && finding.source === 'pre-push' && finding.path && finding.line;
+	const keys = (event: KeyboardEvent<HTMLButtonElement>) => {
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		const key = event.key.toLowerCase();
+		const action: Record<string, () => void> = {
+			arrowdown: () => moveFocus(event, 1),
+			j: () => moveFocus(event, 1),
+			arrowup: () => moveFocus(event, -1),
+			k: () => moveFocus(event, -1),
+			f: () => fixable && fix(),
+			q: quote,
+			d: () => setStatus('fixed'),
+			x: () => setStatus('invalid'),
+			o: () => setStatus('open'),
+		};
+		if (!action[key]) return;
+		event.preventDefault();
+		action[key]();
+	};
 	return (
-		<li className={cn('group/bug flex min-w-0 flex-col rounded-control', open && 'bg-(--bg-hover)')}>
-			<div className="flex min-w-0 items-start gap-2.5 rounded-control px-2.5 py-2 hover:bg-(--bg-hover)">
-				<Icon icon={settled ? Bug : Flag} size={14} className="mt-[3px] shrink-0" style={{ color: settled ? 'var(--text-4)' : severity.tone }} />
-				<button type="button" aria-expanded={open} onClick={onToggle} className="flex min-w-0 flex-1 flex-col gap-0.5 text-left outline-none focus-visible:shadow-(--focus)">
-					<span className={cn('min-w-0 text-body leading-[18px] font-medium text-pretty', settled ? 'text-(--text-2)' : 'text-(--text)')}>{finding.title}</span>
-					<span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small text-(--text-3)">
-						<span className="shrink-0 font-medium" style={{ color: settled ? undefined : severity.tone }}>
-							{finding.kind === 'security' ? `Security · ${severity.label}` : severity.label}
-						</span>
-						{place ? (
-							<>
-								<span aria-hidden>·</span>
-								<span className="min-w-0 truncate font-mono text-micro" title={place}>
-									{place}
-								</span>
-							</>
+		<li className={cn('flex min-w-0 flex-col rounded-control', open && 'bg-(--bg-hover)')}>
+			<button
+				type="button"
+				data-bug-row
+				aria-expanded={open}
+				onClick={onToggle}
+				onKeyDown={keys}
+				className={cn(
+					'flex min-w-0 items-start gap-3 rounded-control px-2.5 py-2 text-left outline-none focus-visible:shadow-(--focus)',
+					!open && 'hover:bg-(--bg-hover)',
+				)}
+			>
+				<span className="mt-[3px]">
+					<SeverityBars severity={finding.severity} muted={settled} />
+				</span>
+				<span className="flex min-w-0 flex-1 flex-col gap-1">
+					<span className={cn('min-w-0 text-body leading-[18px] font-medium text-pretty', settled ? 'text-(--text-3)' : 'text-(--text)')}>{finding.title}</span>
+					<span className="flex min-w-0 items-center gap-1.5 text-micro text-(--text-4)">
+						<span className="in-num shrink-0 text-(--text-3)">{finding.ref}</span>
+						{finding.kind === 'security' ? (
+							<Chip icon={Shield} tone={settled ? 'neutral' : 'danger'}>
+								Security
+							</Chip>
 						) : null}
-						{by ? (
-							<>
-								<span aria-hidden>·</span>
-								<span className="shrink-0">{by}</span>
-							</>
+						{place ? (
+							<span className="min-w-0 truncate font-mono" title={place}>
+								{place}
+							</span>
 						) : null}
 					</span>
-				</button>
-				<span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/bug:opacity-100 group-hover/bug:opacity-100 max-sm:hidden">
-					{!settled ? <IconBtn icon={Check} size="xs" label="Mark fixed" disabled={busy} onClick={() => setStatus('fixed')} /> : null}
-					{finding.url ? (
-						<a href={finding.url} target="_blank" rel="noreferrer" aria-label="View on GitHub" title="View on GitHub" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--xs">
-							<Icon icon={Github} size={12} />
-						</a>
-					) : null}
-					<IconBtn icon={MessageSquareText} size="xs" label="Quote in chat" onClick={() => addToComposer(sessionId, { kind: 'text', text: quoteOf(finding) })} />
-					<IconBtn icon={Copy} size="xs" label="Copy" onClick={() => copy(quoteOf(finding).replace(/^> /gm, '').trim())} />
 				</span>
-				<IconBtn icon={open ? ChevronDown : ChevronRight} size="xs" label={open ? 'Hide details' : 'Show details'} onClick={onToggle} className="shrink-0" />
-			</div>
+				{verdict ? (
+					<Chip tone={verdict.tone} className="mt-px">
+						{verdict.label}
+					</Chip>
+				) : null}
+			</button>
 			{open ? (
-				<div className="flex min-w-0 flex-col gap-2.5 px-2.5 pb-2.5 pl-[34px]">
+				<div className="flex min-w-0 flex-col gap-2.5 pt-1 pr-2.5 pb-3 pl-[34px]">
 					<div className="text-body leading-[20px] text-(--text-2) [&_.sg-markdown]:text-body [&_.sg-markdown]:leading-[20px] [&_.sg-markdown]:text-inherit">
 						<Markdown text={finding.body} />
-						{finding.exploit ? (
-							<p className="m-0 mt-1.5">
-								<span className="font-medium text-(--text)">Exploit path:</span> {finding.exploit}
-							</p>
-						) : null}
 					</div>
-					{finding.note ? (
-						<p className="m-0 border-l-2 border-(--line-strong) pl-2.5 text-small text-(--text-2)">
-							<span className="font-medium text-(--text)">Anton:</span> {finding.note}
-						</p>
+					{finding.exploit ? (
+						<div className="in-callout in-callout--bad flex gap-2 px-3 py-2 text-small text-(--text-2)">
+							<Icon icon={Shield} size={13} className="mt-0.5 shrink-0 text-(--bad)" />
+							<p className="m-0">
+								<span className="font-medium text-(--text)">Exploit path</span> {finding.exploit}
+							</p>
+						</div>
 					) : null}
-					<div className="flex flex-wrap items-center gap-1">
-						{canFix && !settled ? (
-							<Btn size="xs" variant="ghost" icon={Wrench} onClick={fix}>
+					{finding.note ? (
+						<div className="flex gap-2 text-small text-(--text-2)">
+							<Logo size={14} className="mt-0.5" />
+							<p className="m-0">
+								<span className="font-medium text-(--text)">Anton</span> {finding.note}
+							</p>
+						</div>
+					) : null}
+					<div className="flex flex-wrap items-center gap-1.5">
+						{fixable ? (
+							<Btn size="xs" variant="primary" icon={Wrench} onClick={fix}>
 								Fix with Anton
 							</Btn>
 						) : null}
-						<Btn size="xs" variant="ghost" icon={MessageSquareText} onClick={() => addToComposer(sessionId, { kind: 'text', text: quoteOf(finding) })}>
+						<Btn size="xs" variant="secondary" icon={MessageSquareText} onClick={quote}>
 							Quote in chat
 						</Btn>
-						{settled ? (
-							<Btn size="xs" variant="ghost" icon={RotateCcw} disabled={busy} onClick={() => setStatus('open')}>
-								Reopen
-							</Btn>
-						) : (
-							<>
-								<Btn size="xs" variant="ghost" icon={Check} disabled={busy} onClick={() => setStatus('fixed')}>
-									Mark fixed
-								</Btn>
-								<Btn size="xs" variant="ghost" icon={X} disabled={busy} onClick={() => setStatus('invalid')}>
-									Mark invalid
-								</Btn>
-							</>
-						)}
-						{place && onJump ? (
-							<Btn size="xs" variant="ghost" icon={ArrowUpRight} onClick={() => onJump(finding)}>
-								Show in the diff
-							</Btn>
-						) : null}
-						{finding.url ? (
-							<a href={finding.url} target="_blank" rel="noreferrer" className="sg-btn sg-btn--ghost sg-btn--xs">
-								<Icon icon={Github} size={12} />
-								<span>View on GitHub</span>
-							</a>
-						) : canPost && finding.source === 'pre-push' && finding.path && finding.line ? (
-							<Btn size="xs" variant="ghost" icon={Github} disabled={busy} onClick={() => post.mutate(finding.number)}>
-								{post.isPending ? 'Posting…' : 'Post to GitHub'}
-							</Btn>
-						) : null}
+						<span className="flex-1" />
+						<Segmented label={`Verdict on ${finding.ref}`} role="radiogroup">
+							{VERDICTS.map((option) => (
+								<SegmentedItem key={option.status} role="radio" size="sm" on={finding.status === option.status} onClick={() => !busy && setStatus(option.status)}>
+									{option.label}
+								</SegmentedItem>
+							))}
+						</Segmented>
+						<span className="flex items-center">
+							{place && onJump ? <IconBtn icon={FileCode} size="xs" label="Show in the diff" onClick={() => onJump(finding)} /> : null}
+							{finding.url ? (
+								<a href={finding.url} target="_blank" rel="noreferrer" aria-label="View on GitHub" title="View on GitHub" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--xs">
+									<Icon icon={Github} size={12} />
+								</a>
+							) : null}
+							<IconBtn icon={Copy} size="xs" label="Copy" onClick={() => copy(quoteOf(finding).replace(/^> /gm, '').trim())} />
+						</span>
 					</div>
+					{postable ? (
+						<button
+							type="button"
+							disabled={busy}
+							onClick={() => post.mutate(finding.number)}
+							className="flex items-center gap-1.5 self-start rounded-control text-small text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus) disabled:opacity-50"
+						>
+							<Icon icon={Github} size={12} />
+							{post.isPending ? 'Posting…' : 'Post to GitHub'}
+							<span className="text-(--text-4)">· only Anton has it so far</span>
+						</button>
+					) : null}
 					{error ? <p className="m-0 text-small text-(--bad)">{error.message}</p> : null}
 				</div>
 			) : null}
@@ -193,60 +245,153 @@ export function FindingRow({ sessionId, finding, canFix, canPost, onJump, open, 
 	);
 }
 
-function Group({ label, icon, tone, empty, findings, row }: { label: string; icon: IconComponent; tone: string; empty: string; findings: Finding[]; row: (finding: Finding) => ReactNode }) {
-	const [shut, setShut] = useState(false);
+/**
+ * The severity ladder: one column a severity, its open count large and a block for each finding, lit while it is open.
+ * A column filters the list to that severity.
+ */
+function Ladder({ findings, only, onOnly }: { findings: Finding[]; only: Severity | null; onOnly: (severity: Severity | null) => void }) {
 	return (
-		<section aria-label={label} className="in-card overflow-hidden">
-			<div className="flex h-9 items-center gap-2 px-3">
-				<button type="button" aria-expanded={!shut} onClick={() => setShut(!shut)} className="flex min-w-0 items-center gap-2 rounded-control text-left outline-none focus-visible:shadow-(--focus)">
-					<Icon icon={icon} size={14} style={{ color: tone }} />
-					<span className="text-small font-medium" style={{ color: findings.length && tone !== 'var(--text-3)' ? tone : 'var(--text-2)' }}>
-						{label}
-					</span>
-					<span className="in-num text-small text-(--text-3)">· {findings.length}</span>
-					<Icon icon={ChevronDown} size={12} className="text-(--text-3) transition-transform" style={{ transform: shut ? 'rotate(-90deg)' : undefined }} />
-				</button>
-				<span className="flex-1" />
-				{findings.length ? <IconBtn icon={Copy} size="xs" label={`Copy ${label.toLowerCase()}`} onClick={() => copy(asMarkdown(findings))} /> : null}
-			</div>
-			{shut ? null : findings.length ? (
-				<ul className="m-0 flex list-none flex-col gap-0.5 px-1 pt-0 pb-1">{findings.map(row)}</ul>
-			) : (
-				<p className="m-0 px-3 pb-2.5 text-small text-(--text-3)">{empty}</p>
-			)}
-		</section>
+		<div role="group" aria-label="Findings by severity" className="in-card grid grid-cols-4 overflow-hidden">
+			{SEVERITY_ORDER.map((severity, index) => {
+				const of = findings.filter((finding) => finding.severity === severity).sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open'));
+				const left = of.filter((finding) => finding.status === 'open').length;
+				const { label, tone } = SEVERITY[severity];
+				const on = only === severity;
+				return (
+					<button
+						key={severity}
+						type="button"
+						aria-pressed={on}
+						disabled={of.length === 0}
+						onClick={() => onOnly(on ? null : severity)}
+						className={cn(
+							'flex min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left outline-none transition-colors duration-(--t-fast) focus-visible:shadow-(--focus-inset) enabled:hover:bg-(--bg-hover) disabled:opacity-45',
+							index > 0 && 'border-l border-(--line)',
+							on && 'bg-(--bg-active)',
+						)}
+					>
+						<span className="flex items-center gap-1.5">
+							<SeverityBars severity={severity} muted={left === 0} size={10} decorative />
+							<Caption className={cn('truncate', on && 'text-(--text)')}>{label}</Caption>
+						</span>
+						<span className="flex items-baseline gap-1">
+							<span className="in-figure text-[20px] leading-[22px]" style={{ color: left ? tone : 'var(--text-4)' }}>
+								{left}
+							</span>
+							{of.length > left ? <span className="in-num text-micro text-(--text-4)">/ {of.length}</span> : null}
+						</span>
+						<span aria-hidden className="flex h-1.5 gap-[2px]">
+							{of.length ? (
+								of.map((finding) => (
+									<span
+										key={finding.id}
+										className="min-w-0 max-w-3 flex-1 rounded-mark"
+										style={{ background: finding.status === 'open' ? tone : finding.status === 'fixed' ? 'var(--ok-line)' : 'var(--bg-active)' }}
+									/>
+								))
+							) : (
+								<span className="flex-1 rounded-mark bg-(--bg-hover)" />
+							)}
+						</span>
+					</button>
+				);
+			})}
+		</div>
 	);
 }
+
+type View = 'open' | 'settled' | 'all';
 
 export function useFindings(sessionId: string) {
 	return useQuery(taskQueries.findings(sessionId));
 }
 
-/** The Bugs list: what the reviews found, grouped as Devin's are, by whether it still needs you. */
+/** The Bugs list: a severity ladder over the findings, which you triage by verdict from the list or the keyboard. */
 export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { sessionId: string; findings: Finding[]; canFix: boolean; canPost: boolean; onJump?: (finding: Finding) => void }) {
-	const [open, setOpen] = useState<string | null>(() => findings.filter((finding) => finding.status === 'open').sort(bySeverity)[0]?.id ?? null);
-	const row = (finding: Finding) => (
-		<FindingRow
-			key={finding.id}
-			sessionId={sessionId}
-			finding={finding}
-			canFix={canFix}
-			canPost={canPost}
-			onJump={onJump}
-			open={open === finding.id}
-			onToggle={() => setOpen(open === finding.id ? null : finding.id)}
-		/>
-	);
+	const left = findings.filter((finding) => finding.status === 'open');
+	const [view, setView] = useState<View>(() => (left.length ? 'open' : 'all'));
+	const [only, setOnly] = useState<Severity | null>(null);
+	const [open, setOpen] = useState<string | null>(() => [...left].sort(bySeverity)[0]?.id ?? null);
+	const views: Array<{ id: View; label: string; count: number }> = [
+		{ id: 'open', label: 'Needs you', count: left.length },
+		{ id: 'settled', label: 'Settled', count: findings.length - left.length },
+		{ id: 'all', label: 'All', count: findings.length },
+	];
+	const shown = findings
+		.filter((finding) => (view === 'all' ? true : view === 'open' ? finding.status === 'open' : finding.status !== 'open'))
+		.filter((finding) => !only || finding.severity === only)
+		.sort((a, b) => (view === 'all' ? Number(a.status !== 'open') - Number(b.status !== 'open') : 0) || bySeverity(a, b));
 	return (
-		<div className="flex flex-col gap-2">
-			{GROUPS.map((group) => (
-				<Group key={group.status} {...group} findings={findings.filter((finding) => finding.status === group.status).sort(bySeverity)} row={row} />
-			))}
+		<div className="flex flex-col gap-2.5">
+			<Ladder findings={findings} only={only} onOnly={setOnly} />
+			<div className="flex items-center gap-2">
+				<Segmented label="Show findings" role="radiogroup">
+					{views.map((item) => (
+						<SegmentedItem key={item.id} role="radio" size="sm" on={view === item.id} onClick={() => setView(item.id)}>
+							{item.label}
+							<span className="in-num text-(--text-4)">{item.count}</span>
+						</SegmentedItem>
+					))}
+				</Segmented>
+				{only ? (
+					<button type="button" onClick={() => setOnly(null)} className="rounded-control text-micro text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)">
+						{SEVERITY[only].label} only · clear
+					</button>
+				) : null}
+				<span className="flex-1" />
+				{shown.length ? <IconBtn icon={Copy} size="xs" label="Copy these findings" onClick={() => copy(asMarkdown(shown))} /> : null}
+			</div>
+			{shown.length ? (
+				<ul data-bugs aria-label="Findings" className="in-card in-list m-0 list-none">
+					{shown.map((finding) => (
+						<FindingRow
+							key={finding.id}
+							sessionId={sessionId}
+							finding={finding}
+							canFix={canFix}
+							canPost={canPost}
+							onJump={onJump}
+							open={open === finding.id}
+							onToggle={() => setOpen(open === finding.id ? null : finding.id)}
+						/>
+					))}
+				</ul>
+			) : (
+				<div className="in-card flex items-center gap-2.5 px-3.5 py-3">
+					<Icon icon={ShieldCheck} size={16} className="shrink-0 text-(--ok)" />
+					<span className="text-small text-(--text-2)">
+						{view === 'open' ? `Nothing needs you${findings.length ? `: all ${findings.length} settled.` : '.'}` : view === 'settled' ? 'Nothing settled yet.' : 'No findings.'}
+					</span>
+				</div>
+			)}
+			<p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-(--text-4) max-sm:hidden">
+				<span className="flex items-center gap-1">
+					<Kbd keys="↑" size="sm" />
+					<Kbd keys="↓" size="sm" /> move
+				</span>
+				{canFix ? (
+					<span className="flex items-center gap-1">
+						<Kbd keys="f" size="sm" /> fix
+					</span>
+				) : null}
+				<span className="flex items-center gap-1">
+					<Kbd keys="q" size="sm" /> quote
+				</span>
+				<span className="flex items-center gap-1">
+					<Kbd keys="d" size="sm" /> fixed
+				</span>
+				<span className="flex items-center gap-1">
+					<Kbd keys="x" size="sm" /> invalid
+				</span>
+				<span className="flex items-center gap-1">
+					<Kbd keys="o" size="sm" /> reopen
+				</span>
+			</p>
 		</div>
 	);
 }
 
-/** Under the reviewer's row in the thread: what that run found, each with its actions. */
+/** Under the reviewer's row in the thread: what that run found, as a strip of pips, then each finding with its actions. */
 export function RunFindings({ sessionId, runId, className }: { sessionId: string; runId: string; className?: string }) {
 	const showPanel = useContext(ShowPanel);
 	const findings = (useFindings(sessionId).data?.findings ?? []).filter((finding) => finding.runId === runId).sort(bySeverity);
@@ -255,12 +400,18 @@ export function RunFindings({ sessionId, runId, className }: { sessionId: string
 	if (findings.length === 0) return null;
 	const left = findings.filter((finding) => finding.status === 'open').length;
 	return (
-		<div className={cn('flex min-w-0 flex-col gap-0.5 px-1 pt-1.5 pb-1', className)}>
-			<span className="in-caption px-2.5 pb-0.5">
-				{findings.length === 1 ? '1 bug' : `${findings.length} bugs`}
-				{left < findings.length ? ` · ${left ? `${left} need${left === 1 ? 's' : ''} you` : 'all settled'}` : ''}
+		<div className={cn('flex min-w-0 flex-col gap-1 px-1 pt-1.5 pb-1', className)}>
+			<span className="flex items-center gap-2 px-2.5">
+				<Pips
+					label={`${findings.length} findings, ${left} open`}
+					items={findings.map((finding) => ({ color: finding.status === 'open' ? SEVERITY[finding.severity].tone : 'var(--text-4)', title: `${finding.ref} · ${SEVERITY[finding.severity].label}` }))}
+				/>
+				<Caption>
+					{findings.length === 1 ? '1 bug' : `${findings.length} bugs`}
+					{left < findings.length ? ` · ${left ? `${left} need${left === 1 ? 's' : ''} you` : 'all settled'}` : ''}
+				</Caption>
 			</span>
-			<ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+			<ul data-bugs className="m-0 flex list-none flex-col gap-0.5 p-0">
 				{findings.map((finding) => (
 					<FindingRow
 						key={finding.id}

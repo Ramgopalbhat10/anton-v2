@@ -6,7 +6,7 @@ import { Segmented, SegmentedItem, StatusDot } from '@/components/kit/instrument
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
 import { Btn, FilterChip, IconBtn, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
-import { SEVERITY } from '@/components/workspace/bugs';
+import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import type { Severity } from '@/lib/api/findings';
 import { api } from '@/lib/api';
 import type { BackgroundTask, GeneralSettings } from '@/lib/api/settings';
@@ -435,7 +435,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 									size="sm"
 									label={choice.label}
 									on={on}
-									mark={<span aria-hidden className="size-1.5 rounded-full" style={{ background: choice.tone }} />}
+									mark={<SeverityBars severity={choice.value} muted={!on} size={10} decorative />}
 									onToggle={() =>
 										edit({ fixSeverities: SEVERITY_CHOICES.map((item) => item.value).filter((value) => (value === choice.value ? !on : fixing.includes(value))) })
 									}
