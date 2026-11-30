@@ -3,6 +3,8 @@ import { CircleAlert, Plus, Send, Square } from '@/lib/icons';
 import type { ReactNode } from 'react';
 import { Mascot } from '@/components/marks/mascot';
 import { MenuButton } from '@/components/kit/nav';
+import { UploadingFiles } from '@/components/composer/attachments';
+import { SentImages } from '@/components/thread/sent-images';
 import { SentText } from '@/components/thread/sent-text';
 import { ModelMark } from '@/components/marks/model-marks';
 import { useModels } from '@/lib/models';
@@ -94,7 +96,11 @@ export function StartingTask({
 	leading?: ReactNode;
 	onDiscard: () => void;
 }) {
-	const { session, prompt, error } = starting;
+	const { session, prompt, attachments, error } = starting;
+	const pictures = attachments?.pictures ?? [];
+	const files = attachments?.files ?? [];
+	const hasAttachments = pictures.length > 0 || files.length > 0;
+	const messageText = prompt.trim() ? prompt : hasAttachments ? '' : session.title;
 	const onePane = useOnePane();
 	const open = workspace && !onePane;
 	const chat = !session.projectId;
@@ -115,7 +121,9 @@ export function StartingTask({
 					<div className="mx-auto flex max-w-[720px] flex-col gap-5">
 						{/* Laid out as the message it becomes, its caption line included, so nothing moves when the page fills in. */}
 						<div className="in-sent flex flex-col items-end gap-1.5">
-							<SentText text={prompt || session.title} className="max-w-[min(520px,100%)]" />
+							<SentImages pictures={pictures} uploading={!error} />
+							<UploadingFiles files={files} uploading={!error} />
+							{messageText ? <SentText text={messageText} className="max-w-[min(520px,100%)]" /> : null}
 							<div aria-hidden className="in-caption opacity-0">
 								&nbsp;
 							</div>

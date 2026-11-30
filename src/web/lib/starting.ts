@@ -3,11 +3,19 @@ import { useSyncExternalStore } from 'react';
 import type { Reasoning } from '@/lib/api/plans';
 import type { RunOn, Session } from '@/lib/api/sessions';
 
+export type StartingAttachments = {
+	pictures?: { src: string; name: string }[];
+	files?: { name: string; size: number }[];
+};
+
+export type MadeSession = Session | { session: Session; opening?: string };
+
 /** A task being made: listed and opened at once by an id the page chose; its page shows a skeleton until the server has made it, or says why it could not. */
 export type Starting = {
 	session: Session;
 	/** What you asked, shown as your first message while it is made. */
 	prompt: string;
+	attachments?: StartingAttachments;
 	error: string | null;
 	retry: () => void;
 	discard: () => void;
@@ -138,15 +146,16 @@ export function draftSession(draft: {
 type List = { sessions: Session[] };
 
 /** Starts making a task by `session.id` and lists it at once; `make` asks the server for it, and trying again runs it with the same id. */
-export function startInBackground(queryClient: QueryClient, session: Session, prompt: string, make: () => Promise<Session>): void {
+export function startInBackground(queryClient: QueryClient, session: Session, prompt: string, make: () => Promise<MadeSession>, attachments?: StartingAttachments): void {
 	const { id } = session;
+	const preview = attachments && (attachments.pictures?.length || attachments.files?.length) ? attachments : undefined;
 	const discard = () => {
 		starting.delete(id);
 		queryClient.setQueryData<List>(['sessions'], (data) => (data ? { ...data, sessions: data.sessions.filter((item) => item.id !== id) } : data));
 		changed();
 	};
 	const attempt = () => {
-		starting.set(id, { session, prompt, error: null, retry: attempt, discard });
+		starting.set(id, { session, prompt, attachments: preview, error: null, retry: attempt, discard });
 		changed();
 		// The lists take it a frame later: the page you are going to draws first, and the sidebar's row slides in after.
 		let listed = false;
@@ -157,20 +166,25 @@ export function startInBackground(queryClient: QueryClient, session: Session, pr
 		};
 		afterPaint(list);
 		make().then(
-			(made) => {
+			(result) => {
 				list();
+				const made = 'session' in result ? result.session : result;
+				const assembled = 'session' in result ? result.opening : undefined;
 				// It reads as working while its first message is on its way, unless it waits for a slot.
 				const shown: Session = made.threadState === 'queued' ? made : { ...made, working: true, threadState: 'working' };
 				queryClient.setQueryData(['session', id], shown);
 				queryClient.setQueryData<List>(['sessions'], (data) => (data ? { ...data, sessions: data.sessions.map((item) => (item.id === id ? shown : item)) } : data));
-				const opening = made.handingBrief ?? made.brief ?? prompt;
+				const serverOpening =
+					(made.handingBrief && !made.cut?.includes('handingBrief') ? made.handingBrief : undefined) ??
+					(made.brief && !made.cut?.includes('brief') ? made.brief : undefined);
+				const opening = serverOpening ?? assembled ?? made.handingBrief ?? made.brief ?? prompt;
 				if (opening) opened.set(id, opening);
 				starting.delete(id);
 				changed();
 			},
 			(error: unknown) => {
 				listed = true;
-				starting.set(id, { session, prompt, error: error instanceof Error ? error.message : String(error), retry: attempt, discard });
+				starting.set(id, { session, prompt, attachments: preview, error: error instanceof Error ? error.message : String(error), retry: attempt, discard });
 				changed();
 				queryClient.setQueryData<List>(['sessions'], (data) => (data ? { ...data, sessions: data.sessions.filter((item) => item.id !== id) } : data));
 			},

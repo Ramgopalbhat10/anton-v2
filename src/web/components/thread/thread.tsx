@@ -320,28 +320,62 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	const fallbackBrief = session.data?.handingBrief ?? session.data?.brief ?? undefined;
 	// Read as the page draws, so a task or thread you just started shows what you asked from its first frame,
 	// as the page it opened from did, until the conversation lists it.
-	const pendingPrompt = history.length === 0 ? peekPendingPrompt(sessionId) : undefined;
+	const pendingPrompt = peekPendingPrompt(sessionId);
 	const pendingImages = pendingPrompt ? peekPendingImages(sessionId) : undefined;
 	const fullPrompt = pendingPrompt ?? serverBrief ?? openingPrompt(sessionId);
-	const waitingOpening =
-		history.length === 0 && !fullPrompt
-			? fallbackBrief
-				? unreadByServer.find((message) => matchesOpeningPrompt(message.text, fallbackBrief, true))?.text
-				: agent.historyReady
-					? unreadByServer[0]?.text
-					: undefined
-			: undefined;
-	const firstPrompt = history.length === 0 ? (fullPrompt ?? waitingOpening ?? fallbackBrief) : undefined;
+	const waitingOpening = !fullPrompt
+		? fallbackBrief
+			? unreadByServer.find((message) => matchesOpeningPrompt(message.text, fallbackBrief, true))?.text
+			: agent.historyReady && history.length === 0
+				? unreadByServer[0]?.text
+				: undefined
+		: undefined;
+	const candidatePrompt = fullPrompt ?? waitingOpening ?? fallbackBrief;
 	const cutOpening = Boolean(!fullPrompt && !waitingOpening && fallbackBrief);
+	const queuedBrief = session.data?.threadState === 'queued' || (!session.data?.threadState && Boolean(session.data?.brief));
+	const failedSends = agent.failedSends ?? [];
+	const nonOpeningSubmissionIds = new Set(
+		history.flatMap((message) =>
+			message.role === 'user' && !message.settlement && message.submissionId && (!candidatePrompt || !matchesOpeningPrompt(textOf(message), candidatePrompt, cutOpening))
+				? [message.submissionId]
+				: [],
+		),
+	);
+	const settlementIdOf = (message: FlueConversationMessage) =>
+		message.submissionId ?? (typeof message.signal?.attributes?.submissionId === 'string' ? message.signal.attributes.submissionId : undefined);
+	const openingSettlement = (outcome: 'failed' | 'aborted') =>
+		!queuedBrief &&
+		(history.some((message) => {
+			if (message.settlement?.outcome !== outcome) return false;
+			const id = settlementIdOf(message);
+			return !id || !nonOpeningSubmissionIds.has(id);
+		}) ||
+			agent.settlements.some((settlement) => settlement.outcome === outcome && !nonOpeningSubmissionIds.has(settlement.submissionId)));
+	const nonOpeningOnlyError =
+		agent.status === 'error' &&
+		((failedSends.length > 0 && failedSends.every((send) => !candidatePrompt || !matchesOpeningPrompt(send.message, candidatePrompt, cutOpening))) ||
+			(agent.settlements.some((settlement) => settlement.outcome === 'failed') &&
+				agent.settlements.every((settlement) => settlement.outcome !== 'failed' || nonOpeningSubmissionIds.has(settlement.submissionId))));
+	const openingInHistory = Boolean(
+		candidatePrompt && history.some((message) => message.role === 'user' && !message.settlement && matchesOpeningPrompt(textOf(message), candidatePrompt, cutOpening)),
+	);
+	const openingPassedHistory = Boolean(!serverBrief && !fallbackBrief && (agent.older?.more || history.some((message) => compactionsOf(message).length > 0)));
+	const openingStopped = stopped || (!busy && Boolean(session.data?.stoppedAt) && !queuedBrief && !serverBrief && !fallbackBrief) || openingSettlement('aborted');
+	const openingFailed =
+		session.data?.status === 'error' ||
+		openingSettlement('failed') ||
+		(!queuedBrief && !serverBrief && !fallbackBrief && agent.status === 'error' && !nonOpeningOnlyError);
+	const openingRetired = openingInHistory || openingPassedHistory || openingStopped || openingFailed;
+	const firstPrompt = candidatePrompt && !openingRetired ? candidatePrompt : undefined;
 	const opening = useMemo(
 		() => (firstPrompt ? openingMessage(firstPrompt, { spaceId: session.data?.spaceId, images: pendingImages, vision: modelVision }) : null),
 		[firstPrompt, session.data?.spaceId, pendingImages, modelVision],
 	);
 	const rememberedBrief = serverBrief ?? waitingOpening;
 	useEffect(() => {
-		if (history.length > 0) forgetOpeningPrompt(sessionId);
+		if (openingRetired) forgetOpeningPrompt(sessionId);
 		else if (rememberedBrief) rememberOpeningPrompt(sessionId, rememberedBrief);
-	}, [history.length, rememberedBrief, sessionId]);
+	}, [openingRetired, rememberedBrief, sessionId]);
 	const messages = useMemo(() => {
 		// This page's own sends show until the runtime lists them, by their words before they have an id.
 		const listed = new Set(history.flatMap((message) => (message.role !== 'user' ? [] : message.submissionId ? [message.submissionId] : [textOf(message)])));
@@ -522,12 +556,14 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 						{opening ? (
 							<div className="flex flex-col gap-5">
 								<UserMessage message={opening} meta={meta} composer={sessionId} />
-								{busy ? null : session.data?.threadState === 'queued' || (!session.data?.threadState && Boolean(session.data?.brief)) ? (
-									<div className="flex items-center gap-2 text-small text-(--text-3)">
-										<Icon icon={Clock} size={12} className="text-(--text-3)" />
-										Queued: it starts when a slot frees.
-									</div>
-								) : (
+								{queuedBrief ? (
+									busy ? null : (
+										<div className="flex items-center gap-2 text-small text-(--text-3)">
+											<Icon icon={Clock} size={12} className="text-(--text-3)" />
+											Queued: it starts when a slot frees.
+										</div>
+									)
+								) : busy || rows.length > 0 ? null : (
 									<ReplySkeleton />
 								)}
 							</div>

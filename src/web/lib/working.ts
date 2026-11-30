@@ -56,7 +56,7 @@ export function useFollowOnceStarted(
 	changedAt: number,
 	expectMessages = false,
 ) {
-	const absent = agent.historyReady && agent.messages.length === 0;
+	const absent = agent.historyReady && agent.messages.every((message) => message.id.startsWith('local:') && !message.submissionId);
 	const refresh = agent.refresh;
 	// The read of the task it was found absent at, so it is read again only once the task is read again.
 	const seenAt = useRef<number | null>(null);

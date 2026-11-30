@@ -68,4 +68,16 @@ describe('a conversation read before it started', () => {
 		hook.rerender({ refresh: secondRefresh, changedAt: 1, expectMessages: true });
 		expect(secondRefresh).toHaveBeenCalledTimes(1);
 	});
+
+	it('still refreshes when messages only hold an unadmitted local echo', () => {
+		const localEcho = { id: 'local:1', role: 'user', display: 'visible', parts: [{ type: 'text', text: 'Follow up', state: 'done' }] } as FlueConversationMessage;
+		const { refresh, rerender } = follow({ messages: [localEcho], changedAt: 1 });
+		expect(refresh).not.toHaveBeenCalled();
+
+		rerender({ messages: [localEcho], changedAt: 2 });
+		expect(refresh).toHaveBeenCalledTimes(1);
+
+		rerender({ messages: [{ ...localEcho, submissionId: 'sub-2' }], changedAt: 3 });
+		expect(refresh).toHaveBeenCalledTimes(1);
+	});
 });
