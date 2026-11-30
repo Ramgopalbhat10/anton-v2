@@ -5,7 +5,7 @@ import { getProviders } from '../providers/index.ts';
 import { deleteSealedSecret, saveSealedSecret, sealedSecretsView } from '../services/secrets/sealed-secrets.ts';
 import { profileName } from '../services/settings/profile.ts';
 import { REGIONS, sandboxSettings, setSandboxSettings } from '../services/sandbox/sandbox-settings.ts';
-import { backgroundDefaults, COMPACT_AT, DEFAULT_CLAUDE_CODE_COMPACT_AT, DEFAULT_COMPACT_AT, type GeneralSettings, generalSettings, REVIEW_RUNS, setGeneralSettings, VISUAL_REPLIES } from '../services/models/general.ts';
+import { backgroundDefaults, COMPACT_AT, DEFAULT_CLAUDE_CODE_COMPACT_AT, DEFAULT_COMPACT_AT, type GeneralSettings, generalSettings, MAX_REVIEW_RUNS, DEFAULT_MAX_REVIEWS, setGeneralSettings, VISUAL_REPLIES } from '../services/models/general.ts';
 import { guardrails, secretsView, setGuardrails, setSharedEnv } from '../services/secrets/secrets.ts';
 import { commands, setCommands } from '../services/settings/commands.ts';
 import { usageView } from '../services/models/usage.ts';
@@ -87,7 +87,7 @@ app.put('/api/settings/general', async (c) => {
 			planMode: v.boolean(),
 			prePushReview: v.optional(v.boolean()),
 			reviewPullRequests: v.boolean(),
-			reviewRuns: v.optional(v.picklist(REVIEW_RUNS), 'every'),
+			maxReviews: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_REVIEW_RUNS)), DEFAULT_MAX_REVIEWS),
 			fixSeverities: v.optional(v.pipe(v.array(v.picklist(SEVERITIES)), v.maxLength(SEVERITIES.length))),
 			// Sent by clients from before severities could be picked one by one.
 			fixLowFindings: v.optional(v.boolean()),

@@ -663,7 +663,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				planMode: false,
 				prePushReview: true,
 				reviewPullRequests: true,
-				reviewRuns: 'every',
+				maxReviews: 3,
 				fixSeverities: ['critical', 'high', 'medium'],
 				codeMode: true,
 				visualReplies: 'some',

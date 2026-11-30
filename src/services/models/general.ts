@@ -18,8 +18,8 @@ export type GeneralSettings = {
 	/** The reviewer subagent reads a change before the agent pushes it (src/services/replies/pre-push-review.ts). */
 	prePushReview: boolean;
 	reviewPullRequests: boolean;
-	/** How often the pull request reviewer runs on its own: once, when the pull request opens, or after every push. */
-	reviewRuns: ReviewRuns;
+	/** How many times the pull request reviewer runs on its own on one pull request: when it opens, then after each push until this many. */
+	maxReviews: number;
 	/** The pull request reviewer's findings the agent fixes; the rest stay on the pull request for a person and never start a fix round. */
 	fixSeverities: Severity[];
 	codeMode: boolean;
@@ -44,8 +44,9 @@ export type CompactAt = (typeof COMPACT_AT)[number] | null;
 export const DEFAULT_COMPACT_AT: CompactAt = 200_000;
 export const DEFAULT_CLAUDE_CODE_COMPACT_AT: CompactAt = 200_000;
 
-export const REVIEW_RUNS = ['once', 'every'] as const;
-export type ReviewRuns = (typeof REVIEW_RUNS)[number];
+/** Automatic pull request reviews: a fix that keeps drawing findings then waits for a person. */
+export const DEFAULT_MAX_REVIEWS = 3;
+export const MAX_REVIEW_RUNS = 10;
 
 export const VISUAL_REPLIES = ['off', 'some', 'more'] as const;
 export type VisualReplies = (typeof VISUAL_REPLIES)[number];
@@ -98,7 +99,7 @@ export async function generalSettings(): Promise<GeneralSettings> {
 		planMode: false,
 		prePushReview: stored.reviewPullRequests ?? true,
 		reviewPullRequests: true,
-		reviewRuns: 'every',
+		maxReviews: DEFAULT_MAX_REVIEWS,
 		codeMode: true,
 		visualReplies: 'some',
 		pageNetwork: true,

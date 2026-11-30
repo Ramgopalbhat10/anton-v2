@@ -8,7 +8,7 @@ import { getProviders } from '../../providers/index.ts';
 import { isWorking } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { decide, hasDecisionModel, yesOf } from '../models/decisions.ts';
-import { generalSettings } from '../models/general.ts';
+import { DEFAULT_MAX_REVIEWS, generalSettings } from '../models/general.ts';
 import { repoDir } from './git.ts';
 import { bringCommit, OFFLINE_GIT } from './host-commits.ts';
 import { logProblem } from '../../core/log.ts';
@@ -58,8 +58,8 @@ export const REVIEW_GUIDE = [
 export const REVIEW_MARK = '<!-- anton-review -->';
 /** Follow-ups never send a clean review to the agent. */
 export const CLEAN_MARK = '<!-- anton-review:clean -->';
-/** A fix that keeps drawing findings then waits for a person. */
-export const MAX_REVIEWS = 3;
+/** A fix that keeps drawing findings then waits for a person, unless Settings › General › Pull request reviews says otherwise. */
+export const MAX_REVIEWS = DEFAULT_MAX_REVIEWS;
 
 const isAntonReview = (comment: PullRequestComment) => comment.id.startsWith('review-') && (comment.body.includes(REVIEW_MARK) || comment.body.includes(CLEAN_MARK));
 
@@ -124,14 +124,13 @@ async function reviewsOn(session: SessionRecord): Promise<boolean> {
 	return (await getProject(session.projectId))?.reviewOthers ?? false;
 }
 
-/** Settings › General › Review runs: once, only the first automatic review of a pull request runs; every push, up to MAX_REVIEWS. */
+/** Settings › General › Pull request reviews: how many automatic reviews one pull request gets, the first when it opens. */
 async function reviewsLeft(session: SessionRecord, reviewed: number): Promise<boolean> {
-	if (reviewed >= MAX_REVIEWS) return false;
-	if ((await generalSettings()).reviewRuns !== 'once') return true;
-	return reviewed === 0 && !session.review?.reviewedHead;
+	const most = (await generalSettings()).maxReviews;
+	return reviewed < most && !(most === 1 && session.review?.reviewedHead);
 }
 
-/** Automatic requests follow the settings, skip documentation-only changes and stop after MAX_REVIEWS (or the first, when set to run once); asking by hand always reviews. */
+/** Automatic requests follow the settings, skip documentation-only changes and stop after the number Settings › General allows (MAX_REVIEWS unless changed); asking by hand always reviews. */
 export async function requestReview(id: string, { automatic }: { automatic: boolean }): Promise<boolean> {
 	const session = await getSessionRecord(id);
 	if (!session) throw new NotFoundError('Session not found');

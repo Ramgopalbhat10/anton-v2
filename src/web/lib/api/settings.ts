@@ -67,8 +67,8 @@ export type GeneralSettings = {
 	/** The reviewer subagent reads a change before the agent pushes it. */
 	prePushReview: boolean;
 	reviewPullRequests: boolean;
-	/** The pull request reviewer runs once, when the pull request opens, or after every push. */
-	reviewRuns: 'once' | 'every';
+	/** How many times the pull request reviewer runs on its own on one pull request: when it opens, then after pushes. */
+	maxReviews: number;
 	/** The pull request reviewer's findings the agent fixes on its own; the rest wait for you. */
 	fixSeverities: Severity[];
 	codeMode: boolean;

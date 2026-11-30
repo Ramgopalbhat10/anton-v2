@@ -957,7 +957,7 @@ test('General settings decide how a new task starts when the launcher does not s
 		planMode: true,
 		prePushReview: true,
 		reviewPullRequests: true,
-		reviewRuns: 'every',
+		maxReviews: 3,
 		fixSeverities: ['critical', 'high', 'medium'],
 		codeMode: false,
 		visualReplies: 'some',
@@ -1518,9 +1518,14 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	activity = { ...activity, comments: Array.from({ length: MAX_REVIEWS }, (_, index) => asReview(`review-${index}`, `x ${index ? REVIEW_MARK : CLEAN_MARK}`)) };
 	assert.equal(await requestReview(session.id, { automatic: true }), false);
 	activity = { ...activity, comments: [asReview('review-0', `x ${REVIEW_MARK}`)] };
-	await setGeneralSettings({ ...(await generalSettings()), reviewRuns: 'once' });
+	await setGeneralSettings({ ...(await generalSettings()), maxReviews: 1 });
 	assert.equal(await requestReview(session.id, { automatic: true }), false, 'set to run once, a pull request Anton reviewed is not reviewed again on a push');
-	await setGeneralSettings({ ...(await generalSettings()), reviewRuns: 'every' });
+	activity = { ...activity, comments: Array.from({ length: MAX_REVIEWS }, (_, index) => asReview(`review-${index}`, `x ${REVIEW_MARK}`)) };
+	await setGeneralSettings({ ...(await generalSettings()), maxReviews: 5 });
+	assert.equal(await requestReview(session.id, { automatic: true }), true, 'the user can allow more than the default');
+	await waitFor(() => reviewRequests.length === 2);
+	reviewRequests.pop();
+	await setGeneralSettings({ ...(await generalSettings()), maxReviews: MAX_REVIEWS });
 	activity = { ...activity, comments: Array.from({ length: MAX_REVIEWS }, (_, index) => asReview(`review-${index}`, `x ${index ? REVIEW_MARK : CLEAN_MARK}`)) };
 	assert.equal(await requestReview(session.id, { automatic: false }), true);
 	assert.doesNotMatch(reviewRequests[1].text, /You last reviewed/, 'the same head is read whole');
