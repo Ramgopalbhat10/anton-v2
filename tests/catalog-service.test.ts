@@ -249,3 +249,36 @@ test('evicting old snapshots leaves a build still unpacking alone, and clears an
 	assert.equal(existsSync(abandoned), false);
 	assert.equal(readdirSync(snapshots).filter((name) => !name.includes('.partial-')).length, 10, 'old snapshots are still evicted');
 });
+
+test('a refresh with the marketplace unchanged browses bundles from other repos again, and a changed catalog is announced', async () => {
+	repos['acme/follow'] = repository('follow', { 'skills/lead/SKILL.md': skill('lead') });
+	const follow = repos['acme/follow'];
+	repos['acme/listing'] = repository('listing', {
+		'.claude-plugin/marketplace.json': JSON.stringify({ plugins: [{ name: 'follow', source: { source: 'github', repo: 'acme/follow' } }] }),
+	});
+	const first = git(follow, 'rev-parse', 'HEAD');
+	assert.deepEqual((await catalog('acme/listing', 'follow')).map((item) => [item.name, item.source.ref]), [['follow/lead', first]]);
+	writeFileSync(path.join(follow, 'skills/lead/SKILL.md'), skill('lead').replace('Instructions', 'Newer instructions'));
+	git(follow, 'add', '.');
+	git(follow, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Newer');
+	const { onChange } = await import('../src/core/changes.ts');
+	const changes: string[] = [];
+	const stop = onChange((change) => changes.push(change.kind));
+	const clock = Date.now;
+	Date.now = () => clock() + 11 * 60_000;
+	try {
+		const installed = await installPlugin({ marketplace: 'acme/listing', name: 'follow/lead' });
+		assert.equal(installed.sha, git(follow, 'rev-parse', 'HEAD'), 'not the commit first browsed');
+		assert.deepEqual(changes, [], 'the listing itself did not change');
+		writeFileSync(path.join(repos['acme/listing'], 'README.md'), 'Listing');
+		git(repos['acme/listing'], 'add', '.');
+		git(repos['acme/listing'], '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Readme');
+		Date.now = () => clock() + 22 * 60_000;
+		await catalog('acme/listing');
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.deepEqual(changes, ['catalog']);
+	} finally {
+		Date.now = clock;
+		stop();
+	}
+});

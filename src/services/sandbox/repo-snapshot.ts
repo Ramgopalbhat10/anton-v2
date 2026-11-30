@@ -60,17 +60,18 @@ async function unpack(repo: string, sha: string, dir: string): Promise<Entry[]> 
 
 /** A build still unpacking has no index yet; removing it would leave its snapshot without the files its index lists. */
 const PARTIAL_MS = 60 * 60_000;
+const PARTIAL = /\.partial-\d+-\d+$/;
 
 async function evict(): Promise<void> {
 	const names = await readdir(root()).catch(() => [] as string[]);
-	const partial = names.filter((name) => name.includes('.partial-'));
+	const partial = names.filter((name) => PARTIAL.test(name));
 	const abandoned = await Promise.all(
 		partial.map(async (name) => ((await stat(path.join(root(), name)).catch(() => null))?.mtimeMs ?? 0) < Date.now() - PARTIAL_MS),
 	);
 	await Promise.all(partial.filter((_, index) => abandoned[index]).map((name) => rm(path.join(root(), name), { recursive: true, force: true })));
 	const used = await Promise.all(
 		names
-			.filter((name) => !name.includes('.partial-'))
+			.filter((name) => !PARTIAL.test(name))
 			.map(async (name) => ({ name, at: (await stat(path.join(root(), name, INDEX)).catch(() => null))?.mtimeMs ?? 0 })),
 	);
 	const stale = used.sort((a, b) => b.at - a.at).slice(KEEP);
@@ -121,7 +122,9 @@ export function snapshot(repo: string, sha: string): Promise<Snapshot> {
 
 /** Files too large to keep read as missing. */
 export async function snapshotFiles(repo: string, sha: string): Promise<RepoFiles> {
-	const { dir, entries } = await snapshot(repo, sha);
+	const key = keyOf(repo, sha);
+	const pending = snapshot(repo, sha);
+	const { dir, entries } = await pending;
 	const stored = new Set(entries.filter((entry) => entry.stored).map((entry) => entry.path));
 	return {
 		paths: [...stored],
@@ -131,9 +134,15 @@ export async function snapshotFiles(repo: string, sha: string): Promise<RepoFile
 				return new Uint8Array(await readFile(path.join(dir, 'files', file)));
 			} catch (error) {
 				// A snapshot missing a file it lists is damaged; the next read builds it again.
-				if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-					loaded.delete(keyOf(repo, sha));
-					await rm(dir, { recursive: true, force: true });
+				// Moved aside before it is forgotten, so no request reloads its index meanwhile; only the build that failed is dropped.
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT' && loaded.get(key) === pending) {
+					const discarded = `${dir}.partial-${process.pid}-${Date.now()}`;
+					const moved = await rename(dir, discarded).then(
+						() => true,
+						() => false,
+					);
+					if (loaded.get(key) === pending) loaded.delete(key);
+					if (moved) await rm(discarded, { recursive: true, force: true });
 				}
 				throw error;
 			}

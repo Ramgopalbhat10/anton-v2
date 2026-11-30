@@ -24,6 +24,7 @@ import { getProviders } from '../../providers/index.ts';
 import { ADDED_FILES } from '../artifacts/added-files.ts';
 import { readOutput } from '../git/checkpoints.ts';
 import { logProblem } from '../../core/log.ts';
+import { announce } from '../../core/changes.ts';
 import { snapshotFiles } from '../sandbox/repo-snapshot.ts';
 
 const DEFAULT_MARKETPLACES = ['anthropics/skills', 'CognitionAI/devin-marketplace'];
@@ -80,7 +81,14 @@ function store(key: string, cached: CachedCatalog): void {
 async function fetchCatalog(found: PluginSource, previous: CachedCatalog | null): Promise<CachedCatalog> {
 	const git = getProviders().git;
 	const sha = await git.resolveRef(found.repo, found.ref ?? (await git.getRepo(found.repo)).defaultBranch);
-	if (previous?.sha === sha) return { ...previous, at: Date.now() };
+	if (previous?.sha === sha) {
+		// In place, so an expansion still running lands on the published catalog. Bundles from other repos may follow a branch, so they are browsed again.
+		const external = new Set(previous.entries.filter((entry) => entry.browseable).map((entry) => entry.name));
+		previous.entries = previous.entries.filter((entry) => !entry.bundle || !external.has(entry.bundle));
+		for (const name of external) previous.expanded.delete(name);
+		previous.at = Date.now();
+		return previous;
+	}
 	const files = await snapshotFiles(found.repo, sha);
 	return { at: Date.now(), sha, entries: await readCatalog(files, { ...found, ref: sha }), expanded: new Set() };
 }
@@ -91,7 +99,9 @@ function refresh(key: string, found: PluginSource, previous: CachedCatalog | nul
 		pending = fetchCatalog(found, previous)
 			.then((fresh) => {
 				catalogs.set(key, fresh);
-				if (fresh.sha !== previous?.sha) store(key, fresh);
+				store(key, fresh);
+				// An open Discover page showed the stale catalog.
+				if (previous && fresh.sha !== previous.sha) announce({ kind: 'catalog' });
 				return fresh;
 			})
 			.finally(() => refreshing.delete(key));
