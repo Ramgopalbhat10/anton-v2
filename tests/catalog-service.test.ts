@@ -291,11 +291,33 @@ test('an expired request for a browsed bundle from another repo still lists its 
 	assert.deepEqual((await catalog('acme/near', 'far')).map((item) => item.name), ['far/far']);
 	const clock = Date.now;
 	Date.now = () => clock() + 11 * 60_000;
+	const { appDb } = await import('../src/db/client.ts');
+	const db = await appDb();
+	const execute = db.execute;
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	let reading = () => {};
+	const read = new Promise<void>((resolve) => (reading = resolve));
+	// Holds this request's read of what is installed until the refresh it started has settled.
+	db.execute = (async (statement: Parameters<typeof execute>[0]) => {
+		if (statement === 'SELECT * FROM plugins ORDER BY installed_at') {
+			db.execute = execute;
+			reading();
+			await held;
+		}
+		return execute.call(db, statement);
+	}) as typeof execute;
 	try {
-		// The refresh settles while this request reads what is installed.
-		assert.deepEqual((await catalog('acme/near', 'far')).map((item) => item.name), ['far/far']);
+		const expired = catalog('acme/near', 'far');
+		await read;
+		// A second request waits on the same refresh; once it answers, the refresh has replaced the catalog.
+		await catalog('acme/near', undefined, true);
+		release();
+		assert.deepEqual((await expired).map((item) => item.name), ['far/far']);
 		assert.deepEqual((await catalog('acme/near', 'far')).map((item) => item.name), ['far/far'], 'browsed again after the refresh');
 	} finally {
+		db.execute = execute;
+		release();
 		Date.now = clock;
 	}
 });
