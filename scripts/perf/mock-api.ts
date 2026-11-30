@@ -491,7 +491,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/__fixture/bugs') {
 			bugsOn = true;
 			if (url.searchParams.has('working')) workingNow = true;
-			for (const client of clients) for (const what of ['findings', 'subagents', 'state']) client.write(`data: ${JSON.stringify({ kind: 'task', id: SESSION_ID, what })}\n\n`);
+			for (const client of clients) for (const what of ['findings', 'subagents', 'state', 'todos']) client.write(`data: ${JSON.stringify({ kind: 'task', id: SESSION_ID, what })}\n\n`);
 			return json(res, { ok: true });
 		}
 		if (path === '/__perf/start') {
@@ -573,6 +573,20 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		}
 		if (path === `${task}/subagents`) return json(res, { runs: [...runsAt(elapsed(), startedAt), ...(bugsOn ? [reviewerRun(Date.now())] : [])] });
 		if (path === `${task}/findings`) return json(res, { findings: bugsOn ? findings : [] });
+		if (path === `${task}/todos`)
+			return json(res, {
+				list: bugsOn
+					? {
+							updatedAt: new Date().toISOString(),
+							todos: [
+								{ content: 'Cache the marketplace catalog', status: 'completed', evidence: 'Catalog reads from the saved copy; 12 tests pass.' },
+								{ content: 'Refresh it in the background', status: 'completed' },
+								{ content: 'Fix what the reviewer confirmed', status: 'in_progress' },
+								{ content: 'Push and open the pull request', status: 'pending' },
+							],
+						}
+					: null,
+			});
 		if (path === `${task}/outputs`) return json(res, { source: 'live', at: null, outputs: [...viewerArtifacts].map(([path, file]) => ({ path, size: file.body.length, mtimeMs: 1 })) });
 		if (path === `${task}/output`) {
 			const file = viewerArtifacts.get(url.searchParams.get('path') ?? '');

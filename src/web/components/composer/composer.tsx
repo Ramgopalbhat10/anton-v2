@@ -10,7 +10,7 @@ import { type PendingChange, placeholders } from '@/components/thread/pending-se
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
 import { Btn, Icon, IconBtn, Kbd } from '@/components/kit/signal';
-import { TodoPill } from '@/components/composer/todo-pill';
+import { ComposerDock } from '@/components/composer/composer-dock';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import { isChat, type RunOn, type Session } from '@/lib/api/sessions';
 import type { ModelRoute } from '@/lib/api/plans';
@@ -87,9 +87,15 @@ export const Composer = memo(function Composer({
 	onSend,
 	onStop,
 	onPending,
+	idle = false,
+	asking = false,
 }: {
 	sessionId: string;
 	busy?: boolean;
+	/** No reply is running or about to: queued fixes may go. */
+	idle?: boolean;
+	/** The last reply ended on a question or a plan, which queued fixes never answer for you. */
+	asking?: boolean;
 	onSend: (text: string, images: ImageAttachment[]) => Promise<void>;
 	onStop: () => Promise<void>;
 	/** A message waiting on its files, for the thread to show as sent while they upload. */
@@ -210,14 +216,13 @@ export const Composer = memo(function Composer({
 				}
 			}}
 		>
-			<div className="mx-auto mb-1.5 flex max-w-[720px] justify-center empty:hidden">
-				<TodoPill sessionId={sessionId} busy={Boolean(busy)} />
-			</div>
+			<div className="relative mx-auto max-w-[720px]">
+			<Mascot mood={mood} className="absolute right-5 bottom-[calc(100%-1px)]" />
+			<ComposerDock sessionId={sessionId} busy={Boolean(busy)} idle={idle} asking={asking}>
 			<div
-				className="composer relative mx-auto flex max-w-[720px] flex-col gap-2 px-3 pt-3 pb-2"
+				className="composer relative flex flex-col gap-2 px-3 pt-3 pb-2"
 				{...attachments.dropZone}
 			>
-				<Mascot mood={mood} className="absolute right-5 bottom-[calc(100%-1px)]" />
 				{elements.length > 0 ? <ElementChips elements={elements} onRemove={(id) => setElements((current) => current.filter((item) => item.id !== id))} /> : null}
 				<AttachmentTray attachments={attachments} />
 				<ComposerInput
@@ -248,6 +253,8 @@ export const Composer = memo(function Composer({
 					{busy ? <IconBtn icon={Square} variant="secondary" label="Stop the agent" onClick={() => void stop()} disabled={stopping} /> : null}
 					<IconBtn type="submit" icon={ArrowUp} variant="inverse" label="Send message" disabled={!ready} />
 				</div>
+			</div>
+			</ComposerDock>
 			</div>
 		</form>
 	);

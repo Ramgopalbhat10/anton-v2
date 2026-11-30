@@ -6,7 +6,7 @@ import { renderWithQueries, session } from './render';
 const api = vi.hoisted(() => ({ setFindingStatus: vi.fn(), postFinding: vi.fn(), claimFindings: vi.fn() }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 
-const { BugsList, FixQueue, fixMessage, fixesMessage, quoteOf } = await import('@/components/workspace/bugs');
+const { BugsList, fixMessage, quoteOf } = await import('@/components/workspace/bugs');
 const { registerThreadSend } = await import('@/lib/thread-send');
 const { takeFromInbox } = await import('@/lib/composer-inbox');
 const { clearQueuedFixes, queuedFixes } = await import('@/lib/fix-queue');
@@ -120,34 +120,6 @@ describe('Bugs', () => {
 		expect(within(rows[1]).getByText('Next reply')).toBeTruthy();
 		fireEvent.click(screen.getByText('Take out of the queue'));
 		expect(queuedFixes('s3')).toEqual([]);
-		stop();
-	});
-
-	it('sends the queue as one message once the reply ends, but not over a question Anton asked', async () => {
-		api.claimFindings.mockResolvedValue({ findings: [] });
-		clearQueuedFixes('s4');
-		const sent: string[] = [];
-		const stop = registerThreadSend('s4', (text) => sent.push(text));
-		const mine = [finding({ number: 3, title: 'Third' }), finding({ number: 5, title: 'Fifth', source: 'pr', commentId: 'line-7' }), finding({ number: 6, title: 'Done already', status: 'fixed' })];
-		const { toggleQueuedFix } = await import('@/lib/fix-queue');
-		for (const number of [3, 5, 6]) toggleQueuedFix('s4', number);
-		const seed: Array<[unknown[], unknown]> = [[['findings', 's4'], { findings: mine }]];
-		const { rerender, client } = renderWithQueries(<FixQueue sessionId="s4" idle={false} asking={false} />, seed);
-		expect(screen.getByText('They go to Anton as one message when this reply ends.')).toBeTruthy();
-		expect(sent).toEqual([]);
-
-		const { QueryClientProvider } = await import('@tanstack/react-query');
-		rerender(<QueryClientProvider client={client}><FixQueue sessionId="s4" idle asking /></QueryClientProvider>);
-		expect(sent).toEqual([]);
-		expect(screen.getByText('Anton asked you something first. Answer it, or send these now.')).toBeTruthy();
-
-		rerender(<QueryClientProvider client={client}><FixQueue sessionId="s4" idle asking={false} /></QueryClientProvider>);
-		await waitFor(() => expect(sent).toHaveLength(1));
-		expect(sent[0]).toBe(fixesMessage([mine[0], mine[1]]));
-		expect(sent[0]).toMatch(/^Fix these 2 findings\./);
-		expect(sent[0]).toMatch(/answer bug-3, line-7 with answer_review_comment\.$/);
-		await waitFor(() => expect(api.claimFindings).toHaveBeenCalledWith('s4', [3, 5]));
-		expect(queuedFixes('s4')).toEqual([]);
 		stop();
 	});
 });

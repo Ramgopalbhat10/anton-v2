@@ -544,10 +544,10 @@ export function RunFindings({ sessionId, runId, className }: { sessionId: string
 }
 
 /**
- * Above the composer while fixes are queued. Once the reply ends they go as one message, unless Anton ended by asking you
- * something: then they wait for Send now, so they never answer its question for you.
+ * Sends the queued fixes as one message once the reply ends, unless Anton ended by asking you something: then they wait
+ * for Send now, so they never answer its question for you. Mounted with the composer, so it runs whatever is open.
  */
-export function FixQueue({ sessionId, idle, asking }: { sessionId: string; idle: boolean; asking: boolean }) {
+export function useFixQueueSender(sessionId: string, idle: boolean, asking: boolean) {
 	const queue = useQueuedFixes(sessionId);
 	const findings = useQuery({ ...taskQueries.findings(sessionId), enabled: queue.length > 0 }).data?.findings;
 	const sendFixes = useSendFixes(sessionId);
@@ -568,24 +568,5 @@ export function FixQueue({ sessionId, idle, asking }: { sessionId: string; idle:
 		if (empty) clearQueuedFixes(sessionId);
 		else if (ready && idle && !asking) send();
 	});
-	if (queue.length === 0) return null;
-	return (
-		<div role="status" className="in-callout in-callout--accent mx-auto mt-2 mb-1 flex w-[calc(100%-32px)] max-w-[720px] items-center gap-2.5 py-1.5 pr-1.5 pl-3 sm:pr-16">
-			<Icon icon={Wrench} size={14} className="shrink-0 text-(--accent-text)" />
-			<span className="flex min-w-0 flex-1 flex-col">
-				<span className="truncate text-body text-(--text)">
-					{queue.length === 1 ? '1 fix' : `${queue.length} fixes`} queued <span className="in-num text-(--text-3)">{queue.map((number) => `bug-${number}`).join(', ')}</span>
-				</span>
-				<Caption>{idle ? 'Anton asked you something first. Answer it, or send these now.' : 'They go to Anton as one message when this reply ends.'}</Caption>
-			</span>
-			{idle ? (
-				<Btn size="sm" variant="primary" disabled={!ready} onClick={send}>
-					Send now
-				</Btn>
-			) : null}
-			<Btn size="sm" variant="ghost" onClick={() => clearQueuedFixes(sessionId)}>
-				Clear
-			</Btn>
-		</div>
-	);
+	return { queue, items, ready, send, waiting: idle && asking };
 }

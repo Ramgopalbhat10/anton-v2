@@ -3,20 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ExternalLink,
-  FileDiff,
   GitMerge,
   MessageCircleQuestion,
 } from "@/lib/icons";
-import { createContext, memo, useContext, useMemo, useState } from "react";
-import { FileIcon, FileIcons } from "@/components/marks/file-icons";
-import { DiffBars, PathName } from "@/components/kit/instrument";
-import { Badge, Btn, DiffStat, Icon } from "@/components/kit/signal";
+import { createContext, memo, useContext, useState } from "react";
+import { Badge, Btn, Icon } from "@/components/kit/signal";
 import { MergeBox, MergeMethodMenu, mergeLabel, type MergeMethod } from '@/components/workspace/pr-merge';
 import { field } from "@/components/thread/tool-describe";
 import { api } from "@/lib/api";
-import { type FileDiff as Diff, parsePatch } from "@/lib/diff";
 import { cn } from "@/lib/utils";
-import { focusChange, ShowPanel } from "@/lib/workspace";
 
 export type ReplyActions = { send: (text: string) => void; busy: boolean };
 export const ReplyActions = createContext<ReplyActions>({
@@ -188,98 +183,6 @@ function AnsweredCard({
       </p>
     </section>
   );
-}
-
-export const ChangesCard = memo(function ChangesCard({
-  sessionId,
-  paths,
-}: {
-  sessionId: string;
-  paths?: string[];
-}) {
-  const showPanel = useContext(ShowPanel);
-  const changes = useQuery({
-    queryKey: ["changes", sessionId, "unpushed"],
-    queryFn: () => api.changes(sessionId),
-  });
-  const files = useChangedFiles(changes.data?.patch, paths);
-  if (files.length === 0) return null;
-  const added = files.reduce((sum, file) => sum + file.added, 0);
-  const removed = files.reduce((sum, file) => sum + file.removed, 0);
-  const open = (path: string) => {
-    focusChange(sessionId, path);
-    showPanel("Changes");
-  };
-  return (
-    <FileIcons>
-      <section className="in-card overflow-hidden" aria-label={paths ? "Files changed" : "Unpushed changes"}>
-        <header className="flex h-9 items-center gap-2 px-3">
-          <Icon icon={FileDiff} size={13} className="text-(--text-3)" />
-          <span className="min-w-0 flex-1 truncate text-small text-(--text-2)">
-            {paths ? (files.length === 1 ? "1 file changed" : `${files.length} files changed`) : (files.length === 1 ? "1 unpushed file" : `${files.length} unpushed files`)}
-          </span>
-          <span className="in-num text-small">
-            <DiffStat added={added} removed={removed} />
-          </span>
-        </header>
-        <div className="flex flex-col gap-px border-t border-(--line) p-1">
-          {files.slice(0, 12).map((file) => (
-            <button
-              key={file.path}
-              type="button"
-              onClick={() => open(file.path)}
-              title={`Open ${file.path} in Changes`}
-              className="flex h-7 items-center gap-2 rounded-control px-2 text-left outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
-            >
-              <FileIcon path={file.path} />
-              <PathName path={file.path} className="flex-1" />
-              <span className="in-num shrink-0 text-micro">
-                <DiffStat added={file.added} removed={file.removed} />
-              </span>
-              <DiffBars added={file.added} removed={file.removed} />
-            </button>
-          ))}
-          {files.length > 12 ? (
-            <button
-              type="button"
-              onClick={() => showPanel("Changes")}
-              className="h-7 rounded-control px-2 text-left text-small text-(--text-3) hover:bg-(--bg-hover)"
-            >
-              {files.length - 12} more in Changes
-            </button>
-          ) : null}
-        </div>
-      </section>
-    </FileIcons>
-  );
-});
-
-/** The task's diff, kept to the files this turn wrote; a file changed back to how it was is left out. */
-function useChangedFiles(patch: string | undefined, paths?: string[]): Diff[] {
-  const key = paths?.join("\n");
-  return useMemo(() => {
-    if (!patch) return [];
-    return parsedFiles(patch).filter((file) =>
-      !paths || paths.some(
-        (path) =>
-          file.path === path ||
-          file.path.endsWith(`/${path}`) ||
-          path.endsWith(`/${file.path}`),
-      ),
-    );
-  }, [patch, key]);
-}
-
-/** The last patch parsed, since every reply's card reads the same one. */
-const parsed = new Map<string, Diff[]>();
-function parsedFiles(patch: string): Diff[] {
-  let files = parsed.get(patch);
-  if (!files) {
-    files = parsePatch(patch);
-    parsed.clear();
-    parsed.set(patch, files);
-  }
-  return files;
 }
 
 /** Only fetch the full PR when the user asks to merge, not on every reply or agent step. */

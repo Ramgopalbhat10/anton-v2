@@ -60,17 +60,6 @@ function statusFor(agent: UseFlueAgentResult): StatusTone | null {
 	return null;
 }
 
-/** Current unpushed work, available even when the workspace is closed. */
-export function HeaderChanges({ sessionId, onShowPanel }: { sessionId: string; onShowPanel: (name: PanelName) => void }) {
-	const { files } = useChanges(sessionId);
-	if (!files.length) return null;
-	const added = files.reduce((sum, file) => sum + file.added, 0);
-	const removed = files.reduce((sum, file) => sum + file.removed, 0);
-	return <button type="button" onClick={() => onShowPanel('Changes')} aria-label={`Open Changes: ${files.length} ${files.length === 1 ? 'file' : 'files'}, ${added} additions, ${removed} deletions`} className="inline-flex shrink-0 items-center gap-1.5 rounded-control px-2 py-1 text-micro text-(--text-2) hover:bg-(--bg-hover) outline-none focus-visible:shadow-(--focus)">
-		<Icon icon={FileDiff} size={13} /><span className="in-num whitespace-nowrap">{files.length} {files.length === 1 ? 'file' : 'files'}</span><span className="in-num hidden sm:inline"><DiffStat added={added} removed={removed} /></span>
-	</button>;
-}
-
 function BranchPill({ branch }: { branch: string }) {
 	const [copied, setCopied] = useState(false);
 	useEffect(() => {
@@ -140,7 +129,6 @@ const TaskHeader = memo(function TaskHeader({
 			<span className="min-w-0 flex-1" />
 			{session && !isChat(session) && session.workspace && session.branch ? <BranchPill branch={session.branch} /> : null}
 			{session ? <PullRequestChip session={session} /> : null}
-			{session && !isChat(session) ? <HeaderChanges sessionId={session.id} onShowPanel={onShowPanel} /> : null}
 			{session ? <TaskMenu session={session} onRename={() => onRenamingChange(true)} onAskForPullRequest={onAskForPullRequest} /> : null}
 			{!workspaceOpen ? <IconBtn icon={PanelRight} size="sm" label="Show workspace" onClick={onOpenWorkspace} /> : null}
 		</header>
