@@ -51,6 +51,7 @@ describe('Tasks and Reviews', () => {
 		const merged = within(screen.getByText('Add a tasks page').closest('a')!);
 		expect(merged.getByText('web')).toBeTruthy();
 		expect(merged.getByText('claude-sonnet-4.5')).toBeTruthy();
+		expect(merged.getByText('claude-sonnet-4.5').parentElement?.querySelector('svg')).toBeTruthy();
 		// The pull request's colour says it merged; no word repeats it.
 		expect(merged.getByText(/#7/).textContent).toBe('#7');
 		const chat = within(screen.getByText('Chat about the deploy').closest('a')!);

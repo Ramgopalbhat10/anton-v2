@@ -3,6 +3,7 @@ import { Github, MessageSquare } from '@/lib/icons';
 import { Icon } from '@/components/kit/signal';
 import { TaskStatusIcon } from '@/components/marks/task-status';
 import { PrStatus } from '@/components/marks/pr-status';
+import { ModelLogo } from '@/components/marks/model-marks';
 import { isChat, repoShort, type Session } from '@/lib/api/sessions';
 import { dollars, when } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -33,7 +34,16 @@ export function TaskRow({ session, modelName, active = false }: { session: Sessi
 					</>
 				) : null}
 			</span>
-			<span className="hidden w-[120px] shrink-0 truncate text-small text-(--text-3) lg:inline">{session.model ? modelName(session.model) : null}</span>
+			<span className="hidden w-[120px] shrink-0 items-center gap-1.5 text-small text-(--text-3) lg:inline-flex">
+				{session.model ? (
+					<>
+						<ModelLogo model={session.model} size={14} />
+						<span className="truncate" title={session.model}>
+							{modelName(session.model)}
+						</span>
+					</>
+				) : null}
+			</span>
 			<span className="in-num hidden w-[64px] shrink-0 text-right text-small text-(--text-3) sm:inline">{session.usage.cost ? dollars(session.usage.cost) : null}</span>
 			<span className="in-num w-11 shrink-0 text-right text-small text-(--text-3)" title={new Date(session.createdAt).toLocaleString()}>
 				{when(session.createdAt)}
