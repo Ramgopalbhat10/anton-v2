@@ -66,7 +66,8 @@ export function useTodos(id: string) {
 		defineTool({
 			name: 'update_todos',
 			description:
-				'Your todo list for the work in hand. Write it whole with todos as you start, and again only to reword, reorder, add or drop items or for new work: it replaces the list before. ' +
+				'Your todo list for the work in hand, which the user follows as your progress. Use it for any work of three or more steps (a bug fix, a feature, a change across files), not for a quick question or a one-step change. ' +
+				'Write it whole with todos as you start, and again only to reword, reorder, add or drop items or for new work: it replaces the list before. ' +
 				'For status updates send only changes, the items that changed by number. Keep one item in_progress at a time.',
 			input: TODOS_INPUT,
 			run: async ({ data, toolCallId }) => ({ output: await updateTodos(id, data, toolCallId) }),
