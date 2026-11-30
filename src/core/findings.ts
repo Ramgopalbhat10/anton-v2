@@ -59,3 +59,30 @@ export function fixSeveritiesFrom(stored: { fixSeverities?: unknown; fixLowFindi
 	if (Array.isArray(stored.fixSeverities)) return SEVERITIES.filter((severity) => (stored.fixSeverities as unknown[]).includes(severity));
 	return stored.fixLowFindings === true ? [...SEVERITIES] : [...DEFAULT_FIX_SEVERITIES];
 }
+
+const listed = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : (items[0] ?? ''));
+
+/**
+ * What `report_findings` tells the reviewer subagent, whose answer is all the agent reads of the review. In prod (Nov 2026)
+ * that answer gave a low finding its fix like any other, and the agent weighed fixing it although Fix on its own left low
+ * ones to the user. So the findings outside `fix` reach the agent only as ids marked the user's, with no fix to follow,
+ * and the answer ends on one line that says which ids the agent fixes.
+ */
+export function reviewerHandoff(recorded: { number: number; title: string; severity: Severity }[], fix: readonly Severity[]): string {
+	const named = `Recorded ${recorded.map((finding) => `${finding.title} as ${findingRef(finding.number)}`).join('; ')}.`;
+	const agents = recorded.filter((finding) => fix.includes(finding.severity)).map((finding) => findingRef(finding.number));
+	const users = recorded.filter((finding) => !fix.includes(finding.severity));
+	if (users.length === 0) return `${named} Name each by its id in your answer.`;
+	const ids = users.map((finding) => findingRef(finding.number));
+	const theirs = `${listed(ids)} ${ids.length === 1 ? 'stays' : 'stay'} with the user`;
+	const covers = fix.length ? `the user's settings have the agent fix only ${listed([...fix])} findings` : 'the user fixes every finding themselves';
+	const last = agents.length
+		? `Fix only ${listed(agents)}. ${theirs}: do not change code for ${ids.length === 1 ? 'it' : 'them'} or answer ${ids.length === 1 ? 'it' : 'them'}.`
+		: `Fix none of these: ${theirs}. Do not change code for ${ids.length === 1 ? 'it' : 'them'} or answer ${ids.length === 1 ? 'it' : 'them'}.`;
+	return [
+		named,
+		`${users.map((finding) => `${findingRef(finding.number)} (${finding.severity})`).join(', ')} ${users.length === 1 ? 'is' : 'are'} the user's, not the agent's: ${covers}.`,
+		`In your answer, name each of those once by its id, severity, file and title under "Left for the user", with no fix and no how-to; report the rest in full, each by its id.`,
+		`End your answer with this line, exactly: ${last}`,
+	].join(' ');
+}

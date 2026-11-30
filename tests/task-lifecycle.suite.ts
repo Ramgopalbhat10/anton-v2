@@ -137,6 +137,7 @@ const fakeHost: GitHost = {
 	reviewThreads: async () => [
 		{ id: 'line-2', path: 'README.md', line: 1, resolved: false, outdated: true, comments: [{ author: 'ada', body: '**Bug · medium**\n\nSays reviewed twice.', at: '1' }, { author: 'ada', body: '**Not changed:** It does not.\n\n<!-- anton-answer -->', at: '2' }] },
 		{ id: 'line-3', path: 'src/a.ts', line: 4, resolved: true, outdated: false, comments: [{ author: 'ada', body: 'Old one.', at: '1' }] },
+		{ id: 'line-4', path: 'src/a.ts', line: 9, resolved: false, outdated: false, comments: [{ author: 'ada', body: '**Bug · low**\n\nA stray space.', at: '1' }] },
 	],
 	accountName: async () => 'Ada Lovelace',
 	listRepos: async () => ['acme/demo', 'acme/removed', 'acme/other'],
@@ -1458,6 +1459,8 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.match(open, /^\[line-2\] README\.md:1 \(open, outdated: its lines have changed since\)\n  @ada: \*\*Bug · medium\*\*/);
 	assert.match(open, /@ada: \*\*Not changed:\*\* It does not\.$/m, 'answers read as text, without their mark');
 	assert.doesNotMatch(open, /Old one/);
+	assert.match(open, /^\[line-4\] src\/a\.ts:9 \(open, the user's to fix \(Settings › Fix on its own\): leave it unless the user asked you to fix it\)$/m, 'a low thread left open reads as the user\'s, not as work');
+	assert.doesNotMatch(open.split('[line-4]')[0], /the user's to fix/, 'a medium one stays the agent\'s');
 	assert.match(open, /1 resolved thread not shown; pass all to see them\./);
 	assert.match(await readReviewThreads(session.id, { all: true }), /\[line-3\] src\/a\.ts:4 \(resolved\)\n  @ada: Old one\./);
 	assert.match(await answerReviewComment(session.id, { comment: 'line-2', verdict: 'question', note: 'Keep both headings?' }), /stays open[\s\S]*ask tool, with two to four options/);
