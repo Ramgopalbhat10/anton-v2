@@ -93,7 +93,9 @@ export async function recordContext(event: ContextEvent): Promise<void> {
 	pending.delete(`${id} ${event.turnId}`);
 	const usage = event.response?.usage;
 	if (!estimates || !usage) return;
-	const used = callContext(event.response?.responseId) || usage.totalTokens || (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+	const noted = callContext(event.response?.responseId);
+	if (noted === 0) return;
+	const used = noted || usage.totalTokens || (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 	if (!used) return;
 	// The reply joins the conversation, so it counts with the messages.
 	const snapshot: Snapshot = {

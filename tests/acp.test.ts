@@ -760,6 +760,29 @@ test('a turn measured call by call does not book its summed total onto the last 
 	conv.close();
 });
 
+test('a turn billed with no call context of its own names none, not the turn before\'s', async () => {
+	const { acp, conv, seen } = rig(async () => ({ content: [], isError: false }));
+	conv.send([{ type: 'text', text: 'hi' }]);
+	await answer(acp, 'initialize', { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: 'oauth-personal' }] });
+	await answer(acp, 'authenticate', {});
+	await answer(acp, 'session/new', { sessionId: 's', configOptions: [{ id: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }] }] });
+	const prompts = () => parse(acp.sent).filter((m) => m.method === 'session/prompt');
+	const stops = () => seen.filter((e): e is Extract<RuntimeEvent, { type: 'message_stop' }> => e.type === 'message_stop');
+	await until(() => prompts().length === 1, 'the first prompt');
+	acp.incoming.push(update('s', { sessionUpdate: 'usage_update', used: 30_000, size: 1_000_000 }));
+	acp.incoming.push(chunk('s', 'agent_message_chunk', 'One.'));
+	acp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: prompts()[0].id, result: { stopReason: 'end_turn', usage: { inputTokens: 90_000, outputTokens: 300 } } }));
+	await until(() => seen.filter((e) => e.type === 'turn_end').length === 1, 'the first turn_end');
+	assert.equal(stops().at(-1)?.context, 30_000);
+	conv.send([{ type: 'text', text: 'again' }]);
+	await until(() => prompts().length === 2, 'the second prompt');
+	acp.incoming.push(chunk('s', 'agent_message_chunk', 'Two.'));
+	acp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: prompts()[1].id, result: { stopReason: 'end_turn', usage: { inputTokens: 2_600_000, outputTokens: 4000 } } }));
+	await until(() => seen.filter((e) => e.type === 'turn_end').length === 2, 'the second turn_end');
+	assert.equal(stops().at(-1)?.context, 0, 'the bill is no reading of the window');
+	conv.close();
+});
+
 test('an agent that reports only its turn total still gets it, and a turn ending after a tool result answers that step', async () => {
 	const delivered: RuntimeToolOutput[] = [];
 	const { acp, mcp, conv, seen } = rig(async () => {

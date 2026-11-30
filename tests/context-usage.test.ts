@@ -250,6 +250,13 @@ test('an ACP turn’s summed usage on its last step does not read as the context
 	assert.equal(view.used, 180_000);
 	assert.equal(view.window, 1_000_000);
 	assert.equal(view.autocompactAt, 980_000, 'the window less its reserve, not Compact at');
+
+	// A turn billed with no call context measured keeps the last reading rather than showing the bill.
+	noteCallContext('acp-1234-9', 0);
+	const next = { ...base, turnId: 'a2' };
+	await recordContext({ type: 'turn_request', ...next, request });
+	await recordContext({ type: 'turn', ...next, request, response: { responseId: 'acp-1234-9', usage: { input: 2_600_000, output: 4000, cacheRead: 0, cacheWrite: 0, totalTokens: 2_604_000 } } });
+	assert.equal((await contextView('acp')).used, 180_000);
 });
 
 test('agents that keep their own context get no threshold compaction', () => {

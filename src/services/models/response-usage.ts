@@ -96,11 +96,15 @@ export function countReplyCall(event: TurnEvent): void {
 	}
 	// Compaction's summaries are billed with the agent's calls, but the window is measured on the agent's own.
 	if (main && (event.purpose === undefined || event.purpose === 'agent')) {
-		const context = callContext(event.response.responseId) || contextOf(event.response.usage);
-		reply.peak = Math.max(reply.peak, context);
-		reply.last = context;
-		const compacted = reply.compactions.at(-1);
-		if (compacted && compacted.after === null) compacted.after = context;
+		// 0: the call's usage is an ACP turn's bill with no context measured, so it says nothing of the window.
+		const noted = callContext(event.response.responseId);
+		if (noted !== 0) {
+			const context = noted || contextOf(event.response.usage);
+			reply.peak = Math.max(reply.peak, context);
+			reply.last = context;
+			const compacted = reply.compactions.at(-1);
+			if (compacted && compacted.after === null) compacted.after = context;
+		}
 		if (event.request?.requestedModel) reply.model = unrouted(`${gateway}/${event.request.requestedModel}`);
 	}
 	if (ESTIMATED.has(gateway)) reply.estimated = true;

@@ -11,10 +11,11 @@ const state = globalThis as typeof globalThis & { [mapKey]?: Map<string, number>
 const contexts = (state[mapKey] ??= new Map<string, number>());
 
 export function noteCallContext(responseId: string | undefined, tokens: number): void {
-	if (!responseId || !(tokens > 0)) return;
+	if (!responseId || !(tokens >= 0)) return;
 	contexts.set(responseId, tokens);
 	// Subagents' and other agents' calls are noted too and nobody reads them, so only the newest few are kept.
 	if (contexts.size > KEPT) contexts.delete(contexts.keys().next().value!);
 }
 
+/** 0 when the step's usage is a bill with no context measured: it is no reading of the window at all. */
 export const callContext = (responseId: string | undefined): number | undefined => (responseId ? contexts.get(responseId) : undefined);

@@ -83,6 +83,15 @@ test('a call that holds an ACP turn’s total counts as the context it named, an
 	assert.equal(reply.peak, 180_000);
 	assert.equal(reply.last, 180_000);
 	assert.equal(replyTotal(reply).inputTokens, 150_000 + 2_600_000);
+
+	// A bill with no context measured leaves the peak alone, and is still counted and names the model.
+	startReply('acp-unmeasured');
+	noteCallContext('acp-unmeasured-end', 0);
+	countReplyCall({ ...turn({ instanceId: 'acp-unmeasured', purpose: 'agent', request }, usage(2_600_000, 4000)), response: { responseId: 'acp-unmeasured-end', usage: usage(2_600_000, 4000) } });
+	const unmeasured = finishReply('acp-unmeasured')!;
+	assert.equal(unmeasured.peak, 0);
+	assert.equal(unmeasured.model, 'antigravity/gemini-4-neon');
+	assert.equal(unmeasured.main.inputTokens, 2_600_000);
 });
 
 test('a compaction that ends the reply has no size after it, and one with no size given takes the last call’s', () => {

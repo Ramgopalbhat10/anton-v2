@@ -298,7 +298,7 @@ class AcpConversation implements RuntimeConversation {
 	private segUsage: RuntimeUsage | null = null;
 	/** The context of this session's last model call, the prefix the next call can read from the model's cache. */
 	private lastContext = 0;
-	/** The context of the last call that reported one, output included: what the window holds, which a turn's summed total is not. */
+	/** This turn's last reported call context, output included: what the window holds, which a turn's summed total is not. 0 when no call reported one. */
 	private callContext = 0;
 	/** The last turn total, for the step log line. */
 	private lastTotal: RuntimeUsage | null = null;
@@ -405,7 +405,7 @@ class AcpConversation implements RuntimeConversation {
 		this.push({ type: 'message_delta', stopReason, usage });
 		// A turn total booked here holds every call the steps missed; the window holds only the last one.
 		const summed = USAGE_KEYS.some((key) => usage[key]);
-		this.push(summed && this.callContext ? { type: 'message_stop', context: this.callContext } : { type: 'message_stop' });
+		this.push(summed ? { type: 'message_stop', context: this.callContext } : { type: 'message_stop' });
 		this.seg.open = false;
 		this.book({ ...(this.segUsage ?? ZERO_USAGE), ...usage });
 	}
@@ -797,6 +797,7 @@ class AcpConversation implements RuntimeConversation {
 		this.ttftMs = null;
 		this.turnMeasured = false;
 		this.turnBooked = { ...ZERO_USAGE };
+		this.callContext = 0;
 		this.lastTotal = null;
 		this.stalled = false;
 		this.turnRunning = true;

@@ -547,7 +547,7 @@ export function runtimeProvider(
 						const { input, output: written, cacheRead, cacheWrite } = output.usage;
 						if (!input && !written && !cacheRead && !cacheWrite && !plan.turnUsage) Object.assign(output.usage, estimatedUsage(context, output.content));
 						output.usage.totalTokens = output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
-						if (event.context) noteCallContext(output.responseId, event.context);
+						if (event.context !== undefined) noteCallContext(output.responseId, event.context);
 						calculateCost(model, output.usage);
 						if (calls.length) {
 							// The agent now calls each of Anton's tools and waits; Flue runs them and the next step delivers the results.
