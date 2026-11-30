@@ -70,14 +70,19 @@ export function useFollowLatest(ref: RefObject<HTMLElement | null>, { enabled = 
 		pin(true);
 		el.scrollTop = el.scrollHeight;
 		let last = el.scrollTop;
+		let lastHeight = el.scrollHeight;
 		// A finger on the screen holds the view still, so the page never moves under it.
 		let touching = false;
 		const stick = () => {
+			// Content that fits has nothing below it, so there is no latest to jump to.
+			if (!pinned.current && !navigating.current && el.scrollHeight <= el.clientHeight) pin(true);
 			if (pinned.current && !touching) el.scrollTop = el.scrollHeight;
 			last = el.scrollTop;
+			lastHeight = el.scrollHeight;
 		};
 		const onScroll = () => {
 			const top = el.scrollTop;
+			const height = el.scrollHeight;
 			// Smooth navigation starts within the bottom slack: do not repin while
 			// its intermediate scroll events are arriving.
 			if (navigating.current) {
@@ -88,8 +93,9 @@ export function useFollowLatest(ref: RefObject<HTMLElement | null>, { enabled = 
 			// Growth below never moves scrollTop, so only the reader's own scroll up lets go.
 			if (atBottom(el)) {
 				if (!pinned.current) pin(true);
-			} else if (top < last && pinned.current) pin(false);
+			} else if (top < last && pinned.current && height >= lastHeight) pin(false); // a shorter page clamps scrollTop without the reader scrolling up
 			last = top;
+			lastHeight = height;
 		};
 		const onWheel = (event: WheelEvent) => {
 			cancelNavigation();

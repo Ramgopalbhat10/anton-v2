@@ -112,6 +112,32 @@ describe('useFollowLatest', () => {
 		} finally { vi.unstubAllGlobals(); }
 	});
 
+	it('stays pinned when the page shrinks under the view, and shows no chip when the content fits', () => {
+		let resize = () => {};
+		vi.stubGlobal('ResizeObserver', class {
+			constructor(callback: () => void) { resize = callback; }
+			observe() {}
+			disconnect() {}
+		});
+		try {
+			render(<Feed />);
+			const scroller = sized(screen.getByTestId('scroller'));
+			scrollTo(scroller, 1500);
+			// A trace collapses: the browser clamps scrollTop to the shorter page, which is no scroll up by the reader.
+			Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 1200 });
+			scrollTo(scroller, 700);
+			Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 2000 });
+			expect(screen.queryByRole('button', { name: /Jump to latest/ })).toBeNull();
+
+			scrollTo(scroller, 1500);
+			scrollTo(scroller, 900);
+			expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeTruthy();
+			Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 400 });
+			act(() => resize());
+			expect(screen.queryByRole('button', { name: /Jump to latest/ })).toBeNull();
+		} finally { vi.unstubAllGlobals(); }
+	});
+
 	it('recovers following if a navigation never moves', () => {
 		vi.useFakeTimers();
 		try {
