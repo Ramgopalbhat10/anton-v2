@@ -11,6 +11,7 @@ import { BugsList, useFindings } from '@/components/workspace/bugs';
 import { PR_ICON, prChipStyle, prColor, prTone } from '@/components/marks/pr-status';
 import { Avatar, EmptyState, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
+import type { Finding } from '@/lib/api/findings';
 import type { CheckRun, DiscussionEntry, PullRequestDetail, PullRequestItem, PullRequestState } from '@/lib/api/workspace';
 import { parsePatch } from '@/lib/diff';
 import { age } from '@/lib/format';
@@ -94,6 +95,10 @@ const CHECK_ICON = { passed: CircleCheck, failed: CircleX, pending: CircleDot, s
 const CHECK_TONE = { passed: prTone('passed'), failed: prTone('failing'), pending: prTone('running'), skipped: 'var(--text-4)' } as const;
 
 type Section = PullSectionName;
+
+function belongsToPull(finding: Finding, item: PullRequestItem, only: boolean): boolean {
+	return finding.prUrl === item.url || (finding.prUrl === null && (item.current || only));
+}
 
 /** Line comments grouped into threads: starters carry their replies, so the inline card reads like the host's conversation. */
 function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
@@ -275,14 +280,24 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 	const pull = detail.data;
 	const found = useFindings(sessionId);
 	// Those found before the pull request opened belong to the one the task works on now.
-	const bugs = (found.data?.findings ?? []).filter((finding) => finding.prUrl === item.url || (finding.prUrl === null && (item.current || pulls.length === 1)));
+	const findings = found.data?.findings ?? [];
+	const only = pulls.length === 1;
+	const bugs = findings.filter((finding) => belongsToPull(finding, item, only));
 	const hasBugs = bugs.length > 0;
 	const needYou = bugs.filter((finding) => finding.status === 'open').length;
+	const hasOpenBugs = needYou > 0;
+	const openIn = (candidate: PullRequestItem) => findings.some((finding) => finding.status === 'open' && belongsToPull(finding, candidate, only));
+	const bugPull = hasOpenBugs ? undefined : (pulls.find((candidate) => candidate.current && openIn(candidate)) ?? pulls.find(openIn));
 	useEffect(() => {
-		if (!requested || !pull || !found.data) return;
-		if (requested.section !== 'bugs' || hasBugs) setSection(requested.section);
+		if (!requested || !found.data) return;
+		if (requested.section === 'bugs' && !hasOpenBugs && bugPull) {
+			onSelect(bugPull.number);
+			return;
+		}
+		if (!pull) return;
+		if (requested.section !== 'bugs' || hasOpenBugs) setSection(requested.section);
 		clearFocusedPullSection(sessionId, requested.at);
-	}, [found.data, hasBugs, pull, requested, sessionId]);
+	}, [bugPull, found.data, hasOpenBugs, onSelect, pull, requested, sessionId]);
 	const header = page ? (
 		<div className="flex shrink-0 flex-col gap-2">
 			<h2 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em] text-pretty text-(--text)">{pull?.title ?? item.title}</h2>

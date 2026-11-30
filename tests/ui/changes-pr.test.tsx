@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { focusPullSection, setChangesScope } from '@/lib/workspace';
 import type { Finding } from '@/lib/api/findings';
@@ -32,7 +33,7 @@ function findDiffSpan(container: HTMLElement, text: string): HTMLSpanElement | u
 
 const { GitTab } = await import('@/components/workspace/git-tab');
 const { PullRequestCard } = await import('@/components/thread/reply-cards');
-const { PrTab } = await import('@/components/workspace/pr-tab');
+const { PrTab, PullView } = await import('@/components/workspace/pr-tab');
 
 const patch = (path: string, line: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,0 +1,1 @@\n+${line}\n`;
 
@@ -152,6 +153,12 @@ const finding = (patch: Partial<Finding> = {}): Finding => ({
 	...patch,
 });
 
+function ChosenPulls({ sessionId, pulls: list, initial }: { sessionId: string; pulls: PullRequestItem[]; initial: number }) {
+	const [chosen, setChosen] = useState<number | null>(initial);
+	const shown = list.find((pull) => pull.number === chosen) ?? list.find((pull) => pull.current) ?? list[0];
+	return <PullView key={shown.url} sessionId={sessionId} item={shown} pulls={list} onSelect={setChosen} ownWork />;
+}
+
 describe('PR', () => {
 	it('merges the current PR from its reply after verifying it and a second click', async () => {
 		const url = 'https://github.com/acme/demo/pull/13';
@@ -228,6 +235,24 @@ describe('PR', () => {
 			[['session', id], session({ id })],
 			[['findings', id], { findings: [finding()] }],
 		]);
+		const tab = await screen.findByRole('tab', { name: /Bugs/ });
+		await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+		expect(screen.getByText('A problem')).toBeTruthy();
+	});
+
+	it('moves from a selected historical PR to the one whose findings Bugs was asked for', async () => {
+		const id = 's-prbug-history';
+		const list = [item(13, 'open', true), item(12, 'merged', false)];
+		api.pull.mockReset().mockImplementation(async (_id: string, number: number) => detail(number, number === 12 ? { state: 'merged', mergedBy: 'ada' } : {}));
+		renderWithQueries(<ChosenPulls sessionId={id} pulls={list} initial={12} />, [
+			[['session', id], session({ id })],
+			[['findings', id], { findings: [finding(), finding({ id: 'f2', ref: 'bug-2', number: 2, status: 'fixed', prUrl: list[1].url, title: 'Old problem' })] }],
+		]);
+		expect(await screen.findByRole('heading', { name: 'Change 12' })).toBeTruthy();
+
+		focusPullSection(id, 'bugs');
+
+		expect(await screen.findByRole('heading', { name: 'Change 13' })).toBeTruthy();
 		const tab = await screen.findByRole('tab', { name: /Bugs/ });
 		await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
 		expect(screen.getByText('A problem')).toBeTruthy();
