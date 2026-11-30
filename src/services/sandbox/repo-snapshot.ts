@@ -58,10 +58,20 @@ async function unpack(repo: string, sha: string, dir: string): Promise<Entry[]> 
 	return entries.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
+/** A build still unpacking has no index yet; removing it would leave its snapshot without the files its index lists. */
+const PARTIAL_MS = 60 * 60_000;
+
 async function evict(): Promise<void> {
 	const names = await readdir(root()).catch(() => [] as string[]);
+	const partial = names.filter((name) => name.includes('.partial-'));
+	const abandoned = await Promise.all(
+		partial.map(async (name) => ((await stat(path.join(root(), name)).catch(() => null))?.mtimeMs ?? 0) < Date.now() - PARTIAL_MS),
+	);
+	await Promise.all(partial.filter((_, index) => abandoned[index]).map((name) => rm(path.join(root(), name), { recursive: true, force: true })));
 	const used = await Promise.all(
-		names.map(async (name) => ({ name, at: (await stat(path.join(root(), name, INDEX)).catch(() => null))?.mtimeMs ?? 0 })),
+		names
+			.filter((name) => !name.includes('.partial-'))
+			.map(async (name) => ({ name, at: (await stat(path.join(root(), name, INDEX)).catch(() => null))?.mtimeMs ?? 0 })),
 	);
 	const stale = used.sort((a, b) => b.at - a.at).slice(KEEP);
 	await Promise.all(stale.map(({ name }) => rm(path.join(root(), name), { recursive: true, force: true })));
@@ -92,10 +102,16 @@ async function build(repo: string, sha: string, key: string): Promise<Snapshot> 
 	}
 }
 
+const keyOf = (repo: string, sha: string) => `${repo.replace('/', '__')}@${sha}`;
+
 export function snapshot(repo: string, sha: string): Promise<Snapshot> {
-	const key = `${repo.replace('/', '__')}@${sha}`;
+	const key = keyOf(repo, sha);
 	let pending = loaded.get(key);
-	if (!pending) {
+	if (pending) {
+		// Marks it used, so eviction keeps the snapshots read most recently.
+		const now = new Date();
+		void pending.then(({ dir }) => utimes(path.join(dir, INDEX), now, now)).catch(() => undefined);
+	} else {
 		pending = build(repo, sha, key);
 		loaded.set(key, pending);
 		pending.catch(() => loaded.delete(key));
@@ -109,7 +125,19 @@ export async function snapshotFiles(repo: string, sha: string): Promise<RepoFile
 	const stored = new Set(entries.filter((entry) => entry.stored).map((entry) => entry.path));
 	return {
 		paths: [...stored],
-		read: async (file) => (stored.has(file) ? new Uint8Array(await readFile(path.join(dir, 'files', file))) : null),
+		read: async (file) => {
+			if (!stored.has(file)) return null;
+			try {
+				return new Uint8Array(await readFile(path.join(dir, 'files', file)));
+			} catch (error) {
+				// A snapshot missing a file it lists is damaged; the next read builds it again.
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+					loaded.delete(keyOf(repo, sha));
+					await rm(dir, { recursive: true, force: true });
+				}
+				throw error;
+			}
+		},
 	};
 }
 

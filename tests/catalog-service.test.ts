@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -47,10 +47,12 @@ const market = repository('market', {
 const repos: Record<string, string> = { 'acme/market': market, 'acme/source': source };
 /** Searches GitHub was asked to run. */
 const searched: string[] = [];
+/** Archives GitHub was asked for. */
+const archived: string[] = [];
 const host: Pick<GitHost, 'getRepo' | 'resolveRef' | 'archive' | 'file' | 'searchFiles' | 'searchRepos'> = {
 	getRepo: async (fullName) => ({ fullName, defaultBranch: 'main', private: false }),
 	resolveRef: async (repo, ref) => git(repos[repo], 'rev-parse', ref),
-	archive: async (repo, sha) => new Blob([execFileSync('git', ['archive', '--format=tar.gz', '--prefix=snapshot/', sha], { cwd: repos[repo] })]).stream(),
+	archive: async (repo, sha) => (archived.push(repo), new Blob([execFileSync('git', ['archive', '--format=tar.gz', '--prefix=snapshot/', sha], { cwd: repos[repo] })]).stream()),
 	file: async (repo, ref, file) => new TextEncoder().encode(git(repos[repo], 'show', `${ref}:${file}`)),
 	searchFiles: async (query, filename) => {
 		searched.push(`${filename}: ${query}`);
@@ -170,4 +172,80 @@ test('a plugin packed before files were picked by importance is packed again fro
 	assert.equal(figures.files['references/craft.md'], '# Craft');
 	const saved = (await previewPlugin({ plugin: installed.id })).installed;
 	assert.deepEqual(saved, { sha: installed.sha, enabled: true });
+});
+
+test('a stale catalog shows at once, is refreshed behind it, and is kept across restarts', async () => {
+	repos['acme/shelf'] = repository('shelf', { 'skills/one/SKILL.md': skill('one') });
+	const shelf = repos['acme/shelf'];
+	archived.length = 0;
+	assert.deepEqual(
+		(await catalog('acme/shelf')).filter((item) => item.bundle).map((item) => item.name),
+		['shelf/one'],
+	);
+	assert.deepEqual(archived, ['acme/shelf']);
+
+	// Unchanged on GitHub: refreshed without reading the archive again.
+	const clock = Date.now;
+	Date.now = () => clock() + 11 * 60_000;
+	try {
+		await catalog('acme/shelf');
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.deepEqual(archived, ['acme/shelf']);
+
+		mkdirSync(path.join(shelf, 'skills/two'));
+		writeFileSync(path.join(shelf, 'skills/two/SKILL.md'), skill('two'));
+		git(shelf, 'add', '.');
+		git(shelf, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Two');
+		Date.now = () => clock() + 22 * 60_000;
+		const stale = await catalog('acme/shelf');
+		assert.deepEqual(stale.filter((item) => item.bundle).map((item) => item.name), ['shelf/one'], 'the stale catalog, not waiting on GitHub');
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.deepEqual((await catalog('acme/shelf')).filter((item) => item.bundle).map((item) => item.name), ['shelf/one', 'shelf/two']);
+	} finally {
+		Date.now = clock;
+	}
+
+	// A restarted server shows the kept catalog before asking GitHub.
+	const restarted = (await import(`../src/services/settings/plugins.ts?restart=${Date.now()}`)) as typeof import('../src/services/settings/plugins.ts');
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	const resolveRef = host.resolveRef;
+	host.resolveRef = async (repo, ref) => (await held, resolveRef(repo, ref));
+	try {
+		assert.deepEqual((await restarted.catalog('acme/shelf')).filter((item) => item.bundle).map((item) => item.name), ['shelf/one', 'shelf/two']);
+	} finally {
+		release();
+		host.resolveRef = resolveRef;
+	}
+});
+
+test('a snapshot missing a file it lists is built again', async () => {
+	repos['acme/broken'] = repository('broken', { '.claude-plugin/marketplace.json': JSON.stringify({ plugins: [{ name: 'one', source: './one' }] }), 'one/skills/one/SKILL.md': skill('one') });
+	const sha = git(repos['acme/broken'], 'rev-parse', 'HEAD');
+	const { snapshotFiles } = await import('../src/services/sandbox/repo-snapshot.ts');
+	await snapshotFiles('acme/broken', sha);
+	rmSync(path.join(dir, 'data', 'snapshots', `acme__broken@${sha}`, 'files', '.claude-plugin'), { recursive: true });
+	await assert.rejects(() => catalog('acme/broken'), /ENOENT/);
+	assert.deepEqual((await catalog('acme/broken')).map((item) => item.name), ['one', 'one/one']);
+});
+
+test('evicting old snapshots leaves a build still unpacking alone, and clears an abandoned one', async () => {
+	const snapshots = path.join(dir, 'data', 'snapshots');
+	const old = new Date(Date.now() - 2 * 60 * 60_000);
+	for (let index = 0; index < 12; index += 1) {
+		mkdirSync(path.join(snapshots, `acme__old${index}@x`), { recursive: true });
+		writeFileSync(path.join(snapshots, `acme__old${index}@x`, 'index.json'), '[]');
+		utimesSync(path.join(snapshots, `acme__old${index}@x`, 'index.json'), old, old);
+	}
+	const building = path.join(snapshots, 'acme__busy@y.partial-1-1');
+	const abandoned = path.join(snapshots, 'acme__gone@z.partial-1-1');
+	mkdirSync(path.join(building, 'files'), { recursive: true });
+	mkdirSync(abandoned, { recursive: true });
+	utimesSync(abandoned, old, old);
+	repos['acme/fresh'] = repository('fresh', { 'skills/fresh/SKILL.md': skill('fresh') });
+	const { snapshotFiles } = await import('../src/services/sandbox/repo-snapshot.ts');
+	await snapshotFiles('acme/fresh', git(repos['acme/fresh'], 'rev-parse', 'HEAD'));
+	assert.equal(existsSync(building), true);
+	assert.equal(existsSync(abandoned), false);
+	assert.equal(readdirSync(snapshots).filter((name) => !name.includes('.partial-')).length, 10, 'old snapshots are still evicted');
 });
