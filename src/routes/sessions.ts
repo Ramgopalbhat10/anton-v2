@@ -28,7 +28,7 @@ import { decideSend, mailApprovals } from '../services/connectors/mail.ts';
 import { decideToolApproval, toolApprovals } from '../services/connectors/tool-approvals.ts';
 import { mergePullRequest, pullRequestDetail, pullRequestMetadata, pullRequestDiff, pullRequestDiffFiles, pullRequestsOf, pullRequestView } from '../services/git/pull-requests.ts';
 import { requestReview } from '../services/git/code-review.ts';
-import { findingsView, postFinding, setFindingStatus } from '../services/git/findings.ts';
+import { claimFindings, findingsView, postFinding, setFindingStatus } from '../services/git/findings.ts';
 import { FINDING_STATUSES } from '../core/findings.ts';
 import { taskRows } from '../core/task-rows.ts';
 import { REASONING, ROUTE, RUN_ON, body, contentType, bytes } from './shared.ts';
@@ -210,6 +210,13 @@ app.patch('/api/sessions/:id/findings/:number', async (c) => {
 	const { id } = await getSession(c.req.param('id'));
 	const { status } = await body(c, v.object({ status: v.picklist(FINDING_STATUSES) }));
 	await setFindingStatus(id, findingNumber(c), status, 'user');
+	return c.json({ findings: await findingsView(id) });
+});
+// Before the page sends Fix as the user's message, so the list shows those findings as being fixed by that reply.
+app.post('/api/sessions/:id/findings/claim', async (c) => {
+	const { id } = await getSession(c.req.param('id'));
+	const { numbers } = await body(c, v.object({ numbers: v.pipe(v.array(v.pipe(v.number(), v.integer(), v.minValue(1))), v.minLength(1), v.maxLength(50)) }));
+	await claimFindings(id, numbers);
 	return c.json({ findings: await findingsView(id) });
 });
 app.post('/api/sessions/:id/findings/:number/post', async (c) => {

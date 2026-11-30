@@ -20,6 +20,7 @@ let cosmetic = false;
 const deps = (patch: string | null, from = 'base0123456789abcdef', pushed = false) => ({
 	change: async () => (patch === null ? null : { patch, from, pushed }),
 	reviews: async () => reviews,
+	fixing: async () => ['critical', 'high', 'medium'] as Array<'critical' | 'high' | 'medium' | 'low'>,
 	cosmetic: async () => cosmetic,
 });
 const queue = (id: string) =>
@@ -122,6 +123,19 @@ test("the reviewer judges the change against the user's own request, and by the 
 	assert.ok(REVIEW_GUIDE.includes(REVIEW_TRUST), 'the pull request reviewer has the same rule');
 	assert.match(REVIEW_TRUST, /already allows adds no new risk/);
 	assert.match(bugReviewMessage('base0123456789abcdef', false), /a reviewer can be wrong/);
+});
+
+test('the review before a push fixes only the severities Settings › Fix on its own picks', async () => {
+	const { bugReviewMessage } = await import('../src/services/replies/pre-push-review.ts');
+	const some = bugReviewMessage('base0123456789abcdef', false, ['critical', 'high']);
+	assert.match(some, /Fix each critical or high one that holds/);
+	assert.match(some, /Leave medium or low ones out of this reply/);
+	const all = bugReviewMessage('base0123456789abcdef', false, ['critical', 'high', 'medium', 'low']);
+	assert.match(all, /Fix each critical, high, medium or low one that holds/);
+	assert.doesNotMatch(all, /Leave .* ones out/);
+	const none = bugReviewMessage('base0123456789abcdef', false, []);
+	assert.match(none, /Fix none of them in this reply: the user picks what to fix/);
+	assert.doesNotMatch(none, /Fix each/);
 });
 
 test('a reply answering pull request comments is left to the pull request re-review', async () => {

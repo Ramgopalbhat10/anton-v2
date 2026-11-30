@@ -25,6 +25,7 @@ import { deliveredImages, type ImageAttachment } from '@/lib/attachments';
 import { splitAttachments } from '../../../core/attachments';
 import { addToComposer } from '@/lib/composer-inbox';
 import { registerThreadSend } from '@/lib/thread-send';
+import { FixQueue } from '@/components/workspace/bugs';
 import { peekPendingPrompt, takePendingPrompt } from '@/lib/pending-prompt';
 import { openingPrompt } from '@/lib/starting';
 import { HistorySkeleton, ReplySkeleton } from '@/components/thread/starting-task';
@@ -345,6 +346,9 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	useEffect(() => registerThreadSend(sessionId, actions.send), [sessionId, actions.send]);
 	const fileLinks = useThreadFileLinks(sessionId, busy);
 	const planned = Boolean(session.data?.planMode) && !busy && proposesPlan(messages[messages.length - 1]);
+	// A reply that ended on a question or a plan waits for you; queued fixes never answer it for you.
+	const last = messages[messages.length - 1];
+	const asking = planned || (last?.role === 'assistant' && toBlocks(last.parts).some((block) => block.kind === 'ask'));
 
 	const { pending, onPending, rises } = useSends();
 	// Read as the page draws, so a task or thread you just started shows what you asked from its first frame,
@@ -513,6 +517,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 						}}
 					/>
 				) : null}
+				<FixQueue sessionId={sessionId} idle={!busy && agent.historyReady && !session.data?.working} asking={asking} />
 				<ErrorBoundary label="The message box" className="mx-4 mb-3">
 					{composer === undefined ? <Composer busy={busy} onSend={onSend} onStop={onStop} onPending={showPending} sessionId={sessionId} /> : composer}
 				</ErrorBoundary>

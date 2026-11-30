@@ -10,13 +10,15 @@ import {
 	type FindingSource,
 	type FindingStatus,
 	SEVERITIES,
+	type Severity,
 	titleOf,
 } from '../../core/findings.ts';
 import type { PullRequestComment } from '../../core/ports.ts';
 import type { Verdict } from '../../core/review-follow-up.ts';
-import { type FindingRecord, getFindingRecord, insertFindingRecords, listFindingRecords, type NewFinding, updateFindingRecord } from '../../db/review-findings.ts';
+import { type FindingRecord, getFindingRecord, insertFindingRecords, listFindingRecords, type NewFinding, releaseFindingClaims, updateFindingRecord } from '../../db/review-findings.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
+import { onIdle } from '../tasks/activity.ts';
 
 /*
  * A review's findings used to reach the user only as prose: the reviewer subagent's answer to the agent, or line comments
@@ -32,17 +34,27 @@ const sameFinding = (record: FindingRecord, finding: Finding) => record.path ===
 /**
  * Most severe first. One the task already has open from the same kind of review, at the same file and with the same title,
  * is the same problem reported again (a re-review is told to report what still holds): it is updated, not listed twice.
+ * Those of the `claim` severities are the reply's own to fix (Settings › Fix on its own), so the list shows them as
+ * being fixed and offers no Fix for them until the reply ends.
  */
-export async function recordFindings(id: string, source: FindingSource, findings: Finding[], meta: { runId?: string | null; prUrl?: string | null; head?: string | null } = {}): Promise<FindingRecord[]> {
+export async function recordFindings(
+	id: string,
+	source: FindingSource,
+	findings: Finding[],
+	meta: { runId?: string | null; prUrl?: string | null; head?: string | null; claim?: Severity[] } = {},
+): Promise<FindingRecord[]> {
 	if (findings.length === 0) return [];
 	const known = (await listFindingRecords(id)).filter((record) => record.source === source && record.status === 'open');
 	const ordered = [...findings].sort((a, b) => rank(a) - rank(b));
 	const kept: FindingRecord[] = [];
 	const fresh: NewFinding[] = [];
+	const at = new Date().toISOString();
+	const claimed = (severity: Severity) => (meta.claim?.includes(severity) ? at : null);
 	for (const finding of ordered) {
 		const again = known.find((record) => sameFinding(record, finding) && !kept.includes(record));
 		if (again) {
-			const update = { severity: finding.severity ?? again.severity, body: finding.body.trim(), line: finding.line, head: meta.head ?? again.head, runId: meta.runId ?? again.runId };
+			const severity = finding.severity ?? again.severity;
+			const update = { severity, body: finding.body.trim(), line: finding.line, head: meta.head ?? again.head, runId: meta.runId ?? again.runId, claimedAt: claimed(severity) ?? again.claimedAt };
 			await updateFindingRecord(again.id, update);
 			kept.push({ ...again, ...update });
 			continue;
@@ -59,6 +71,7 @@ export async function recordFindings(id: string, source: FindingSource, findings
 			exploit: finding.exploit?.trim() || null,
 			path: finding.path.replace(/^\.?\//, '') || null,
 			line: finding.line || null,
+			claimedAt: claimed(finding.severity ?? 'medium'),
 		});
 	}
 	const added = await insertFindingRecords(id, fresh);
@@ -90,7 +103,8 @@ async function findingOf(id: string, number: number): Promise<FindingRecord> {
 
 export async function setFindingStatus(id: string, number: number, status: FindingStatus, by: FindingResolver, note?: string | null): Promise<FindingRecord> {
 	const record = await findingOf(id, number);
-	const change = { status, resolvedBy: status === 'open' ? null : by, ...(note === undefined ? {} : { note }) };
+	// A verdict, whoever gives it, ends the reply's claim on it.
+	const change = { status, resolvedBy: status === 'open' ? null : by, claimedAt: null, ...(note === undefined ? {} : { note }) };
 	await updateFindingRecord(record.id, change);
 	changed(id);
 	return { ...record, ...change };
@@ -113,7 +127,7 @@ export async function answerFinding(id: string, ref: string, verdict: Verdict, n
 export async function answeredComment(id: string, comment: string, verdict: Verdict, note: string): Promise<void> {
 	const record = (await listFindingRecords(id)).find((entry) => entry.commentId === comment);
 	if (!record) return;
-	await updateFindingRecord(record.id, { status: STATUS_OF[verdict], resolvedBy: verdict === 'question' ? null : 'agent', note });
+	await updateFindingRecord(record.id, { status: STATUS_OF[verdict], resolvedBy: verdict === 'question' ? null : 'agent', note, claimedAt: null });
 	changed(id);
 }
 
@@ -159,4 +173,35 @@ export async function postFinding(id: string, number: number): Promise<FindingRe
 	await updateFindingRecord(record.id, { postedAt });
 	changed(id);
 	return { ...record, postedAt };
+}
+
+/**
+ * Hands findings to a reply: the user's Fix (sent as their message right after) or a follow-up that sends their comments.
+ * A settled one is reopened, as Fix on one Anton declined asks it to be fixed anyway.
+ */
+export async function claimFindings(id: string, numbers: number[]): Promise<void> {
+	const at = new Date().toISOString();
+	for (const number of new Set(numbers)) {
+		const record = await findingOf(id, number);
+		await updateFindingRecord(record.id, { status: 'open', resolvedBy: null, claimedAt: at });
+	}
+	if (numbers.length) changed(id);
+}
+
+/** The findings whose pull request comments a follow-up just sent the agent. */
+export async function claimCommentFindings(id: string, commentIds: string[]): Promise<void> {
+	const numbers = (await listFindingRecords(id)).filter((record) => record.status === 'open' && record.commentId && commentIds.includes(record.commentId)).map((record) => record.number);
+	await claimFindings(id, numbers);
+}
+
+/**
+ * A reply that ends without answering a finding it was handed leaves it to the user again: nothing is left looking fixed
+ * by a reply that is over.
+ */
+export function releaseClaimsWhenIdle(): void {
+	onIdle((id) => {
+		void releaseFindingClaims(id)
+			.then((released) => released && changed(id))
+			.catch(() => undefined);
+	});
 }

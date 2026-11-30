@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, FileCode, Github, Shield, ShieldCheck, Wrench, MessageSquareText } from '@/lib/icons';
-import { type KeyboardEvent, useContext, useState } from 'react';
+import { Copy, FileCode, Github, Shield, ShieldCheck, Undo2, Wrench, MessageSquareText } from '@/lib/icons';
+import { type KeyboardEvent, useContext, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/content/markdown';
-import { Caption, Chip, Pips, Segmented, SegmentedItem, type Tone } from '@/components/kit/instrument';
+import { Caption, Chip, Pips, Segmented, SegmentedItem, StatusDot, type Tone } from '@/components/kit/instrument';
 import { Btn, Icon, IconBtn, Kbd } from '@/components/kit/signal';
 import { Logo } from '@/components/marks/illustrations';
 import { api } from '@/lib/api';
 import type { Finding, FindingStatus, Severity } from '@/lib/api/findings';
 import { addToComposer } from '@/lib/composer-inbox';
+import { clearQueuedFixes, toggleQueuedFix, useQueuedFixes } from '@/lib/fix-queue';
 import { taskQueries } from '@/lib/task-queries';
 import { sendToThread } from '@/lib/thread-send';
 import { cn } from '@/lib/utils';
@@ -58,6 +59,21 @@ export function fixMessage(finding: Finding): string {
 	].join('\n');
 }
 
+/** Several findings as one message, so a batch of Fix clicks is one reply's work, not one ask each. */
+export function fixesMessage(findings: Finding[]): string {
+	if (findings.length === 1) return fixMessage(findings[0]);
+	const entries = findings.map((finding) => {
+		const place = where(finding);
+		return [`${finding.ref}: ${finding.title} (${finding.severity}${place ? `, \`${place}\`` : ''}).`, finding.body.trim(), ...(finding.exploit ? [`Exploit path: ${finding.exploit.trim()}`] : [])].join('\n');
+	});
+	return [
+		`Fix these ${findings.length} findings.`,
+		...entries.flatMap((entry) => ['', entry]),
+		'',
+		`Check each against the code first. Fix each that holds with a test that covers it, and decline one that does not with why; then answer ${findings.map(answerId).join(', ')} with answer_review_comment.`,
+	].join('\n');
+}
+
 export function quoteOf(finding: Finding): string {
 	const place = where(finding);
 	const head = `**${finding.ref} · ${SEVERITY[finding.severity].label}**${place ? ` · \`${place}\`` : ''}: ${finding.title}`;
@@ -66,11 +82,38 @@ export function quoteOf(finding: Finding): string {
 
 const asMarkdown = (findings: Finding[]) => findings.map((finding) => `- ${quoteOf(finding).replace(/^> /gm, '').trim().replace(/\n/g, '\n  ')}`).join('\n');
 
-/** Where a finding stands, as the chip at the end of its row; null while it simply waits. */
-function verdictOf(finding: Finding): { label: string; tone: Tone } | null {
-	if (finding.status === 'open') return finding.note && finding.resolvedBy === null ? { label: 'Asks you', tone: 'attention' } : null;
+/**
+ * Who a finding is with, so it is never in two hands. Anton's reply in flight owns what it was handed (its Fix on its own
+ * severities, a follow-up, or your Fix) until it answers it or ends; a Fix asked meanwhile waits in the queue for the next
+ * reply; the rest are yours.
+ */
+type Stance = 'fixing' | 'queued' | 'asks' | 'yours' | 'fixed' | 'invalid';
+
+function stanceOf(finding: Finding, working: boolean, queued: boolean): Stance {
+	if (finding.status === 'fixed') return 'fixed';
+	if (queued) return 'queued';
+	if (finding.status === 'invalid') return 'invalid';
+	if (finding.claimedAt && working) return 'fixing';
+	return finding.note && finding.resolvedBy === null ? 'asks' : 'yours';
+}
+
+/** The chip at the end of a row; none while it simply waits for you. */
+function chipOf(finding: Finding, stance: Stance): { label: string; tone: Tone; live?: boolean } | null {
 	const who = finding.resolvedBy === 'user' ? 'you' : 'Anton';
-	return finding.status === 'fixed' ? { label: `Fixed by ${who}`, tone: 'success' } : { label: `Invalid · ${who}`, tone: 'neutral' };
+	switch (stance) {
+		case 'fixing':
+			return { label: 'Anton is fixing', tone: 'accent', live: true };
+		case 'queued':
+			return { label: 'Next reply', tone: 'accent' };
+		case 'asks':
+			return { label: 'Asks you', tone: 'attention' };
+		case 'fixed':
+			return { label: `Fixed by ${who}`, tone: 'success' };
+		case 'invalid':
+			return { label: `Invalid · ${who}`, tone: 'neutral' };
+		default:
+			return null;
+	}
 }
 
 const VERDICTS: Array<{ status: FindingStatus; label: string }> = [
@@ -85,6 +128,21 @@ function useFindingActions(sessionId: string) {
 	const status = useMutation({ mutationFn: ({ number, to }: { number: number; to: FindingStatus }) => api.setFindingStatus(sessionId, number, to), onSuccess: done });
 	const post = useMutation({ mutationFn: (number: number) => api.postFinding(sessionId, number), onSuccess: done });
 	return { status, post };
+}
+
+/** Hands findings to Anton now: marks them his (claimed), then sends them as your message in the open thread. */
+function useSendFixes(sessionId: string) {
+	const queryClient = useQueryClient();
+	return async (findings: Finding[]): Promise<void> => {
+		const text = fixesMessage(findings);
+		// The thread is not open here: the message waits in the composer for you to send, and nothing is claimed.
+		if (!sendToThread(sessionId, text)) return addToComposer(sessionId, { kind: 'text', text });
+		const claimed = await api.claimFindings(
+			sessionId,
+			findings.map((finding) => finding.number),
+		).catch(() => null);
+		if (claimed) queryClient.setQueryData(['findings', sessionId], claimed);
+	};
 }
 
 function copy(text: string) {
@@ -103,22 +161,31 @@ type RowProps = {
 	/** The task's own change: it can be sent to the agent to fix. */
 	canFix: boolean;
 	canPost: boolean;
+	/** The task's agent is replying: a Fix then waits for the next reply. */
+	working: boolean;
 	onJump?: (finding: Finding) => void;
 	open: boolean;
 	onToggle: () => void;
 };
 
-export function FindingRow({ sessionId, finding, canFix, canPost, onJump, open, onToggle }: RowProps) {
+export function FindingRow({ sessionId, finding, canFix, canPost, working, onJump, open, onToggle }: RowProps) {
 	const { status, post } = useFindingActions(sessionId);
+	const sendFixes = useSendFixes(sessionId);
+	const queued = useQueuedFixes(sessionId).includes(finding.number);
 	const place = where(finding);
 	const settled = finding.status !== 'open';
-	const verdict = verdictOf(finding);
+	const stance = stanceOf(finding, working, queued);
+	const chip = chipOf(finding, stance);
+	const fixing = stance === 'fixing';
 	const busy = status.isPending || post.isPending;
 	const error = status.error ?? post.error;
-	const setStatus = (to: FindingStatus) => to !== finding.status && status.mutate({ number: finding.number, to });
-	const fixable = canFix && !settled;
+	// The reply that owns it answers it; a verdict from you meanwhile would race that answer.
+	const setStatus = (to: FindingStatus) => !fixing && to !== finding.status && status.mutate({ number: finding.number, to });
+	// Fix is offered on what is yours: open and not Anton's in flight, or one Anton declined, to fix anyway.
+	const fixable = canFix && (stance === 'yours' || stance === 'asks' || (stance === 'invalid' && finding.resolvedBy === 'agent'));
 	const fix = () => {
-		if (!sendToThread(sessionId, fixMessage(finding))) addToComposer(sessionId, { kind: 'text', text: fixMessage(finding) });
+		if (queued || working) return toggleQueuedFix(sessionId, finding.number);
+		void sendFixes([finding]);
 	};
 	const quote = () => addToComposer(sessionId, { kind: 'text', text: quoteOf(finding) });
 	const postable = !finding.url && canPost && finding.source === 'pre-push' && finding.path && finding.line;
@@ -130,7 +197,7 @@ export function FindingRow({ sessionId, finding, canFix, canPost, onJump, open, 
 			j: () => moveFocus(event, 1),
 			arrowup: () => moveFocus(event, -1),
 			k: () => moveFocus(event, -1),
-			f: () => fixable && fix(),
+			f: () => (fixable || queued) && fix(),
 			q: quote,
 			d: () => setStatus('fixed'),
 			x: () => setStatus('invalid'),
@@ -154,7 +221,7 @@ export function FindingRow({ sessionId, finding, canFix, canPost, onJump, open, 
 				)}
 			>
 				<span className="mt-[3px]">
-					<SeverityBars severity={finding.severity} muted={settled} />
+					<SeverityBars severity={finding.severity} muted={settled && !queued} />
 				</span>
 				<span className="flex min-w-0 flex-1 flex-col gap-1">
 					<span className={cn('min-w-0 text-body leading-[18px] font-medium text-pretty', settled ? 'text-(--text-3)' : 'text-(--text)')}>{finding.title}</span>
@@ -172,9 +239,10 @@ export function FindingRow({ sessionId, finding, canFix, canPost, onJump, open, 
 						) : null}
 					</span>
 				</span>
-				{verdict ? (
-					<Chip tone={verdict.tone} className="mt-px">
-						{verdict.label}
+				{chip ? (
+					<Chip tone={chip.tone} className="mt-px">
+						{chip.live ? <StatusDot tone="accent" pulse /> : null}
+						{chip.label}
 					</Chip>
 				) : null}
 			</button>
@@ -199,19 +267,45 @@ export function FindingRow({ sessionId, finding, canFix, canPost, onJump, open, 
 							</p>
 						</div>
 					) : null}
+					{fixing ? (
+						<p className="m-0 flex items-center gap-2 text-small text-(--text-3)">
+							<StatusDot tone="accent" pulse />
+							Anton is fixing this in the reply now. It is yours again if the reply ends without settling it.
+						</p>
+					) : queued ? (
+						<p className="m-0 text-small text-(--text-3)">Queued: it goes to Anton when this reply ends, in one message with any other queued fixes.</p>
+					) : null}
 					<div className="flex flex-wrap items-center gap-1.5">
-						{fixable ? (
-							<Btn size="xs" variant="primary" icon={Wrench} onClick={fix}>
-								Fix with Anton
+						{queued ? (
+							<Btn size="xs" variant="secondary" icon={Undo2} onClick={fix}>
+								Take out of the queue
+							</Btn>
+						) : stance === 'asks' ? (
+							<Btn size="xs" variant="primary" icon={MessageSquareText} onClick={quote}>
+								Reply
 							</Btn>
 						) : null}
-						<Btn size="xs" variant="secondary" icon={MessageSquareText} onClick={quote}>
-							Quote in chat
-						</Btn>
+						{fixable && !queued ? (
+							<Btn size="xs" variant={stance === 'yours' ? 'primary' : 'secondary'} icon={Wrench} onClick={fix}>
+								{working ? 'Fix after this reply' : stance === 'invalid' ? 'Fix anyway' : 'Fix with Anton'}
+							</Btn>
+						) : null}
+						{stance === 'asks' ? null : (
+							<Btn size="xs" variant="secondary" icon={MessageSquareText} onClick={quote}>
+								Quote in chat
+							</Btn>
+						)}
 						<span className="flex-1" />
-						<Segmented label={`Verdict on ${finding.ref}`} role="radiogroup">
+						<Segmented label={`Verdict on ${finding.ref}`} role="radiogroup" className={cn(fixing && 'pointer-events-none opacity-50')}>
 							{VERDICTS.map((option) => (
-								<SegmentedItem key={option.status} role="radio" size="sm" on={finding.status === option.status} onClick={() => !busy && setStatus(option.status)}>
+								<SegmentedItem
+									key={option.status}
+									role="radio"
+									size="sm"
+									title={fixing ? 'Anton is fixing it: its answer settles it' : undefined}
+									on={finding.status === option.status}
+									onClick={() => !busy && setStatus(option.status)}
+								>
 									{option.label}
 								</SegmentedItem>
 							))}
@@ -309,11 +403,14 @@ export function useFindings(sessionId: string) {
 /** The Bugs list: a severity ladder over the findings, which you triage by verdict from the list or the keyboard. */
 export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { sessionId: string; findings: Finding[]; canFix: boolean; canPost: boolean; onJump?: (finding: Finding) => void }) {
 	const left = findings.filter((finding) => finding.status === 'open');
+	const working = useQuery(taskQueries.session(sessionId)).data?.working ?? false;
+	const queue = useQueuedFixes(sessionId);
+	const fixingNow = working ? left.filter((finding) => finding.claimedAt).length : 0;
 	const [view, setView] = useState<View>(() => (left.length ? 'open' : 'all'));
 	const [only, setOnly] = useState<Severity | null>(null);
 	const [open, setOpen] = useState<string | null>(() => [...left].sort(bySeverity)[0]?.id ?? null);
 	const views: Array<{ id: View; label: string; count: number }> = [
-		{ id: 'open', label: 'Needs you', count: left.length },
+		{ id: 'open', label: 'Open', count: left.length },
 		{ id: 'settled', label: 'Settled', count: findings.length - left.length },
 		{ id: 'all', label: 'All', count: findings.length },
 	];
@@ -341,6 +438,17 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 				<span className="flex-1" />
 				{shown.length ? <IconBtn icon={Copy} size="xs" label="Copy these findings" onClick={() => copy(asMarkdown(shown))} /> : null}
 			</div>
+			{fixingNow || queue.length ? (
+				<p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-(--text-3)">
+					{fixingNow ? (
+						<span className="flex items-center gap-1.5">
+							<StatusDot tone="accent" pulse />
+							Anton is fixing {fixingNow} now
+						</span>
+					) : null}
+					{queue.length ? <span>{queue.length === 1 ? '1 fix' : `${queue.length} fixes`} queued for the next reply</span> : null}
+				</p>
+			) : null}
 			{shown.length ? (
 				<ul data-bugs aria-label="Findings" className="in-card in-list m-0 list-none">
 					{shown.map((finding) => (
@@ -350,6 +458,7 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 							finding={finding}
 							canFix={canFix}
 							canPost={canPost}
+							working={working}
 							onJump={onJump}
 							open={open === finding.id}
 							onToggle={() => setOpen(open === finding.id ? null : finding.id)}
@@ -398,7 +507,8 @@ export function RunFindings({ sessionId, runId, className }: { sessionId: string
 	const session = useQuery(taskQueries.session(sessionId)).data;
 	const [open, setOpen] = useState<string | null>(null);
 	if (findings.length === 0) return null;
-	const left = findings.filter((finding) => finding.status === 'open').length;
+	// Those Anton is fixing in the reply now are not waiting on you.
+	const left = findings.filter((finding) => finding.status === 'open' && !(finding.claimedAt && session?.working)).length;
 	return (
 		<div className={cn('flex min-w-0 flex-col gap-1 px-1 pt-1.5 pb-1', className)}>
 			<span className="flex items-center gap-2 px-2.5">
@@ -419,6 +529,7 @@ export function RunFindings({ sessionId, runId, className }: { sessionId: string
 						finding={finding}
 						canFix={!session?.review}
 						canPost={Boolean(session?.prUrl)}
+						working={session?.working ?? false}
 						onJump={(target) => {
 							focusChange(sessionId, target.path!, target.line ?? undefined, 'new');
 							showPanel('Changes');
@@ -428,6 +539,53 @@ export function RunFindings({ sessionId, runId, className }: { sessionId: string
 					/>
 				))}
 			</ul>
+		</div>
+	);
+}
+
+/**
+ * Above the composer while fixes are queued. Once the reply ends they go as one message, unless Anton ended by asking you
+ * something: then they wait for Send now, so they never answer its question for you.
+ */
+export function FixQueue({ sessionId, idle, asking }: { sessionId: string; idle: boolean; asking: boolean }) {
+	const queue = useQueuedFixes(sessionId);
+	const findings = useQuery({ ...taskQueries.findings(sessionId), enabled: queue.length > 0 }).data?.findings;
+	const sendFixes = useSendFixes(sessionId);
+	const sending = useRef(false);
+	// One Anton fixed in the reply it was queued behind needs no second fix.
+	const items = queue.flatMap((number) => findings?.find((finding) => finding.number === number && finding.status !== 'fixed') ?? []);
+	const send = () => {
+		if (sending.current || items.length === 0) return;
+		sending.current = true;
+		clearQueuedFixes(sessionId);
+		void sendFixes(items).finally(() => {
+			sending.current = false;
+		});
+	};
+	const ready = Boolean(findings) && queue.length > 0;
+	const empty = ready && items.length === 0;
+	useEffect(() => {
+		if (empty) clearQueuedFixes(sessionId);
+		else if (ready && idle && !asking) send();
+	});
+	if (queue.length === 0) return null;
+	return (
+		<div role="status" className="in-callout in-callout--accent mx-auto mt-2 mb-1 flex w-[calc(100%-32px)] max-w-[720px] items-center gap-2.5 py-1.5 pr-1.5 pl-3 sm:pr-16">
+			<Icon icon={Wrench} size={14} className="shrink-0 text-(--accent-text)" />
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="truncate text-body text-(--text)">
+					{queue.length === 1 ? '1 fix' : `${queue.length} fixes`} queued <span className="in-num text-(--text-3)">{queue.map((number) => `bug-${number}`).join(', ')}</span>
+				</span>
+				<Caption>{idle ? 'Anton asked you something first. Answer it, or send these now.' : 'They go to Anton as one message when this reply ends.'}</Caption>
+			</span>
+			{idle ? (
+				<Btn size="sm" variant="primary" disabled={!ready} onClick={send}>
+					Send now
+				</Btn>
+			) : null}
+			<Btn size="sm" variant="ghost" onClick={() => clearQueuedFixes(sessionId)}>
+				Clear
+			</Btn>
 		</div>
 	);
 }

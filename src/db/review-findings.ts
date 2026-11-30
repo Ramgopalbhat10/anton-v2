@@ -25,11 +25,13 @@ export type FindingRecord = {
 	/** The pull request comment it is, once known (`line-123`). */
 	commentId: string | null;
 	postedAt: string | null;
+	/** Handed to the agent's reply in flight (its own fix severities, a follow-up, or the user's Fix); cleared when it is settled or the reply ends. */
+	claimedAt: string | null;
 	createdAt: string;
 	updatedAt: string;
 };
 
-export type NewFinding = Pick<FindingRecord, 'source' | 'runId' | 'prUrl' | 'head' | 'severity' | 'kind' | 'title' | 'body' | 'exploit' | 'path' | 'line'>;
+export type NewFinding = Pick<FindingRecord, 'source' | 'runId' | 'prUrl' | 'head' | 'severity' | 'kind' | 'title' | 'body' | 'exploit' | 'path' | 'line'> & { claimedAt?: string | null };
 
 type Row = Record<string, unknown>;
 const text = (value: unknown) => (value == null ? null : String(value));
@@ -55,6 +57,7 @@ function toRecord(row: Row): FindingRecord {
 		note: text(row.note),
 		commentId: text(row.comment_id),
 		postedAt: text(row.posted_at),
+		claimedAt: text(row.claimed_at),
 		createdAt: String(row.created_at),
 		updatedAt: String(row.updated_at),
 	};
@@ -80,9 +83,9 @@ export async function insertFindingRecords(sessionId: string, findings: NewFindi
 	const ids = findings.map(() => randomUUID());
 	await db.batch(
 		findings.map((finding, index) => ({
-			sql: `INSERT INTO review_findings (id, session_id, number, source, run_id, pr_url, head, severity, kind, title, body, exploit, path, line, status, created_at, updated_at)
-				VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM review_findings WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
-			args: [ids[index], sessionId, sessionId, finding.source, finding.runId, finding.prUrl, finding.head, finding.severity, finding.kind, finding.title, finding.body, finding.exploit, finding.path, finding.line, at, at],
+			sql: `INSERT INTO review_findings (id, session_id, number, source, run_id, pr_url, head, severity, kind, title, body, exploit, path, line, status, claimed_at, created_at, updated_at)
+				VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM review_findings WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+			args: [ids[index], sessionId, sessionId, finding.source, finding.runId, finding.prUrl, finding.head, finding.severity, finding.kind, finding.title, finding.body, finding.exploit, finding.path, finding.line, finding.claimedAt ?? null, at, at],
 		})),
 		'write',
 	);
@@ -90,7 +93,7 @@ export async function insertFindingRecords(sessionId: string, findings: NewFindi
 	return ids.map((id) => all.find((record) => record.id === id)!).filter(Boolean);
 }
 
-export type FindingChange = Partial<Pick<FindingRecord, 'severity' | 'title' | 'body' | 'exploit' | 'line' | 'head' | 'runId' | 'status' | 'resolvedBy' | 'note' | 'commentId' | 'postedAt'>>;
+export type FindingChange = Partial<Pick<FindingRecord, 'severity' | 'title' | 'body' | 'exploit' | 'line' | 'head' | 'runId' | 'status' | 'resolvedBy' | 'note' | 'commentId' | 'postedAt' | 'claimedAt'>>;
 
 const COLUMN: Record<keyof FindingChange, string> = {
 	severity: 'severity',
@@ -105,6 +108,7 @@ const COLUMN: Record<keyof FindingChange, string> = {
 	note: 'note',
 	commentId: 'comment_id',
 	postedAt: 'posted_at',
+	claimedAt: 'claimed_at',
 };
 
 export async function updateFindingRecord(id: string, change: FindingChange): Promise<void> {
@@ -115,4 +119,11 @@ export async function updateFindingRecord(id: string, change: FindingChange): Pr
 		sql: `UPDATE review_findings SET ${entries.map(([name]) => `${COLUMN[name]} = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
 		args: [...entries.map(([, value]) => value as string | number | null), new Date().toISOString(), id],
 	});
+}
+
+/** Ends every claim the task's findings hold; true when one did. */
+export async function releaseFindingClaims(sessionId: string): Promise<boolean> {
+	const db = await appDb();
+	const result = await db.execute({ sql: 'UPDATE review_findings SET claimed_at = NULL WHERE session_id = ? AND claimed_at IS NOT NULL', args: [sessionId] });
+	return result.rowsAffected > 0;
 }

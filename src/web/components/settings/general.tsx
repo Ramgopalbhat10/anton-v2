@@ -393,7 +393,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 				<SettingRow
 					title="Review before pushing"
 					help="A reviewer subagent reads each change first."
-					info="Before the agent pushes a code change, a reviewer subagent reads it with fresh eyes, once a reply, and the agent fixes the critical, high and medium problems it confirms. Catching them before the push is far cheaper than a fix round after the pull request's review."
+					info="Before the agent pushes a code change, a reviewer subagent reads it with fresh eyes, once a reply, and the agent fixes the problems it confirms of the severities under Fix on its own. Catching them before the push is far cheaper than a fix round after the pull request's review."
 				>
 					<Switch
 						checked={settings.prePushReview ?? settings.reviewPullRequests}
@@ -423,8 +423,8 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 				</SettingRow>
 				<SettingRow
 					title="Fix on its own"
-					help="The rest stay on the pull request for you."
-					info="With follow-ups on, the agent fixes the pull request reviewer's findings of these severities on its own. Others stay open in Bugs and on GitHub for you to weigh: each fix round re-reads the agent's whole conversation, so it costs about ten reviews."
+					help="The rest wait in Bugs for you."
+					info="Both reviews: the agent fixes findings of these severities in the reply that found them (before a push) or as a follow-up (on the pull request). Bugs shows them as being fixed until it answers them. The rest stay open for you to fix, quote or dismiss; a fix round after the pull request review re-reads the agent's whole conversation, so it costs about ten reviews. With none picked, you choose every fix."
 				>
 					<div role="group" aria-label="Severities the agent fixes" className="flex flex-wrap justify-end gap-1">
 						{SEVERITY_CHOICES.map((choice) => {

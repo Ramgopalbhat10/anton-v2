@@ -7,7 +7,7 @@ import { sendToAgent } from '../tasks/agent-runner.ts';
 import { budget } from '../models/budget.ts';
 import { CLEAN_MARK, REVIEW_MARK } from './code-review.ts';
 import { FINDING_MARK, type Severity, severityOfComment } from '../../core/findings.ts';
-import { linkFindingComments } from './findings.ts';
+import { claimCommentFindings, linkFindingComments } from './findings.ts';
 import { generalSettings } from '../models/general.ts';
 import { decide, yesOf } from '../models/decisions.ts';
 import { logProblem } from '../../core/log.ts';
@@ -215,7 +215,12 @@ async function followUpNow(session: SessionRecord, read?: PullRequestActivity): 
 	const held = heldBack(unseen, (await generalSettings()).fixSeverities, settled);
 	const quiet = [...held, ...(await askingNothing(session.id, unseen.filter((comment) => !held.includes(comment.id))))];
 	const next = nextFollowUp(session.prUrl, activity, state, quiet, session.baseBranch);
-	if (next.message) await sendToAgent(session.id, next.message);
+	if (next.message) {
+		await sendToAgent(session.id, next.message);
+		// What the message carried is the reply's to fix now, so Bugs offers no Fix for it until the reply ends.
+		const sent = unseen.filter((comment) => !quiet.includes(comment.id)).map((comment) => comment.id);
+		await claimCommentFindings(session.id, sent).catch((error: unknown) => logProblem('warn', 'Could not mark the findings sent', error, session.id));
+	}
 	if (next.state !== state) await save(next.state);
 	return next.message !== null;
 }

@@ -216,6 +216,8 @@ export const migrations: string[][] = [
 		`CREATE TABLE IF NOT EXISTS review_findings (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, number INTEGER NOT NULL, source TEXT NOT NULL, run_id TEXT, pr_url TEXT, head TEXT, severity TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, exploit TEXT, path TEXT, line INTEGER, status TEXT NOT NULL DEFAULT 'open', resolved_by TEXT, note TEXT, comment_id TEXT, posted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS review_findings_number ON review_findings (session_id, number)`,
 	],
+	// 55: a finding handed to the agent's reply in flight, until it answers it or the reply ends.
+	[`ALTER TABLE review_findings ADD COLUMN claimed_at TEXT`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

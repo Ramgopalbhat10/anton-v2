@@ -27,6 +27,8 @@ export type Finding = {
 	/** The pull request comment it is, once known (`line-123`). */
 	commentId: string | null;
 	postedAt: string | null;
+	/** Handed to a reply (Fix on its own, a follow-up, or your Fix): it is being fixed while the task works. */
+	claimedAt: string | null;
 	/** Where it is on GitHub; null while only Anton has it. */
 	url: string | null;
 	createdAt: string;
@@ -40,4 +42,5 @@ export const findingsApi = {
 	setFindingStatus: (id: string, number: number, status: FindingStatus) =>
 		json<Findings>(`/api/sessions/${id}/findings/${number}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 	postFinding: (id: string, number: number) => post<Findings>(`/api/sessions/${id}/findings/${number}/post`),
+	claimFindings: (id: string, numbers: number[]) => post<Findings>(`/api/sessions/${id}/findings/claim`, { numbers }),
 };

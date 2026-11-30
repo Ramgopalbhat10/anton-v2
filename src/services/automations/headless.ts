@@ -3,6 +3,7 @@ import { runFollowUps } from '../git/follow-ups.ts';
 import { logProblem } from '../../core/log.ts';
 import { refreshPullRequests } from '../git/pr-status.ts';
 import { scheduleWatchedPullRequests, watchRunningChecks } from '../git/pr-watch.ts';
+import { releaseClaimsWhenIdle } from '../git/findings.ts';
 import { runAutomaticReviews } from '../git/review-tasks.ts';
 import { resolveIdleThreads } from '../projects/thread-reports.ts';
 
@@ -29,6 +30,7 @@ export function scheduleHeadlessWork(): void {
 	setTimeout(() => void tick(), 30_000).unref();
 	setInterval(() => void tick(), POLL_MS).unref();
 	scheduleWatchedPullRequests();
+	releaseClaimsWhenIdle();
 
 	// Schedules only read the database until one is due, so they are looked at every minute, apart from the slow round.
 	let checking = false;

@@ -10,7 +10,8 @@ process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const { setProviders } = await import('../src/providers/index.ts');
-const { answerFinding, findingsView, linkFindingComments, postFinding, recordFindings, setFindingStatus } = await import('../src/services/git/findings.ts');
+const { answerFinding, claimCommentFindings, claimFindings, findingsView, linkFindingComments, postFinding, recordFindings, setFindingStatus } = await import('../src/services/git/findings.ts');
+const { releaseFindingClaims } = await import('../src/db/review-findings.ts');
 const { answerReviewComment } = await import('../src/services/git/review-answers.ts');
 const { commentBody, fixSeveritiesFrom, severityOfComment, titleOf } = await import('../src/core/findings.ts');
 const { heldBack } = await import('../src/services/git/follow-ups.ts');
@@ -115,4 +116,29 @@ test('settings saved before severities could be picked keep what they meant', ()
 	assert.deepEqual(fixSeveritiesFrom({ fixSeverities: [] }), [], 'none at all is a choice too');
 	assert.equal(titleOf({ body: '**Bug · low**\n\nThe cache never expires. It reads seconds.' }), 'The cache never expires.');
 	assert.equal(titleOf({ title: '  Short  ', body: 'x' }), 'Short');
+});
+
+test('a reply owns the findings it was handed until it answers them or ends, and Fix on a declined one reopens it', async () => {
+	await session('f9');
+	const [high, low] = await recordFindings('f9', 'pre-push', [HIGH, LOW], { claim: ['critical', 'high', 'medium'] });
+	assert.ok(high.claimedAt, 'its own fix severities are the reply’s to fix');
+	assert.equal(low.claimedAt, null, 'a low one is left to the user');
+	await answerFinding('f9', `bug-${high.number}`, 'fixed', 'Done.');
+	assert.equal((await findingsView('f9'))[0].claimedAt, null, 'an answer ends the claim');
+
+	await setFindingStatus('f9', low.number, 'invalid', 'agent', 'Not a bug.');
+	await claimFindings('f9', [low.number]);
+	const reopened = (await findingsView('f9')).find((finding) => finding.number === low.number)!;
+	assert.equal(reopened.status, 'open', 'Fix anyway reopens what Anton declined');
+	assert.equal(reopened.resolvedBy, null);
+	assert.ok(reopened.claimedAt);
+	assert.equal(await releaseFindingClaims('f9'), true, 'a reply that ends leaves it to the user again');
+	assert.equal(await releaseFindingClaims('f9'), false);
+	assert.equal((await findingsView('f9')).every((finding) => finding.claimedAt === null), true);
+
+	const [pr] = await recordFindings('f9', 'pr', [{ ...HIGH, title: 'Other' }], { prUrl: 'https://example.test/pull/1' });
+	const { updateFindingRecord } = await import('../src/db/review-findings.ts');
+	await updateFindingRecord(pr.id, { commentId: 'line-5' });
+	await claimCommentFindings('f9', ['line-5', 'line-6']);
+	assert.ok((await findingsView('f9')).find((finding) => finding.number === pr.number)?.claimedAt, 'a follow-up that sends its comment hands it to the reply');
 });
