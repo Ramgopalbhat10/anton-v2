@@ -4,6 +4,7 @@
 // AcpAccount (sign-in, models, quota: Settings only, never a container) and the
 // AcpCompute that runs the process (Modal in production, a fake in tests).
 
+import { randomUUID } from 'node:crypto';
 import type {
 	AgentRuntime,
 	AgentRuntimeStatus,
@@ -274,6 +275,8 @@ class AcpConversation implements RuntimeConversation {
 	private ready: Promise<void> | null = null;
 	private queue: Promise<void> = Promise.resolve();
 	private messageSeq = 0;
+	/** Response ids name a step to the context meter (`noteCallContext`), so they differ between conversations. */
+	private readonly messagePrefix = `acp-${randomUUID().slice(0, 8)}`;
 	private toolSeq = 0;
 	private seg = { open: false, block: null as 'text' | 'thinking' | null, index: 0 };
 	private closed = false;
@@ -295,6 +298,8 @@ class AcpConversation implements RuntimeConversation {
 	private segUsage: RuntimeUsage | null = null;
 	/** The context of this session's last model call, the prefix the next call can read from the model's cache. */
 	private lastContext = 0;
+	/** The context of the last call that reported one, output included: what the window holds, which a turn's summed total is not. */
+	private callContext = 0;
 	/** The last turn total, for the step log line. */
 	private lastTotal: RuntimeUsage | null = null;
 	/** What the user wrote during the turn; it rides back with the agent's next tool result or command output, or opens the next prompt. */
@@ -372,7 +377,7 @@ class AcpConversation implements RuntimeConversation {
 		if (this.seg.open) return;
 		this.seg = { open: true, block: null, index: 0 };
 		this.segUsage = null;
-		this.push({ type: 'message_start', id: `acp-${++this.messageSeq}`, usage: { ...ZERO_USAGE } });
+		this.push({ type: 'message_start', id: `${this.messagePrefix}-${++this.messageSeq}`, usage: { ...ZERO_USAGE } });
 	}
 
 	private closeBlock(): void {
@@ -398,7 +403,9 @@ class AcpConversation implements RuntimeConversation {
 		if (!this.seg.open) return;
 		this.closeBlock();
 		this.push({ type: 'message_delta', stopReason, usage });
-		this.push({ type: 'message_stop' });
+		// A turn total booked here holds every call the steps missed; the window holds only the last one.
+		const summed = USAGE_KEYS.some((key) => usage[key]);
+		this.push(summed && this.callContext ? { type: 'message_stop', context: this.callContext } : { type: 'message_stop' });
 		this.seg.open = false;
 		this.book({ ...(this.segUsage ?? ZERO_USAGE), ...usage });
 	}
@@ -503,6 +510,7 @@ class AcpConversation implements RuntimeConversation {
 		if (!usage.occupancy) this.turnMeasured = true;
 		const cached = usage.occupancy ? Math.min(this.lastContext, usage.input) : 0;
 		if (usage.occupancy) this.lastContext = usage.input;
+		this.callContext = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 		const counters = { input: usage.input - cached, output: usage.output, cacheRead: usage.cacheRead + cached, cacheWrite: usage.cacheWrite };
 		this.ensureSegment();
 		this.segUsage = counters;

@@ -384,7 +384,8 @@ export type RuntimeEvent =
 	| { type: 'block_delta'; index: number; text?: string; thinking?: string; signature?: string; json?: string }
 	| { type: 'block_stop'; index: number }
 	| { type: 'message_delta'; stopReason: string | null; usage: Partial<RuntimeUsage> }
-	| { type: 'message_stop' }
+	/** `context` when the call's usage holds more than its own context, such as a whole ACP turn's total. */
+	| { type: 'message_stop'; context?: number }
 	/** `limit` when the plan's usage limit stopped it. */
 	| { type: 'error'; message: string; limit: boolean }
 	/** The plan's limit ran out and the account now pays for extra usage. */

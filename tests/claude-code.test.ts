@@ -264,6 +264,32 @@ test('a runtime that reports usage only at turn end leaves unmeasured steps at z
 	assert.equal(measuredStep.usage.output, 0);
 });
 
+test('an agent that keeps its own context gives Flue no window, and a step holding a turn total names its real context', async () => {
+	const { callContext } = await import('../src/core/call-context.ts');
+	const fake = fakeRuntime();
+	const models = createModels();
+	models.setProvider(
+		runtimeProvider({ gateway: 'keeper', name: 'Keeper', program: 'Keeper CLI', plan: 'Keeper', turnUsage: true, keepsContext: true }, () => [{ ...opus, id: 'keeper/model', contextLength: 1_000_000 }], () => fake.runtime),
+	);
+	const model = models.getModel('keeper', 'model')!;
+	// Flue reads a step's input over the window as a silent overflow and compacts, which an agent like this never wants.
+	assert.equal(model.contextWindow, 0);
+	const step = models.completeSimple(model, { messages: [user('Hi.')] }, { sessionId: 'keep' });
+	await new Promise((resolve) => setImmediate(resolve));
+	fake.opened[0].events.push(
+		{ type: 'message_start', id: 'keep-1', usage: { ...usage } },
+		{ type: 'block_start', index: 0, block: { type: 'text' } },
+		{ type: 'block_delta', index: 0, text: 'Done.' },
+		{ type: 'block_stop', index: 0 },
+		{ type: 'message_delta', stopReason: 'end_turn', usage: { input: 100_000, output: 4000, cacheRead: 2_500_000, cacheWrite: 0 } },
+		{ type: 'message_stop', context: 180_000 },
+		{ type: 'turn_end' },
+	);
+	const done = await step;
+	assert.equal(done.usage.totalTokens, 2_604_000, 'the plan still counts the whole turn');
+	assert.equal(callContext(done.responseId), 180_000);
+});
+
 test('a context that does not extend the last one starts a new conversation with the conversation so far', async () => {
 	const fake = fakeRuntime();
 	const { models, model } = bridge(fake.runtime);

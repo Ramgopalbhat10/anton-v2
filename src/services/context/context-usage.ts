@@ -1,4 +1,5 @@
 import type { Reasoning } from '../../core/ports.ts';
+import { callContext } from '../../core/call-context.ts';
 import { announce } from '../../core/changes.ts';
 import { unrouted } from '../../core/model-route.ts';
 import { sessionCalls } from '../../db/sessions.ts';
@@ -44,7 +45,7 @@ type ContextEvent = {
 	turnId?: string;
 	purpose?: string;
 	request?: { providerId?: string; requestedModel?: string; input?: ModelRequestInput };
-	response?: { usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number } };
+	response?: { responseId?: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number } };
 };
 
 function splitSkills(prompt: string): { skills: string; rest: string } {
@@ -92,7 +93,7 @@ export async function recordContext(event: ContextEvent): Promise<void> {
 	pending.delete(`${id} ${event.turnId}`);
 	const usage = event.response?.usage;
 	if (!estimates || !usage) return;
-	const used = usage.totalTokens || (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+	const used = callContext(event.response?.responseId) || usage.totalTokens || (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 	if (!used) return;
 	// The reply joins the conversation, so it counts with the messages.
 	const snapshot: Snapshot = {
@@ -161,7 +162,8 @@ export async function contextView(id: string): Promise<ContextView> {
 	const [snapshot, task] = await Promise.all([getSetting<Snapshot | null>(key(id), null), sessionCalls(id)]);
 	if (!snapshot) return { model: null, window: 0, used: 0, autocompactAt: 0, parts: [], at: null, task };
 	const [info, settings] = await Promise.all([findModel(snapshot.model).catch(() => undefined), generalSettings()]);
-	const compactAt = compactionCeilingFor(snapshot.model, settings);
+	// Anton never compacts an agent that keeps its own context, so its ceiling says nothing of where that agent does.
+	const compactAt = agentKeepsContext(snapshot.model) ? null : compactionCeilingFor(snapshot.model, settings);
 	const window = info?.contextLength ?? 0;
 	return {
 		model: snapshot.model,

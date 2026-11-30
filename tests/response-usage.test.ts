@@ -72,6 +72,19 @@ test('a reply keeps the largest context one of its agent’s calls held, and whe
 	assert.deepEqual(replyFacts(reply, []).context, { peak: 359_700, window: 0 }, 'a model not listed has no window to show');
 });
 
+test('a call that holds an ACP turn’s total counts as the context it named, and is billed whole', async () => {
+	const { noteCallContext } = await import('../src/core/call-context.ts');
+	const request = { providerId: 'antigravity', requestedModel: 'gemini-4-neon' };
+	startReply('acp');
+	countReplyCall(turn({ instanceId: 'acp', purpose: 'agent', request }, usage(150_000, 900)));
+	noteCallContext('acp-turn-end', 180_000);
+	countReplyCall({ ...turn({ instanceId: 'acp', purpose: 'agent', request }, usage(100_000, 4000, 2_500_000)), response: { responseId: 'acp-turn-end', usage: usage(100_000, 4000, 2_500_000) } });
+	const reply = finishReply('acp')!;
+	assert.equal(reply.peak, 180_000);
+	assert.equal(reply.last, 180_000);
+	assert.equal(replyTotal(reply).inputTokens, 150_000 + 2_600_000);
+});
+
 test('a compaction that ends the reply has no size after it, and one with no size given takes the last call’s', () => {
 	startReply('end');
 	countReplyCall(turn({ instanceId: 'end', purpose: 'agent' }, usage(250_000, 500)));

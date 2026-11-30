@@ -14,6 +14,7 @@ import {
 	type SimpleStreamOptions,
 	type ToolCall,
 } from '@earendil-works/pi-ai';
+import { noteCallContext } from '../core/call-context.ts';
 import { type AgentRuntime, type ModelInfo, REASONING_LEVELS, type RuntimeContent, type RuntimeConversation, type RuntimeEvent, type RuntimeTool, type RuntimeToolOutput } from '../core/ports.ts';
 
 /** Flue's tool shape to the runtime's; schemas are deep-copied so a later mutation cannot leak in. */
@@ -41,6 +42,11 @@ export type RuntimePlan = {
 	efforts?: Record<string, string>;
 	/** The runtime reports usage once when its turn ends (ACP's `session/prompt`), so a step without usage is unmeasured, not zero: estimating it would count the whole context as fresh uncached input on every step. */
 	turnUsage?: boolean;
+	/**
+	 * The program keeps and compacts its own context (ACP), so Flue gets no window: a turn's summed usage on its last
+	 * step read as a silent overflow (2.6M of a 1M window) and Flue compacted Anton's mirror, forcing a new session.
+	 */
+	keepsContext?: boolean;
 	/** How long an idle conversation stays open; IDLE_MS (Claude Code's cache lifetime) when left out. */
 	idleMs?: number;
 };
@@ -82,7 +88,7 @@ function toPiModel(info: ModelInfo, plan: RuntimePlan): RuntimeModel {
 		),
 		input: info.vision ? ['text', 'image'] : ['text'],
 		cost: info.price,
-		contextWindow: info.contextLength,
+		contextWindow: plan.keepsContext ? 0 : info.contextLength,
 		maxTokens: info.maxOutput ?? 64_000,
 	};
 }
@@ -541,6 +547,7 @@ export function runtimeProvider(
 						const { input, output: written, cacheRead, cacheWrite } = output.usage;
 						if (!input && !written && !cacheRead && !cacheWrite && !plan.turnUsage) Object.assign(output.usage, estimatedUsage(context, output.content));
 						output.usage.totalTokens = output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
+						if (event.context) noteCallContext(output.responseId, event.context);
 						calculateCost(model, output.usage);
 						if (calls.length) {
 							// The agent now calls each of Anton's tools and waits; Flue runs them and the next step delivers the results.

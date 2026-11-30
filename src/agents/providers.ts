@@ -22,7 +22,7 @@ setProvider(withPruning(openCodeGoProvider(loadedModels, () => planKey('opencode
 setProvider(cursorProvider(loadedModels, () => planRuntime('cursor'), runtimeHooks('cursor')));
 setProvider(
 	runtimeProvider(
-		{ gateway: 'devin', name: 'Devin (Devin CLI)', program: 'Devin CLI', plan: 'Devin', turnUsage: true, idleMs: ACP_IDLE_MS },
+		{ gateway: 'devin', name: 'Devin (Devin CLI)', program: 'Devin CLI', plan: 'Devin', turnUsage: true, keepsContext: true, idleMs: ACP_IDLE_MS },
 		loadedModels,
 		() => planRuntime('devin'),
 		runtimeHooks('devin'),
@@ -30,7 +30,7 @@ setProvider(
 );
 setProvider(
 	runtimeProvider(
-		{ gateway: 'antigravity', name: 'Antigravity (Antigravity CLI)', program: 'Antigravity CLI', plan: 'Google Antigravity', turnUsage: true, idleMs: ACP_IDLE_MS },
+		{ gateway: 'antigravity', name: 'Antigravity (Antigravity CLI)', program: 'Antigravity CLI', plan: 'Google Antigravity', turnUsage: true, keepsContext: true, idleMs: ACP_IDLE_MS },
 		loadedModels,
 		() => planRuntime('antigravity'),
 		runtimeHooks('antigravity'),

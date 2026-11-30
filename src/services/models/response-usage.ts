@@ -1,3 +1,4 @@
+import { callContext } from '../../core/call-context.ts';
 import { unrouted } from '../../core/model-route.ts';
 import type { Usage } from '../../core/types.ts';
 import { loadedModels } from './models.ts';
@@ -50,7 +51,7 @@ type TurnEvent = {
 	isError?: boolean;
 	estimatedTokens?: number;
 	request?: { providerId?: string; requestedModel?: string };
-	response?: { usage?: CallUsage; output?: { content?: Array<{ type: string; name?: string }> } };
+	response?: { responseId?: string; usage?: CallUsage; output?: { content?: Array<{ type: string; name?: string }> } };
 };
 
 /** Cursor counts a whole run at its end, so the bridge estimates each call from its text, all as input (`estimatedUsage` in src/flue/claude-code-models.ts). */
@@ -95,7 +96,7 @@ export function countReplyCall(event: TurnEvent): void {
 	}
 	// Compaction's summaries are billed with the agent's calls, but the window is measured on the agent's own.
 	if (main && (event.purpose === undefined || event.purpose === 'agent')) {
-		const context = contextOf(event.response.usage);
+		const context = callContext(event.response.responseId) || contextOf(event.response.usage);
 		reply.peak = Math.max(reply.peak, context);
 		reply.last = context;
 		const compacted = reply.compactions.at(-1);

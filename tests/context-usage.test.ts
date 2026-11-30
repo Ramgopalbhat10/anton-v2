@@ -48,7 +48,7 @@ setProviders({
 	sandbox: {} as never,
 	store: {} as never,
 	git: {} as never,
-	models: { name: 'openrouter', list: async () => [{ ...model('openrouter/openai/gpt-6-luna', 272_000, 128_000), price: { input: 1, output: 4, cacheRead: 0.1, cacheWrite: 0 } }, { ...model('openrouter/acme/x', 1000, null), price: { input: 1, output: 4, cacheRead: 0, cacheWrite: 0 } }] },
+	models: { name: 'openrouter', list: async () => [{ ...model('openrouter/openai/gpt-6-luna', 272_000, 128_000), price: { input: 1, output: 4, cacheRead: 0.1, cacheWrite: 0 } }, { ...model('openrouter/acme/x', 1000, null), price: { input: 1, output: 4, cacheRead: 0, cacheWrite: 0 } }, model('antigravity/gemini-4-neon', 1_000_000, 65_536)] },
 	subscriptions: [plan],
 });
 
@@ -236,6 +236,20 @@ test('a plan’s use is counted in tokens by day, priced at OpenRouter’s price
 	await recordPlanLimit({ type: 'turn', request: { providerId: 'openai' }, response: { error: { message: 'Error: subscription_sharing_usage_limit_exceeded' } } });
 	[usage] = await planUsage();
 	assert.ok(usage.limitHitAt);
+});
+
+test('an ACP turn’s summed usage on its last step does not read as the context, nor Anton’s ceiling as where that agent compacts', async () => {
+	const { noteCallContext } = await import('../src/core/call-context.ts');
+	await task('acp');
+	const request = { providerId: 'antigravity', requestedModel: 'gemini-4-neon', input: { systemPrompt: 'You are Anton.', messages: [{ role: 'user', content: 'hi' }] } };
+	const base = { instanceId: 'acp', agentName: 'Coder', session: 'default', purpose: 'agent', turnId: 'a1' };
+	noteCallContext('acp-1234-7', 180_000);
+	await recordContext({ type: 'turn_request', ...base, request });
+	await recordContext({ type: 'turn', ...base, request, response: { responseId: 'acp-1234-7', usage: { input: 100_000, output: 4000, cacheRead: 2_500_000, cacheWrite: 0, totalTokens: 2_604_000 } } });
+	const view = await contextView('acp');
+	assert.equal(view.used, 180_000);
+	assert.equal(view.window, 1_000_000);
+	assert.equal(view.autocompactAt, 980_000, 'the window less its reserve, not Compact at');
 });
 
 test('agents that keep their own context get no threshold compaction', () => {
