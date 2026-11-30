@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { setChangesScope } from '@/lib/workspace';
+import { focusPullSection, setChangesScope } from '@/lib/workspace';
+import type { Finding } from '@/lib/api/findings';
 import type { ChangesPayload, PullRequestDetail, PullRequestItem } from '@/lib/api/workspace';
 import { renderWithQueries, session } from './render';
 
@@ -125,6 +126,32 @@ const detail = (number: number, patchFields: Partial<PullRequestDetail> = {}): P
 	...patchFields,
 });
 
+const finding = (patch: Partial<Finding> = {}): Finding => ({
+	id: 'f1',
+	ref: 'bug-1',
+	number: 1,
+	source: 'pre-push',
+	runId: null,
+	prUrl: null,
+	severity: 'medium',
+	kind: 'bug',
+	title: 'A problem',
+	body: 'Body.',
+	exploit: null,
+	path: 'src/a.ts',
+	line: 2,
+	status: 'open',
+	resolvedBy: null,
+	note: null,
+	commentId: null,
+	postedAt: null,
+	claimedAt: null,
+	url: null,
+	createdAt: '',
+	updatedAt: '',
+	...patch,
+});
+
 describe('PR', () => {
 	it('merges the current PR from its reply after verifying it and a second click', async () => {
 		const url = 'https://github.com/acme/demo/pull/13';
@@ -190,6 +217,20 @@ describe('PR', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Click again to merge' }));
 		await waitFor(() => expect(api.mergePull).toHaveBeenCalledWith('s1', 13, { method: 'squash', sha: 'a'.repeat(40) }));
 		expect(await screen.findByText(/^Merged by you/)).toBeTruthy();
+	});
+
+	it('opens the Bugs section when asked', async () => {
+		const id = 's-prbugs';
+		focusPullSection(id, 'bugs');
+		api.pulls.mockReset().mockResolvedValue({ pulls: [item(13, 'open', true)] });
+		api.pull.mockReset().mockResolvedValue(detail(13));
+		renderWithQueries(<PrTab sessionId={id} />, [
+			[['session', id], session({ id })],
+			[['findings', id], { findings: [finding()] }],
+		]);
+		const tab = await screen.findByRole('tab', { name: /Bugs/ });
+		await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+		expect(screen.getByText('A problem')).toBeTruthy();
 	});
 
 	it('bounds the changes diff in its own virtualized scroll container', async () => {

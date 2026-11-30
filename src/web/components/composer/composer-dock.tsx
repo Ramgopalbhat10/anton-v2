@@ -12,7 +12,7 @@ import { useChanges } from '@/lib/changes';
 import { clearQueuedFixes, toggleQueuedFix } from '@/lib/fix-queue';
 import { taskQueries } from '@/lib/task-queries';
 import { cn } from '@/lib/utils';
-import { focusChange, ShowPanel } from '@/lib/workspace';
+import { focusChange, focusPullSection, ShowPanel } from '@/lib/workspace';
 
 /*
  * What the task has in hand sits on the composer, not at the end of each reply or in the header: its unpushed changes,
@@ -198,7 +198,15 @@ export function ComposerDock({ sessionId, busy, idle, asking, children }: { sess
 					) : open === 'bugs' ? (
 						<>
 							<DrawerHead title={fixing ? `Open findings · Anton is fixing ${fixing}` : 'Open findings'} onClose={close} className="h-9 pr-1.5 pl-2.5">
-								<Btn size="xs" variant="ghost" icon={ArrowUpRight} onClick={() => showPanel('PR')}>
+								<Btn
+									size="xs"
+									variant="ghost"
+									icon={ArrowUpRight}
+									onClick={() => {
+										focusPullSection(sessionId, 'bugs');
+										showPanel('PR');
+									}}
+								>
 									All in Bugs
 								</Btn>
 							</DrawerHead>
