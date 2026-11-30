@@ -216,8 +216,9 @@ export const Composer = memo(function Composer({
 				}
 			}}
 		>
-			<div className="relative mx-auto max-w-[720px]">
-			<Mascot mood={mood} className="absolute right-5 bottom-[calc(100%-1px)]" />
+			<div className="group/composer relative mx-auto max-w-[720px]">
+			{/* The cube steps aside while a dock drawer floats where it sits. */}
+			<Mascot mood={mood} className="absolute right-5 bottom-[calc(100%-1px)] group-has-[[data-dock-drawer]]/composer:invisible" />
 			<ComposerDock sessionId={sessionId} busy={Boolean(busy)} idle={idle} asking={asking}>
 			<div
 				className="composer relative flex flex-col gap-2 px-3 pt-3 pb-2"

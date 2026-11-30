@@ -223,6 +223,7 @@
 	.in-enter,
 	.in-sent,
 	.in-row-enter,
+	.in-dock-drawer,
 	.in-pulse,
 	.in-sweep::after,
 	.agent-tile--running,
@@ -290,6 +291,11 @@
 }
 [data-radix-popper-content-wrapper] > .in-pop[data-state='closed'] {
 	animation: in-pop-close var(--t-fast) var(--ease) forwards;
+}
+/* The composer dock's drawer floats over the chat, growing up out of the strip under it. */
+.in-dock-drawer {
+	transform-origin: bottom center;
+	animation: in-pop-open var(--t) var(--ease);
 }
 @keyframes in-pop-open {
 	from {

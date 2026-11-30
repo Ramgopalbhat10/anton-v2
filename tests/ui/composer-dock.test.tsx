@@ -77,6 +77,14 @@ describe('Composer dock', () => {
 		expect(bugs.getByText('Anton is fixing')).toBeTruthy();
 		fireEvent.keyDown(screen.getByRole('list', { name: 'Open findings' }), { key: 'Escape' });
 		expect(screen.queryByRole('list', { name: 'Open findings' })).toBeNull();
+
+		// The drawer floats over the chat: a click on the chat puts it away, and so does its own Close.
+		fireEvent.click(files);
+		fireEvent.pointerDown(document.body);
+		expect(screen.queryByRole('list', { name: 'Changed files' })).toBeNull();
+		fireEvent.click(files);
+		fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		expect(files.getAttribute('aria-expanded')).toBe('false');
 	});
 
 	it('sends the queued fixes as one message once the reply ends, but not over a question Anton asked', async () => {
