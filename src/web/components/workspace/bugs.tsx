@@ -33,7 +33,7 @@ export function SeverityBars({ severity, muted, size = 12, decorative }: { sever
 			{[1, 2, 3, 4].map((bar) => (
 				<span
 					key={bar}
-					className="rounded-[1px]"
+					className="rounded-mark"
 					style={{ width, height: `${25 * bar}%`, background: bar <= bars ? (muted ? 'var(--text-4)' : tone) : 'var(--bg-active)' }}
 				/>
 			))}
@@ -275,7 +275,7 @@ function Ladder({ findings, only, onOnly }: { findings: Finding[]; only: Severit
 							<Caption className={cn('truncate', on && 'text-(--text)')}>{label}</Caption>
 						</span>
 						<span className="flex items-baseline gap-1">
-							<span className="in-figure text-[20px] leading-[22px]" style={{ color: left ? tone : 'var(--text-4)' }}>
+							<span className="in-figure text-h2 leading-6" style={{ color: left ? tone : 'var(--text-4)' }}>
 								{left}
 							</span>
 							{of.length > left ? <span className="in-num text-micro text-(--text-4)">/ {of.length}</span> : null}

@@ -164,7 +164,7 @@ function ReviewCount({ value, disabled, onChange }: { value: number; disabled?: 
 				aria-valuemax={MAX_REVIEW_RUNS}
 				aria-valuenow={value}
 				aria-valuetext={value === 1 ? 'Once' : `${value} times`}
-				className="min-w-14 rounded-control px-1 text-center text-[13px] tabular-nums text-(--text-1) outline-none focus-visible:shadow-(--focus)"
+				className="min-w-14 rounded-control px-1 text-center text-body tabular-nums text-(--text) outline-none focus-visible:shadow-(--focus)"
 				onKeyDown={(event) => {
 					if (disabled) return;
 					const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key];
