@@ -9,6 +9,8 @@ export type Change =
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
 	| { kind: 'models' }
+	/** A marketplace's catalog was refreshed behind the copy a page shows. */
+	| { kind: 'catalog' }
 	| { kind: 'spaces' }
 	| { kind: 'space'; id: string; what: 'threads' | 'files' | 'settings' | 'todos' }
 	| { kind: 'automations' }

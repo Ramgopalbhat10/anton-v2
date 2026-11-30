@@ -24,6 +24,7 @@ import { getProviders } from '../../providers/index.ts';
 import { ADDED_FILES } from '../artifacts/added-files.ts';
 import { readOutput } from '../git/checkpoints.ts';
 import { logProblem } from '../../core/log.ts';
+import { announce } from '../../core/changes.ts';
 import { snapshotFiles } from '../sandbox/repo-snapshot.ts';
 
 const DEFAULT_MARKETPLACES = ['anthropics/skills', 'CognitionAI/devin-marketplace'];
@@ -59,18 +60,75 @@ const idFor = (source: PluginSource, skills: string[] | null) =>
 		.slice(0, 16)}`;
 
 export type CatalogItem = CatalogEntry & { id: string; installed: boolean };
-const catalogs = new Map<string, { at: number; entries: CatalogEntry[]; expanded: Set<string> }>();
+type CachedCatalog = { at: number; sha: string; entries: CatalogEntry[]; expanded: Set<string> };
+type StoredCatalog = { sha: string; entries: CatalogEntry[]; expanded: string[] };
+const catalogs = new Map<string, CachedCatalog>();
+const refreshing = new Map<string, Promise<CachedCatalog>>();
+/** Only the repository name ignores case; paths and refs are Git's, which do not. */
+const catalogKey = (found: PluginSource) => JSON.stringify([found.repo.toLowerCase(), found.path, found.ref]);
+const storedKey = (key: string) => `marketplace-catalog:${key}`;
 
-export async function catalog(marketplace: string, bundle?: string): Promise<CatalogItem[]> {
+async function readStored(key: string): Promise<CachedCatalog | null> {
+	const stored = await getSetting<StoredCatalog | null>(storedKey(key), null).catch(() => null);
+	// Stored without its time, so it counts as stale and is checked against GitHub once read.
+	return stored?.sha && Array.isArray(stored.entries) ? { at: 0, sha: stored.sha, entries: stored.entries, expanded: new Set(stored.expanded) } : null;
+}
+
+function store(key: string, cached: CachedCatalog): void {
+	const value: StoredCatalog = { sha: cached.sha, entries: cached.entries, expanded: [...cached.expanded] };
+	setSetting(storedKey(key), value).catch((error) => logProblem('warn', 'Could not keep a marketplace catalog', error));
+}
+
+/** A whole archive is read only when the marketplace has a new commit. */
+async function fetchCatalog(found: PluginSource, previous: CachedCatalog | null): Promise<CachedCatalog> {
+	const git = getProviders().git;
+	const sha = await git.resolveRef(found.repo, found.ref ?? (await git.getRepo(found.repo)).defaultBranch);
+	if (previous?.sha === sha) {
+		// Bundles from other repos may follow a branch, so they are browsed again. A new catalog, so a request still reading the old one sees it whole and its expansions stay there.
+		const external = new Set(previous.entries.filter((entry) => entry.browseable).map((entry) => entry.name));
+		const entries = previous.entries.filter((entry) => !entry.bundle || !external.has(entry.bundle));
+		return { at: Date.now(), sha, entries, expanded: new Set([...previous.expanded].filter((name) => !external.has(name))) };
+	}
+	const files = await snapshotFiles(found.repo, sha);
+	return { at: Date.now(), sha, entries: await readCatalog(files, { ...found, ref: sha }), expanded: new Set() };
+}
+
+function refresh(key: string, found: PluginSource, previous: CachedCatalog | null): Promise<CachedCatalog> {
+	let pending = refreshing.get(key);
+	if (!pending) {
+		pending = fetchCatalog(found, previous)
+			.then((fresh) => {
+				catalogs.set(key, fresh);
+				store(key, fresh);
+				// An open Discover page showed the stale catalog.
+				if (previous && fresh.sha !== previous.sha) announce({ kind: 'catalog' });
+				return fresh;
+			})
+			.finally(() => refreshing.delete(key));
+		refreshing.set(key, pending);
+	}
+	return pending;
+}
+
+/** A stale catalog is shown at once and refreshed behind it, unless `current` asks for the newest, as installing does. */
+async function cachedCatalog(key: string, found: PluginSource, current: boolean): Promise<CachedCatalog> {
+	let cached = catalogs.get(key) ?? null;
+	if (!cached) {
+		cached = await readStored(key);
+		if (cached && !catalogs.has(key)) catalogs.set(key, cached);
+		cached = catalogs.get(key) ?? cached;
+	}
+	if (cached && Date.now() - cached.at <= CATALOG_TTL_MS) return cached;
+	if (!cached || current) return refresh(key, found, cached);
+	refresh(key, found, cached).catch((error) => logProblem('warn', `Could not refresh the catalog of ${[found.repo, found.path].filter(Boolean).join('/')}`, error));
+	return cached;
+}
+
+export async function catalog(marketplace: string, bundle?: string, current = false): Promise<CatalogItem[]> {
 	const found = parseGitHub(marketplace);
 	if (!found) throw new InvalidInputError(`"${marketplace}" is not a GitHub repository`);
-	const key = marketplace.toLowerCase();
-	let cached = catalogs.get(key);
-	if (!cached || Date.now() - cached.at > CATALOG_TTL_MS) {
-		const { files, sha } = await filesAt(found.repo, found.ref);
-		cached = { at: Date.now(), entries: await readCatalog(files, { ...found, ref: sha }), expanded: new Set() };
-		catalogs.set(key, cached);
-	}
+	const key = catalogKey(found);
+	const cached = await cachedCatalog(key, found, current);
 	if (bundle && !cached.expanded.has(bundle)) {
 		const entry = cached.entries.find((item) => !item.bundle && item.name === bundle);
 		if (!entry) throw new NotFoundError(`${marketplace} does not list ${bundle}`);
@@ -81,6 +139,7 @@ export async function catalog(marketplace: string, bundle?: string): Promise<Cat
 			cached.entries = [...cached.entries.filter((item) => item.bundle !== bundle), ...children];
 		}
 		cached.expanded.add(bundle);
+		if (catalogs.get(key) === cached) store(key, cached);
 	}
 	const installed = new Set((await listPlugins()).map((plugin) => plugin.id));
 	return cached.entries
@@ -99,12 +158,12 @@ async function resolve(pick: PluginPick): Promise<Resolved> {
 		if (!found) throw new InvalidInputError('Give a GitHub repository, such as owner/repo or owner/repo/skills/name, or its URL');
 		return { source: found, named: null, fallback: '', marketplace: null };
 	}
-	const entries = await catalog(pick.marketplace);
+	const entries = await catalog(pick.marketplace, undefined, true);
 	let entry = entries.find((item) => item.name === pick.name);
 	// Re-resolve a lazily browsed skill after cache expiry or a server restart.
 	if (!entry) {
 		const parent = entries.filter((item) => item.browseable && pick.name.startsWith(`${item.name}/`)).sort((a, b) => b.name.length - a.name.length)[0];
-		if (parent) entry = (await catalog(pick.marketplace, parent.name)).find((item) => item.name === pick.name);
+		if (parent) entry = (await catalog(pick.marketplace, parent.name, true)).find((item) => item.name === pick.name);
 	}
 	if (!entry) throw new NotFoundError(`${pick.marketplace} does not list ${pick.name}`);
 	return { source: entry.source, named: entry.skills, fallback: entry.name, marketplace: pick.marketplace };

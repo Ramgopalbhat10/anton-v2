@@ -10,6 +10,7 @@ type Change =
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
 	| { kind: 'models' }
+	| { kind: 'catalog' }
 	| { kind: 'spaces' }
 	| { kind: 'space'; id: string; what: 'threads' | 'files' | 'settings' | 'todos' }
 	| { kind: 'automations' }
@@ -37,6 +38,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 	if (change.kind === 'subscriptions') return [['subscriptions'], ['models'], ['connections'], ['health']];
 	if (change.kind === 'setup') return [['setup'], ['connections'], ['subscriptions'], ['models'], ['health'], ['compute']];
 	if (change.kind === 'models') return [['models']];
+	if (change.kind === 'catalog') return [['catalog']];
 	if (change.kind === 'notifications') return [['notifications']];
 	if (change.kind === 'projects') return [['projects']];
 	if (change.kind === 'general') return [['general-settings']];
