@@ -24,9 +24,7 @@ import { spaceFileUrl } from '@/lib/api/spaces';
 import { api } from '@/lib/api';
 import { deliveredImages, type ImageAttachment } from '@/lib/attachments';
 import { splitAttachments, withoutAgentNote } from '../../../core/attachments';
-import { unrouted } from '../../../core/model-route';
 import { addToComposer } from '@/lib/composer-inbox';
-import { useModels } from '@/lib/models';
 import { registerThreadSend } from '@/lib/thread-send';
 import { peekPendingImages, peekPendingPrompt, takePendingPrompt } from '@/lib/pending-prompt';
 import { forgetOpeningPrompt, openingPrompt, rememberOpeningPrompt } from '@/lib/starting';
@@ -201,71 +199,40 @@ function copiedText(block: Block): string[] {
 
 const textOf = (message: FlueConversationMessage) => messageText(message).trim();
 
-const PROJECT_IMAGE_TYPES: Record<string, string> = {
-	png: 'image/png',
-	jpg: 'image/jpeg',
-	jpeg: 'image/jpeg',
-	gif: 'image/gif',
-	webp: 'image/webp',
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
+/**
+ * The first message, shown as you sent it until the conversation has it: the pictures this page attached, else the
+ * project's image files it names, as you see them in the Library (what the agent is shown of them is the server's to say).
+ */
+function openingMessage(text: string, images: ImageAttachment[] = [], spaceId?: string | null): FlueConversationMessage {
+	const pictures = images.length
+		? images.map((image) => ({ type: 'file' as const, mediaType: image.mimeType, url: image.preview, filename: image.filename }))
+		: spaceId
+			? splitAttachments(text)
+					.files.filter((file) => file.place === 'project' && IMAGE_FILE.test(file.name))
+					.map((file) => ({ type: 'file' as const, mediaType: `image/${IMAGE_FILE.exec(file.name)![1].toLowerCase().replace('jpg', 'jpeg')}`, url: spaceFileUrl(spaceId, file.path), filename: file.name }))
+			: [];
+	return { id: 'opening', role: 'user', display: 'visible', parts: [{ type: 'text', text, state: 'done' }, ...pictures] } as FlueConversationMessage;
+}
+
+/** The opening as the server holds it while it waits: the same words, perhaps with a note added for the agent after them. */
+const isOpening = (text: string, opening: string) => {
+	const words = withoutAgentNote(opening).trim();
+	return words.length > 0 && withoutAgentNote(text).trim().startsWith(words);
 };
-const MAX_PROJECT_IMAGES = 4;
-const MAX_PROJECT_IMAGE_BYTES = 5 * 1024 * 1024;
-const VISION_NOTE = 'Your model cannot see images, so a vision model described the attached ones:';
-
-type MessageImageOptions = { spaceId?: string | null; images?: ImageAttachment[]; vision?: boolean };
-
-function messageParts(text: string, options: MessageImageOptions = {}): FlueConversationMessage['parts'] {
-	const parts: FlueConversationMessage['parts'] = [{ type: 'text', text, state: 'done' }];
-	if (options.images?.length) {
-		for (const image of options.images) {
-			parts.push({ type: 'file', mediaType: image.mimeType, url: image.preview, filename: image.filename });
-		}
-	} else if (options.spaceId && options.vision !== false) {
-		const imageFiles = splitAttachments(text)
-			.files.filter((file) => {
-				if (file.place !== 'project') return false;
-				const ext = /\.(\w+)$/.exec(file.name)?.[1]?.toLowerCase() ?? '';
-				return Boolean(PROJECT_IMAGE_TYPES[ext]);
-			})
-			.slice(0, MAX_PROJECT_IMAGES);
-		for (const file of imageFiles) {
-			if (file.size > MAX_PROJECT_IMAGE_BYTES) continue;
-			const ext = /\.(\w+)$/.exec(file.name)?.[1]?.toLowerCase() ?? '';
-			parts.push({
-				type: 'file',
-				mediaType: PROJECT_IMAGE_TYPES[ext]!,
-				url: spaceFileUrl(options.spaceId, file.path),
-				filename: file.name,
-			});
-		}
-	}
-	return parts;
-}
-
-function openingMessage(text: string, options: MessageImageOptions = {}): FlueConversationMessage {
-	return { id: 'opening', role: 'user', display: 'visible', parts: messageParts(text, options) } as FlueConversationMessage;
-}
-
-function matchesOpeningPrompt(waitingText: string, openingText: string, cut: boolean): boolean {
-	const waiting = withoutAgentNote(waitingText).trim();
-	const opening = withoutAgentNote(openingText).trim();
-	if (!waiting || !opening) return false;
-	if (waiting === opening) return true;
-	if (waiting.startsWith(opening) && waiting.slice(opening.length).trimStart().startsWith(VISION_NOTE)) return true;
-	return cut && waiting.startsWith(opening);
-}
 
 const NO_JOINS: Join[] = [];
 const NO_WAITING: WaitingMessage[] = [];
 /** Ids for messages known only as waiting, apart from any the runtime gives. */
 const WAITING_PREFIX = 'waiting:';
-const waitingMessage = (message: WaitingMessage, options: MessageImageOptions = {}): FlueConversationMessage => ({
+const waitingMessage = (message: WaitingMessage): FlueConversationMessage => ({
 	id: `${WAITING_PREFIX}${message.id}`,
 	role: 'user',
 	purpose: 'user',
 	display: 'visible',
 	submissionId: message.id,
-	parts: messageParts(message.text, options),
+	parts: [{ type: 'text', text: message.text, state: 'done' }],
 });
 const rowKey = (row: ThreadRow) => row.segment?.key ?? row.message.id;
 /** How long the thread trusts a file list nothing has marked stale. */
@@ -301,8 +268,6 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	const shown = useMemo(() => (stopped ? { ...agent, status: afterStop(agent.status, true) } : agent), [agent, stopped]);
 	const busy = shown.status === 'submitted' || shown.status === 'streaming';
 	const { conversation, working, reply: workingReply } = useReplyActivity(shown);
-	const models = useModels();
-	const modelVision = models.data?.models.find((item) => item.id === unrouted(session.data?.model ?? ''))?.vision;
 	// The runtime lists a message sent while Anton works only once Anton reads it; until then only the page that
 	// sent it shows it, so a thread opened again gets the ones still waiting from the server.
 	const unreadByServer = useQuery(taskQueries.waiting(sessionId)).data?.messages ?? NO_WAITING;
@@ -314,82 +279,32 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 				.filter((message, index, list) => !(message.settlement?.outcome === 'aborted' && list[index - 1]?.settlement?.outcome === 'aborted')),
 		[conversation],
 	);
-	const serverBrief =
-		(session.data?.handingBrief && !session.data.cut?.includes('handingBrief') ? session.data.handingBrief : undefined) ??
-		(session.data?.brief && !session.data.cut?.includes('brief') ? session.data.brief : undefined);
-	const fallbackBrief = session.data?.handingBrief ?? session.data?.brief ?? undefined;
-	// Read as the page draws, so a task or thread you just started shows what you asked from its first frame,
-	// as the page it opened from did, until the conversation lists it.
+	// Read as the page draws, so a task or thread you just started shows what you asked from its first frame, as the page
+	// it opened from did, then the server's copy (`handingBrief` while a project hands it over, else `brief`), until the
+	// conversation has it. One the server stops holding is remembered here, so it never blinks out.
+	// A reply or a settled turn means the opening went in; a message you sent after it does not.
 	const pendingPrompt = peekPendingPrompt(sessionId);
+	const serverBrief = session.data?.handingBrief ?? session.data?.brief ?? undefined;
+	const asked = pendingPrompt ?? serverBrief ?? openingPrompt(sessionId);
+	const listedYours =
+		agent.settlements.length > 0 ||
+		history.some((message) => message.role === 'assistant' || message.settlement || (asked !== undefined && message.role === 'user' && isOpening(textOf(message), asked)));
+	const firstPrompt = listedYours ? undefined : asked;
 	const pendingImages = pendingPrompt ? peekPendingImages(sessionId) : undefined;
-	const fullPrompt = pendingPrompt ?? serverBrief ?? openingPrompt(sessionId);
-	const waitingOpening = !fullPrompt
-		? fallbackBrief
-			? unreadByServer.find((message) => matchesOpeningPrompt(message.text, fallbackBrief, true))?.text
-			: agent.historyReady && history.length === 0
-				? unreadByServer[0]?.text
-				: undefined
-		: undefined;
-	const candidatePrompt = fullPrompt ?? waitingOpening ?? fallbackBrief;
-	const cutOpening = Boolean(!fullPrompt && !waitingOpening && fallbackBrief);
-	const queuedBrief = session.data?.threadState === 'queued' || (!session.data?.threadState && Boolean(session.data?.brief));
-	const failedSends = agent.failedSends ?? [];
-	const nonOpeningSubmissionIds = new Set(
-		history.flatMap((message) =>
-			message.role === 'user' && !message.settlement && message.submissionId && (!candidatePrompt || !matchesOpeningPrompt(textOf(message), candidatePrompt, cutOpening))
-				? [message.submissionId]
-				: [],
-		),
-	);
-	const settlementIdOf = (message: FlueConversationMessage) =>
-		message.submissionId ?? (typeof message.signal?.attributes?.submissionId === 'string' ? message.signal.attributes.submissionId : undefined);
-	const openingSettlement = (outcome: 'failed' | 'aborted') =>
-		!queuedBrief &&
-		(history.some((message) => {
-			if (message.settlement?.outcome !== outcome) return false;
-			const id = settlementIdOf(message);
-			return !id || !nonOpeningSubmissionIds.has(id);
-		}) ||
-			agent.settlements.some((settlement) => settlement.outcome === outcome && !nonOpeningSubmissionIds.has(settlement.submissionId)));
-	const nonOpeningOnlyError =
-		agent.status === 'error' &&
-		((failedSends.length > 0 && failedSends.every((send) => !candidatePrompt || !matchesOpeningPrompt(send.message, candidatePrompt, cutOpening))) ||
-			(agent.settlements.some((settlement) => settlement.outcome === 'failed') &&
-				agent.settlements.every((settlement) => settlement.outcome !== 'failed' || nonOpeningSubmissionIds.has(settlement.submissionId))));
-	const openingInHistory = Boolean(
-		candidatePrompt && history.some((message) => message.role === 'user' && !message.settlement && matchesOpeningPrompt(textOf(message), candidatePrompt, cutOpening)),
-	);
-	const openingPassedHistory = Boolean(!serverBrief && !fallbackBrief && (agent.older?.more || history.some((message) => compactionsOf(message).length > 0)));
-	const openingStopped = stopped || (!busy && Boolean(session.data?.stoppedAt) && !queuedBrief && !serverBrief && !fallbackBrief) || openingSettlement('aborted');
-	const openingFailed =
-		session.data?.status === 'error' ||
-		openingSettlement('failed') ||
-		(!queuedBrief && !serverBrief && !fallbackBrief && agent.status === 'error' && !nonOpeningOnlyError);
-	const openingRetired = openingInHistory || openingPassedHistory || openingStopped || openingFailed;
-	const firstPrompt = candidatePrompt && !openingRetired ? candidatePrompt : undefined;
-	const opening = useMemo(
-		() => (firstPrompt ? openingMessage(firstPrompt, { spaceId: session.data?.spaceId, images: pendingImages, vision: modelVision }) : null),
-		[firstPrompt, session.data?.spaceId, pendingImages, modelVision],
-	);
-	const rememberedBrief = serverBrief ?? waitingOpening;
+	const spaceId = session.data?.spaceId;
+	const opening = useMemo(() => (firstPrompt ? openingMessage(firstPrompt, pendingImages, spaceId) : null), [firstPrompt, pendingImages, spaceId]);
+	const queuedBrief = session.data?.threadState === 'queued';
 	useEffect(() => {
-		if (openingRetired) forgetOpeningPrompt(sessionId);
-		else if (rememberedBrief) rememberOpeningPrompt(sessionId, rememberedBrief);
-	}, [openingRetired, rememberedBrief, sessionId]);
+		if (listedYours) forgetOpeningPrompt(sessionId);
+		else if (serverBrief) rememberOpeningPrompt(sessionId, serverBrief);
+	}, [listedYours, serverBrief, sessionId]);
 	const messages = useMemo(() => {
 		// This page's own sends show until the runtime lists them, by their words before they have an id.
 		const listed = new Set(history.flatMap((message) => (message.role !== 'user' ? [] : message.submissionId ? [message.submissionId] : [textOf(message)])));
-		let openingMatched = false;
-		const unread = unreadByServer.filter((message) => {
-			if (listed.has(message.id) || listed.has(message.text.trim())) return false;
-			if (!openingMatched && firstPrompt && matchesOpeningPrompt(message.text, firstPrompt, cutOpening)) {
-				openingMatched = true;
-				return false;
-			}
-			return true;
-		});
-		return unread.length ? [...history, ...unread.map((message) => waitingMessage(message, { spaceId: session.data?.spaceId, vision: modelVision }))] : history;
-	}, [history, unreadByServer, firstPrompt, cutOpening, session.data?.spaceId, modelVision]);
+		// The opening shows once, from its own copy, not again as a message the server holds.
+		const unread = unreadByServer.filter((message) => !listed.has(message.id) && !listed.has(message.text.trim()) && !(firstPrompt && isOpening(message.text, firstPrompt)));
+		return unread.length ? [...history, ...unread.map(waitingMessage)] : history;
+	}, [history, unreadByServer, firstPrompt]);
 	const repo = session.data && !isChat(session.data) ? session.data.repo : undefined;
 	const branch = session.data ? branchLabel(session.data) : undefined;
 	const meta = useMemo(() => (repo && branch ? [repo, branch] : []), [repo, branch]);

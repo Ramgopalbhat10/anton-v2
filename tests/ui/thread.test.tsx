@@ -574,32 +574,6 @@ describe('Thread', () => {
 		expect(screen.getAllByText('rules.md')).toHaveLength(1);
 	});
 
-	it('renders project images as file chips for non-vision models and limits preview images to four', () => {
-		const fiveImages = Array.from({ length: 5 }, (_, index) =>
-			`<attachment name="shot-${index + 1}.png" path="shot-${index + 1}.png" kind="PNG image" size="256" library="project">\nAn image.\n</attachment>`,
-		).join('\n\n');
-		const brief = `Inspect shots\n\n${fiveImages}`;
-		const nonVision = show(
-			agent([], { status: 'streaming' }),
-			{ spaceId: 'space_1', model: 'openrouter/test/blind', working: true, threadState: 'working', handingBrief: brief },
-			[{ id: 'openrouter/test/blind', name: 'Blind Model', vendor: 'Test', vision: false, reasoning: [] }],
-		);
-		expect(screen.queryByRole('img')).toBeNull();
-		expect(screen.getByText('shot-1.png')).toBeTruthy();
-		expect(screen.getByText('shot-5.png')).toBeTruthy();
-		nonVision.unmount();
-		forgetOpeningPrompt('s1');
-
-		show(
-			agent([], { status: 'streaming' }),
-			{ spaceId: 'space_1', model: 'openrouter/test/vision', working: true, threadState: 'working', handingBrief: brief },
-			[{ id: 'openrouter/test/vision', name: 'Vision Model', vendor: 'Test', vision: true, reasoning: [] }],
-		);
-		expect(screen.getAllByRole('img')).toHaveLength(4);
-		expect(screen.getByText('shot-5.png')).toBeTruthy();
-		expect(screen.queryByText('shot-1.png')).toBeNull();
-	});
-
 	it('shows attachments and images on a queued thread and keeps HistorySkeleton while loading an already-working thread', () => {
 		const brief = [
 			'Wait in queue',
@@ -711,56 +685,6 @@ describe('Thread', () => {
 		expect(screen.getAllByText('rules.md')).toHaveLength(1);
 	});
 
-	it('deduplicates non-vision /waiting brief with vision note and renders project thumbnails on mid-reply waiting messages', async () => {
-		const brief = [
-			'Check the screenshot',
-			'<attachment name="shot.png" path="shot.png" kind="PNG image" size="256" library="project">\nAn image.\n</attachment>',
-		].join('\n\n');
-		const at = new Date().toISOString();
-		const nonVisionWaiting = {
-			messages: [
-				{
-					id: 'sub-1',
-					text: `${brief}\n\nYour model cannot see images, so a vision model described the attached ones:\n\nshot.png:\nA diagram`,
-					at,
-				},
-			],
-		};
-		api.waiting.mockResolvedValue(nonVisionWaiting);
-		const blind = show(
-			agent([], { status: 'streaming' }),
-			{ spaceId: 'space_1', model: 'openrouter/test/blind', working: true, threadState: 'working', handingBrief: brief },
-			[{ id: 'openrouter/test/blind', name: 'Blind Model', vendor: 'Test', vision: false, reasoning: [], price: { input: 0, output: 0 }, contextLength: 128_000, createdAt: 0 } as never],
-		);
-		await waitFor(() => {
-			expect(openingPrompt('s1')).toBe(brief);
-			expect(blind.client.getQueryData(['waiting', 's1'])).toEqual(nonVisionWaiting);
-		});
-		await act(async () => {
-			blind.client.setQueryData(['session', 's1'], session({ spaceId: 'space_1', model: 'openrouter/test/blind', working: true, threadState: 'working', brief: null, handingBrief: null }));
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		});
-		expect(screen.getAllByText('Check the screenshot')).toHaveLength(1);
-		expect(screen.getAllByText('shot.png')).toHaveLength(1);
-		expect(screen.queryByText('Anton reads this between its steps')).toBeNull();
-		blind.unmount();
-		forgetOpeningPrompt('s1');
-
-		const followUp = [
-			'Look at this diagram too',
-			'<attachment name="follow-up.png" path="follow-up.png" kind="PNG image" size="256" library="project">\nAn image.\n</attachment>',
-		].join('\n\n');
-		api.waiting.mockResolvedValue({ messages: [{ id: 'sub-2', text: followUp, at }] });
-		show(
-			agent([{ ...user('u1', 'Build it'), submissionId: 'sub-1' }, assistant('a1', [tool('bash', { command: 'ls' })])], { status: 'streaming' }),
-			{ spaceId: 'space_1', model: 'openrouter/test/vision', working: true, threadState: 'working' },
-			[{ id: 'openrouter/test/vision', name: 'Vision Model', vendor: 'Test', vision: true, reasoning: [], price: { input: 0, output: 0 }, contextLength: 128_000, createdAt: 0 } as never],
-		);
-		expect(await screen.findByText('Look at this diagram too')).toBeTruthy();
-		expect(screen.getByRole('img', { name: 'follow-up.png' }).getAttribute('src')).toBe('/api/spaces/space_1/file?path=follow-up.png');
-		expect(screen.queryByText('follow-up.png')).toBeNull();
-		expect(screen.getByText('Anton reads this between its steps')).toBeTruthy();
-	});
 });
 
 describe('response details', () => {

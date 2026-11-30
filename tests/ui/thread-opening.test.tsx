@@ -148,7 +148,7 @@ describe('Thread opening preview', () => {
 		expect(screen.getAllByText('Also check refunds')).toHaveLength(1);
 	});
 
-	it('keeps opening preview across a failed follow-up send and retires it on stop or opening failure', async () => {
+	it('keeps opening preview across a failed follow-up send and retires it once its turn settles', async () => {
 		const brief = [
 			'Prorate mid-cycle plan changes',
 			'<attachment name="rules.md" path="rules.md" kind="Markdown" size="512" library="project">\n# Rules\n</attachment>',
@@ -173,16 +173,6 @@ describe('Thread opening preview', () => {
 		expect(screen.getAllByText('rules.md')).toHaveLength(1);
 		expect(openingPrompt('s1')).toBe(brief);
 
-		// Stopping the running thread retires the opening preview and clears the remembered brief.
-		view.rerender(
-			<QueryClientProvider client={view.client}>
-				<Thread sessionId="s1" agent={agent([], { status: 'streaming', historyReady: true })} />
-			</QueryClientProvider>,
-		);
-		api.stopAgent.mockResolvedValueOnce(undefined);
-		fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
-		await waitFor(() => expect(openingPrompt('s1')).toBeUndefined());
-		expect(screen.queryByText('Prorate mid-cycle plan changes')).toBeNull();
 		view.unmount();
 
 		// An aborted settlement for the opening submission retires the preview too.
