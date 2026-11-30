@@ -67,9 +67,9 @@ function Chip({
 	);
 }
 
-function DrawerHead({ title, onClose, children }: { title: ReactNode; onClose: () => void; children?: ReactNode }) {
+function DrawerHead({ title, onClose, className, children }: { title: ReactNode; onClose: () => void; className?: string; children?: ReactNode }) {
 	return (
-		<div className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-2 pl-4">
+		<div className={cn('flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-2 pl-4', className)}>
 			<span className="min-w-0 flex-1 truncate text-small font-medium text-(--text)">{title}</span>
 			{children}
 			<IconBtn icon={X} size="xs" label="Close" onClick={onClose} />
@@ -197,7 +197,7 @@ export function ComposerDock({ sessionId, busy, idle, asking, children }: { sess
 						</>
 					) : open === 'bugs' ? (
 						<>
-							<DrawerHead title={fixing ? `Open findings · Anton is fixing ${fixing}` : 'Open findings'} onClose={close}>
+							<DrawerHead title={fixing ? `Open findings · Anton is fixing ${fixing}` : 'Open findings'} onClose={close} className="h-9 pr-1.5 pl-2.5">
 								<Btn size="xs" variant="ghost" icon={ArrowUpRight} onClick={() => showPanel('PR')}>
 									All in Bugs
 								</Btn>
