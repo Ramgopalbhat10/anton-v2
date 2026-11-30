@@ -282,3 +282,28 @@ test('a refresh with the marketplace unchanged browses bundles from other repos 
 		stop();
 	}
 });
+
+test('an expired request for a browsed bundle from another repo still lists its skills while the refresh runs', async () => {
+	repos['acme/far'] = repository('far', { 'skills/far/SKILL.md': skill('far') });
+	repos['acme/near'] = repository('near', {
+		'.claude-plugin/marketplace.json': JSON.stringify({ plugins: [{ name: 'far', source: { source: 'github', repo: 'acme/far' } }] }),
+	});
+	assert.deepEqual((await catalog('acme/near', 'far')).map((item) => item.name), ['far/far']);
+	const clock = Date.now;
+	Date.now = () => clock() + 11 * 60_000;
+	try {
+		// The refresh settles while this request reads what is installed.
+		assert.deepEqual((await catalog('acme/near', 'far')).map((item) => item.name), ['far/far']);
+		assert.deepEqual((await catalog('acme/near', 'far')).map((item) => item.name), ['far/far'], 'browsed again after the refresh');
+	} finally {
+		Date.now = clock;
+	}
+});
+
+test('marketplaces whose paths differ only in case keep their own catalogs', async () => {
+	repos['acme/cased'] = repository('cased', { 'Skills/upper/SKILL.md': skill('upper'), 'skills/lower/SKILL.md': skill('lower') });
+	const names = async (address: string, current = false) => (await catalog(address, undefined, current)).filter((item) => item.bundle).map((item) => item.name.split('/').pop());
+	assert.deepEqual(await names('acme/cased/Skills'), ['upper']);
+	assert.deepEqual(await names('acme/cased/skills', true), ['lower']);
+	assert.deepEqual(await names('ACME/cased/skills'), ['lower'], 'the repository name is not case-sensitive');
+});

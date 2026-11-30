@@ -64,7 +64,9 @@ type CachedCatalog = { at: number; sha: string; entries: CatalogEntry[]; expande
 type StoredCatalog = { sha: string; entries: CatalogEntry[]; expanded: string[] };
 const catalogs = new Map<string, CachedCatalog>();
 const refreshing = new Map<string, Promise<CachedCatalog>>();
-const storedKey = (key: string) => `catalog:${key}`;
+/** Only the repository name ignores case; paths and refs are Git's, which do not. */
+const catalogKey = (found: PluginSource) => JSON.stringify([found.repo.toLowerCase(), found.path, found.ref]);
+const storedKey = (key: string) => `marketplace-catalog:${key}`;
 
 async function readStored(key: string): Promise<CachedCatalog | null> {
 	const stored = await getSetting<StoredCatalog | null>(storedKey(key), null).catch(() => null);
@@ -74,7 +76,7 @@ async function readStored(key: string): Promise<CachedCatalog | null> {
 
 function store(key: string, cached: CachedCatalog): void {
 	const value: StoredCatalog = { sha: cached.sha, entries: cached.entries, expanded: [...cached.expanded] };
-	setSetting(storedKey(key), value).catch((error) => logProblem('warn', `Could not keep the catalog of ${key}`, error));
+	setSetting(storedKey(key), value).catch((error) => logProblem('warn', 'Could not keep a marketplace catalog', error));
 }
 
 /** A whole archive is read only when the marketplace has a new commit. */
@@ -82,12 +84,10 @@ async function fetchCatalog(found: PluginSource, previous: CachedCatalog | null)
 	const git = getProviders().git;
 	const sha = await git.resolveRef(found.repo, found.ref ?? (await git.getRepo(found.repo)).defaultBranch);
 	if (previous?.sha === sha) {
-		// In place, so an expansion still running lands on the published catalog. Bundles from other repos may follow a branch, so they are browsed again.
+		// Bundles from other repos may follow a branch, so they are browsed again. A new catalog, so a request still reading the old one sees it whole and its expansions stay there.
 		const external = new Set(previous.entries.filter((entry) => entry.browseable).map((entry) => entry.name));
-		previous.entries = previous.entries.filter((entry) => !entry.bundle || !external.has(entry.bundle));
-		for (const name of external) previous.expanded.delete(name);
-		previous.at = Date.now();
-		return previous;
+		const entries = previous.entries.filter((entry) => !entry.bundle || !external.has(entry.bundle));
+		return { at: Date.now(), sha, entries, expanded: new Set([...previous.expanded].filter((name) => !external.has(name))) };
 	}
 	const files = await snapshotFiles(found.repo, sha);
 	return { at: Date.now(), sha, entries: await readCatalog(files, { ...found, ref: sha }), expanded: new Set() };
@@ -120,14 +120,14 @@ async function cachedCatalog(key: string, found: PluginSource, current: boolean)
 	}
 	if (cached && Date.now() - cached.at <= CATALOG_TTL_MS) return cached;
 	if (!cached || current) return refresh(key, found, cached);
-	refresh(key, found, cached).catch((error) => logProblem('warn', `Could not refresh the catalog of ${key}`, error));
+	refresh(key, found, cached).catch((error) => logProblem('warn', `Could not refresh the catalog of ${[found.repo, found.path].filter(Boolean).join('/')}`, error));
 	return cached;
 }
 
 export async function catalog(marketplace: string, bundle?: string, current = false): Promise<CatalogItem[]> {
 	const found = parseGitHub(marketplace);
 	if (!found) throw new InvalidInputError(`"${marketplace}" is not a GitHub repository`);
-	const key = marketplace.toLowerCase();
+	const key = catalogKey(found);
 	const cached = await cachedCatalog(key, found, current);
 	if (bundle && !cached.expanded.has(bundle)) {
 		const entry = cached.entries.find((item) => !item.bundle && item.name === bundle);
