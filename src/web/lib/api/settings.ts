@@ -1,3 +1,4 @@
+import type { Severity } from './findings';
 import { json, post } from './http';
 import type { Reasoning } from './plans';
 
@@ -63,9 +64,13 @@ export type GeneralSettings = {
 	model: string | null;
 	reasoning: Reasoning | null;
 	planMode: boolean;
+	/** The reviewer subagent reads a change before the agent pushes it. */
+	prePushReview: boolean;
 	reviewPullRequests: boolean;
-	/** The agent also fixes the reviewer's low-severity findings. */
-	fixLowFindings: boolean;
+	/** The pull request reviewer runs once, when the pull request opens, or after every push. */
+	reviewRuns: 'once' | 'every';
+	/** The pull request reviewer's findings the agent fixes on its own; the rest wait for you. */
+	fixSeverities: Severity[];
 	codeMode: boolean;
 	/** How much the agent draws its replies (cards, charts, pages) rather than writing them. */
 	visualReplies: 'off' | 'some' | 'more';

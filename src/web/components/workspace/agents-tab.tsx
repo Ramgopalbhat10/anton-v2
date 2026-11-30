@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { useFollowLatest } from '@/lib/use-follow-latest';
 import { JumpToLatest } from '@/components/kit/jump-to-latest';
 import { focusRun, useFocusedRun } from '@/lib/workspace';
+import { RunFindings } from '@/components/workspace/bugs';
 
 const STATUS_LABEL: Record<SubagentRun['status'], string> = { running: 'Working', done: 'Finished', failed: 'Failed', stopped: 'Stopped' };
 
@@ -534,6 +535,7 @@ function Transcript({ sessionId, run, now }: { sessionId: string; run: SubagentR
 					</section>
 				) : null}
 			</div>
+			{run.agent === 'reviewer' && !live ? <RunFindings sessionId={sessionId} runId={run.id} className="in-card" /> : null}
 			<JumpToLatest show={!following} live onJump={follow} className="-mt-3" />
 		</div>
 	);

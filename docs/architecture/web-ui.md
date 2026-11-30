@@ -46,4 +46,5 @@ Linked from [AGENTS.md](../../AGENTS.md). Paths below are under `src/web/` unles
 ## Other panels
 
 - The Agents panel shows a subagent run as one trace (`Transcript` in `components/workspace/agents-tab.tsx`).
+- Bugs (`components/workspace/bugs.tsx`): what the reviews found, grouped as Needs your attention, Fixed and Invalidated, in the PR panel's Bugs section and under the reviewer's row in the thread and its Agents trace (`RunFindings`). Fix with Anton sends a message through the open thread (`lib/thread-send.ts`), else puts it in the composer. `npm run ui:fixture` with `/agents/perf-task?turns=0&bugs` shows them.
 - The coordinator's quiet actions that carry text (a message to a thread, a memory note) are one collapsed pill (`NoteRow` in `components/projects/project-feed.tsx`), so a long message never fills the conversation.

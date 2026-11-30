@@ -28,6 +28,8 @@ import { decideSend, mailApprovals } from '../services/connectors/mail.ts';
 import { decideToolApproval, toolApprovals } from '../services/connectors/tool-approvals.ts';
 import { mergePullRequest, pullRequestDetail, pullRequestMetadata, pullRequestDiff, pullRequestDiffFiles, pullRequestsOf, pullRequestView } from '../services/git/pull-requests.ts';
 import { requestReview } from '../services/git/code-review.ts';
+import { findingsView, postFinding, setFindingStatus } from '../services/git/findings.ts';
+import { FINDING_STATUSES } from '../core/findings.ts';
 import { taskRows } from '../core/task-rows.ts';
 import { REASONING, ROUTE, RUN_ON, body, contentType, bytes } from './shared.ts';
 
@@ -194,6 +196,26 @@ app.post('/api/sessions/:id/subagents/:run/stop', async (c) => {
 	const { id } = await getSession(c.req.param('id'));
 	if (!(await stopSubagent(id, c.req.param('run')))) throw new ConflictError('That agent is not running, or cannot be stopped on its own; use Stop to stop the whole reply');
 	return c.json({ ok: true });
+});
+app.get('/api/sessions/:id/findings', async (c) => {
+	const { id } = await getSession(c.req.param('id'));
+	return c.json({ findings: await findingsView(id) });
+});
+const findingNumber = (c: { req: { param: (name: 'number') => string } }) => {
+	const number = Number(c.req.param('number'));
+	if (!Number.isInteger(number) || number <= 0) throw new InvalidInputError('Not a finding number');
+	return number;
+};
+app.patch('/api/sessions/:id/findings/:number', async (c) => {
+	const { id } = await getSession(c.req.param('id'));
+	const { status } = await body(c, v.object({ status: v.picklist(FINDING_STATUSES) }));
+	await setFindingStatus(id, findingNumber(c), status, 'user');
+	return c.json({ findings: await findingsView(id) });
+});
+app.post('/api/sessions/:id/findings/:number/post', async (c) => {
+	const { id } = await getSession(c.req.param('id'));
+	await postFinding(id, findingNumber(c));
+	return c.json({ findings: await findingsView(id) });
 });
 app.get('/api/sessions/:id/scripts', async (c) => {
 	const { id } = await getSession(c.req.param('id'));

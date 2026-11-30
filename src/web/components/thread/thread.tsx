@@ -24,6 +24,7 @@ import { api } from '@/lib/api';
 import { deliveredImages, type ImageAttachment } from '@/lib/attachments';
 import { splitAttachments } from '../../../core/attachments';
 import { addToComposer } from '@/lib/composer-inbox';
+import { registerThreadSend } from '@/lib/thread-send';
 import { peekPendingPrompt, takePendingPrompt } from '@/lib/pending-prompt';
 import { openingPrompt } from '@/lib/starting';
 import { HistorySkeleton, ReplySkeleton } from '@/components/thread/starting-task';
@@ -341,6 +342,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 		}),
 		[send, busy, follow],
 	);
+	useEffect(() => registerThreadSend(sessionId, actions.send), [sessionId, actions.send]);
 	const fileLinks = useThreadFileLinks(sessionId, busy);
 	const planned = Boolean(session.data?.planMode) && !busy && proposesPlan(messages[messages.length - 1]);
 

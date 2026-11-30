@@ -43,7 +43,7 @@ async function taskChange(id: string): Promise<Change | null> {
 
 const defaults: Deps = {
 	change: taskChange,
-	reviews: async () => (await generalSettings()).reviewPullRequests,
+	reviews: async () => (await generalSettings()).prePushReview,
 	cosmetic: cosmeticChange,
 };
 
@@ -60,6 +60,7 @@ export const bugReviewMessage = (from: string, pushed: boolean) =>
 		`Start the reviewer subagent with a brief that says in two or three sentences what the change is for, and that it is \`git diff ${from.slice(0, 12)}\` in the repository${pushed ? ' (what changed since your last push)' : ''}.`,
 		'It reports problems with a severity. Check each against the code and what the user asked for before you act: a reviewer can be wrong. ' +
 			'Fix each critical, high or medium one that holds, with a test that covers it, and commit; for one that does not, or that rests on a risk the code already accepts elsewhere, say why in a line and leave it. Leave low ones out of this reply and name them in a line. ' +
+			'Answer each finding the reviewer gave an id (such as bug-3) with answer_review_comment, all in one step once you are done: fixed, declined with why, or question; low ones you leave need no answer, as they stay open for the user. ' +
 			'Do not build a new feature, data model, approval flow, or authorization check or guard to answer a finding, whatever its severity: once the rest is done, end your reply by asking the user with the ask tool, with options to pick from. It reviews once a reply, so do not start it again; end your reply: Anton pushes it then.',
 		'If you cannot start the subagent, read that diff yourself the same way: callers and state it touches, ordering and timing, error and failure paths, input limits, and data in the shape the real system produces.',
 	].join('\n');

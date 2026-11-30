@@ -5,7 +5,9 @@ import { Bot, Braces, Cpu, GitPullRequest, ImagePlus, LayoutPanelTop, ListChecks
 import { Segmented, SegmentedItem, StatusDot } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
-import { Btn, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
+import { Btn, FilterChip, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
+import { SEVERITY } from '@/components/workspace/bugs';
+import type { Severity } from '@/lib/api/findings';
 import { api } from '@/lib/api';
 import type { BackgroundTask, GeneralSettings } from '@/lib/api/settings';
 import type { ImageModelInfo, ModelInfo, Reasoning } from '@/lib/api/plans';
@@ -145,6 +147,13 @@ function ImageModelPicker({ value, onChange, disabled }: { value: string | null;
 export { useGeneralSettings };
 
 /** Changes gather in a draft until Save; Cancel puts the page back as saved. */
+const REVIEW_RUNS: Array<{ value: GeneralSettings['reviewRuns']; label: string }> = [
+	{ value: 'once', label: 'Once' },
+	{ value: 'every', label: 'Every push' },
+];
+
+const SEVERITY_CHOICES = (['critical', 'high', 'medium', 'low'] as Severity[]).map((value) => ({ value, ...SEVERITY[value] }));
+
 function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 	const queryClient = useQueryClient();
 	const models = useModels();
@@ -169,6 +178,9 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 	}, [dirty]);
 	const model = settings.model ?? models.data?.default ?? '';
 	const background = useQuery({ queryKey: ['background-models'], queryFn: api.backgroundModelDefaults, staleTime: 5 * 60_000 });
+	// A server from before these were set one by one sends neither.
+	const reviewRuns = settings.reviewRuns ?? 'every';
+	const fixing = settings.fixSeverities ?? ['critical', 'high', 'medium'];
 	const nameOf = (id: string) => models.data?.models.find((info) => info.id === unrouted(id))?.name ?? unrouted(id).replace(/^openrouter\//, '');
 	return (
 		<div className="flex flex-col gap-6">
@@ -344,11 +356,23 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 					);
 				})}
 			</Block>
-			<Block title="Pull requests" icon={GitPullRequest}>
+			<Block title="Reviews" icon={GitPullRequest} help="What reads the agent's change for bugs, and what it fixes on its own." info="What each review finds shows as Bugs in the thread and on the pull request, where you can have the agent fix one, quote it in chat, mark it fixed or invalid, or post it to GitHub.">
+				<SettingRow
+					title="Review before pushing"
+					help="A reviewer subagent reads each change first."
+					info="Before the agent pushes a code change, a reviewer subagent reads it with fresh eyes, once a reply, and the agent fixes the critical, high and medium problems it confirms. Catching them before the push is far cheaper than a fix round after the pull request's review."
+				>
+					<Switch
+						checked={settings.prePushReview ?? settings.reviewPullRequests}
+						disabled={save.isPending}
+						onChange={(prePushReview) => edit({ prePushReview })}
+						label={<span className="sr-only">Review before pushing</span>}
+					/>
+				</SettingRow>
 				<SettingRow
 					title="Review pull requests"
-					help="A reviewer comments on each push."
-					info="Each time the agent opens or updates a pull request, a reviewer agent reads the change and comments on GitHub; with follow-ups on, the agent then fixes what it found. It follows the repository's REVIEW.md if there is one, and stops after three reviews of one pull request."
+					help="A reviewer comments on the pull request."
+					info="When the agent opens or updates a pull request, a reviewer agent reads the change and comments on GitHub; with follow-ups on, the agent then fixes what it found. It follows the repository's REVIEW.md if there is one."
 				>
 					<Switch
 						checked={settings.reviewPullRequests}
@@ -358,16 +382,45 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 					/>
 				</SettingRow>
 				<SettingRow
-					title="Fix low-severity findings"
-					help="Off, they stay on the pull request for you."
-					info="With follow-ups on, the agent fixes the reviewer's high and medium findings on its own. Low ones are left as comments for you to weigh unless this is on: each fix round re-reads the agent's whole conversation, so it costs about ten reviews."
+					title="Pull request reviews run"
+					help={reviewRuns === 'once' ? 'Once, when the pull request opens.' : 'After every push, up to three times.'}
+					info="Every push reviews each update to the pull request again, reading only what changed since the last review, and stops after three. Once reviews it when it opens and leaves later pushes to you; asking for a review from the task menu still works."
 				>
-					<Switch
-						checked={settings.fixLowFindings}
-						disabled={save.isPending || !settings.reviewPullRequests}
-						onChange={(fixLowFindings) => edit({ fixLowFindings })}
-						label={<span className="sr-only">Fix low-severity findings</span>}
-					/>
+					<Segmented label="Pull request reviews run" role="radiogroup">
+						{REVIEW_RUNS.map((option) => (
+							<SegmentedItem
+								key={option.value}
+								role="radio"
+								on={reviewRuns === option.value}
+								onClick={() => edit({ reviewRuns: option.value })}
+							>
+								{option.label}
+							</SegmentedItem>
+						))}
+					</Segmented>
+				</SettingRow>
+				<SettingRow
+					title="Fix on its own"
+					help="The rest stay on the pull request for you."
+					info="With follow-ups on, the agent fixes the pull request reviewer's findings of these severities on its own. Others stay open in Bugs and on GitHub for you to weigh: each fix round re-reads the agent's whole conversation, so it costs about ten reviews."
+				>
+					<div role="group" aria-label="Severities the agent fixes" className="flex flex-wrap justify-end gap-1">
+						{SEVERITY_CHOICES.map((choice) => {
+							const on = fixing.includes(choice.value);
+							return (
+								<FilterChip
+									key={choice.value}
+									size="sm"
+									label={choice.label}
+									on={on}
+									mark={<span aria-hidden className="size-1.5 rounded-full" style={{ background: choice.tone }} />}
+									onToggle={() =>
+										edit({ fixSeverities: SEVERITY_CHOICES.map((item) => item.value).filter((value) => (value === choice.value ? !on : fixing.includes(value))) })
+									}
+								/>
+							);
+						})}
+					</div>
 				</SettingRow>
 			</Block>
 			{/* The page's own footer, after the last card, so it never covers one. */}

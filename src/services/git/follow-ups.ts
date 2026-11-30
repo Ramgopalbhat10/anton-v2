@@ -5,7 +5,9 @@ import { getSessionRecord, listSessionRecords, updateSession } from '../../db/se
 import { isWorking } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { budget } from '../models/budget.ts';
-import { CLEAN_MARK, isMinorFinding, REVIEW_MARK } from './code-review.ts';
+import { CLEAN_MARK, REVIEW_MARK } from './code-review.ts';
+import { FINDING_MARK, type Severity, severityOfComment } from '../../core/findings.ts';
+import { linkFindingComments } from './findings.ts';
 import { generalSettings } from '../models/general.ts';
 import { decide, yesOf } from '../models/decisions.ts';
 import { logProblem } from '../../core/log.ts';
@@ -126,13 +128,17 @@ function commentsMessage(url: string, comments: PullRequestComment[]): string {
 
 /**
  * Comments that never wake the agent: Anton's review summary, whose findings arrive as its line comments, the agent's own
- * answers (`answer_review_comment`), and, unless the
- * user chose otherwise, its low-severity findings, which stay on the pull request for a person to weigh. A fix round
- * resumes the agent's whole conversation, about ten times a review's tokens.
+ * answers (`answer_review_comment`), findings the user posted from the Bugs list or already settled there (`settled`),
+ * and Anton's findings of a severity the user did not pick in Settings › General (by default low ones), which stay on the
+ * pull request for a person to weigh. A fix round resumes the agent's whole conversation, about ten times a review's tokens.
  */
-export const heldBack = (comments: PullRequestComment[], fixLow: boolean): string[] =>
+export const heldBack = (comments: PullRequestComment[], fix: readonly Severity[], settled: readonly string[] = []): string[] =>
 	comments
-		.filter((comment) => comment.body.includes(REVIEW_MARK) || comment.body.includes(ANSWER_MARK) || (!fixLow && isMinorFinding(comment.body)))
+		.filter((comment) => {
+			if (comment.body.includes(REVIEW_MARK) || comment.body.includes(ANSWER_MARK) || comment.body.includes(FINDING_MARK) || settled.includes(comment.id)) return true;
+			const severity = severityOfComment(comment.body);
+			return severity !== null && !fix.includes(severity);
+		})
 		.map((comment) => comment.id);
 
 /** `quiet` comments are marked seen without a message. Conflicts are sent once for each head and base. */
@@ -201,7 +207,12 @@ async function followUpNow(session: SessionRecord, read?: PullRequestActivity): 
 		return false;
 	}
 	const unseen = unseenComments(activity, state);
-	const held = heldBack(unseen, (await generalSettings()).fixLowFindings);
+	const linked = await linkFindingComments(session.id, session.prUrl, activity.comments).catch((error: unknown) => {
+		logProblem('warn', 'Could not match review findings to their comments', error, session.id);
+		return [];
+	});
+	const settled = linked.filter((finding) => finding.status !== 'open' && finding.commentId).map((finding) => finding.commentId!);
+	const held = heldBack(unseen, (await generalSettings()).fixSeverities, settled);
 	const quiet = [...held, ...(await askingNothing(session.id, unseen.filter((comment) => !held.includes(comment.id))))];
 	const next = nextFollowUp(session.prUrl, activity, state, quiet, session.baseBranch);
 	if (next.message) await sendToAgent(session.id, next.message);

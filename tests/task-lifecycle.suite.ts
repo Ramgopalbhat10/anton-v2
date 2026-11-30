@@ -955,8 +955,10 @@ test('General settings decide how a new task starts when the launcher does not s
 		model: 'openrouter/moonshotai/kimi-k2.6',
 		reasoning: 'low',
 		planMode: true,
+		prePushReview: true,
 		reviewPullRequests: true,
-		fixLowFindings: false,
+		reviewRuns: 'every',
+		fixSeverities: ['critical', 'high', 'medium'],
 		codeMode: false,
 		visualReplies: 'some',
 		pageNetwork: true,
@@ -1405,6 +1407,13 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.equal(reviews[0].commit, 'head-1', 'comments land on the commit the reviewer read');
 	assert.deepEqual(reviews[0].comments, [{ path: 'README.md', line: 1, body: 'Says reviewed twice.' }]);
 	assert.match(reviews[0].body, /1 problem to fix[\s\S]*Changes the readme/);
+	const { findingsView, setFindingStatus } = await import('../src/services/git/findings.ts');
+	const [kept] = await findingsView(session.id);
+	assert.equal(kept.source, 'pr', 'the findings are kept for the Bugs list too');
+	assert.equal(kept.title, 'Says reviewed twice.', 'one with no title is named by its first sentence');
+	assert.equal(kept.path, 'README.md');
+	assert.equal(kept.status, 'open');
+	assert.equal(kept.ref, 'bug-1');
 
 	// Follow-ups send the findings to the agent, but never a review that found nothing.
 	delivered.length = 0;
@@ -1416,6 +1425,8 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.match(delivered[0].text, /find the cause[\s\S]*what your fix could break[\s\S]*real code path/, 'a fix is asked for at its cause, not only its line');
 	assert.match(delivered[0].text, /1\. \[line-2\] @ada on README\.md/, 'each comment carries the id its answer names');
 	assert.match(delivered[0].text, /answer_review_comment/);
+	assert.equal((await findingsView(session.id))[0].commentId, 'line-2', 'a finding is matched to the comment that carries it');
+	assert.equal((await findingsView(session.id))[0].url, 'https://example.test/pull/1#discussion_r2');
 
 	// The agent answers each comment where it was made; the reply is sent back once while any is unanswered.
 	const { answerReviewComment, reviewAnswersGate, startReviewAnswers } = await import('../src/services/git/review-answers.ts');
@@ -1431,6 +1442,11 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 		state.request = delivered[0].text;
 	});
 	assert.match(await answerReviewComment(session.id, { comment: 'line-2', verdict: 'declined', note: 'The readme says it once.' }), /marked the thread resolved/);
+	assert.deepEqual(
+		(({ status, resolvedBy, note }) => ({ status, resolvedBy, note }))((await findingsView(session.id))[0]),
+		{ status: 'invalid', resolvedBy: 'agent', note: 'The readme says it once.' },
+		'answering its comment settles the finding',
+	);
 	assert.equal(await reviewAnswersGate(session.id), null, 'nothing left to answer');
 	assert.equal(answers.length, 1);
 	assert.equal(answers[0].comment, 'line-2');
@@ -1446,6 +1462,9 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.match(await readReviewThreads(session.id, { all: true }), /\[line-3\] src\/a\.ts:4 \(resolved\)\n  @ada: Old one\./);
 	assert.match(await answerReviewComment(session.id, { comment: 'line-2', verdict: 'question', note: 'Keep both headings?' }), /stays open[\s\S]*ask tool, with two to four options/);
 	assert.equal(answers[1].resolve, false, 'a question for the user leaves its thread open');
+	assert.equal((await findingsView(session.id))[0].status, 'open', 'and its finding needs the user again');
+	await setFindingStatus(session.id, 1, 'fixed', 'user');
+	assert.equal((await findingsView(session.id))[0].resolvedBy, 'user');
 	answers.length = 0;
 	const answer = { id: 'line-9', author: 'ada', body: '**Not changed:** The readme says it once.\n\n<!-- anton-answer -->', path: 'README.md', line: 1, at: '2', replyTo: 'line-2' };
 	activity = { ...activity, comments: [...activity.comments, answer] };
@@ -1468,11 +1487,26 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.doesNotMatch(delivered[1].text, /Typo in the heading/, 'a low finding never starts a fix round');
 	activity = { ...activity, comments: [...activity.comments, asLine('line-7', low.body.replace('Typo', 'Another typo'))] };
 	assert.equal(await followUp((await getSessionRecord(session.id))!), false, 'low findings alone wake nothing');
-	await setGeneralSettings({ ...(await generalSettings()), fixLowFindings: true });
+	await setGeneralSettings({ ...(await generalSettings()), fixSeverities: ['critical', 'high', 'medium', 'low'] });
 	activity = { ...activity, comments: [...activity.comments, asLine('line-8', low.body.replace('Typo', 'A third typo'))] };
 	assert.equal(await followUp((await getSessionRecord(session.id))!), true);
 	assert.match(delivered[2].text, /A third typo/, 'unless the user asks for them to be fixed too');
-	await setGeneralSettings({ ...(await generalSettings()), fixLowFindings: false });
+	await setGeneralSettings({ ...(await generalSettings()), fixSeverities: ['critical', 'high'] });
+	activity = { ...activity, comments: [...activity.comments, asLine('line-10', medium.body.replace('Loses', 'Also loses'))] };
+	assert.equal(await followUp((await getSessionRecord(session.id))!), false, 'a severity the user did not pick never starts a fix round');
+	await setGeneralSettings({ ...(await generalSettings()), fixSeverities: ['critical', 'high', 'medium'] });
+	const posted = { id: 'line-11', author: 'ada', body: '**Bug · high**\n\nPosted from Bugs.\n\n<!-- anton-finding -->', path: 'README.md', line: 1, at: '' };
+	activity = { ...activity, comments: [...activity.comments, posted] };
+	assert.equal(await followUp((await getSessionRecord(session.id))!), false, 'a finding the user posted from the Bugs list is there for the record');
+	assert.deepEqual(
+		(await findingsView(session.id)).map((finding) => [finding.title, finding.severity]),
+		[
+			['Says reviewed twice.', 'medium'],
+			['Loses the title.', 'medium'],
+			['Typo in the heading.', 'low'],
+		],
+		'most severe first, numbered on from the task',
+	);
 	reviews.splice(1);
 
 	await postReview(session.id, { summary: '', findings: [] });
@@ -1483,6 +1517,11 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	// Automatic reviews stop after a few on one pull request, and when turned off; asking by hand always works.
 	activity = { ...activity, comments: Array.from({ length: MAX_REVIEWS }, (_, index) => asReview(`review-${index}`, `x ${index ? REVIEW_MARK : CLEAN_MARK}`)) };
 	assert.equal(await requestReview(session.id, { automatic: true }), false);
+	activity = { ...activity, comments: [asReview('review-0', `x ${REVIEW_MARK}`)] };
+	await setGeneralSettings({ ...(await generalSettings()), reviewRuns: 'once' });
+	assert.equal(await requestReview(session.id, { automatic: true }), false, 'set to run once, a pull request Anton reviewed is not reviewed again on a push');
+	await setGeneralSettings({ ...(await generalSettings()), reviewRuns: 'every' });
+	activity = { ...activity, comments: Array.from({ length: MAX_REVIEWS }, (_, index) => asReview(`review-${index}`, `x ${index ? REVIEW_MARK : CLEAN_MARK}`)) };
 	assert.equal(await requestReview(session.id, { automatic: false }), true);
 	assert.doesNotMatch(reviewRequests[1].text, /You last reviewed/, 'the same head is read whole');
 	activity = { ...activity, headSha: 'head-2', comments: [{ id: 'line-2', author: 'ada', body: '**Bug · medium**\n\nSays reviewed twice.', path: 'README.md', line: 1, at: '1' }, answer] };

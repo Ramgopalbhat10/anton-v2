@@ -142,6 +142,29 @@ function approvalTurn(): Message[] {
 	];
 }
 
+/** With `?bugs`, a reply whose reviewer subagent found problems; the mocked API lists them (`/findings`) under its row. */
+function bugsTurn(): Pick<Conversation, 'messages' | 'settlements'> {
+	const prompt = 'The change caches the marketplace catalog and refreshes it in the background. It is `git diff 0123456789ab` in the repository.';
+	return {
+		messages: [
+			{ id: 'bugs-u', role: 'user', purpose: 'user', display: 'visible', submissionId: 'bugs', parts: [text('Speed up Discover skills.')] },
+			{
+				id: 'bugs-a',
+				role: 'assistant',
+				purpose: 'assistant',
+				display: 'visible',
+				submissionId: 'bugs',
+				parts: [
+					text('The catalog now loads from the saved copy and refreshes in the background. Before pushing, the reviewer reads the change.'),
+					{ type: 'dynamic-tool', toolName: 'task', toolCallId: 'task-review', state: 'output-available', input: { agent: 'reviewer', prompt, description: 'Review catalog speedup' }, output: 'Three findings.' },
+					text('The reviewer found two medium problems and one low one. I fixed the race with a test, and left the low one for you.'),
+				],
+			},
+		],
+		settlements: [{ submissionId: 'bugs', outcome: 'completed' }],
+	};
+}
+
 /** With `?show-diff`, one finished `show` card whose diff exercises the thread's diff renderer. */
 function showDiffTurn(): Pick<Conversation, 'messages' | 'settlements'> {
 	const patch = [
@@ -191,7 +214,8 @@ export function createFlueClient({ url }: { url: string }) {
 	const params = new URLSearchParams(location.search);
 	const coordinator = url.includes('/coordinator/');
 	const todos = coordinator && params.has('joined-todos') ? joinedTodos(params.get('joined-todos') === 'inferred') : { messages: [], settlements: [] };
-	const showDiff = params.has('show-diff') ? showDiffTurn() : { messages: [], settlements: [] };
+	const showDiff = params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : { messages: [], settlements: [] };
+	if (params.has('bugs')) void fetch('/__fixture/bugs', { method: 'POST' });
 	let conversation: Conversation = {
 		conversationId: url,
 		messages: [...startingTurns(turns), ...(coordinator ? [...coordinatorTurn(), ...(params.has('reports') ? reportTurns(params.get('reports') === 'deleted') : [])] : []), ...todos.messages, ...(params.has('approvals') ? approvalTurn() : []), ...showDiff.messages],

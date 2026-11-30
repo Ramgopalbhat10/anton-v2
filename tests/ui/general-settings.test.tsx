@@ -115,6 +115,24 @@ describe('General settings', () => {
 		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
 	});
 
+	it('sets the two reviews apart, how often the pull request one runs, and which severities the agent fixes', async () => {
+		const settings = { ...general, prePushReview: true, reviewRuns: 'every', fixSeverities: ['critical', 'high', 'medium'] };
+		page(settings);
+		fireEvent.click(await screen.findByRole('switch', { name: 'Review before pushing' }));
+		const runs = within(screen.getByRole('radiogroup', { name: 'Pull request reviews run' }));
+		expect(runs.getByRole('radio', { name: 'Every push' }).getAttribute('aria-checked')).toBe('true');
+		fireEvent.click(runs.getByRole('radio', { name: 'Once' }));
+		expect(screen.getByText('Once, when the pull request opens.')).toBeTruthy();
+		const severities = within(screen.getByRole('group', { name: 'Severities the agent fixes' }));
+		expect(severities.getByRole('button', { name: 'Low' }).getAttribute('aria-pressed')).toBe('false');
+		fireEvent.click(severities.getByRole('button', { name: 'Medium' }));
+		fireEvent.click(severities.getByRole('button', { name: 'Low' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() =>
+			expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, prePushReview: false, reviewRuns: 'once', fixSeverities: ['critical', 'high', 'low'] }),
+		);
+	});
+
 	it('puts the page back as saved on Cancel', async () => {
 		page();
 		const codeMode = await screen.findByRole('switch', { name: 'Code mode' });

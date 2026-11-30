@@ -5,6 +5,7 @@ import { agentKeepsContext, COMPACTION_SUMMARY_EFFORT, compactionFor } from '../
 import { OUTPUTS, repoInstructionsPrompt } from './prompts.ts';
 import { useRepoSnapshot } from './tools/snapshot.ts';
 import { useRunScript } from './tools/run-script.ts';
+import { useReportFindings } from './tools/review.ts';
 import { REVIEW_RUBRIC, REVIEW_SCOPE, REVIEW_TESTS, REVIEW_TRUST } from '../../services/git/code-review.ts';
 import { joinedFor, requestFor } from '../../services/replies/finish-review.ts';
 import { reviewerRan } from '../../services/replies/reviewer-runs.ts';
@@ -81,7 +82,8 @@ function ChangeReviewer(request?: string, joined: readonly string[] = []) {
 		REVIEW_RUBRIC,
 		REVIEW_TRUST,
 		REVIEW_SCOPE,
-		'Report each problem most severe first, each as its severity (critical, high, medium or low), file and line, the problem, why it matters and how to fix it; then say in one line what you checked. With no problems, say so in one line. Keep it to about 400 words.',
+		'Before you answer, call report_findings once with every problem you confirmed (an empty list when there are none). ' +
+			'Then report each problem most severe first, each as the id report_findings gave it (such as bug-3), its severity (critical, high, medium or low), file and line, the problem, why it matters and how to fix it; then say in one line what you checked. With no problems, say so in one line. Keep it to about 400 words.',
 	].join(' ');
 }
 
@@ -171,7 +173,10 @@ export function useTaskSubagents(id: string) {
 		name: 'reviewer',
 		description:
 			"Reviews a change with fresh eyes before it is pushed, read-only, once a reply, and answers with the problems it confirmed, each with a severity. It starts without this conversation but is given the user's request: brief it with what the change does and the git diff range to read.",
-		agent: () => `${ChangeReviewer(requestFor(id), joinedFor(id))}${repoInstructionsPrompt(repoInstructionsFor(id))}`,
+		agent: () => {
+			useReportFindings(id);
+			return `${ChangeReviewer(requestFor(id), joinedFor(id))}${repoInstructionsPrompt(repoInstructionsFor(id))}`;
+		},
 	});
 	// Once a reply: past that, what it finds goes to the user rather than into another round.
 	if (!reviewerRan(id)) useSubagent(withSettingsModel(id, reviewer, 'reviewer'));

@@ -9,6 +9,7 @@ import { outputsApi } from './api/outputs';
 import { spacesApi } from './api/spaces';
 import { incognitoApi } from './api/incognito';
 import { notifyApi } from './api/notify';
+import { findingsApi } from './api/findings';
 import type { Source } from './api/workspace';
 
 export const api = {
@@ -23,6 +24,7 @@ export const api = {
 	...spacesApi,
 	...incognitoApi,
 	...notifyApi,
+	...findingsApi,
 };
 
 /** Pages refetch on server events (live-updates.ts); polling is only a safety net for changes nobody announces, like an idle sandbox stopping or terminal edits. */

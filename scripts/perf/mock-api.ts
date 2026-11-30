@@ -437,6 +437,36 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		{ id: 'tool_wait', connector: 'composio:databricks', tool: 'composio__databricks__sql_statement_exec_execute_statement', args: { ...statement, statement: 'CREATE TABLE workspace.intranet_news_poc.bronze_news_synthetic\nUSING DELTA\nCOMMENT \'Fictional examples that model portal news publication and audience rules\'' }, state: 'pending', result: null, error: null, createdAt: new Date().toISOString(), decidedAt: null },
 	];
 
+	// The `?bugs` conversation's reviewer run, and what it and the pull request's review found.
+	let bugsOn = false;
+	const reviewerRun = (at: number) => ({
+		id: 'run-review',
+		agent: 'reviewer',
+		prompt: 'The change caches the marketplace catalog and refreshes it in the background. It is `git diff 0123456789ab` in the repository.',
+		description: 'Review catalog speedup',
+		toolCallId: 'task-review',
+		status: 'done',
+		startedAt: new Date(at - 98_000).toISOString(),
+		durationMs: 98_000,
+		model: 'openrouter/~anthropic/claude-sonnet-latest',
+		tokens: 182_000,
+		calls: 14,
+		steps: [{ id: 'review-0', tool: 'bash', input: { command: 'git diff 0123456789ab' }, state: 'done', at: new Date(at - 96_000).toISOString(), durationMs: 900 }],
+		writing: null,
+		result: 'bug-1 Medium src/services/settings/plugins.ts:83: external skills can stay stale indefinitely. bug-2 Medium src/services/sandbox/repo-snapshot.ts:134: recovery races concurrent readers. bug-3 Low src/services/sandbox/repo-snapshot.ts:66: eviction mistakes valid snapshots for partial builds.',
+	});
+	const finding = (number: number, patch: Record<string, unknown>) => ({
+		id: `finding-${number}`, ref: `bug-${number}`, number, source: 'pre-push', runId: 'run-review', prUrl: null, kind: 'bug', exploit: null,
+		status: 'open', resolvedBy: null, note: null, commentId: null, postedAt: null, url: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), ...patch,
+	});
+	const findings: Array<Record<string, unknown> & { number: number }> = [
+		finding(1, { severity: 'medium', title: 'External skills can stay stale indefinitely', path: 'src/services/settings/plugins.ts', line: 83, body: 'The unchanged-marketplace fast path keeps expanded children pinned to the external commit seen during the first browse. If that source follows a branch, `current=true` still installs the old commit after the TTL and even after a restart. Cache the marketplace manifest separately from bundle expansions, and revalidate movable bundle refs when they expire.' }),
+		finding(2, { severity: 'medium', title: 'Recovery races concurrent readers', path: 'src/services/sandbox/repo-snapshot.ts', line: 134, body: 'The missing-file handler clears `loaded` before deleting the directory, so another request can reload the old index while deletion is underway. Serialize removal and rebuild per key, and invalidate only the generation that failed.', status: 'fixed', resolvedBy: 'agent', note: 'Removal and rebuild now hold a per-key lock; added a concurrent reader test.' }),
+		finding(3, { severity: 'low', title: 'Eviction mistakes valid snapshots for partial builds', path: 'src/services/sandbox/repo-snapshot.ts', line: 66, body: 'A repo named `tools.partial-kit` matches the substring check. Match the generated partial-directory suffix instead.' }),
+		finding(4, { severity: 'high', kind: 'security', title: 'Catalog URL reaches internal hosts', source: 'pr', runId: null, path: 'src/services/settings/plugins.ts', line: 129, body: 'A marketplace URL is fetched as given, so a link to `http://169.254.169.254/` reads cloud metadata from the server. Resolve the host and refuse private ranges before fetching.', exploit: 'Anyone who can add a marketplace link can read the server\'s cloud credentials.', commentId: 'line-41', url: 'https://github.com/acme/web/pull/12#discussion_r41' }),
+		finding(5, { severity: 'medium', title: 'Refresh announces before it saves', source: 'pr', runId: null, path: 'src/services/settings/plugins.ts', line: 92, body: 'Pages refetch on the announcement and read the old catalog. Announce after the write.', status: 'invalid', resolvedBy: 'agent', note: 'The write happens first; the announcement is after `setSetting` on line 95.', url: 'https://github.com/acme/web/pull/12/files' }),
+	];
+
 	const mcpServers: Array<{
 		name: string;
 		url: string;
@@ -454,6 +484,12 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path.startsWith('/__setup/') || path === '/api/connections' || path.startsWith('/api/setup')) {
 			void mockSetup(req, res, path, json).then((handled) => (handled ? undefined : next()));
 			return;
+		}
+		// The `?bugs` conversation turns its findings on as the page opens (the app drops the query from the address).
+		if (path === '/__fixture/bugs') {
+			bugsOn = true;
+			for (const client of clients) for (const what of ['findings', 'subagents']) client.write(`data: ${JSON.stringify({ kind: 'task', id: SESSION_ID, what })}\n\n`);
+			return json(res, { ok: true });
 		}
 		if (path === '/__perf/start') {
 			startedAt = Date.now();
@@ -532,7 +568,8 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			const prevPath = url.searchParams.get('prevPath') || filePath;
 			return json(res, { oldText: readGitRef('HEAD~10', prevPath), newText: readGitRef('HEAD', filePath) });
 		}
-		if (path === `${task}/subagents`) return json(res, { runs: runsAt(elapsed(), startedAt) });
+		if (path === `${task}/subagents`) return json(res, { runs: [...runsAt(elapsed(), startedAt), ...(bugsOn ? [reviewerRun(Date.now())] : [])] });
+		if (path === `${task}/findings`) return json(res, { findings: bugsOn ? findings : [] });
 		if (path === `${task}/outputs`) return json(res, { source: 'live', at: null, outputs: [...viewerArtifacts].map(([path, file]) => ({ path, size: file.body.length, mtimeMs: 1 })) });
 		if (path === `${task}/output`) {
 			const file = viewerArtifacts.get(url.searchParams.get('path') ?? '');
@@ -568,6 +605,17 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				onReady(parsed as Record<string, unknown>);
 			});
 		};
+		const settling = path.match(new RegExp(`^${task}/findings/(\\d+)(/post)?$`));
+		if (settling) {
+			const found = findings.find((item) => item.number === Number(settling[1]));
+			if (settling[2] && found) Object.assign(found, { postedAt: new Date().toISOString(), url: 'https://github.com/acme/web/pull/12/files' });
+			if (settling[2]) return json(res, { findings });
+			readJsonObject((body) => {
+				if (found) Object.assign(found, { status: body.status, resolvedBy: body.status === 'open' ? null : 'user' });
+				json(res, { findings });
+			});
+			return;
+		}
 		const subModelMatch = path.match(/^\/api\/subscriptions\/([^/]+)\/models$/);
 		if (subModelMatch && req.method === 'PUT') {
 			const subId = decodeURIComponent(subModelMatch[1]);
@@ -613,7 +661,10 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				model: session.model,
 				reasoning: null,
 				planMode: false,
+				prePushReview: true,
 				reviewPullRequests: true,
+				reviewRuns: 'every',
+				fixSeverities: ['critical', 'high', 'medium'],
 				codeMode: true,
 				visualReplies: 'some',
 				pageNetwork: true,

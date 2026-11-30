@@ -7,6 +7,7 @@ import type { AgentModel, HelperAgent } from '../../core/types.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { getProviders } from '../../providers/index.ts';
 import { findModel } from './models.ts';
+import { fixSeveritiesFrom, type Severity } from '../../core/findings.ts';
 
 export type GeneralSettings = {
 	/** Null uses ANTON_MODEL. */
@@ -14,9 +15,13 @@ export type GeneralSettings = {
 	/** Null uses the model's own default. */
 	reasoning: Reasoning | null;
 	planMode: boolean;
+	/** The reviewer subagent reads a change before the agent pushes it (src/services/replies/pre-push-review.ts). */
+	prePushReview: boolean;
 	reviewPullRequests: boolean;
-	/** Off: Anton's low-severity review findings stay on the pull request for a person, and never start a fix round. */
-	fixLowFindings: boolean;
+	/** How often the pull request reviewer runs on its own: once, when the pull request opens, or after every push. */
+	reviewRuns: ReviewRuns;
+	/** The pull request reviewer's findings the agent fixes; the rest stay on the pull request for a person and never start a fix round. */
+	fixSeverities: Severity[];
 	codeMode: boolean;
 	visualReplies: VisualReplies;
 	pageNetwork: boolean;
@@ -38,6 +43,9 @@ export const COMPACT_AT = [100_000, 200_000, 400_000] as const;
 export type CompactAt = (typeof COMPACT_AT)[number] | null;
 export const DEFAULT_COMPACT_AT: CompactAt = 200_000;
 export const DEFAULT_CLAUDE_CODE_COMPACT_AT: CompactAt = 200_000;
+
+export const REVIEW_RUNS = ['once', 'every'] as const;
+export type ReviewRuns = (typeof REVIEW_RUNS)[number];
 
 export const VISUAL_REPLIES = ['off', 'some', 'more'] as const;
 export type VisualReplies = (typeof VISUAL_REPLIES)[number];
@@ -81,14 +89,16 @@ export function textEffort(level: Reasoning | null): OpenRouterEffort | undefine
 export const backgroundReasoning = (task: BackgroundTask): Reasoning | null => (backgroundNow[task] ? (backgroundEffortNow[task] ?? null) : null);
 
 export async function generalSettings(): Promise<GeneralSettings> {
-	const stored = await getSetting<Partial<GeneralSettings>>(KEY, {});
+	// Before these were set one by one, both reviews followed Review pull requests, and Fix low-severity findings added low to the rest.
+	const { fixLowFindings, ...stored } = await getSetting<Partial<GeneralSettings> & { fixLowFindings?: boolean }>(KEY, {});
 	const agentModels = { explorer: null, tester: null, browser: null, computer: null, reviewer: null, ...stored.agentModels };
 	const settings: GeneralSettings = {
 		model: null,
 		reasoning: null,
 		planMode: false,
+		prePushReview: stored.reviewPullRequests ?? true,
 		reviewPullRequests: true,
-		fixLowFindings: false,
+		reviewRuns: 'every',
 		codeMode: true,
 		visualReplies: 'some',
 		pageNetwork: true,
@@ -97,6 +107,7 @@ export async function generalSettings(): Promise<GeneralSettings> {
 		compactAt: DEFAULT_COMPACT_AT,
 		claudeCodeCompactAt: DEFAULT_CLAUDE_CODE_COMPACT_AT,
 		...stored,
+		fixSeverities: fixSeveritiesFrom({ fixSeverities: stored.fixSeverities, fixLowFindings }),
 		agentModels,
 		backgroundModels: { ...NO_BACKGROUND_MODELS, ...stored.backgroundModels },
 		backgroundReasoning: { ...NO_BACKGROUND_REASONING, ...stored.backgroundReasoning },

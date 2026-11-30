@@ -5,7 +5,7 @@ import { getProviders } from '../providers/index.ts';
 import { deleteSealedSecret, saveSealedSecret, sealedSecretsView } from '../services/secrets/sealed-secrets.ts';
 import { profileName } from '../services/settings/profile.ts';
 import { REGIONS, sandboxSettings, setSandboxSettings } from '../services/sandbox/sandbox-settings.ts';
-import { backgroundDefaults, COMPACT_AT, DEFAULT_CLAUDE_CODE_COMPACT_AT, DEFAULT_COMPACT_AT, type GeneralSettings, generalSettings, setGeneralSettings, VISUAL_REPLIES } from '../services/models/general.ts';
+import { backgroundDefaults, COMPACT_AT, DEFAULT_CLAUDE_CODE_COMPACT_AT, DEFAULT_COMPACT_AT, type GeneralSettings, generalSettings, REVIEW_RUNS, setGeneralSettings, VISUAL_REPLIES } from '../services/models/general.ts';
 import { guardrails, secretsView, setGuardrails, setSharedEnv } from '../services/secrets/secrets.ts';
 import { commands, setCommands } from '../services/settings/commands.ts';
 import { usageView } from '../services/models/usage.ts';
@@ -16,6 +16,7 @@ import { computeView, stopAllSandboxes } from '../services/tasks/compute.ts';
 import { connections } from '../services/settings/connections.ts';
 import { clearSlot, saveSlot, setupView, testSlot } from '../services/settings/setup.ts';
 import { REASONING, AGENT_MODEL, ENV, body } from './shared.ts';
+import { fixSeveritiesFrom, SEVERITIES } from '../core/findings.ts';
 
 const app = new Hono();
 
@@ -84,8 +85,12 @@ app.put('/api/settings/general', async (c) => {
 			model: v.nullable(v.pipe(v.string(), v.minLength(1))),
 			reasoning: v.nullable(REASONING),
 			planMode: v.boolean(),
+			prePushReview: v.optional(v.boolean()),
 			reviewPullRequests: v.boolean(),
-			fixLowFindings: v.optional(v.boolean(), false),
+			reviewRuns: v.optional(v.picklist(REVIEW_RUNS), 'every'),
+			fixSeverities: v.optional(v.pipe(v.array(v.picklist(SEVERITIES)), v.maxLength(SEVERITIES.length))),
+			// Sent by clients from before severities could be picked one by one.
+			fixLowFindings: v.optional(v.boolean()),
 			codeMode: v.boolean(),
 			visualReplies: v.optional(v.picklist(VISUAL_REPLIES), 'some'),
 			pageNetwork: v.optional(v.boolean(), true),
@@ -109,7 +114,12 @@ app.put('/api/settings/general', async (c) => {
 			),
 		}),
 	);
-	return c.json(await generalView(await setGeneralSettings(next)));
+	const { fixLowFindings, prePushReview, fixSeverities, ...rest } = next;
+	return c.json(
+		await generalView(
+			await setGeneralSettings({ ...rest, prePushReview: prePushReview ?? next.reviewPullRequests, fixSeverities: fixSeveritiesFrom({ fixSeverities, fixLowFindings }) }),
+		),
+	);
 });
 app.get('/api/settings/background-models', (c) => c.json({ defaults: backgroundDefaults() }));
 
