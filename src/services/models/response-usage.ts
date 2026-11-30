@@ -1,3 +1,4 @@
+import { callContext } from '../../core/call-context.ts';
 import { unrouted } from '../../core/model-route.ts';
 import type { Usage } from '../../core/types.ts';
 import { loadedModels } from './models.ts';
@@ -50,7 +51,7 @@ type TurnEvent = {
 	isError?: boolean;
 	estimatedTokens?: number;
 	request?: { providerId?: string; requestedModel?: string };
-	response?: { usage?: CallUsage; output?: { content?: Array<{ type: string; name?: string }> } };
+	response?: { responseId?: string; usage?: CallUsage; output?: { content?: Array<{ type: string; name?: string }> } };
 };
 
 /** Cursor counts a whole run at its end, so the bridge estimates each call from its text, all as input (`estimatedUsage` in src/flue/claude-code-models.ts). */
@@ -95,11 +96,15 @@ export function countReplyCall(event: TurnEvent): void {
 	}
 	// Compaction's summaries are billed with the agent's calls, but the window is measured on the agent's own.
 	if (main && (event.purpose === undefined || event.purpose === 'agent')) {
-		const context = contextOf(event.response.usage);
-		reply.peak = Math.max(reply.peak, context);
-		reply.last = context;
-		const compacted = reply.compactions.at(-1);
-		if (compacted && compacted.after === null) compacted.after = context;
+		// 0: the call's usage is an ACP turn's bill with no context measured, so it says nothing of the window.
+		const noted = callContext(event.response.responseId);
+		if (noted !== 0) {
+			const context = noted || contextOf(event.response.usage);
+			reply.peak = Math.max(reply.peak, context);
+			reply.last = context;
+			const compacted = reply.compactions.at(-1);
+			if (compacted && compacted.after === null) compacted.after = context;
+		}
 		if (event.request?.requestedModel) reply.model = unrouted(`${gateway}/${event.request.requestedModel}`);
 	}
 	if (ESTIMATED.has(gateway)) reply.estimated = true;
