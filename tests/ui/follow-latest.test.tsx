@@ -138,6 +138,15 @@ describe('useFollowLatest', () => {
 		} finally { vi.unstubAllGlobals(); }
 	});
 
+	it('still lets go when the reader scrolls above what a collapse explains', () => {
+		render(<Feed />);
+		const scroller = sized(screen.getByTestId('scroller'));
+		scrollTo(scroller, 1500);
+		Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 1200 });
+		scrollTo(scroller, 300); // 1200 up, the page lost only 800.
+		expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeTruthy();
+	});
+
 	it('recovers following if a navigation never moves', () => {
 		vi.useFakeTimers();
 		try {

@@ -93,7 +93,7 @@ export function useFollowLatest(ref: RefObject<HTMLElement | null>, { enabled = 
 			// Growth below never moves scrollTop, so only the reader's own scroll up lets go.
 			if (atBottom(el)) {
 				if (!pinned.current) pin(true);
-			} else if (top < last && pinned.current && height >= lastHeight) pin(false); // a shorter page clamps scrollTop without the reader scrolling up
+			} else if (top < last - Math.max(0, lastHeight - height) && pinned.current) pin(false); // a shorter page clamps scrollTop by at most what it lost; moving further is the reader's
 			last = top;
 			lastHeight = height;
 		};
