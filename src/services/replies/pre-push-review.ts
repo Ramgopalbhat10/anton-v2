@@ -66,7 +66,13 @@ function fixRule(fix: Severity[]): string {
 	const fixes = fix.length
 		? `Fix each ${listed(fix)} one that holds, with a test that covers it, and commit; for one that does not, or that rests on a risk the code already accepts elsewhere, say why in a line and leave it. `
 		: 'Fix none of them in this reply: the user picks what to fix. Check each, and decline one that does not hold with why. ';
-	const left = rest.length === 0 ? '' : fix.length ? `Leave ${listed(rest)} ones out of this reply and name them in a line. ` : '';
+	// In prod (Nov 2026) "leave them out" still had the agent weighing a fix for a low one; the user picked who fixes it.
+	const left =
+		rest.length === 0
+			? ''
+			: fix.length
+				? `${listed(rest).replace(/^./, (first) => first.toUpperCase())} ones are the user's to fix, not yours: change no code for them, even a line, and do not answer them; name them in one line at the end. `
+				: '';
 	return `${fixes}${left}`;
 }
 

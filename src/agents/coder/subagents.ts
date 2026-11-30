@@ -83,7 +83,8 @@ function ChangeReviewer(request?: string, joined: readonly string[] = []) {
 		REVIEW_TRUST,
 		REVIEW_SCOPE,
 		'Before you answer, call report_findings once with every problem you confirmed (an empty list when there are none). ' +
-			'Then report each problem most severe first, each as the id report_findings gave it (such as bug-3), its severity (critical, high, medium or low), file and line, the problem, why it matters and how to fix it; then say in one line what you checked. With no problems, say so in one line. Keep it to about 400 words.',
+			'Then report each problem most severe first, each as the id report_findings gave it (such as bug-3), its severity (critical, high, medium or low), file and line, the problem, why it matters and how to fix it; then say in one line what you checked. ' +
+			'The problems report_findings says are the user\'s get only their id, severity, file and title, and your answer ends with the line it gives you. With no problems, say so in one line. Keep it to about 400 words.',
 	].join(' ');
 }
 
@@ -172,7 +173,8 @@ export function useTaskSubagents(id: string) {
 	const reviewer = defineSubagent({
 		name: 'reviewer',
 		description:
-			"Reviews a change with fresh eyes before it is pushed, read-only, once a reply, and answers with the problems it confirmed, each with a severity. It starts without this conversation but is given the user's request: brief it with what the change does and the git diff range to read.",
+			"Reviews a change with fresh eyes before it is pushed, read-only, once a reply, and answers with the problems it confirmed, each with a severity. It starts without this conversation but is given the user's request: brief it with what the change does and the git diff range to read. " +
+			'Its answer ends by saying which findings are yours to fix; those it lists under Left for the user are theirs (Settings › Fix on its own): change no code for them and do not answer them.',
 		agent: () => {
 			useReportFindings(id);
 			return `${ChangeReviewer(requestFor(id), joinedFor(id))}${repoInstructionsPrompt(repoInstructionsFor(id))}`;

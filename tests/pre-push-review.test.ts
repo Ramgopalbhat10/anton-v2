@@ -129,10 +129,10 @@ test('the review before a push fixes only the severities Settings › Fix on its
 	const { bugReviewMessage } = await import('../src/services/replies/pre-push-review.ts');
 	const some = bugReviewMessage('base0123456789abcdef', false, ['critical', 'high']);
 	assert.match(some, /Fix each critical or high one that holds/);
-	assert.match(some, /Leave medium or low ones out of this reply/);
+	assert.match(some, /Medium or low ones are the user's to fix, not yours: change no code for them, even a line, and do not answer them/);
 	const all = bugReviewMessage('base0123456789abcdef', false, ['critical', 'high', 'medium', 'low']);
 	assert.match(all, /Fix each critical, high, medium or low one that holds/);
-	assert.doesNotMatch(all, /Leave .* ones out/);
+	assert.doesNotMatch(all, /the user's to fix/);
 	const none = bugReviewMessage('base0123456789abcdef', false, []);
 	assert.match(none, /Fix none of them in this reply: the user picks what to fix/);
 	assert.doesNotMatch(none, /Fix each/);

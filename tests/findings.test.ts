@@ -13,7 +13,7 @@ const { setProviders } = await import('../src/providers/index.ts');
 const { answerFinding, claimCommentFindings, claimFindings, findingsView, linkFindingComments, postFinding, recordFindings, setFindingStatus } = await import('../src/services/git/findings.ts');
 const { releaseFindingClaims } = await import('../src/db/review-findings.ts');
 const { answerReviewComment } = await import('../src/services/git/review-answers.ts');
-const { commentBody, fixSeveritiesFrom, severityOfComment, titleOf } = await import('../src/core/findings.ts');
+const { commentBody, fixSeveritiesFrom, reviewerHandoff, severityOfComment, titleOf } = await import('../src/core/findings.ts');
 const { heldBack } = await import('../src/services/git/follow-ups.ts');
 const { deleteSessionRecord, insertSession, updateSession } = await import('../src/db/sessions.ts');
 const { upsertProject } = await import('../src/db/projects.ts');
@@ -141,4 +141,24 @@ test('a reply owns the findings it was handed until it answers them or ends, and
 	await updateFindingRecord(pr.id, { commentId: 'line-5' });
 	await claimCommentFindings('f9', ['line-5', 'line-6']);
 	assert.ok((await findingsView('f9')).find((finding) => finding.number === pr.number)?.claimedAt, 'a follow-up that sends its comment hands it to the reply');
+});
+
+test("the reviewer subagent hands the agent only the findings Fix on its own picks; the rest reach it as the user's, with no fix", () => {
+	const recorded = [
+		{ number: 1, title: 'Races readers', severity: 'high' as const },
+		{ number: 2, title: 'Stale cache', severity: 'medium' as const },
+		{ number: 3, title: 'Stray space', severity: 'low' as const },
+	];
+	const some = reviewerHandoff(recorded, ['critical', 'high', 'medium']);
+	assert.match(some, /^Recorded Races readers as bug-1; Stale cache as bug-2; Stray space as bug-3\./);
+	assert.match(some, /bug-3 \(low\) is the user's, not the agent's: the user's settings have the agent fix only critical, high and medium findings\./);
+	assert.match(some, /under "Left for the user", with no fix and no how-to/);
+	assert.match(some, /End your answer with this line, exactly: Fix only bug-1 and bug-2\. bug-3 stays with the user: do not change code for it or answer it\.$/);
+
+	const none = reviewerHandoff(recorded, []);
+	assert.match(none, /bug-1 \(high\), bug-2 \(medium\), bug-3 \(low\) are the user's, not the agent's: the user fixes every finding themselves\./);
+	assert.match(none, /exactly: Fix none of these: bug-1, bug-2 and bug-3 stay with the user\. Do not change code for them or answer them\.$/);
+
+	const all = reviewerHandoff(recorded, ['critical', 'high', 'medium', 'low']);
+	assert.equal(all, 'Recorded Races readers as bug-1; Stale cache as bug-2; Stray space as bug-3. Name each by its id in your answer.');
 });

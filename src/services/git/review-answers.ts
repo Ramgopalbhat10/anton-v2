@@ -3,7 +3,8 @@ import { ANSWER_MARK, answerBody, answersPrComments, commentIdsIn, type Verdict 
 import { getSessionRecord } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { changeGate, gate, loadGate } from '../replies/gate-state.ts';
-import { FINDING_REF } from '../../core/findings.ts';
+import { FINDING_MARK, FINDING_REF, severityOfComment } from '../../core/findings.ts';
+import { generalSettings } from '../models/general.ts';
 import { answeredComment, answerFinding } from './findings.ts';
 
 /*
@@ -26,8 +27,21 @@ export async function readReviewThreads(id: string, { all = false }: { all?: boo
 	const threads = await git.reviewThreads(session.prUrl);
 	const shown = all ? threads : threads.filter((thread) => !thread.resolved);
 	if (shown.length === 0) return threads.length ? `All ${threads.length} review threads are resolved.` : 'The pull request has no review threads.';
+	const fix = (await generalSettings()).fixSeverities;
+	// Follow-ups never send these (`heldBack`), but listed as open they read as work: the agent fixed a low one it was never sent.
+	const theirs = (body: string) => {
+		const severity = severityOfComment(body);
+		return body.includes(FINDING_MARK) || (severity !== null && !fix.includes(severity));
+	};
 	const blocks = shown.map((thread) => {
-		const state = [thread.resolved ? 'resolved' : 'open', thread.outdated ? 'outdated: its lines have changed since' : null].filter(Boolean).join(', ');
+		const held = !thread.resolved && theirs(thread.comments[0]?.body ?? '');
+		const state = [
+			thread.resolved ? 'resolved' : 'open',
+			thread.outdated ? 'outdated: its lines have changed since' : null,
+			held ? "the user's to fix (Settings › Fix on its own): leave it unless the user asked you to fix it" : null,
+		]
+			.filter(Boolean)
+			.join(', ');
 		const comments = thread.comments.map((comment) => `  @${comment.author}: ${clip(comment.body.replace(ANSWER_MARK, '').trim(), MAX_COMMENT).replace(/\n/g, '\n  ')}`);
 		return [`[${thread.id}] ${thread.path}${thread.line ? `:${thread.line}` : ''} (${state})`, ...comments].join('\n');
 	});
