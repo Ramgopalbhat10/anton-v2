@@ -1,6 +1,7 @@
 import { createFlueClient, type FlueConversationMessage, type FlueConversationPart, type FlueConversationSettlement } from '@flue/sdk';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
+import { useFlueAgent } from '@flue/react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useParams } from '@tanstack/react-router';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
@@ -9,6 +10,10 @@ import type { Session } from '@/lib/api/sessions';
 import type { Space, SpaceTodo } from '@/lib/api/spaces';
 import type { ModelInfo } from '@/lib/api/plans';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { Thread } from '@/components/thread/thread';
+import { useOlderTurns, useWindowedClient } from '@/lib/conversation-window';
+import { taskQueries } from '@/lib/task-queries';
+import { taskStatus } from '@/lib/working';
 import { useSpaceTodos } from '@/lib/spaces';
 import { useTodoSaves } from '@/components/projects/todo-saves';
 import { session } from './render';
@@ -25,10 +30,21 @@ const api = vi.hoisted(() => ({
 	budget: vi.fn(async () => ({ blocked: null })),
 	spaceUsage: vi.fn(async () => ({ today: 0, month: 0, byThread: [], byModel: [], daily: [] })),
 	storedOutputs: vi.fn(async () => ({ outputs: [] })),
+	health: vi.fn(async () => ({ ok: true, openRouter: true })),
+	now: vi.fn(async () => ({ now: null })),
+	waiting: vi.fn(async () => ({ messages: [] })),
+	joins: vi.fn(async () => ({ joins: [] })),
+	subagents: vi.fn(async () => ({ runs: [] })),
+	files: vi.fn(async () => ({ source: 'saved', at: null, paths: [], changes: [] })),
+	sessionSkills: vi.fn(async () => ({ skills: [] })),
+	fallbackModel: vi.fn(async () => ({ fallback: null })),
+	scripts: vi.fn(async () => ({ scripts: {} })),
+	todos: vi.fn(async () => ({ list: null })),
+	session: vi.fn(async (id: string) => session({ id, spaceId: 'space_1', working: true, threadState: 'working' })),
 	createSpaceTodo: vi.fn(async (_spaceId: string, input: Pick<SpaceTodo, 'title' | 'threadModel'>) => makeTodo({ id: 'todo_new', ...input })),
 	editSpaceTodo: vi.fn(async (_spaceId: string, todoId: string, change: Record<string, unknown>) => makeTodo({ id: todoId, ...change })),
 	deleteSpaceTodo: vi.fn(async () => undefined),
-	startSpaceTodo: vi.fn(async (): Promise<{ todo: SpaceTodo; submissionId?: string }> => ({ todo: makeTodo({ id: 'todo_open', status: 'in_progress' }) })),
+	startSpaceTodo: vi.fn(async (): Promise<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string }> => ({ todo: makeTodo({ id: 'todo_open', status: 'in_progress' }) })),
 	attachToProject: vi.fn(async (_spaceId: string, file: File) => ({ name: file.name, path: file.name, kind: 'Text', size: file.size, text: 'hello', cut: null })),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -103,13 +119,23 @@ const threads: Session[] = [
 	}),
 ];
 
-function renderWithRouter(ui: () => ReactNode, path = '/') {
+function StartedThreadRoute() {
+	const { threadId } = useParams({ from: '/projects/$spaceId/threads/$threadId' });
+	const path = `/api/agents/coder/${threadId}`;
+	const client = useWindowedClient(path);
+	const agent = useOlderTurns(path, client, useFlueAgent({ client }));
+	const current = useQuery(taskQueries.session(threadId));
+	const working = current.data?.working ?? false;
+	return <Thread sessionId={threadId} agent={{ ...agent, status: taskStatus(agent.status, working) }} />;
+}
+
+function renderWithRouter(ui: () => ReactNode, path = '/', threadComponent: () => ReactNode = () => null) {
 	const root = createRootRoute({ component: ui });
 	const tree = root.addChildren([
 		createRoute({ getParentRoute: () => root, path: '/', component: () => null }),
 		createRoute({ getParentRoute: () => root, path: '/projects', component: () => null }),
 		createRoute({ getParentRoute: () => root, path: '/projects/$spaceId', component: ProjectPage }),
-		createRoute({ getParentRoute: () => root, path: '/projects/$spaceId/threads/$threadId', component: () => null }),
+		createRoute({ getParentRoute: () => root, path: '/projects/$spaceId/threads/$threadId', component: threadComponent }),
 	]);
 	const router = createRouter({ routeTree: tree, history: createMemoryHistory({ initialEntries: [path] }) });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -471,6 +497,48 @@ describe('the To do column on the project board', () => {
 		await userEvent.click(within(column).getByRole('button', { name: 'Actions for Backlog item' }));
 		await userEvent.click(await screen.findByRole('menuitem', { name: 'Start a thread' }));
 		await waitFor(() => expect(api.startSpaceTodo).toHaveBeenCalledWith('space_1', 'todo_open', 'thread'));
+	});
+
+	it('shows the initial message and attachments immediately when starting a thread from a to-do', async () => {
+		const handingBrief = [
+			'Prorate mid-cycle plan changes',
+			'<attachment name="plan-change.png" path="plan-change.png" kind="PNG image" size="2048" library="project">\nAn image.\n</attachment>',
+			'<attachment name="proration-rules.md" path="proration-rules.md" kind="Markdown" size="120" library="project">\n# Rules\n</attachment>',
+		].join('\n\n');
+		const item = makeTodo({
+			id: 'todo_start_thread',
+			title: 'Prorate mid-cycle plan changes',
+			attachments: [
+				{ name: 'plan-change.png', path: 'plan-change.png', kind: 'PNG image', size: 2048 },
+				{ name: 'proration-rules.md', path: 'proration-rules.md', kind: 'Markdown', size: 120 },
+			],
+		});
+		const startedThread = session({
+			id: 'thread_started',
+			spaceId: 'space_1',
+			title: 'Prorate mid-cycle plan changes',
+			working: true,
+			status: 'stopped',
+			threadState: 'working',
+			brief: null,
+			handingBrief,
+		});
+		api.spaceTodos.mockResolvedValue({ todos: [item] });
+		api.startSpaceTodo.mockResolvedValueOnce({
+			todo: { ...item, status: 'in_progress', assignee: 'thread', threads: 1 },
+			thread: startedThread,
+		});
+		api.session.mockResolvedValue({ ...startedThread, handingBrief: null });
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1', StartedThreadRoute);
+
+		await userEvent.click(await screen.findByRole('button', { name: 'Actions for Prorate mid-cycle plan changes' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Start a thread' }));
+
+		expect(await screen.findByText('Prorate mid-cycle plan changes')).toBeTruthy();
+		expect(screen.getByRole('img', { name: 'plan-change.png' }).getAttribute('src')).toBe('/api/spaces/space_1/file?path=plan-change.png');
+		expect(screen.getByText('proration-rules.md')).toBeTruthy();
+		expect(screen.getByText('Preparing the response')).toBeTruthy();
 	});
 
 	it("attaches files to a to-do in the project's Library, shows them on its card, and lets an edit drop one", async () => {

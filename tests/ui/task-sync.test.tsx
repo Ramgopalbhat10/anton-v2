@@ -21,14 +21,27 @@ describe('a task list of rows', () => {
 	it('never shortens the open task’s texts, and takes a changed text as still cut', async () => {
 		const queryClient = appQueryClient();
 		const brief = `${'Plan the migration. '.repeat(60)}`;
-		await queryClient.fetchQuery({ queryKey: ['session', 'a'], queryFn: async () => session({ id: 'a', brief, lastReply: 'old reply' }) });
+		const handingBrief = `${'Handing over the migration. '.repeat(60)}`;
+		await queryClient.fetchQuery({ queryKey: ['session', 'a'], queryFn: async () => session({ id: 'a', brief, handingBrief, lastReply: 'old reply' }) });
 		await queryClient.fetchQuery({
 			queryKey: ['sessions'],
-			queryFn: async () => ({ sessions: [session({ id: 'a', title: 'renamed', brief: brief.slice(0, 300), lastReply: 'a new reply, cut', cut: ['brief', 'lastReply'] })] }),
+			queryFn: async () => ({
+				sessions: [
+					session({
+						id: 'a',
+						title: 'renamed',
+						brief: brief.slice(0, 300),
+						handingBrief: handingBrief.slice(0, 300),
+						lastReply: 'a new reply, cut',
+						cut: ['brief', 'handingBrief', 'lastReply'],
+					}),
+				],
+			}),
 		});
 		const own = queryClient.getQueryData<Session>(['session', 'a'])!;
 		expect(own.title).toBe('renamed');
 		expect(own.brief).toBe(brief);
+		expect(own.handingBrief).toBe(handingBrief);
 		expect(own.lastReply).toBe('a new reply, cut');
 		expect(own.cut).toEqual(['lastReply']);
 	});

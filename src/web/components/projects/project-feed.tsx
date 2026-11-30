@@ -34,7 +34,7 @@ import { useThreadFileResolver } from '@/lib/thread-outputs';
 import { openViewer, sameItem, type ViewerItem } from '@/lib/viewer';
 import { linkTargets } from '../../../core/outputs';
 import { parseReports, type Report, threadsLoaded } from '@/lib/spaces';
-import { draftSession, madeAlready, newTaskId, startInBackground, titleFrom } from '@/lib/starting';
+import { draftSession, madeAlready, newTaskId, rememberOpeningThread, startInBackground, titleFrom } from '@/lib/starting';
 import { cn } from '@/lib/utils';
 import { useFollowLatest } from '@/lib/use-follow-latest';
 import { JumpToLatest } from '@/components/kit/jump-to-latest';
@@ -324,6 +324,7 @@ function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: S
 			for (const index of indexes) {
 				const suggestion = suggestions[index];
 				const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo });
+				rememberOpeningThread(queryClient, thread);
 				setStarted((current) => ({ ...current, [index]: thread.id }));
 			}
 		},
@@ -686,16 +687,29 @@ export function NewThreadForm({ space, onDone }: { space: Space; onDone: () => v
 		const uploads = [...attachments.images.map(imageFile), ...attachments.files.map((file) => file.file)];
 		const names = uniqueUploadNames(uploads.map((file) => file.name));
 		const named = uploads.map((file, index) => (file.name === names[index] ? file : new File([file], names[index]!, { type: file.type, lastModified: file.lastModified })));
+		const chosenModel = models.data?.models.find((item) => item.id === unrouted(model));
+		const preview =
+			chosenModel?.vision === false
+				? { pictures: [], files: named.map((file) => ({ name: file.name, size: file.size })) }
+				: {
+						pictures: attachments.images.map((image, index) => ({ src: image.preview, name: names[index]! })),
+						files: attachments.files.map((file, index) => ({ name: names[attachments.images.length + index]!, size: file.size })),
+					};
 		const input = { id, projectId: repo?.id ?? null, model: choice.model ?? undefined, reasoning: choice.reasoning ?? undefined, planMode: repo ? planMode : false };
 		const draft = draftSession({ id, title: titleFrom(brief.trim() || named[0]?.name || 'New thread'), prompt: brief, projectId: repo?.id, repo: repo?.repoFullName, model, reasoning: choice.reasoning, planMode, spaceId: space.id });
-		startInBackground(queryClient, draft, brief, async () =>
-			api
-				.startThread(space.id, {
-					...input,
-					// Files and images go to the project's Library, where the thread reads them and receives images as pictures.
-					brief: withAttachments(brief, await Promise.all(named.map((file) => api.attachToProject(space.id, file))), 'project'),
-				})
-				.catch((error: unknown) => madeAlready(id, error, api.session)),
+		startInBackground(
+			queryClient,
+			draft,
+			brief,
+			async () => {
+				// Files and images go to the project's Library, where the thread reads them and receives images as pictures.
+				const fullBrief = withAttachments(brief, await Promise.all(named.map((file) => api.attachToProject(space.id, file))), 'project');
+				const created = await api
+					.startThread(space.id, { ...input, brief: fullBrief })
+					.catch((error: unknown) => madeAlready(id, error, api.session));
+				return { session: created, opening: fullBrief };
+			},
+			preview,
 		);
 		onDone();
 		void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: space.id, threadId: id } });

@@ -95,8 +95,10 @@ setHostAvailable(false);
 const toThreads: Array<{ id: string; text: string }> = [];
 const toCoordinator: Array<{ id: string; text: string; images?: Array<{ filename?: string; mimeType: string }> }> = [];
 let failCoordinator = false;
+let holdDelivery: Promise<void> | null = null;
 
 setAgentDelivery(async (id, text) => {
+	await holdDelivery;
 	toThreads.push({ id, text });
 	recordAgentEvent({ type: 'submission_running', instanceId: id, submissionId: `sub-${toThreads.length}` });
 	recordAgentEvent({ type: 'submission_settled', instanceId: id, submissionId: `sub-${toThreads.length}` });
@@ -1007,5 +1009,33 @@ test('This server coordinator runs require an unforgeable board handoff grant ti
 		assert.equal(allThreads.find((thread) => thread.title === 'Joined sandbox work')?.runOn, 'sandbox');
 	} finally {
 		await runtime.stop();
+	}
+});
+
+test('starting a to-do as a thread exposes handingBrief with project attachments until delivery settles', async () => {
+	const space = await spaces.createSpace({ name: 'Todo handing brief', repoIds: [apiRepo.id] });
+	const shot = await attachToProject(space.id, 'shot.png', new Uint8Array([137, 80, 78, 71]), 'image/png');
+	const spec = await attachToProject(space.id, 'spec.md', new TextEncoder().encode('# Rules\nProrate daily.'), 'text/markdown');
+	const item = await todos.createTodo(space.id, { title: 'Prorate billing', description: 'Follow the attached rules.', attachments: [shot, spec] });
+	let release = () => {};
+	holdDelivery = new Promise((resolve) => (release = resolve));
+	try {
+		const { thread } = await todos.startTodo(space.id, item.id, 'thread');
+		assert.ok(thread);
+		assert.equal(thread.threadState, 'working');
+		assert.equal(thread.brief, null);
+		assert.match(thread.handingBrief ?? '', /Prorate billing/);
+		assert.match(thread.handingBrief ?? '', /Follow the attached rules\./);
+		assert.match(thread.handingBrief ?? '', /<attachment name="shot\.png" path="shot\.png".*library="project">/);
+		assert.match(thread.handingBrief ?? '', /<attachment name="spec\.md" path="spec\.md".*library="project">/);
+		assert.equal(toThreads.length, 0);
+		release();
+		for (let tries = 0; (toThreads.length === 0 || (await sessions.getSession(thread.id)).handingBrief !== null) && tries < 100; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		assert.equal(toThreads.length, 1);
+		assert.equal((await sessions.getSession(thread.id)).handingBrief, null);
+	} finally {
+		holdDelivery = null;
 	}
 });

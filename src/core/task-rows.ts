@@ -1,11 +1,11 @@
 import type { Session } from './types.ts';
 
 /** Texts a list row shows a line of; a page that needs one whole reads the task alone. */
-export const CUT_FIELDS = ['lastReply', 'lastInput', 'brief', 'plan'] as const;
+export const CUT_FIELDS = ['lastReply', 'lastInput', 'brief', 'handingBrief', 'plan'] as const;
 export type CutField = (typeof CUT_FIELDS)[number];
 
 /** Enough for the first line of prose after headings and lists, which is all a row shows (`threadLine`); a reply opens with them most. */
-export const ROW_TEXT_CHARS: Record<CutField, number> = { lastReply: 600, lastInput: 300, brief: 300, plan: 300 };
+export const ROW_TEXT_CHARS: Record<CutField, number> = { lastReply: 600, lastInput: 300, brief: 300, handingBrief: 300, plan: 300 };
 
 /** A project's newest threads whose last replies stay whole: a coordinator link to a copied path is matched against them (`useThreadFileResolver`). */
 export const WHOLE_REPLY_THREADS = 24;

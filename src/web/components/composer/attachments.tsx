@@ -291,12 +291,12 @@ export function SentAttachments({ files, className }: { files: AttachmentRef[]; 
 }
 
 /** Files of a message still on their way, as the chips the sent message will show. */
-export function UploadingFiles({ files, className }: { files: { name: string; size: number }[]; className?: string }) {
+export function UploadingFiles({ files, uploading = true, className }: { files: { name: string; size: number }[]; uploading?: boolean; className?: string }) {
 	if (!files.length) return null;
 	return (
 		<div className={cn('flex max-w-[520px] flex-wrap justify-end gap-1.5', className)}>
 			{files.map((file, index) => (
-				<FileChip key={index} name={file.name} note={`Uploading · ${fileSize(file.size)}`} uploading />
+				<FileChip key={index} name={file.name} note={uploading ? `Uploading · ${fileSize(file.size)}` : fileSize(file.size)} uploading={uploading} />
 			))}
 		</div>
 	);
