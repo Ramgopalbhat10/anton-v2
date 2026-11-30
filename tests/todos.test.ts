@@ -9,7 +9,7 @@ process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const v = await import('valibot');
-const { changeTodos, NUDGE_CALLS, NUDGE_MS, noteTodoStep, startTodoReply, TODOS_INPUT, todoNudge, todoReminded, todoReminder, todosFor, updateTodos, writeTodos } = await import('../src/services/replies/todos.ts');
+const { changeTodos, LIST_CALLS, NUDGE_CALLS, NUDGE_MS, noteTodoStep, startTodoReply, TODOS_INPUT, todoNudge, todoReminded, todoReminder, todosFor, updateTodos, writeTodos } = await import('../src/services/replies/todos.ts');
 const { completionGate, startCompletionGate } = await import('../src/services/replies/completion-gate.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const { onChange } = await import('../src/core/changes.ts');
@@ -301,4 +301,31 @@ test('a list left without an update for many tool calls and minutes is brought u
 	// A finished list is never brought up.
 	await writeTodos('nudge', [{ content: 'Ship it', status: 'completed' }], start);
 	for (let i = 0; i < NUDGE_CALLS; i++) assert.equal(await todoNudge('nudge', 'bash', late), null);
+});
+
+test('a reply that works on without a list of its own is reminded once to write one', async () => {
+	await insertSession({ id: 'unlisted', projectId: project.id, title: 'U', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	for (let i = 0; i < LIST_CALLS * 2; i++) assert.equal(await todoNudge('unlisted', 'read'), null, 'a reply that never started (incognito, or resumed after a restart) is not counted');
+
+	startTodoReply('unlisted');
+	for (let i = 1; i < LIST_CALLS; i++) assert.equal(await todoNudge('unlisted', 'read'), null, 'too few calls yet');
+	assert.equal(await todoNudge('unlisted', 'update_todos'), null, 'the list tool itself is not counted');
+	assert.match((await todoNudge('unlisted', 'bash')) ?? '', /this reply has made 10 tool calls without a todo list\. If the work has three or more steps, write the list now with update_todos/);
+	for (let i = 0; i < LIST_CALLS * 2; i++) assert.equal(await todoNudge('unlisted', 'bash'), null, 'once per reply');
+
+	// A reply that writes its list early hears nothing.
+	startTodoReply('unlisted');
+	await writeTodos('unlisted', [{ content: 'Fix the bug', status: 'in_progress' }, { content: 'Run the tests', status: 'pending' }]);
+	for (let i = 0; i < LIST_CALLS * 2; i++) assert.equal(await todoNudge('unlisted', 'bash'), null);
+
+	// A list finished in an earlier reply is not this reply's: it is reminded again.
+	await writeTodos('unlisted', [{ content: 'Ship it', status: 'completed' }]);
+	startTodoReply('unlisted');
+	for (let i = 1; i < LIST_CALLS; i++) assert.equal(await todoNudge('unlisted', 'read'), null);
+	assert.ok(await todoNudge('unlisted', 'read'));
+
+	// One still open from an earlier reply is left to the note about a list gone quiet.
+	await writeTodos('unlisted', [{ content: 'Fix the bug', status: 'in_progress' }]);
+	startTodoReply('unlisted');
+	for (let i = 0; i < LIST_CALLS; i++) assert.doesNotMatch((await todoNudge('unlisted', 'read')) ?? '', /without a todo list/);
 });

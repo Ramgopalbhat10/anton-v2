@@ -90,6 +90,7 @@ function standing(list: Todo[], numbered: boolean): Saved {
 
 async function save(id: string, list: Todo[], at: Date): Promise<void> {
 	await setSessionTodos(id, JSON.stringify({ todos: list, updatedAt: at.toISOString() } satisfies TodoList));
+	unlisted.delete(id);
 	sinceUpdate.delete(id);
 	sinceUpdate.set(id, { calls: 0, at: at.getTime() });
 	if (sinceUpdate.size > MAX_TRACKED) sinceUpdate.delete(sinceUpdate.keys().next().value!);
@@ -106,10 +107,40 @@ const MAX_TRACKED = 500;
 /** Per task, since its list was last written. Only a list written since Anton started is tracked, so a restart sends none. */
 const sinceUpdate = new Map<string, { calls: number; at: number }>();
 
-/** Counts one of the Coder's tool calls; the note to add to its result once the list has gone quiet too long, else null. */
+/**
+ * Claude models went whole replies of 80 steps without a list (prod, Nov 2026). Through Claude Code, its own todo tool and
+ * the reminders that come with it are off, and one line of Anton's prompt does not stand in for them. So a reply that has
+ * made this many calls without writing or updating the list is reminded once, in a tool result.
+ */
+export const LIST_CALLS = 10;
+/** Per task, the current reply's tool calls while it has not touched the list; set only by a reply that has update_todos. */
+const unlisted = new Map<string, number>();
+
+/** The note for a reply with no list of its own yet, or null while it is under the count or already has one open. */
+async function listNudge(id: string): Promise<string | null> {
+	const calls = unlisted.get(id);
+	if (calls === undefined) return null;
+	if (calls + 1 < LIST_CALLS) {
+		unlisted.set(id, calls + 1);
+		return null;
+	}
+	unlisted.delete(id);
+	// A list still open from an earlier reply is the stale-list note's to bring up.
+	const list = await todosFor(id).catch(() => null);
+	if (list?.todos.some((todo) => todo.status !== 'completed')) return null;
+	return (
+		`[Todo list: this reply has made ${calls + 1} tool calls without a todo list. If the work has three or more steps, write the list now with update_todos, ` +
+		'in the same step as your next tool call, with the steps already done marked completed; the user follows it as your progress. For a quick question or a one-step change, carry on without one.]'
+	);
+}
+
+/** Counts one of the Coder's tool calls; the note to add to its result once the list is missing or has gone quiet too long, else null. */
 export async function todoNudge(id: string, toolName: string, now = Date.now()): Promise<string | null> {
+	if (toolName === 'update_todos') return null;
+	const missing = await listNudge(id);
+	if (missing) return missing;
 	const mark = sinceUpdate.get(id);
-	if (!mark || toolName === 'update_todos') return null;
+	if (!mark) return null;
 	mark.calls++;
 	if (mark.calls < NUDGE_CALLS || now - mark.at < NUDGE_MS) return null;
 	const list = await todosFor(id).catch(() => null);
@@ -212,6 +243,9 @@ export async function updateTodos(id: string, input: TodosInput, callId?: string
 export function startTodoReply(id: string, now = Date.now()): void {
 	const mark = sinceUpdate.get(id);
 	if (mark) sinceUpdate.set(id, { calls: 0, at: now });
+	unlisted.delete(id);
+	unlisted.set(id, 0);
+	if (unlisted.size > MAX_TRACKED) unlisted.delete(unlisted.keys().next().value!);
 	changeGate(id, (state) => {
 		state.reminded = false;
 	});
