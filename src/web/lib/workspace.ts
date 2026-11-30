@@ -5,6 +5,33 @@ import type { ChangesScope } from '@/lib/api/workspace';
 /** Shows one of the task's workspace panels, opening the workspace if it is closed. */
 export const ShowPanel = createContext<(name: PanelName) => void>(() => undefined);
 
+export type PullSectionName = 'changes' | 'description' | 'bugs' | 'discussion' | 'commits' | 'checks';
+type PullSectionFocus = { section: PullSectionName; at: number };
+
+const pullSections = new Map<string, PullSectionFocus>();
+const pullSectionListeners = new Set<() => void>();
+
+function subscribePullSection(listener: () => void) {
+	pullSectionListeners.add(listener);
+	return () => void pullSectionListeners.delete(listener);
+}
+
+/** Asks the PR panel to open one section once; `at` lets the same ask land again. */
+export function focusPullSection(sessionId: string, section: PullSectionName): void {
+	pullSections.set(sessionId, { section, at: Date.now() });
+	for (const listener of pullSectionListeners) listener();
+}
+
+export function clearFocusedPullSection(sessionId: string, at: number): void {
+	if (pullSections.get(sessionId)?.at !== at) return;
+	pullSections.delete(sessionId);
+	for (const listener of pullSectionListeners) listener();
+}
+
+export function useFocusedPullSection(sessionId: string): PullSectionFocus | null {
+	return useSyncExternalStore(subscribePullSection, () => pullSections.get(sessionId) ?? null);
+}
+
 /** A place in the task's files a reply points at: a repository file in Files, or a changed file in Changes. */
 export type FileFocus = { path: string; line?: number; side?: 'old' | 'new' | null; at: number };
 

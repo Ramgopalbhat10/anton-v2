@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Finding } from '@/lib/api/findings';
 import type { TodoList } from '@/lib/api/sessions';
-import { ShowPanel } from '@/lib/workspace';
+import { ShowPanel, useFocusedPullSection } from '@/lib/workspace';
 import { renderWithQueries, session } from './render';
 
 const api = vi.hoisted(() => ({ changes: vi.fn(), claimFindings: vi.fn(), session: vi.fn(), findings: vi.fn(), todos: vi.fn() }));
@@ -13,6 +13,11 @@ const { ComposerDock } = await import('@/components/composer/composer-dock');
 const { fixesMessage } = await import('@/components/workspace/bugs');
 const { registerThreadSend } = await import('@/lib/thread-send');
 const { clearQueuedFixes, queuedFixes, toggleQueuedFix } = await import('@/lib/fix-queue');
+
+function PullFocusProbe({ id }: { id: string }) {
+	const focus = useFocusedPullSection(id);
+	return <span data-testid="pull-focus">{focus?.section ?? ''}</span>;
+}
 
 const patch = (path: string, lines: number) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,0 +1,${lines} @@\n${'+x\n'.repeat(lines)}`;
 const changes = (text: string) => ({ source: 'saved', at: null, branch: 'anton/task', baseBranch: 'main', scope: 'unpushed', pushedSha: null, patch: text, log: [] });
@@ -30,6 +35,7 @@ function dock(id: string, seed: { changes?: string; todos?: TodoList | null; fin
 			<ComposerDock sessionId={id} busy={!idle} idle={idle} asking={asking}>
 				<textarea aria-label="Message" />
 			</ComposerDock>
+			<PullFocusProbe id={id} />
 		</ShowPanel.Provider>
 	);
 	const view = renderWithQueries(ui(), [
@@ -75,6 +81,9 @@ describe('Composer dock', () => {
 		const bugs = within(screen.getByRole('list', { name: 'Open findings' }));
 		expect(bugs.getAllByRole('listitem')).toHaveLength(2);
 		expect(bugs.getByText('Anton is fixing')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'All in Bugs' }));
+		expect(panels).toEqual(['Changes', 'PR']);
+		expect(screen.getByTestId('pull-focus').textContent).toBe('bugs');
 		fireEvent.keyDown(screen.getByRole('list', { name: 'Open findings' }), { key: 'Escape' });
 		expect(screen.queryByRole('list', { name: 'Open findings' })).toBeNull();
 

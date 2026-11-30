@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Check, ChevronDown, CircleCheck, CircleDot, CircleX, Copy, GitCommitHorizontal, GitPullRequest, MessageSquare } from '@/lib/icons';
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { DiffList, type ForeignDiffComment } from '@/components/workspace/diff-list';
-import { focusChange, useFocusedChange } from '@/lib/workspace';
+import { clearFocusedPullSection, focusChange, useFocusedChange, useFocusedPullSection, type PullSectionName } from '@/lib/workspace';
 import { createDiffFilesLoader } from '@/lib/pierre-diffs';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Markdown } from '@/components/content/markdown';
@@ -11,6 +11,7 @@ import { BugsList, useFindings } from '@/components/workspace/bugs';
 import { PR_ICON, prChipStyle, prColor, prTone } from '@/components/marks/pr-status';
 import { Avatar, EmptyState, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
+import type { Finding } from '@/lib/api/findings';
 import type { CheckRun, DiscussionEntry, PullRequestDetail, PullRequestItem, PullRequestState } from '@/lib/api/workspace';
 import { parsePatch } from '@/lib/diff';
 import { age } from '@/lib/format';
@@ -93,7 +94,11 @@ function PullPicker({ pulls, selected, onSelect }: { pulls: PullRequestItem[]; s
 const CHECK_ICON = { passed: CircleCheck, failed: CircleX, pending: CircleDot, skipped: CircleDot } as const;
 const CHECK_TONE = { passed: prTone('passed'), failed: prTone('failing'), pending: prTone('running'), skipped: 'var(--text-4)' } as const;
 
-type Section = 'changes' | 'description' | 'bugs' | 'discussion' | 'commits' | 'checks';
+type Section = PullSectionName;
+
+function belongsToPull(finding: Finding, item: PullRequestItem, only: boolean): boolean {
+	return finding.prUrl === item.url || (finding.prUrl === null && (item.current || only));
+}
 
 /** Line comments grouped into threads: starters carry their replies, so the inline card reads like the host's conversation. */
 function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
@@ -270,11 +275,29 @@ function PullSection({ bounded, children }: { bounded: boolean; children: ReactN
 /** On a page of its own (`page`, as Reviews shows it) the page's bar already names the repository and links out, so the title leads. */
 export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = false }: { sessionId: string; item: PullRequestItem; pulls: PullRequestItem[]; onSelect: (number: number) => void; ownWork: boolean; page?: boolean }) {
 	const [section, setSection] = useState<Section>('changes');
+	const requested = useFocusedPullSection(sessionId);
 	const detail = useQuery({ queryKey: ['pull', sessionId, item.number], queryFn: () => api.pull(sessionId, item.number) });
 	const pull = detail.data;
+	const found = useFindings(sessionId);
 	// Those found before the pull request opened belong to the one the task works on now.
-	const bugs = (useFindings(sessionId).data?.findings ?? []).filter((finding) => finding.prUrl === item.url || (finding.prUrl === null && (item.current || pulls.length === 1)));
+	const findings = found.data?.findings ?? [];
+	const only = pulls.length === 1;
+	const bugs = findings.filter((finding) => belongsToPull(finding, item, only));
+	const hasBugs = bugs.length > 0;
 	const needYou = bugs.filter((finding) => finding.status === 'open').length;
+	const hasOpenBugs = needYou > 0;
+	const openIn = (candidate: PullRequestItem) => findings.some((finding) => finding.status === 'open' && belongsToPull(finding, candidate, only));
+	const bugPull = hasOpenBugs ? undefined : (pulls.find((candidate) => candidate.current && openIn(candidate)) ?? pulls.find(openIn));
+	useEffect(() => {
+		if (!requested || !found.data) return;
+		if (requested.section === 'bugs' && !hasOpenBugs && bugPull) {
+			onSelect(bugPull.number);
+			return;
+		}
+		if (!pull) return;
+		if (requested.section !== 'bugs' || hasOpenBugs) setSection(requested.section);
+		clearFocusedPullSection(sessionId, requested.at);
+	}, [bugPull, found.data, hasOpenBugs, onSelect, pull, requested, sessionId]);
 	const header = page ? (
 		<div className="flex shrink-0 flex-col gap-2">
 			<h2 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em] text-pretty text-(--text)">{pull?.title ?? item.title}</h2>

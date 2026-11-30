@@ -1,6 +1,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { setChangesScope } from '@/lib/workspace';
+import { focusPullSection, setChangesScope } from '@/lib/workspace';
+import type { Finding } from '@/lib/api/findings';
 import type { ChangesPayload, PullRequestDetail, PullRequestItem } from '@/lib/api/workspace';
 import { renderWithQueries, session } from './render';
 
@@ -31,7 +33,7 @@ function findDiffSpan(container: HTMLElement, text: string): HTMLSpanElement | u
 
 const { GitTab } = await import('@/components/workspace/git-tab');
 const { PullRequestCard } = await import('@/components/thread/reply-cards');
-const { PrTab } = await import('@/components/workspace/pr-tab');
+const { PrTab, PullView } = await import('@/components/workspace/pr-tab');
 
 const patch = (path: string, line: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,0 +1,1 @@\n+${line}\n`;
 
@@ -125,6 +127,38 @@ const detail = (number: number, patchFields: Partial<PullRequestDetail> = {}): P
 	...patchFields,
 });
 
+const finding = (patch: Partial<Finding> = {}): Finding => ({
+	id: 'f1',
+	ref: 'bug-1',
+	number: 1,
+	source: 'pre-push',
+	runId: null,
+	prUrl: null,
+	severity: 'medium',
+	kind: 'bug',
+	title: 'A problem',
+	body: 'Body.',
+	exploit: null,
+	path: 'src/a.ts',
+	line: 2,
+	status: 'open',
+	resolvedBy: null,
+	note: null,
+	commentId: null,
+	postedAt: null,
+	claimedAt: null,
+	url: null,
+	createdAt: '',
+	updatedAt: '',
+	...patch,
+});
+
+function ChosenPulls({ sessionId, pulls: list, initial }: { sessionId: string; pulls: PullRequestItem[]; initial: number }) {
+	const [chosen, setChosen] = useState<number | null>(initial);
+	const shown = list.find((pull) => pull.number === chosen) ?? list.find((pull) => pull.current) ?? list[0];
+	return <PullView key={shown.url} sessionId={sessionId} item={shown} pulls={list} onSelect={setChosen} ownWork />;
+}
+
 describe('PR', () => {
 	it('merges the current PR from its reply after verifying it and a second click', async () => {
 		const url = 'https://github.com/acme/demo/pull/13';
@@ -190,6 +224,38 @@ describe('PR', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Click again to merge' }));
 		await waitFor(() => expect(api.mergePull).toHaveBeenCalledWith('s1', 13, { method: 'squash', sha: 'a'.repeat(40) }));
 		expect(await screen.findByText(/^Merged by you/)).toBeTruthy();
+	});
+
+	it('opens the Bugs section when asked', async () => {
+		const id = 's-prbugs';
+		focusPullSection(id, 'bugs');
+		api.pulls.mockReset().mockResolvedValue({ pulls: [item(13, 'open', true)] });
+		api.pull.mockReset().mockResolvedValue(detail(13));
+		renderWithQueries(<PrTab sessionId={id} />, [
+			[['session', id], session({ id })],
+			[['findings', id], { findings: [finding()] }],
+		]);
+		const tab = await screen.findByRole('tab', { name: /Bugs/ });
+		await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+		expect(screen.getByText('A problem')).toBeTruthy();
+	});
+
+	it('moves from a selected historical PR to the one whose findings Bugs was asked for', async () => {
+		const id = 's-prbug-history';
+		const list = [item(13, 'open', true), item(12, 'merged', false)];
+		api.pull.mockReset().mockImplementation(async (_id: string, number: number) => detail(number, number === 12 ? { state: 'merged', mergedBy: 'ada' } : {}));
+		renderWithQueries(<ChosenPulls sessionId={id} pulls={list} initial={12} />, [
+			[['session', id], session({ id })],
+			[['findings', id], { findings: [finding(), finding({ id: 'f2', ref: 'bug-2', number: 2, status: 'fixed', prUrl: list[1].url, title: 'Old problem' })] }],
+		]);
+		expect(await screen.findByRole('heading', { name: 'Change 12' })).toBeTruthy();
+
+		focusPullSection(id, 'bugs');
+
+		expect(await screen.findByRole('heading', { name: 'Change 13' })).toBeTruthy();
+		const tab = await screen.findByRole('tab', { name: /Bugs/ });
+		await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+		expect(screen.getByText('A problem')).toBeTruthy();
 	});
 
 	it('bounds the changes diff in its own virtualized scroll container', async () => {
