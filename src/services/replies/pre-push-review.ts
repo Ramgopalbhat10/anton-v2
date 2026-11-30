@@ -9,6 +9,7 @@ import { changeGate, gate, loadGate } from './gate-state.ts';
 import { reviewerRan, startReviewerRuns } from './reviewer-runs.ts';
 import { answersPrComments } from '../../core/review-follow-up.ts';
 import { cosmeticChange } from './small-change.ts';
+import { DEFAULT_FIX_SEVERITIES, SEVERITIES, type Severity } from '../../core/findings.ts';
 
 /*
  * Anton's pull request reviewer used to be the first to ask what a change breaks, after the push. Each finding then cost a
@@ -27,6 +28,8 @@ type Change = { patch: string; from: string; pushed: boolean };
 type Deps = {
 	change: (id: string) => Promise<Change | null>;
 	reviews: () => Promise<boolean>;
+	/** Settings › General › Fix on its own: the severities the agent fixes in this reply; the rest stay open for the user. */
+	fixing: () => Promise<Severity[]>;
 	cosmetic: (id: string, patch: string) => Promise<boolean>;
 };
 
@@ -43,7 +46,8 @@ async function taskChange(id: string): Promise<Change | null> {
 
 const defaults: Deps = {
 	change: taskChange,
-	reviews: async () => (await generalSettings()).reviewPullRequests,
+	reviews: async () => (await generalSettings()).prePushReview,
+	fixing: async () => (await generalSettings()).fixSeverities,
 	cosmetic: cosmeticChange,
 };
 
@@ -54,12 +58,25 @@ export function startPrePushReview(id: string): void {
 	});
 }
 
-export const bugReviewMessage = (from: string, pushed: boolean) =>
+const listed = (severities: Severity[]) => (severities.length > 1 ? `${severities.slice(0, -1).join(', ')} or ${severities.at(-1)}` : (severities[0] ?? ''));
+
+/** What the agent does with the findings: fix those of the user's severities that hold, and leave the rest to the user. */
+function fixRule(fix: Severity[]): string {
+	const rest = SEVERITIES.filter((severity) => !fix.includes(severity));
+	const fixes = fix.length
+		? `Fix each ${listed(fix)} one that holds, with a test that covers it, and commit; for one that does not, or that rests on a risk the code already accepts elsewhere, say why in a line and leave it. `
+		: 'Fix none of them in this reply: the user picks what to fix. Check each, and decline one that does not hold with why. ';
+	const left = rest.length === 0 ? '' : fix.length ? `Leave ${listed(rest)} ones out of this reply and name them in a line. ` : '';
+	return `${fixes}${left}`;
+}
+
+export const bugReviewMessage = (from: string, pushed: boolean, fix: Severity[] = DEFAULT_FIX_SEVERITIES) =>
 	[
 		'Before Anton pushes your change, have it reviewed with fresh eyes for what it could break.',
 		`Start the reviewer subagent with a brief that says in two or three sentences what the change is for, and that it is \`git diff ${from.slice(0, 12)}\` in the repository${pushed ? ' (what changed since your last push)' : ''}.`,
 		'It reports problems with a severity. Check each against the code and what the user asked for before you act: a reviewer can be wrong. ' +
-			'Fix each critical, high or medium one that holds, with a test that covers it, and commit; for one that does not, or that rests on a risk the code already accepts elsewhere, say why in a line and leave it. Leave low ones out of this reply and name them in a line. ' +
+			fixRule(fix) +
+			'Answer each finding the reviewer gave an id (such as bug-3) with answer_review_comment, all in one step once you are done: fixed, declined with why, or question; ones you leave for the user need no answer, as they stay open for them. ' +
 			'Do not build a new feature, data model, approval flow, or authorization check or guard to answer a finding, whatever its severity: once the rest is done, end your reply by asking the user with the ask tool, with options to pick from. It reviews once a reply, so do not start it again; end your reply: Anton pushes it then.',
 		'If you cannot start the subagent, read that diff yourself the same way: callers and state it touches, ordering and timing, error and failure paths, input limits, and data in the shape the real system produces.',
 	].join('\n');
@@ -98,5 +115,5 @@ export async function prePushReview(id: string, deps: Deps = defaults): Promise<
 		state.bugsAsked = true;
 		state.bugsReviewed = digest;
 	});
-	return bugReviewMessage(change.from, change.pushed);
+	return bugReviewMessage(change.from, change.pushed, await deps.fixing());
 }

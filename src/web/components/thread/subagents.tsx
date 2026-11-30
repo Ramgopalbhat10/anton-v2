@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, CircleAlert, CircleStop, Square } from '@/lib/icons';
-import { type ReactNode, useContext, useEffect, useState } from 'react';
+import { Fragment, type ReactNode, useContext, useEffect, useState } from 'react';
 import { HoverPeek } from '@/components/kit/hover-peek';
+import { RunFindings } from '@/components/workspace/bugs';
 import { Chip } from '@/components/kit/instrument';
 import { Btn, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { describeTool, field, toolTone } from '@/components/thread/tool-describe';
@@ -221,7 +222,10 @@ export function AgentsCard({ sessionId, calls }: { sessionId: string; calls: Del
 			className="in-tile flex flex-col divide-y divide-(--line) overflow-hidden"
 		>
 			{matched.map(({ call, run }) => (
-				<AgentRow key={call.toolCallId} sessionId={sessionId} call={call} run={run} now={now} />
+				<Fragment key={call.toolCallId}>
+					<AgentRow sessionId={sessionId} call={call} run={run} now={now} />
+					{run && call.agent === 'reviewer' && run.status !== 'running' ? <RunFindings sessionId={sessionId} runId={run.id} /> : null}
+				</Fragment>
 			))}
 		</section>
 	);

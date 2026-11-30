@@ -5,7 +5,7 @@ import { taskQueries } from '@/lib/task-queries';
 
 type Change =
 	| { kind: 'sessions' }
-	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' }
+	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' }
 	| { kind: 'subscriptions' }
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
@@ -62,6 +62,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 	if (change.kind === 'task' && change.what === 'approvals') return [['tool-approvals', change.id]];
 	if (change.kind === 'task' && change.what === 'pr-metadata') return [['pr-metadata', change.id]];
 	if (change.kind === 'task' && change.what === 'settled') return [['settled', change.id]];
+	if (change.kind === 'task' && change.what === 'findings') return [['findings', change.id]];
 	// A model turn ended: the context meter, and what the task and the day have spent, moved. Its tool calls send their own `files`.
 	// The task's row in the list is read again on its own (`rowsFor`): a reply makes a model turn every few seconds.
 	if (change.kind === 'task' && change.what === 'usage') return [['context', change.id], ['session', change.id], ['budget'], ['usage'], ['space-usage']];

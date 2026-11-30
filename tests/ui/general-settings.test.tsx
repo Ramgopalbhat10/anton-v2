@@ -115,6 +115,31 @@ describe('General settings', () => {
 		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
 	});
 
+	it('sets the two reviews apart, how often the pull request one runs, and which severities the agent fixes', async () => {
+		const settings = { ...general, prePushReview: true, maxReviews: 3, fixSeverities: ['critical', 'high', 'medium'] };
+		page(settings);
+		fireEvent.click(await screen.findByRole('switch', { name: 'Review before pushing' }));
+		const runs = screen.getByRole('spinbutton', { name: 'Pull request reviews' });
+		expect(runs.getAttribute('aria-valuenow')).toBe('3');
+		expect(screen.getByText('When it opens, then after pushes, up to 3 times.')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Fewer reviews' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Fewer reviews' }));
+		expect(screen.getByText('Once, when the pull request opens.')).toBeTruthy();
+		expect((screen.getByRole('button', { name: 'Fewer reviews' }) as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.keyDown(runs, { key: 'End' });
+		expect(runs.getAttribute('aria-valuenow')).toBe('10');
+		expect((screen.getByRole('button', { name: 'More reviews' }) as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.keyDown(runs, { key: 'ArrowDown' });
+		const severities = within(screen.getByRole('group', { name: 'Severities the agent fixes' }));
+		expect(severities.getByRole('button', { name: 'Low' }).getAttribute('aria-pressed')).toBe('false');
+		fireEvent.click(severities.getByRole('button', { name: 'Medium' }));
+		fireEvent.click(severities.getByRole('button', { name: 'Low' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() =>
+			expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, prePushReview: false, maxReviews: 9, fixSeverities: ['critical', 'high', 'low'] }),
+		);
+	});
+
 	it('puts the page back as saved on Cancel', async () => {
 		page();
 		const codeMode = await screen.findByRole('switch', { name: 'Code mode' });

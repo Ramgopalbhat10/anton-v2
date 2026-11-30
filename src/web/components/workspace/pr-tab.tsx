@@ -7,6 +7,7 @@ import { createDiffFilesLoader } from '@/lib/pierre-diffs';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Markdown } from '@/components/content/markdown';
 import { MergeBox } from '@/components/workspace/pr-merge';
+import { BugsList, useFindings } from '@/components/workspace/bugs';
 import { PR_ICON, prChipStyle, prColor, prTone } from '@/components/marks/pr-status';
 import { Avatar, EmptyState, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -92,7 +93,7 @@ function PullPicker({ pulls, selected, onSelect }: { pulls: PullRequestItem[]; s
 const CHECK_ICON = { passed: CircleCheck, failed: CircleX, pending: CircleDot, skipped: CircleDot } as const;
 const CHECK_TONE = { passed: prTone('passed'), failed: prTone('failing'), pending: prTone('running'), skipped: 'var(--text-4)' } as const;
 
-type Section = 'changes' | 'description' | 'discussion' | 'commits' | 'checks';
+type Section = 'changes' | 'description' | 'bugs' | 'discussion' | 'commits' | 'checks';
 
 /** Line comments grouped into threads: starters carry their replies, so the inline card reads like the host's conversation. */
 function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
@@ -271,6 +272,9 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 	const [section, setSection] = useState<Section>('changes');
 	const detail = useQuery({ queryKey: ['pull', sessionId, item.number], queryFn: () => api.pull(sessionId, item.number) });
 	const pull = detail.data;
+	// Those found before the pull request opened belong to the one the task works on now.
+	const bugs = (useFindings(sessionId).data?.findings ?? []).filter((finding) => finding.prUrl === item.url || (finding.prUrl === null && (item.current || pulls.length === 1)));
+	const needYou = bugs.filter((finding) => finding.status === 'open').length;
 	const header = page ? (
 		<div className="flex shrink-0 flex-col gap-2">
 			<h2 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em] text-pretty text-(--text)">{pull?.title ?? item.title}</h2>
@@ -324,6 +328,7 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 	const sections: Array<{ id: Section; label: string; count?: number }> = [
 		{ id: 'changes', label: 'Changes', count: pull.changedFiles },
 		{ id: 'description', label: 'Description' },
+		...(bugs.length ? [{ id: 'bugs' as const, label: 'Bugs', count: needYou || undefined }] : []),
 		{ id: 'discussion', label: 'Discussion', count: pull.discussion.length },
 		{ id: 'commits', label: 'Commits', count: pull.commits.length },
 		{ id: 'checks', label: 'Checks', count: pull.checks.length },
@@ -373,6 +378,20 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 					) : (
 						<EmptyState title="No description" body="The pull request was opened without one." />
 					)}
+				</PullSection>
+			) : null}
+			{section === 'bugs' ? (
+				<PullSection bounded={!page}>
+					<BugsList
+						sessionId={sessionId}
+						findings={bugs}
+						canFix={ownWork && pull.state !== 'merged' && pull.state !== 'closed'}
+						canPost={pull.state === 'open' || pull.state === 'draft'}
+						onJump={(finding) => {
+							setSection('changes');
+							focusChange(sessionId, finding.path!, finding.line ?? undefined, 'new');
+						}}
+					/>
 				</PullSection>
 			) : null}
 			{section === 'discussion' ? (

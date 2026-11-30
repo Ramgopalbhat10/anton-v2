@@ -177,13 +177,14 @@ describe('Thread', () => {
 		expect(screen.queryByText(/update_todos|Todo list saved/)).toBeNull();
 	});
 
-	it('shows the current unpushed diff even for bash edits, without assigning it to an older reply', async () => {
+	it('shows the unpushed diff, bash edits too, on the composer rather than at the end of a reply', async () => {
 		const patch = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n';
-		api.changes.mockResolvedValueOnce({ patch, source: 'saved' });
-		show(agent([assistant('old', [{ type: 'text', text: 'Earlier reply' }]), user('u1', 'Change files'), assistant('a1', [tool('bash', { command: 'edit files' }, { output: 'done' }), { type: 'text', text: 'Done' }])]));
-		const card = await screen.findByRole('region', { name: 'Unpushed changes' });
-		expect(within(card).getByText('1 unpushed file')).toBeTruthy();
-		expect(within(card).getByRole('button', { name: /a.ts/ })).toBeTruthy();
+		api.changes.mockResolvedValue({ patch, source: 'saved' });
+		show(agent([assistant('old', [{ type: 'text', text: 'Earlier reply' }]), user('u1', 'Change files'), assistant('a1', [tool('bash', { command: 'edit files' }, { output: 'done' }), { type: 'text', text: 'Done' }])]), { repo: 'acme/demo' });
+		const chip = await screen.findByRole('button', { name: 'Changes: 1 file, 1 additions, 1 deletions' });
+		fireEvent.click(chip);
+		expect(within(screen.getByRole('list', { name: 'Changed files' })).getByRole('button', { name: /a.ts/ })).toBeTruthy();
+		expect(screen.queryByRole('region', { name: 'Unpushed changes' })).toBeNull();
 		expect(screen.queryByRole('region', { name: 'Files changed' })).toBeNull();
 	});
 	it('shows edited filenames on the collapsed reasoning header', () => {

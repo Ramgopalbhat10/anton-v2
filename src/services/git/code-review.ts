@@ -8,12 +8,14 @@ import { getProviders } from '../../providers/index.ts';
 import { isWorking } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { decide, hasDecisionModel, yesOf } from '../models/decisions.ts';
-import { generalSettings } from '../models/general.ts';
+import { DEFAULT_MAX_REVIEWS, generalSettings } from '../models/general.ts';
 import { repoDir } from './git.ts';
 import { bringCommit, OFFLINE_GIT } from './host-commits.ts';
 import { logProblem } from '../../core/log.ts';
 import { answerOf } from '../../core/review-follow-up.ts';
 import { machineFor } from '../sandbox/workspace.ts';
+import { commentBody, type Finding, SEVERITIES, severityOfComment } from '../../core/findings.ts';
+import { recordFindings } from './findings.ts';
 
 /** What any review of a change looks for, wherever its findings go. */
 export const REVIEW_RUBRIC = [
@@ -56,8 +58,8 @@ export const REVIEW_GUIDE = [
 export const REVIEW_MARK = '<!-- anton-review -->';
 /** Follow-ups never send a clean review to the agent. */
 export const CLEAN_MARK = '<!-- anton-review:clean -->';
-/** A fix that keeps drawing findings then waits for a person. */
-export const MAX_REVIEWS = 3;
+/** A fix that keeps drawing findings then waits for a person, unless Settings › General › Pull request reviews says otherwise. */
+export const MAX_REVIEWS = DEFAULT_MAX_REVIEWS;
 
 const isAntonReview = (comment: PullRequestComment) => comment.id.startsWith('review-') && (comment.body.includes(REVIEW_MARK) || comment.body.includes(CLEAN_MARK));
 
@@ -122,7 +124,13 @@ async function reviewsOn(session: SessionRecord): Promise<boolean> {
 	return (await getProject(session.projectId))?.reviewOthers ?? false;
 }
 
-/** Automatic requests follow the setting, skip documentation-only changes and stop after MAX_REVIEWS; asking by hand always reviews. */
+/** Settings › General › Pull request reviews: how many automatic reviews one pull request gets, the first when it opens. */
+async function reviewsLeft(session: SessionRecord, reviewed: number): Promise<boolean> {
+	const most = (await generalSettings()).maxReviews;
+	return reviewed < most && !(most === 1 && session.review?.reviewedHead);
+}
+
+/** Automatic requests follow the settings, skip documentation-only changes and stop after the number Settings › General allows (MAX_REVIEWS unless changed); asking by hand always reviews. */
 export async function requestReview(id: string, { automatic }: { automatic: boolean }): Promise<boolean> {
 	const session = await getSessionRecord(id);
 	if (!session) throw new NotFoundError('Session not found');
@@ -140,7 +148,7 @@ export async function requestReview(id: string, { automatic }: { automatic: bool
 		throw new InvalidInputError(`The pull request is ${activity.state}.`);
 	}
 	if (automatic && session.review?.reviewedHead === activity.headSha) return false;
-	if (automatic && activity.comments.filter(isAntonReview).length >= MAX_REVIEWS) return false;
+	if (automatic && !(await reviewsLeft(session, activity.comments.filter(isAntonReview).length))) return false;
 	if (automatic && (await documentationOnly(id, session.prUrl))) return false;
 	reviewing.set(id, activity.headSha);
 	// Asking for a review by hand after a stop is the user's next move: the task is working again.
@@ -213,18 +221,8 @@ export function reviewAfterPush(id: string): void {
 	requestReview(id, { automatic: true }).catch((error: unknown) => logProblem('warn', 'Could not start the pull request review', error, id));
 }
 
-export const SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
-export type Severity = (typeof SEVERITIES)[number];
-
-export type Finding = { path: string; line: number; body: string; kind?: 'bug' | 'security'; severity?: Severity; exploit?: string };
-
 /** A line comment `commentBody` wrote for a low-severity finding. */
-export const isMinorFinding = (body: string): boolean => /^\*\*(?:(?:Bug|Security) · )?low\*\*/.test(body.trimStart());
-
-function commentBody({ kind, severity, body, exploit }: Finding): string {
-	const label = [kind === 'security' ? 'Security' : kind === 'bug' ? 'Bug' : null, severity].filter(Boolean).join(' · ');
-	return [label ? `**${label}**` : null, body.trim(), kind === 'security' && exploit?.trim() ? `**Exploit path:** ${exploit.trim()}` : null].filter(Boolean).join('\n\n');
-}
+export const isMinorFinding = (body: string): boolean => severityOfComment(body) === 'low';
 
 function headingOf(findings: Finding[]): string {
 	if (findings.length === 0) return '**Anton review:** no problems found.';
@@ -246,6 +244,7 @@ export async function postReview(id: string, { summary, findings }: { summary: s
 	});
 	const head = reviewing.get(id);
 	if (head && !session.review) lastReviewed.set(id, head);
+	await recordFindings(id, 'pr', ordered, { prUrl: session.prUrl, head: head ?? null }).catch((error: unknown) => logProblem('warn', 'Could not keep the review findings', error, id));
 	const done = session.review ? 'Now tell the user what you found.' : 'You are done.';
 	return clean ? `Posted: no problems found. ${done}` : `Posted ${findings.length} finding${findings.length === 1 ? '' : 's'} on the pull request. ${done}`;
 }

@@ -10,7 +10,7 @@ import { ErrorBoundary } from '@/components/kit/error-boundary';
 import { FileLinks, Markdown, OutputLinks } from '@/components/content/markdown';
 import { PendingMessage, SentText, useSends } from '@/components/thread/sent-text';
 import { OutputCards } from '@/components/content/output-viewer';
-import { AskCard, ChangesCard, PullRequestCard, type ReplyPlace, ReplyActions } from '@/components/thread/reply-cards';
+import { AskCard, PullRequestCard, type ReplyPlace, ReplyActions } from '@/components/thread/reply-cards';
 import { ShowCard } from '@/components/thread/show-card';
 import { approvalOf, MailSendCard } from '@/components/thread/mail-card';
 import { toolApprovalOf, ToolApprovalCard } from '@/components/thread/tool-approval-card';
@@ -24,6 +24,7 @@ import { api } from '@/lib/api';
 import { deliveredImages, type ImageAttachment } from '@/lib/attachments';
 import { splitAttachments } from '../../../core/attachments';
 import { addToComposer } from '@/lib/composer-inbox';
+import { registerThreadSend } from '@/lib/thread-send';
 import { peekPendingPrompt, takePendingPrompt } from '@/lib/pending-prompt';
 import { openingPrompt } from '@/lib/starting';
 import { HistorySkeleton, ReplySkeleton } from '@/components/thread/starting-task';
@@ -38,7 +39,7 @@ import { outputLinkPath } from '../../../core/outputs';
 import { taskQueries } from '@/lib/task-queries';
 import { useStopCatchUp } from '@/lib/stop-catch-up';
 import { afterStop, useStopped } from '@/lib/stopped';
-import { type Block, changedPaths, openedPullRequest, proposesPlan, replyOutputs, toBlocks } from '@/components/thread/blocks';
+import { type Block, openedPullRequest, proposesPlan, replyOutputs, toBlocks } from '@/components/thread/blocks';
 import { SessionId } from '@/components/thread/session-context';
 import { StepsCard } from '@/components/thread/steps';
 import { ApproveBar, PlanCard } from '@/components/thread/plan-card';
@@ -61,7 +62,6 @@ type AssistantMessageProps = {
 	answer: string | null;
 	/** The stretch shown, when a message sent while it worked cut the reply: the header goes on its first, the cards and usage on its last. */
 	segment?: ThreadRow['segment'];
-	showWorkspaceChanges: boolean;
 	/** A conversation born on this page: each reply fades in as it arrives, history does not replay it. */
 	enter?: boolean;
 	/** Its reply failed or was stopped, so its finish hook never put its trace and usage on it: they are fetched. */
@@ -77,12 +77,11 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
 	);
 });
 
-function Reply({ message, live, working, last, answer, segment, showWorkspaceChanges, enter, unfinished }: AssistantMessageProps) {
+function Reply({ message, live, working, last, answer, segment, enter, unfinished }: AssistantMessageProps) {
 	const blocks = useMemo(() => toBlocks(segment?.parts ?? message.parts), [segment?.parts, message.parts]);
 	const head = !segment || segment.first;
 	const foot = !segment || segment.last;
 	const place = useMemo<ReplyPlace>(() => ({ latest: last, answer }), [last, answer]);
-	const changed = useMemo(() => (live ? [] : changedPaths(message.parts)), [live, message.parts]);
 	const pull = useMemo(() => (live ? null : openedPullRequest(message.parts, message.metadata)), [live, message.parts, message.metadata]);
 	const sessionId = useContext(SessionId);
 	// The files it made show as cards once it is whole, so a half-written link never loads.
@@ -166,7 +165,6 @@ function Reply({ message, live, working, last, answer, segment, showWorkspaceCha
 			)}
 			{foot ? <OutputCards items={made} composer={sessionId} /> : null}
 			{foot && pull ? <PullRequestCard sessionId={sessionId} url={pull.url} title={pull.title} /> : null}
-			{foot && showWorkspaceChanges ? <ChangesCard sessionId={sessionId} /> : foot && changed.length ? <ChangesCard sessionId={sessionId} paths={changed} /> : null}
 			{foot && !live ? (
 				// Copy and usage stay on the latest reply; earlier ones show them on hover.
 				<div className={cn('flex items-center gap-1.5', !last && 'opacity-0 transition-opacity duration-(--t-fast) group-focus-within/reply:opacity-100 group-hover/reply:opacity-100')}>
@@ -341,8 +339,12 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 		}),
 		[send, busy, follow],
 	);
+	useEffect(() => registerThreadSend(sessionId, actions.send), [sessionId, actions.send]);
 	const fileLinks = useThreadFileLinks(sessionId, busy);
 	const planned = Boolean(session.data?.planMode) && !busy && proposesPlan(messages[messages.length - 1]);
+	// A reply that ended on a question or a plan waits for you; queued fixes never answer it for you.
+	const last = messages[messages.length - 1];
+	const asking = planned || (last?.role === 'assistant' && toBlocks(last.parts).some((block) => block.kind === 'ask'));
 
 	const { pending, onPending, rises } = useSends();
 	// Read as the page draws, so a task or thread you just started shows what you asked from its first frame,
@@ -477,7 +479,6 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 									live={row.message === liveReply && (!row.segment || row.segment.last)}
 									working={row.message === workingReply}
 									last={row.message === lastAssistant && (!row.segment || row.segment.last)}
-									showWorkspaceChanges={Boolean(repo && row.message === lastAssistant && (!row.segment || row.segment.last))}
 									answer={answers.get(rowKey(row)) ?? null}
 									unfinished={Boolean(row.message.submissionId && unfinished.has(row.message.submissionId))}
 								/>
@@ -512,7 +513,11 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 					/>
 				) : null}
 				<ErrorBoundary label="The message box" className="mx-4 mb-3">
-					{composer === undefined ? <Composer busy={busy} onSend={onSend} onStop={onStop} onPending={showPending} sessionId={sessionId} /> : composer}
+					{composer === undefined ? (
+						<Composer busy={busy} idle={!busy && agent.historyReady && !session.data?.working} asking={asking} onSend={onSend} onStop={onStop} onPending={showPending} sessionId={sessionId} />
+					) : (
+						composer
+					)}
 				</ErrorBoundary>
 			</div>
 			</FileLinks.Provider>

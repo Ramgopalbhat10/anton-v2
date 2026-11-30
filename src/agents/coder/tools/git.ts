@@ -46,11 +46,11 @@ export function useAnswerReviewComment(id: string) {
 		defineTool({
 			name: 'answer_review_comment',
 			description:
-				'Answer one review comment on your pull request where it was made, by the id in brackets from the list of comments. ' +
+				'Answer one review comment on your pull request where it was made, by the id in brackets from the list of comments, or one finding of your reviewer subagent by its id (bug-3). ' +
 				'fixed: say what you changed. declined: say why the comment does not hold or is out of scope; a reviewer can be wrong. question: say what the user must decide, then ask them with the ask tool as the last step of your reply. ' +
 				'Fixed and declined threads are marked resolved; the next review reads your answers.',
 			input: v.object({
-				comment: v.pipe(v.string(), v.description('The comment id in brackets, such as line-123')),
+				comment: v.pipe(v.string(), v.description('The comment id in brackets, such as line-123, or a finding id, such as bug-3')),
 				verdict: v.pipe(v.picklist(VERDICTS), v.description('fixed, declined or question')),
 				note: v.pipe(v.string(), v.minLength(1), v.description('One or two sentences for the reviewer and the user')),
 			}),

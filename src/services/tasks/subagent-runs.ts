@@ -271,6 +271,13 @@ export async function currentBrief(id: string, agent: string): Promise<string | 
 	return null;
 }
 
+/** The newest run of `agent` still going in this task: the one whose tool call is running. */
+export async function currentRunId(id: string, agent: string): Promise<string | null> {
+	const list = await runsOf(id);
+	for (let index = list.length - 1; index >= 0; index--) if (list[index].agent === agent && list[index].status === 'running') return list[index].id;
+	return null;
+}
+
 export async function subagentRuns(id: string): Promise<SubagentRun[]> {
 	const list = await runsOf(id);
 	endOrphans(id, list);
