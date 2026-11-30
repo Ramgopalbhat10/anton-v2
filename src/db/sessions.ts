@@ -45,6 +45,7 @@ function toRecord(row: Row): SessionRecord {
 		resolvedAt: optional(row.resolved_at),
 		stoppedAt: optional(row.stopped_at),
 		brief: optional(row.brief),
+		handingBrief: optional(row.handing_brief),
 		lastReply: optional(row.last_reply),
 		reportedState: optional(row.reported_state),
 		review: row.review_json == null ? null : (JSON.parse(String(row.review_json)) as ReviewOf),

@@ -94,4 +94,18 @@ describe('starting a task', () => {
 		expect(onDiscard).toHaveBeenCalled();
 		expect(screen.getByText('The task')).toBeTruthy();
 	});
+
+	it('remembers the server handingBrief or brief (including attachments) for attachment-only starts', async () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(['models'], { models: [] });
+		queryClient.setQueryData(['sessions'], { sessions: [] });
+		const id = newTaskId();
+		const answer = later<Session>();
+		const fullBrief = 'Look at the attached file.\n\n<attachment name="shot.png" path="shot.png" kind="PNG image" size="10" library="project">\nAn image.\n</attachment>';
+		startInBackground(queryClient, draftSession({ id, title: 'shot.png', prompt: '', spaceId: 'space_1', model: 'm' }), '', () => answer.promise);
+		await act(async () =>
+			answer.resolve(session({ id, spaceId: 'space_1', title: 'shot.png', working: true, threadState: 'working', brief: null, handingBrief: fullBrief })),
+		);
+		expect(openingPrompt(id)).toBe(fullBrief);
+	});
 });

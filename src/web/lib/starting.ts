@@ -41,6 +41,24 @@ export function openingPrompt(id: string): string | undefined {
 	return opened.get(id);
 }
 
+export function rememberOpeningPrompt(id: string, prompt: string): void {
+	if (prompt) opened.set(id, prompt);
+}
+
+export function forgetOpeningPrompt(id: string): void {
+	opened.delete(id);
+}
+
+/** Keeps a newly started thread's opening prompt and initial session data available until its first message settles in the conversation. */
+export function rememberOpeningThread(queryClient: QueryClient, thread: Session): void {
+	const opening = thread.handingBrief ?? thread.brief;
+	if (opening) opened.set(thread.id, opening);
+	if (!queryClient.getQueryData(['session', thread.id])) {
+		// Stale timestamp ensures mount still fetches fresh server state if handover already settled.
+		queryClient.setQueryData(['session', thread.id], thread, { updatedAt: 1 });
+	}
+}
+
 /** A server's list of tasks with those still being made, which it does not list yet, first. */
 export function withStarting(sessions: Session[]): Session[] {
 	const listed = new Set(sessions.map((session) => session.id));
@@ -110,6 +128,7 @@ export function draftSession(draft: {
 		resolvedAt: null,
 		stoppedAt: null,
 		brief: null,
+		handingBrief: null,
 		lastReply: null,
 		review: null,
 		automationId: null,
@@ -144,7 +163,8 @@ export function startInBackground(queryClient: QueryClient, session: Session, pr
 				const shown: Session = made.threadState === 'queued' ? made : { ...made, working: true, threadState: 'working' };
 				queryClient.setQueryData(['session', id], shown);
 				queryClient.setQueryData<List>(['sessions'], (data) => (data ? { ...data, sessions: data.sessions.map((item) => (item.id === id ? shown : item)) } : data));
-				if (prompt) opened.set(id, prompt);
+				const opening = made.handingBrief ?? made.brief ?? prompt;
+				if (opening) opened.set(id, opening);
 				starting.delete(id);
 				changed();
 			},

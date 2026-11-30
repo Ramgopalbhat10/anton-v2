@@ -41,6 +41,7 @@ const { Thread } = await import('@/components/thread/thread');
 const { OutputViewerHost } = await import('@/components/content/output-viewer');
 const { closeViewer } = await import('@/lib/viewer');
 const { setPendingPrompt } = await import('@/lib/pending-prompt');
+const { forgetOpeningPrompt, openingPrompt } = await import('@/lib/starting');
 const { taskStatus } = await import('@/lib/working');
 
 const user = (id: string, text: string) => ({ id, role: 'user', purpose: 'user', display: 'visible', parts: [{ type: 'text', text }] });
@@ -65,17 +66,21 @@ function agent(messages: unknown[], patch: Partial<UseFlueAgentResult> = {}): Us
 	} as unknown as UseFlueAgentResult;
 }
 
-function show(flue: UseFlueAgentResult, patch = {}) {
+function show(flue: UseFlueAgentResult, patch = {}, models: Array<{ id: string; name: string; vendor: string; vision?: boolean; reasoning: string[] }> = []) {
 	return renderWithQueries(<Thread sessionId="s1" agent={flue} />, [
 		[['session', 's1'], session(patch)],
 		[['health'], { ok: true, openRouter: true }],
 		[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
-		[['models'], { models: [], default: '' }],
+		[['models'], { models, default: '' }],
 	]);
 }
 
 describe('Thread', () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		api.waiting.mockResolvedValue({ messages: [] });
+		forgetOpeningPrompt('s1');
+	});
 
 	it('leaves breathing room between the end of the conversation and the composer', () => {
 		const view = show(agent([user('u1', 'Go'), assistant('a1', [{ type: 'text', text: 'Done' }])]));
@@ -513,6 +518,248 @@ describe('Thread', () => {
 		const flue = agent([]);
 		show(flue);
 		await waitFor(() => expect(flue.sendMessage).toHaveBeenCalledWith('Start here'));
+	});
+
+	it('shows the opening prompt, project images, and attached files while handingBrief is in flight, and keeps them until messages arrive', async () => {
+		const brief = [
+			'Prorate mid-cycle plan changes',
+			'<attachment name="plan-change.png" path="plan-change.png" kind="PNG image" size="1024" library="project">\nAn image.\n</attachment>',
+			'<attachment name="rules.md" path="rules.md" kind="Markdown" size="512" library="project">\n# Rules\n</attachment>',
+		].join('\n\n');
+		const view = show(
+			agent([], { status: 'streaming', historyReady: false }),
+			{ spaceId: 'space_1', working: true, threadState: 'working', brief: null, handingBrief: brief },
+			[{ id: 'openrouter/test/model', name: 'Test Model', vendor: 'Test', vision: true, reasoning: [] }],
+		);
+		expect(screen.getByText('Prorate mid-cycle plan changes')).toBeTruthy();
+		const img = screen.getByRole('img', { name: 'plan-change.png' });
+		expect(img.getAttribute('src')).toBe('/api/spaces/space_1/file?path=plan-change.png');
+		expect(screen.getByText('rules.md')).toBeTruthy();
+		expect(screen.getByText('Preparing the response')).toBeTruthy();
+
+		// Handover settles on the server before Flue's history refresh returns messages: keep showing the opening message with no blink.
+		act(() => {
+			view.client.setQueryData(['session', 's1'], session({ spaceId: 'space_1', working: true, threadState: 'working', brief: null, handingBrief: null }));
+		});
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread sessionId="s1" agent={agent([], { status: 'streaming', historyReady: true })} />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText('Prorate mid-cycle plan changes')).toBeTruthy();
+		expect(screen.getByRole('img', { name: 'plan-change.png' })).toBeTruthy();
+		expect(screen.getByText('rules.md')).toBeTruthy();
+
+		// Once Flue lists the delivered message, show it once from Flue without repeating the opening block.
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread
+					sessionId="s1"
+					agent={agent([
+						{
+							id: 'u1',
+							role: 'user',
+							purpose: 'user',
+							display: 'visible',
+							parts: [
+								{ type: 'text', text: brief },
+								{ type: 'file', mediaType: 'image/png', url: '/api/agents/coder/s1/attachments/att-1', filename: 'plan-change.png' },
+							],
+						},
+					], { status: 'streaming' })}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(screen.getAllByText('Prorate mid-cycle plan changes')).toHaveLength(1);
+		expect(screen.getAllByText('rules.md')).toHaveLength(1);
+	});
+
+	it('renders project images as file chips for non-vision models and limits preview images to four', () => {
+		const fiveImages = Array.from({ length: 5 }, (_, index) =>
+			`<attachment name="shot-${index + 1}.png" path="shot-${index + 1}.png" kind="PNG image" size="256" library="project">\nAn image.\n</attachment>`,
+		).join('\n\n');
+		const brief = `Inspect shots\n\n${fiveImages}`;
+		const nonVision = show(
+			agent([], { status: 'streaming' }),
+			{ spaceId: 'space_1', model: 'openrouter/test/blind', working: true, threadState: 'working', handingBrief: brief },
+			[{ id: 'openrouter/test/blind', name: 'Blind Model', vendor: 'Test', vision: false, reasoning: [] }],
+		);
+		expect(screen.queryByRole('img')).toBeNull();
+		expect(screen.getByText('shot-1.png')).toBeTruthy();
+		expect(screen.getByText('shot-5.png')).toBeTruthy();
+		nonVision.unmount();
+		forgetOpeningPrompt('s1');
+
+		show(
+			agent([], { status: 'streaming' }),
+			{ spaceId: 'space_1', model: 'openrouter/test/vision', working: true, threadState: 'working', handingBrief: brief },
+			[{ id: 'openrouter/test/vision', name: 'Vision Model', vendor: 'Test', vision: true, reasoning: [] }],
+		);
+		expect(screen.getAllByRole('img')).toHaveLength(4);
+		expect(screen.getByText('shot-5.png')).toBeTruthy();
+		expect(screen.queryByText('shot-1.png')).toBeNull();
+	});
+
+	it('shows attachments and images on a queued thread and keeps HistorySkeleton while loading an already-working thread', () => {
+		const brief = [
+			'Wait in queue',
+			'<attachment name="shot.png" path="shot.png" kind="PNG image" size="256" library="project">\nAn image.\n</attachment>',
+			'<attachment name="notes.md" path="notes.md" kind="Markdown" size="128" library="project">\nNotes\n</attachment>',
+		].join('\n\n');
+		const queued = show(
+			agent([]),
+			{ spaceId: 'space_1', working: false, threadState: 'queued', brief, handingBrief: null },
+		);
+		expect(screen.getByText('Wait in queue')).toBeTruthy();
+		expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('src')).toBe('/api/spaces/space_1/file?path=shot.png');
+		expect(screen.getByText('notes.md')).toBeTruthy();
+		expect(screen.getByText('Queued: it starts when a slot frees.')).toBeTruthy();
+		queued.unmount();
+		forgetOpeningPrompt('s1');
+
+		// Already-working thread whose history is still loading and has no brief shows HistorySkeleton, not a bare Preparing the response.
+		show(
+			agent([], { status: 'streaming', historyReady: false }),
+			{ spaceId: 'space_1', working: true, threadState: 'working', brief: null, handingBrief: null },
+		);
+		expect(screen.queryByText('Preparing the response')).toBeNull();
+	});
+
+	it('keeps the opening preview and thumbnails across queued /waiting and its clearing until Flue history arrives', async () => {
+		const brief = [
+			'Prorate mid-cycle plan changes',
+			'<attachment name="plan-change.png" path="plan-change.png" kind="PNG image" size="1024" library="project">\nAn image.\n</attachment>',
+			'<attachment name="rules.md" path="rules.md" kind="Markdown" size="512" library="project">\n# Rules\n</attachment>',
+		].join('\n\n');
+		const at = new Date().toISOString();
+		const view = show(
+			agent([], { status: 'streaming', historyReady: false }),
+			{ spaceId: 'space_1', working: true, threadState: 'working', brief: null, handingBrief: brief },
+			[{ id: 'openrouter/test/model', name: 'Test Model', vendor: 'Test', vision: true, reasoning: [], price: { input: 0, output: 0 }, contextLength: 128_000, createdAt: 0 } as never],
+		);
+		await waitFor(() => {
+			expect(openingPrompt('s1')).toBe(brief);
+			expect(view.client.getQueryData(['waiting', 's1'])).toEqual({ messages: [] });
+		});
+		expect(screen.getByRole('img', { name: 'plan-change.png' }).getAttribute('src')).toBe('/api/spaces/space_1/file?path=plan-change.png');
+		expect(screen.queryByText('plan-change.png')).toBeNull();
+		expect(screen.getByText('rules.md')).toBeTruthy();
+
+		// Handover clears handingBrief while Flue only knows the brief as a queued /waiting submission (with a follow-up queued behind it).
+		api.waiting.mockResolvedValue({
+			messages: [
+				{ id: 'sub-1', text: brief, at },
+				{ id: 'sub-2', text: 'Also check refunds', at },
+			],
+		});
+		act(() => {
+			view.client.setQueryData(['session', 's1'], session({ spaceId: 'space_1', working: true, threadState: 'working', brief: null, handingBrief: null }));
+			view.client.setQueryData(['waiting', 's1'], {
+				messages: [
+					{ id: 'sub-1', text: brief, at },
+					{ id: 'sub-2', text: 'Also check refunds', at },
+				],
+			});
+		});
+		expect(await screen.findByText('Also check refunds')).toBeTruthy();
+		expect(screen.getAllByText('Prorate mid-cycle plan changes')).toHaveLength(1);
+		expect(screen.getByRole('img', { name: 'plan-change.png' }).getAttribute('src')).toBe('/api/spaces/space_1/file?path=plan-change.png');
+		expect(screen.queryByText('plan-change.png')).toBeNull();
+		expect(screen.getAllByText('rules.md')).toHaveLength(1);
+		expect(openingPrompt('s1')).toBe(brief);
+		expect(screen.getAllByText('Anton reads this between its steps')).toHaveLength(1);
+
+		// /waiting clears once the submission starts running, before Flue history returns the message: opening still holds.
+		api.waiting.mockResolvedValue({ messages: [] });
+		act(() => {
+			view.client.setQueryData(['waiting', 's1'], { messages: [] });
+		});
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread sessionId="s1" agent={agent([], { status: 'streaming', historyReady: true })} />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(screen.queryByText('Also check refunds')).toBeNull());
+		expect(screen.getAllByText('Prorate mid-cycle plan changes')).toHaveLength(1);
+		expect(screen.getByRole('img', { name: 'plan-change.png' }).getAttribute('src')).toBe('/api/spaces/space_1/file?path=plan-change.png');
+		expect(screen.getByText('rules.md')).toBeTruthy();
+		expect(openingPrompt('s1')).toBe(brief);
+
+		// Once Flue history returns the real user message, opening retires and the cached brief is forgotten.
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread
+					sessionId="s1"
+					agent={agent([
+						{
+							id: 'u1',
+							role: 'user',
+							purpose: 'user',
+							display: 'visible',
+							submissionId: 'sub-1',
+							parts: [
+								{ type: 'text', text: brief },
+								{ type: 'file', mediaType: 'image/png', url: '/api/agents/coder/s1/attachments/att-1', filename: 'plan-change.png' },
+							],
+						},
+					], { status: 'streaming' })}
+				/>
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(openingPrompt('s1')).toBeUndefined());
+		expect(screen.getAllByText('Prorate mid-cycle plan changes')).toHaveLength(1);
+		expect(screen.getAllByText('rules.md')).toHaveLength(1);
+	});
+
+	it('deduplicates non-vision /waiting brief with vision note and renders project thumbnails on mid-reply waiting messages', async () => {
+		const brief = [
+			'Check the screenshot',
+			'<attachment name="shot.png" path="shot.png" kind="PNG image" size="256" library="project">\nAn image.\n</attachment>',
+		].join('\n\n');
+		const at = new Date().toISOString();
+		const nonVisionWaiting = {
+			messages: [
+				{
+					id: 'sub-1',
+					text: `${brief}\n\nYour model cannot see images, so a vision model described the attached ones:\n\nshot.png:\nA diagram`,
+					at,
+				},
+			],
+		};
+		api.waiting.mockResolvedValue(nonVisionWaiting);
+		const blind = show(
+			agent([], { status: 'streaming' }),
+			{ spaceId: 'space_1', model: 'openrouter/test/blind', working: true, threadState: 'working', handingBrief: brief },
+			[{ id: 'openrouter/test/blind', name: 'Blind Model', vendor: 'Test', vision: false, reasoning: [], price: { input: 0, output: 0 }, contextLength: 128_000, createdAt: 0 } as never],
+		);
+		await waitFor(() => {
+			expect(openingPrompt('s1')).toBe(brief);
+			expect(blind.client.getQueryData(['waiting', 's1'])).toEqual(nonVisionWaiting);
+		});
+		await act(async () => {
+			blind.client.setQueryData(['session', 's1'], session({ spaceId: 'space_1', model: 'openrouter/test/blind', working: true, threadState: 'working', brief: null, handingBrief: null }));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(screen.getAllByText('Check the screenshot')).toHaveLength(1);
+		expect(screen.getAllByText('shot.png')).toHaveLength(1);
+		expect(screen.queryByText('Anton reads this between its steps')).toBeNull();
+		blind.unmount();
+		forgetOpeningPrompt('s1');
+
+		const followUp = [
+			'Look at this diagram too',
+			'<attachment name="follow-up.png" path="follow-up.png" kind="PNG image" size="256" library="project">\nAn image.\n</attachment>',
+		].join('\n\n');
+		api.waiting.mockResolvedValue({ messages: [{ id: 'sub-2', text: followUp, at }] });
+		show(
+			agent([{ ...user('u1', 'Build it'), submissionId: 'sub-1' }, assistant('a1', [tool('bash', { command: 'ls' })])], { status: 'streaming' }),
+			{ spaceId: 'space_1', model: 'openrouter/test/vision', working: true, threadState: 'working' },
+			[{ id: 'openrouter/test/vision', name: 'Vision Model', vendor: 'Test', vision: true, reasoning: [], price: { input: 0, output: 0 }, contextLength: 128_000, createdAt: 0 } as never],
+		);
+		expect(await screen.findByText('Look at this diagram too')).toBeTruthy();
+		expect(screen.getByRole('img', { name: 'follow-up.png' }).getAttribute('src')).toBe('/api/spaces/space_1/file?path=follow-up.png');
+		expect(screen.queryByText('follow-up.png')).toBeNull();
+		expect(screen.getByText('Anton reads this between its steps')).toBeTruthy();
 	});
 });
 

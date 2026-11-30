@@ -165,7 +165,8 @@ function useTaskAgent(sessionId: string): WindowedAgent {
 	const agent = useOlderTurns(path, client, useFlueAgent({ client }));
 	const session = useQuery(taskQueries.session(sessionId));
 	const working = session.data?.working ?? false;
-	useFollowOnceStarted(agent, session.dataUpdatedAt);
+	const expectMessages = Boolean(session.data && (session.data.lastInput || (session.data.working && !session.data.handingBrief && !session.data.brief))) && agent.status !== 'submitted';
+	useFollowOnceStarted(agent, session.dataUpdatedAt, expectMessages);
 	// A stop made on this page shows at once in the header and the composer, until a later reply starts.
 	const stopped = useStopped(sessionId);
 	const status = afterStop(taskStatus(agent.status, working), stopped);

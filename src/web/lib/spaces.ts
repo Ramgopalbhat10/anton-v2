@@ -87,7 +87,7 @@ export function threadLine(thread: Session, markdown = false): string {
 	// A resolved thread is done: a question left from before it closed is not its line any more.
 	if (thread.asking && !thread.resolvedAt) return thread.asking;
 	if (thread.stoppedAt && !thread.resolvedAt && !thread.working) return STOPPED_LINE;
-	const text = thread.lastReply ?? thread.brief ?? thread.lastInput ?? '';
+	const text = thread.lastReply ?? thread.brief ?? thread.handingBrief ?? thread.lastInput ?? '';
 	// A heading only names what follows, so the first line of prose is preferred.
 	const lines = text.split('\n').filter((entry) => entry.trim() && !/^\s*(?:---+|\|)/.test(entry));
 	const plain = (entry: string) => {

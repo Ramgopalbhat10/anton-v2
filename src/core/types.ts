@@ -77,6 +77,8 @@ export type Session = {
 	stoppedAt: string | null;
 	/** While the thread waits for a free slot; null once it has started. */
 	brief: string | null;
+	/** While a claimed brief is being handed over to the agent; null once delivered or back in the queue. */
+	handingBrief: string | null;
 	lastReply: string | null;
 	review: ReviewOf | null;
 	automationId: string | null;

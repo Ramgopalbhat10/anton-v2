@@ -51,20 +51,56 @@ export function taskStatus<T extends AgentStatus>(local: T, working: boolean): T
  * Flue does not follow a conversation read before its first message (absent) until it is read again, so a thread whose brief
  * arrives once its agent is set up showed none of its reply. Each read of the task (`changedAt`) reads an absent one again.
  */
-export function useFollowOnceStarted(agent: Pick<UseFlueAgentResult, 'historyReady' | 'messages' | 'refresh'>, changedAt: number) {
+export function useFollowOnceStarted(
+	agent: Pick<UseFlueAgentResult, 'historyReady' | 'messages' | 'refresh'>,
+	changedAt: number,
+	expectMessages = false,
+) {
 	const absent = agent.historyReady && agent.messages.length === 0;
 	const refresh = agent.refresh;
 	// The read of the task it was found absent at, so it is read again only once the task is read again.
 	const seenAt = useRef<number | null>(null);
+	const prevChangedAt = useRef<number | null>(null);
+	const changedWhileLoading = useRef(false);
+	const retried = useRef(false);
+	const lastRefresh = useRef(refresh);
 	useEffect(() => {
-		if (!absent) {
+		if (lastRefresh.current !== refresh) {
+			lastRefresh.current = refresh;
 			seenAt.current = null;
+			prevChangedAt.current = null;
+			changedWhileLoading.current = false;
+			retried.current = false;
+		}
+		if (!agent.historyReady) {
+			if (prevChangedAt.current !== null && prevChangedAt.current > 0 && changedAt > 0 && changedAt !== prevChangedAt.current) {
+				changedWhileLoading.current = true;
+			}
+			prevChangedAt.current = changedAt;
 			return;
 		}
-		if (seenAt.current === null) seenAt.current = changedAt;
-		else if (seenAt.current !== changedAt) {
+		prevChangedAt.current = changedAt;
+		if (!absent) {
+			seenAt.current = null;
+			changedWhileLoading.current = false;
+			retried.current = false;
+			return;
+		}
+		if (seenAt.current === null) {
 			seenAt.current = changedAt;
+			if (changedWhileLoading.current || (expectMessages && !retried.current)) {
+				changedWhileLoading.current = false;
+				if (expectMessages) retried.current = true;
+				refresh();
+			}
+		} else if (seenAt.current !== changedAt) {
+			seenAt.current = changedAt;
+			changedWhileLoading.current = false;
+			if (expectMessages) retried.current = true;
+			refresh();
+		} else if (expectMessages && !retried.current) {
+			retried.current = true;
 			refresh();
 		}
-	}, [absent, changedAt, refresh]);
+	}, [agent.historyReady, absent, changedAt, expectMessages, refresh]);
 }

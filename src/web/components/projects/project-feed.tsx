@@ -34,7 +34,7 @@ import { useThreadFileResolver } from '@/lib/thread-outputs';
 import { openViewer, sameItem, type ViewerItem } from '@/lib/viewer';
 import { linkTargets } from '../../../core/outputs';
 import { parseReports, type Report, threadsLoaded } from '@/lib/spaces';
-import { draftSession, madeAlready, newTaskId, startInBackground, titleFrom } from '@/lib/starting';
+import { draftSession, madeAlready, newTaskId, rememberOpeningThread, startInBackground, titleFrom } from '@/lib/starting';
 import { cn } from '@/lib/utils';
 import { useFollowLatest } from '@/lib/use-follow-latest';
 import { JumpToLatest } from '@/components/kit/jump-to-latest';
@@ -324,6 +324,7 @@ function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: S
 			for (const index of indexes) {
 				const suggestion = suggestions[index];
 				const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo });
+				rememberOpeningThread(queryClient, thread);
 				setStarted((current) => ({ ...current, [index]: thread.id }));
 			}
 		},
