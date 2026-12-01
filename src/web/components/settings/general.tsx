@@ -18,7 +18,7 @@ import { Block, HelperModel, HELPERS, PageHeading, SaveState, SettingRow } from 
 const onOpenRouter = (model: ModelInfo) => model.id.startsWith('openrouter/');
 const seesOnOpenRouter = (model: ModelInfo) => onOpenRouter(model) && model.vision;
 
-const NO_BACKGROUND = { webDigest: null, vision: null, compaction: null, replyCheck: null };
+const NO_BACKGROUND = { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null };
 
 const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; info: string; only?: (model: ModelInfo) => boolean }> = [
 	{
@@ -46,6 +46,13 @@ const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; inf
 		title: 'Reply check',
 		help: 'Checks a change against its request when a reply ends.',
 		info: "One call reads the request and the diff and lists what the change misses; the agent is sent back only for those. It is used when Anton cannot call the task's own model, as with Devin, Antigravity and plan models. Without one, the agent is sent back to check its own change, a whole extra round of its conversation. A fast, cheap OpenRouter model fits.",
+		only: onOpenRouter,
+	},
+	{
+		task: 'reviewBrief',
+		title: 'Pull request briefs',
+		help: "Writes a pull request's brief and walkthrough on the Reviews page.",
+		info: "One call reads the pull request's description and diff and writes what it does, how its claims hold up against the code, what changed without a test, what to check by hand, and its hunks grouped into chapters to read in order. It runs once for each commit you open, and answers questions you ask about the change. A fast OpenRouter model that reads long input fits.",
 		only: onOpenRouter,
 	},
 ];

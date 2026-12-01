@@ -101,6 +101,8 @@ export const config = {
 	webDigestModel: read('ANTON_WEB_DIGEST_MODEL', 'openrouter/google/gemini-3.1-flash-lite'),
 	/** Checks a change against its request at a reply's end when Anton cannot call the task's own model (a plan, an ACP agent); `off` sends the agent back to check itself. */
 	replyCheckModel: read('ANTON_REPLY_CHECK_MODEL', 'openrouter/anthropic/claude-haiku-5.5'),
+	/** Writes a pull request's brief and walkthrough on the Reviews page, and answers questions about it; `off` leaves them out. */
+	reviewBriefModel: read('ANTON_REVIEW_BRIEF_MODEL', 'openrouter/anthropic/claude-haiku-5.5'),
 	/** generate_image's model when Settings › General names none and the task's model cannot draw. */
 	imageModel: read('ANTON_IMAGE_MODEL', 'openrouter/openai/gpt-image-2.5-flare'),
 	/** Flue's default of 1 hour cuts off long features mid-work. */

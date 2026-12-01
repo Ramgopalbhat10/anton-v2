@@ -7,22 +7,24 @@ import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { BugsList, fixesMessage, SEVERITY, SeverityBars, useFindings } from '@/components/workspace/bugs';
 import { DiffList } from '@/components/workspace/diff-list';
+import { Ask, Brief, useBrief, Walkthrough } from '@/components/review/review-brief';
 import { MergeBox } from '@/components/workspace/pr-merge';
 import { BranchChip, Checks, Commits, Discussion, Loading, StatePill, threadsOf } from '@/components/workspace/pr-tab';
 import { api } from '@/lib/api';
 import type { Finding, Severity } from '@/lib/api/findings';
-import type { PullRequestDetail, ReviewItem, ReviewVerdict } from '@/lib/api/workspace';
+import type { AskTurn, PullRequestDetail, ReviewItem, ReviewVerdict } from '@/lib/api/workspace';
 import { addToComposer } from '@/lib/composer-inbox';
 import { parsePatch } from '@/lib/diff';
 import { age } from '@/lib/format';
 import { createDiffFilesLoader } from '@/lib/pierre-diffs';
 import { type ReviewComment, useReviewComments } from '@/lib/review';
 import { cn } from '@/lib/utils';
+import { useViewed } from '@/lib/viewed';
 import { focusChange, useFocusedChange } from '@/lib/workspace';
 
 type Drafts = ReturnType<typeof useReviewComments>;
 
-type Section = 'changes' | 'description' | 'discussion' | 'commits' | 'checks';
+type Section = 'brief' | 'walkthrough' | 'changes' | 'ask' | 'description' | 'discussion' | 'commits' | 'checks';
 
 const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low'];
 
@@ -49,11 +51,15 @@ function useWide(): boolean {
 
 /** One pull request, read as a review: the change on the left, Anton's review, the bugs and your own verdict beside it. */
 export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; viewer: string | null; onBack: () => void }) {
-	const [section, setSection] = useState<Section>('changes');
+	const [section, setSection] = useState<Section>('brief');
+	const [turns, setTurns] = useState<AskTurn[]>([]);
+	const [quote, setQuote] = useState<string | null>(null);
 	// One set of drafts for the diff that takes them and the review that sends them.
 	const drafts = useReviewComments(`pr:${item.url}`);
 	const detail = useQuery({ queryKey: pullKey(item.url), queryFn: () => api.reviewPull(item.url), staleTime: 30_000 });
 	const pull = detail.data;
+	const brief = useBrief(item.url, pull, section === 'brief' || section === 'walkthrough');
+	const loadDiffFiles = useDiffFiles(item.url);
 	const wide = useWide();
 	const showLine = (path: string, line?: number | null, side?: 'old' | 'new' | null) => {
 		setSection('changes');
@@ -98,8 +104,27 @@ export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; vi
 			<div className="flex min-h-0 flex-1">
 				<main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
 					<div className="flex w-full max-w-[960px] flex-col gap-4 px-5 py-6 md:px-8">
-						<Reader item={item} pull={pull} error={detail.error} section={section} onSection={setSection} onJump={showLine} drafts={drafts}>
-							{wide ? null : <div className="flex flex-col gap-3">{rail(true)}</div>}
+						<Reader item={item} pull={pull} error={detail.error} section={section} onSection={setSection} onJump={showLine} drafts={drafts} chapters={brief.view?.brief?.chapters.length} rail={wide ? null : <div className="flex flex-col gap-3">{rail(true)}</div>}>
+							{pull ? (
+								<>
+									{section === 'brief' ? <Brief state={brief} pull={pull} onFile={(path) => showLine(path)} onWalkthrough={() => setSection('walkthrough')} /> : null}
+									{section === 'walkthrough' ? (
+										<Walkthrough
+											url={item.url}
+											pull={pull}
+											state={brief}
+											drafts={isOpen(pull) ? drafts : undefined}
+											loadDiffFiles={loadDiffFiles}
+											onAsk={(text) => {
+												setQuote(text);
+												setSection('ask');
+											}}
+										/>
+									) : null}
+									{section === 'changes' ? <Changes url={item.url} pull={pull} drafts={drafts} loadDiffFiles={loadDiffFiles} /> : null}
+									{section === 'ask' ? <Ask url={item.url} sessionId={item.sessionId && !item.reviewing ? item.sessionId : null} turns={turns} onTurns={setTurns} quote={quote} onQuote={setQuote} /> : null}
+								</>
+							) : null}
 						</Reader>
 					</div>
 				</main>
@@ -134,6 +159,8 @@ function Reader({
 	onSection,
 	onJump,
 	drafts,
+	chapters,
+	rail,
 	children,
 }: {
 	item: ReviewItem;
@@ -143,7 +170,10 @@ function Reader({
 	onSection: (section: Section) => void;
 	onJump: (path: string, line?: number | null, side?: 'old' | 'new' | null) => void;
 	drafts: Drafts;
-	/** Shown between the title and the change: the review, where it cannot sit beside them. */
+	chapters?: number;
+	/** The review, where it cannot sit beside the change: between the title and the tabs. */
+	rail?: ReactNode;
+	/** The sections the workspace draws itself (brief, walkthrough, changes, ask). */
 	children?: ReactNode;
 }) {
 	const title = <h2 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em] text-pretty text-(--text)">{pull?.title ?? item.title}</h2>;
@@ -164,7 +194,10 @@ function Reader({
 		);
 	}
 	const sections: Array<{ id: Section; label: string; count?: number }> = [
+		{ id: 'brief', label: 'Brief' },
+		{ id: 'walkthrough', label: 'Walkthrough', count: chapters },
 		{ id: 'changes', label: 'Changes', count: pull.changedFiles },
+		{ id: 'ask', label: 'Ask' },
 		{ id: 'description', label: 'Description' },
 		{ id: 'discussion', label: 'Discussion', count: pull.discussion.length },
 		{ id: 'commits', label: 'Commits', count: pull.commits.length },
@@ -188,7 +221,7 @@ function Reader({
 					</span>
 				</div>
 			</div>
-			{children}
+			{rail}
 			<Segmented label="Pull request" className="max-w-full shrink-0 self-start overflow-x-auto">
 				{sections.map((entry) => (
 					<SegmentedItem key={entry.id} size="sm" className="shrink-0" on={section === entry.id} onClick={() => onSection(entry.id)}>
@@ -197,7 +230,7 @@ function Reader({
 					</SegmentedItem>
 				))}
 			</Segmented>
-			{section === 'changes' ? <Changes url={item.url} pull={pull} drafts={drafts} /> : null}
+			{children}
 			{section === 'description' ? (
 				pull.body ? (
 					<div className="in-well px-3.5 py-3 text-body text-(--text-2)">
@@ -214,18 +247,22 @@ function Reader({
 	);
 }
 
-/** The diff from GitHub, with your draft line comments on it while the pull request is open. */
-function Changes({ url, pull, drafts }: { url: string; pull: PullRequestDetail; drafts: Drafts }) {
+function useDiffFiles(url: string) {
 	const queryClient = useQueryClient();
-	const diff = useQuery({ queryKey: [...pullKey(url), 'diff'], queryFn: () => api.reviewPullDiff(url), staleTime: 60_000 });
-	const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
-	const loadDiffFiles = useMemo(
+	return useMemo(
 		() =>
 			createDiffFilesLoader(({ path, prevPath }) => api.reviewPullDiffFiles(url, path, prevPath), {
 				onStale: () => void queryClient.invalidateQueries({ queryKey: [...pullKey(url), 'diff'] }),
 			}),
 		[queryClient, url],
 	);
+}
+
+/** The diff from GitHub, with your draft line comments on it while the pull request is open, and a Viewed mark on each file. */
+function Changes({ url, pull, drafts, loadDiffFiles }: { url: string; pull: PullRequestDetail; drafts: Drafts; loadDiffFiles: ReturnType<typeof useDiffFiles> }) {
+	const diff = useQuery({ queryKey: [...pullKey(url), 'diff'], queryFn: () => api.reviewPullDiff(url), staleTime: 60_000 });
+	const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
+	const viewed = useViewed(`files:${url}`);
 	const focused = useFocusedChange(url);
 	if (diff.isError) return <EmptyState title="Diff unavailable" body={diff.error.message} />;
 	if (!diff.data) return <Loading>Reading the diff from GitHub</Loading>;
@@ -237,6 +274,8 @@ function Changes({ url, pull, drafts }: { url: string; pull: PullRequestDetail; 
 			foreign={threadsOf(pull)}
 			selected={focused}
 			review={isOpen(pull) ? drafts : undefined}
+			viewed={viewed}
+			fold
 		/>
 	);
 }

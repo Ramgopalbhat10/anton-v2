@@ -7,6 +7,8 @@ import { hostRunnerAvailable } from '../services/tasks/runners.ts';
 import { reviewQueue } from '../services/git/reviews.ts';
 import { reviewPullRequest } from '../services/git/review-tasks.ts';
 import { pullRequestByUrl, pullRequestDiffByUrl, pullRequestFilesByUrl, submitReview } from '../services/git/review-pulls.ts';
+import { briefView, writeBrief } from '../services/git/review-brief.ts';
+import { askAboutPullRequest } from '../services/git/review-ask.ts';
 import { InvalidInputError } from '../core/errors.ts';
 import { streamChanges } from '../services/tasks/change-stream.ts';
 import { recentProblems } from '../core/log.ts';
@@ -57,6 +59,25 @@ const REVIEW = v.object({
 app.post('/api/reviews/pull/review', async (c) => {
 	const { url, ...review } = await body(c, REVIEW);
 	return c.json(await submitReview(url, review));
+});
+// The brief and walkthrough: GET reads the kept one, POST writes one for the head the pull request has now.
+app.get('/api/reviews/pull/brief', async (c) => c.json(await briefView(linkOf(c), c.req.query('head') || undefined)));
+app.post('/api/reviews/pull/brief', async (c) => {
+	const { url, fresh } = await body(c, v.object({ url: v.pipe(v.string(), v.maxLength(500)), fresh: v.optional(v.boolean(), false) }));
+	return c.json(await writeBrief(url, { fresh }));
+});
+const TURN = v.object({ role: v.picklist(['you', 'anton']), text: v.pipe(v.string(), v.maxLength(20_000)) });
+app.post('/api/reviews/pull/ask', async (c) => {
+	const { url, ...input } = await body(
+		c,
+		v.object({
+			url: v.pipe(v.string(), v.maxLength(500)),
+			question: v.pipe(v.string(), v.minLength(1), v.maxLength(4_000)),
+			quote: v.optional(v.pipe(v.string(), v.maxLength(20_000))),
+			history: v.optional(v.pipe(v.array(TURN), v.maxLength(40)), []),
+		}),
+	);
+	return c.json(await askAboutPullRequest(url, input));
 });
 
 export const miscRoutes = app;

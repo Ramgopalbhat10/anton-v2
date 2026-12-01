@@ -13,6 +13,7 @@ import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 import * as v from 'valibot';
 import type { SpaceTodo } from '../../src/core/space-todos.ts';
+import { hunkId, isTestPath, splitPatch } from '../../src/core/patch-hunks.ts';
 import { CREATE_TODO, EDIT_TODO } from '../../src/routes/space-todo-input.ts';
 import { PHASES, runsAt, SESSION_ID } from './scenario.ts';
 import { mockSetup } from './mock-setup.ts';
@@ -792,6 +793,43 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				return json(res, { oldText: readGitRef('HEAD~10', url.searchParams.get('prevPath') || filePath), newText: readGitRef('HEAD', filePath) });
 			}
 			if (path === '/api/reviews/pull/review') return json(res, pull);
+			if (path === '/api/reviews/pull/brief') {
+				// Chapters by folder, as a model might group them: the thread first, then the workspace, then the shared lib.
+				const groups = new Map<string, string[]>();
+				for (const file of splitPatch(patch)) {
+					const folder = isTestPath(file.path) ? 'tests' : file.path.split('/').slice(0, -1).join('/');
+					groups.set(folder, [...(groups.get(folder) ?? []), ...file.hunks.map((_, index) => hunkId(file.path, index))]);
+				}
+				const titles: Record<string, string> = {
+					'src/web/components/thread': 'The thread keeps its place while subagents stream',
+					'src/web/components/workspace': 'The Files tab follows the thread',
+					'src/web/lib': 'Shared helpers the two lean on',
+				};
+				const brief = {
+					url: link,
+					head: pull.headSha,
+					model: 'openrouter/anthropic/claude-haiku-5.5',
+					cost: 0.0142,
+					createdAt: ago(3),
+					summary: 'Keeps the conversation pinned to where you are reading while subagents stream into it, and has the Files tab follow the file the thread last touched. The scroll anchor moves from the thread into a shared hook so both panes use it.',
+					risk: 'medium',
+					riskWhy: 'Scroll anchoring runs on every streamed token, so a mistake shows as jitter in every task.',
+					claims: [
+						{ claim: 'The thread no longer jumps when a subagent posts', verdict: 'done', note: 'useStickToBottom now holds the anchor while a subagent row grows (thread.tsx).' },
+						{ claim: 'Files follows the thread', verdict: 'partly', note: 'It follows edits, but not files the agent only read.' },
+						{ claim: 'No change for chats', verdict: 'unclear', note: 'Chats share the hook; the diff cannot show whether they pass the new option.' },
+					],
+					untested: [
+						{ path: 'src/web/components/workspace/files-tab.tsx', what: 'Following the last edited file when the tab is already open' },
+						{ path: 'src/web/lib/stick-to-bottom.ts', what: 'Releasing the anchor once you scroll up' },
+					],
+					checks: ['Open a task with two subagents running and scroll up mid-stream: the view should stay put.', 'Switch to Files while the agent edits: it should open the edited file.', 'Resize the window narrow and check the anchor survives.'],
+					chapters: [...groups.entries()].map(([folder, hunks]) => ({ title: titles[folder] ?? `Changes in ${folder}`, summary: titles[folder] ? 'Read these hunks together: they make one change.' : '', hunks })),
+					unread: 0,
+				};
+				return json(res, req.method === 'POST' ? brief : { brief, current: true, available: true });
+			}
+			if (path === '/api/reviews/pull/ask') return json(res, { answer: 'It moves the scroll anchor into `useStickToBottom` (src/web/lib/stick-to-bottom.ts:12), so the thread and the Files tab share it.\n\n- The thread passes `follow: false` while you are scrolled up.\n- Nothing in this diff tests the release on scroll.', model: 'openrouter/anthropic/claude-haiku-5.5', cost: 0.003 });
 		}
 		if (path === `${task}/pulls`) return json(res, { pulls: [{ url: pull.url, repo: pull.repo, number: pull.number, title: pull.title, head: pull.headBranch, base: pull.baseBranch, state: 'open', openedAt: pull.createdAt, mergedAt: null, current: true }] });
 		if (path === `${task}/pulls/12` || path === `${task}/pulls/12/metadata`) return json(res, pull);

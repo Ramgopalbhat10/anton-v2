@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PullRequestDetail, ReviewItem, ReviewQueue } from '@/lib/api/workspace';
+import type { PullRequestDetail, ReviewBrief, ReviewItem, ReviewQueue } from '@/lib/api/workspace';
 import { renderWithQueries } from './render';
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -14,6 +14,9 @@ const api = vi.hoisted(() => ({
 	reviewPullRequest: vi.fn(async () => ({ started: true })),
 	submitReview: vi.fn(),
 	findings: vi.fn(async () => ({ findings: [] })),
+	reviewBrief: vi.fn(),
+	writeReviewBrief: vi.fn(),
+	askPullRequest: vi.fn(async () => ({ answer: 'It **renames** a value.', model: 'm', cost: 0 })),
 	session: vi.fn(),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -24,6 +27,7 @@ vi.mock('@tanstack/react-router', async (original) => ({
 }));
 const { ReviewsPage, linkedItem, sectionOf } = await import('@/components/pages/reviews-page');
 const { lineCommentOf } = await import('@/components/review/review-workspace');
+const { chapterFiles } = await import('@/components/review/review-brief');
 
 const none = { critical: 0, high: 0, medium: 0, low: 0 };
 const item = (patch: Partial<ReviewItem>): ReviewItem => ({
@@ -95,8 +99,46 @@ function setup(queue: Partial<ReviewQueue> = {}) {
 	return renderWithQueries(<ReviewsPage />);
 }
 
+const PATCH = [
+	'diff --git a/src/a.ts b/src/a.ts',
+	'--- a/src/a.ts',
+	'+++ b/src/a.ts',
+	'@@ -1,1 +1,1 @@',
+	'-old',
+	'+new',
+	'diff --git a/tests/a.test.ts b/tests/a.test.ts',
+	'--- a/tests/a.test.ts',
+	'+++ b/tests/a.test.ts',
+	'@@ -1,1 +1,1 @@',
+	'-x',
+	'+y',
+	'',
+].join('\n');
+
+const BRIEF: ReviewBrief = {
+	url: ASKED.url,
+	head: 'f'.repeat(40),
+	model: 'openrouter/anthropic/claude-haiku-5.5',
+	cost: 0.004,
+	createdAt: '2026-11-02T00:00:00Z',
+	summary: 'Renames old to new.',
+	risk: 'low',
+	riskWhy: 'One line changes.',
+	claims: [{ claim: 'Renames it everywhere', verdict: 'partly', note: 'Only in a.ts.' }],
+	untested: [{ path: 'src/a.ts', what: 'The rename' }],
+	checks: ['Open the page'],
+	chapters: [
+		{ title: 'The rename', summary: 'Where it changes.', hunks: ['src/a.ts#0'] },
+		{ title: 'Its test', summary: '', hunks: ['tests/a.test.ts#0'] },
+	],
+	unread: 0,
+};
+
 beforeEach(() => {
 	vi.clearAllMocks();
+	localStorage.clear();
+	api.reviewBrief.mockResolvedValue({ brief: null, current: false, available: true });
+	api.writeReviewBrief.mockResolvedValue(BRIEF);
 	api.reviewPull.mockImplementation(async (url: string) => (url === BUGGY.url ? detail({ url, number: 12, title: BUGGY.title, author: 'ada', repo: 'acme/billing' }) : detail({ url })));
 });
 
@@ -168,6 +210,69 @@ describe('Reviews', () => {
 	});
 });
 
+describe('Understanding the change', () => {
+	it('writes the brief for the head you open, once, and leads from what is untested to its file', async () => {
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		expect(await screen.findByText('Renames old to new.')).toBeTruthy();
+		expect(api.writeReviewBrief).toHaveBeenCalledTimes(1);
+		expect(api.writeReviewBrief).toHaveBeenCalledWith(ASKED.url, false);
+		const claims = screen.getByRole('region', { name: 'What the description claims' });
+		expect(within(claims).getByText('Partly')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
+		fireEvent.click(within(screen.getByRole('region', { name: 'Changed without a test' })).getByRole('button', { name: 'src/a.ts' }));
+		expect(await screen.findByRole('list', { name: 'Changed files' })).toBeTruthy();
+		expect(api.writeReviewBrief).toHaveBeenCalledTimes(1);
+	});
+
+	it('walks the change chapter by chapter, marking each read', async () => {
+		api.reviewBrief.mockResolvedValue({ brief: BRIEF, current: true, available: true });
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		fireEvent.click(await screen.findByRole('tab', { name: /Walkthrough/ }));
+		const first = await screen.findByRole('region', { name: 'Chapter 1: The rename' });
+		expect(within(first).getByRole('listitem', { name: 'src/a.ts' })).toBeTruthy();
+		expect(within(first).queryByRole('listitem', { name: 'tests/a.test.ts' })).toBeNull();
+		expect(screen.getByText('0 of 2 read')).toBeTruthy();
+		fireEvent.click(within(first).getByRole('button', { name: 'Mark read and next' }));
+		expect(await screen.findByRole('region', { name: 'Chapter 2: Its test' })).toBeTruthy();
+		expect(screen.getByText('1 of 2 read')).toBeTruthy();
+		expect(api.writeReviewBrief).not.toHaveBeenCalled();
+	});
+
+	it('asks about a chapter with it quoted, and carries the conversation', async () => {
+		api.reviewBrief.mockResolvedValue({ brief: BRIEF, current: true, available: true });
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		fireEvent.click(await screen.findByRole('tab', { name: /Walkthrough/ }));
+		fireEvent.click(within(await screen.findByRole('region', { name: 'Chapter 1: The rename' })).getByRole('button', { name: 'Ask about this' }));
+		expect(screen.getByText('About: The rename')).toBeTruthy();
+		const box = screen.getByRole('textbox', { name: 'Ask about this change' });
+		fireEvent.change(box, { target: { value: 'Why?' } });
+		fireEvent.keyDown(box, { key: 'Enter' });
+		await waitFor(() => expect(api.askPullRequest).toHaveBeenCalledWith({ url: ASKED.url, question: 'Why?', quote: expect.stringContaining('+new'), history: [] }));
+		expect(await screen.findByText('renames')).toBeTruthy();
+		expect(screen.queryByText('About: The rename')).toBeNull();
+		fireEvent.change(box, { target: { value: 'And then?' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+		await waitFor(() => expect(api.askPullRequest).toHaveBeenLastCalledWith(expect.objectContaining({ question: 'And then?', history: [expect.objectContaining({ role: 'you' }), { role: 'anton', text: 'It **renames** a value.' }] })));
+	});
+
+	it('folds tests and keeps a Viewed mark on each file', async () => {
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		fireEvent.click(await screen.findByRole('tab', { name: /Changes/ }));
+		const files = await screen.findByRole('list', { name: 'Changed files' });
+		const test = within(files).getByRole('listitem', { name: 'tests/a.test.ts' });
+		expect(within(test).getByText('Test')).toBeTruthy();
+		expect(within(test).getAllByRole('button')[0]!.getAttribute('aria-expanded')).toBe('false');
+		const viewed = within(files).getByRole('checkbox', { name: 'Viewed src/a.ts' });
+		fireEvent.click(viewed);
+		expect(viewed.getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByText('1/2 viewed')).toBeTruthy();
+	});
+});
+
 describe('Review helpers', () => {
 	it('opens a pasted pull request link as its own row', () => {
 		expect(linkedItem('https://github.com/acme/demo/pull/42/files')?.url).toBe('https://github.com/acme/demo/pull/42');
@@ -179,6 +284,15 @@ describe('Review helpers', () => {
 		expect(sectionOf(BUGGY)).toBe('bugs');
 		expect(sectionOf(item({ reasons: ['authored'], group: 'failing' }))).toBe('failing');
 		expect(sectionOf(MERGED)).toBe('merged');
+	});
+
+	it('builds a chapter from its hunks, in file order', () => {
+		const byId = new Map([
+			['src/a.ts#1', { header: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n', hunk: '@@ -9 +9 @@\n-c\n+d\n', index: 1 }],
+			['src/a.ts#0', { header: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n', hunk: '@@ -1 +1 @@\n-a\n+b\n', index: 0 }],
+		]);
+		const [file] = chapterFiles({ title: 'T', summary: '', hunks: ['src/a.ts#1', 'src/a.ts#0', 'gone.ts#0'] }, byId);
+		expect(file?.lines.filter((line) => line.kind === 'add').map((line) => line.text)).toEqual(['b', 'd']);
 	});
 
 	it('sends a range comment as GitHub takes it, ending on its last line', () => {
