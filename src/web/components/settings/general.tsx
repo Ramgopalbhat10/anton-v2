@@ -1,18 +1,18 @@
 import { unrouted } from '../../../core/model-route';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Bot, Braces, Cpu, GitPullRequest, ImagePlus, LayoutPanelTop, ListChecks, Minus, Plus, Workflow } from '@/lib/icons';
+import { Bot, Braces, Cpu, GitPullRequest, ImagePlus, LayoutPanelTop, ListChecks, Workflow } from '@/lib/icons';
 import { Segmented, SegmentedItem, StatusDot } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
-import { Btn, FilterChip, IconBtn, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
+import { Btn, FilterChip, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import type { Severity } from '@/lib/api/findings';
 import { api } from '@/lib/api';
 import type { BackgroundTask, GeneralSettings } from '@/lib/api/settings';
 import type { ImageModelInfo, ModelInfo, Reasoning } from '@/lib/api/plans';
 import { useGeneralSettings } from './general-settings';
-import { Block, HelperModel, HELPERS, PageHeading, SaveState, SettingRow } from './parts';
+import { Block, HelperModel, HELPERS, PageHeading, ReviewRulesLink, SaveState, SettingRow } from './parts';
 
 /** Web reading and screen reading go through Anton's OpenRouter ports; a compaction summary can come from any model. */
 const onOpenRouter = (model: ModelInfo) => model.id.startsWith('openrouter/');
@@ -160,43 +160,6 @@ function ImageModelPicker({ value, onChange, disabled }: { value: string | null;
 
 export { useGeneralSettings };
 
-/** As src/services/models/general.ts bounds Settings › General › Pull request reviews. */
-const MAX_REVIEW_RUNS = 10;
-const DEFAULT_MAX_REVIEWS = 3;
-
-/** How many times automatic pull request reviews run: a −/+ stepper that the arrow keys also move. */
-function ReviewCount({ value, disabled, onChange }: { value: number; disabled?: boolean; onChange: (value: number) => void }) {
-	const set = (next: number) => onChange(Math.min(MAX_REVIEW_RUNS, Math.max(1, next)));
-	return (
-		<div className="flex items-center gap-1">
-			<IconBtn icon={Minus} size="sm" label="Fewer reviews" disabled={disabled || value <= 1} onClick={() => set(value - 1)} />
-			<span
-				role="spinbutton"
-				tabIndex={0}
-				aria-label="Pull request reviews"
-				aria-valuemin={1}
-				aria-valuemax={MAX_REVIEW_RUNS}
-				aria-valuenow={value}
-				aria-valuetext={value === 1 ? 'Once' : `${value} times`}
-				className="min-w-14 rounded-control px-1 text-center text-body tabular-nums text-(--text) outline-none focus-visible:shadow-(--focus)"
-				onKeyDown={(event) => {
-					if (disabled) return;
-					const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key];
-					if (step) {
-						event.preventDefault();
-						set(value + step);
-					} else if (event.key === 'Home' || event.key === 'End') {
-						event.preventDefault();
-						set(event.key === 'Home' ? 1 : MAX_REVIEW_RUNS);
-					}
-				}}
-			>
-				{value === 1 ? 'Once' : `${value} times`}
-			</span>
-			<IconBtn icon={Plus} size="sm" label="More reviews" disabled={disabled || value >= MAX_REVIEW_RUNS} onClick={() => set(value + 1)} />
-		</div>
-	);
-}
 
 const SEVERITY_CHOICES = (['critical', 'high', 'medium', 'low'] as Severity[]).map((value) => ({ value, ...SEVERITY[value] }));
 
@@ -226,7 +189,6 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 	const model = settings.model ?? models.data?.default ?? '';
 	const background = useQuery({ queryKey: ['background-models'], queryFn: api.backgroundModelDefaults, staleTime: 5 * 60_000 });
 	// A server from before these were set one by one sends neither.
-	const maxReviews = settings.maxReviews ?? DEFAULT_MAX_REVIEWS;
 	const fixing = settings.fixSeverities ?? ['critical', 'high', 'medium'];
 	const nameOf = (id: string) => models.data?.models.find((info) => info.id === unrouted(id))?.name ?? unrouted(id).replace(/^openrouter\//, '');
 	return (
@@ -417,23 +379,11 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 					/>
 				</SettingRow>
 				<SettingRow
-					title="Review pull requests"
-					help="A reviewer comments on the pull request."
-					info="When the agent opens or updates a pull request, a reviewer agent reads the change and comments on GitHub; with follow-ups on, the agent then fixes what it found. It follows the repository's REVIEW.md if there is one."
-				>
-					<Switch
-						checked={settings.reviewPullRequests}
-						disabled={save.isPending}
-						onChange={(reviewPullRequests) => edit({ reviewPullRequests })}
-						label={<span className="sr-only">Review pull requests</span>}
-					/>
-				</SettingRow>
-				<SettingRow
 					title="Pull request reviews"
-					help={maxReviews === 1 ? 'Once, when the pull request opens.' : `When it opens, then after pushes, up to ${maxReviews} times.`}
-					info="Each push after the first review reviews the pull request again, reading only what changed since the last review, until it has been reviewed this many times. Once reviews it when it opens and leaves later pushes to you. Asking for a review from the task menu works either way."
+					help="Whose pull requests Anton reviews, how often, how hard and for how much is set in Reviews › Rules."
+					info="Rules can differ by repository: Anton's own pull requests and other people's, paths, labels, drafts, reviews per pull request, effort, a spend cap, the Anton Review status check and shadow approval."
 				>
-					<ReviewCount value={maxReviews} disabled={save.isPending} onChange={(next) => edit({ maxReviews: next })} />
+					<ReviewRulesLink />
 				</SettingRow>
 				<SettingRow
 					title="Fix on its own"

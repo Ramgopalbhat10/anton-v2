@@ -1,12 +1,14 @@
 import { InvalidInputError } from '../../core/errors.ts';
 import type { Session } from '../../core/types.ts';
-import { listProjects, reviewedRepos } from '../../db/projects.ts';
+import { listProjects } from '../../db/projects.ts';
 import { listSessionRecords } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { isWorking } from '../tasks/activity.ts';
 import { budget } from '../models/budget.ts';
 import { requestReview } from './code-review.ts';
 import { generalSettings } from '../models/general.ts';
+import { ruleFor, ruleSkips } from '../../core/review-rules.ts';
+import { repoRule, reviewRules } from './review-rules.ts';
 import { logProblem } from '../../core/log.ts';
 import { addProject } from '../projects/projects.ts';
 import { createSession, getSession } from '../tasks/sessions.ts';
@@ -36,12 +38,13 @@ export async function reviewPullRequest(link: string, { automatic = false }: { a
 	const project = (await listProjects()).find((repo) => repo.repoFullName.toLowerCase() === info.repo.toLowerCase()) ?? (await addProject(info.repo));
 	const base = await git.mergeBase(info.repo, info.baseBranch, info.headSha);
 	const reviewer = (await generalSettings()).agentModels.reviewer;
+	const effort = (await repoRule(info.repo)).effort;
 	const session = await createSession({
 		projectId: project.id,
 		branch: info.baseBranch,
 		baseSha: base,
 		title: `Review #${info.number} ${info.title}`.slice(0, 200),
-		...(reviewer ? { model: reviewer.model, reasoning: reviewer.reasoning ?? undefined } : {}),
+		...(reviewer ? { model: reviewer.model, reasoning: effort ?? reviewer.reasoning ?? undefined } : effort ? { reasoning: effort } : {}),
 		planMode: false,
 		prUrl: url,
 		review: { number: info.number, author: info.author, trusted: info.trusted, reviewedHead: null, automatic },
@@ -50,11 +53,18 @@ export async function reviewPullRequest(link: string, { automatic = false }: { a
 	return getSession(session.id);
 }
 
-/** Drafts, Anton's own pull requests (its Reviewer reads those) and authors who cannot push to the repo are left alone. */
+/**
+ * Others' pull requests in each repository whose review rule takes them, updated since it was turned on. Anton's own (its
+ * Reviewer reads those) and authors who cannot push to the repo are left alone; the rule decides the rest.
+ */
 export async function runAutomaticReviews(): Promise<void> {
 	if ((await budget()).blocked) return;
 	const tasks = new Map((await listSessionRecords()).flatMap((session) => (session.prUrl ? [[session.prUrl, session] as const] : [])));
-	for (const { project, since } of await reviewedRepos()) {
+	const rules = await reviewRules();
+	for (const project of await listProjects()) {
+		const rule = ruleFor(rules, project.repoFullName);
+		const since = rule.othersSince;
+		if (!rule.others || !since) continue;
 		const pulls = await getProviders()
 			.git.listPullRequests(project.repoFullName)
 			.catch((error: unknown) => {
@@ -63,7 +73,7 @@ export async function runAutomaticReviews(): Promise<void> {
 			});
 		let started = 0;
 		for (const pull of pulls) {
-			if (pull.draft || !pull.trusted || pull.updatedAt < since || pull.headBranch.startsWith('anton/')) continue;
+			if (!pull.trusted || pull.updatedAt < since || pull.headBranch.startsWith('anton/')) continue;
 			const task = tasks.get(pull.url);
 			if (task && !task.review) continue;
 			if (task) {
@@ -73,6 +83,16 @@ export async function runAutomaticReviews(): Promise<void> {
 				continue;
 			}
 			if (started >= NEW_AT_ONCE) continue;
+			// A task is made only for one the rule takes; later reviews weigh it again in requestReview.
+			const facts = { own: false, author: pull.author, draft: pull.draft, labels: pull.labels ?? [], paths: null, reviews: 0, spent: 0 };
+			if (ruleSkips(rule, facts)) continue;
+			if (rule.paths.length) {
+				const paths = await getProviders()
+					.git.changedFiles(pull.url)
+					.then((files) => files.map((file) => file.path))
+					.catch(() => null);
+				if (!paths || ruleSkips(rule, { ...facts, paths })) continue;
+			}
 			started += 1;
 			await reviewPullRequest(pull.url, { automatic: true }).catch((error: unknown) => logProblem('warn', `Could not review ${pull.url}`, error));
 		}

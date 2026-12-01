@@ -127,11 +127,11 @@ const pull = {
 	discussion: [{ id: 'c1', kind: 'comment', author: 'perf', body: 'Should the list be paged by cursor or by offset?', path: null, line: null, at: ago(60), verdict: null }],
 };
 const noBugs = { critical: 0, high: 0, medium: 0, low: 0 };
-const notReviewed = { state: 'none', head: null, reviews: 0, open: noBugs, fixing: 0 };
+const notReviewed = { state: 'none', head: null, reviews: 0, open: noBugs, fixing: 0, verdict: null };
 const review = {
 	sessionId: 'th-api', title: pull.title, repo: pull.repo, url: pull.url, number: 12, author: 'anton', group: 'ready', draft: false, reviewing: null, conflicts: false,
 	checks: { passed: 2, failed: 0, pending: 0 }, comments: 1, additions: 118, deletions: 50, reasons: ['anton', 'authored'], createdAt: pull.createdAt, updatedAt: ago(30),
-	review: { state: 'reviewed', head: 'abcdef1234567', reviews: 1, open: { critical: 0, high: 1, medium: 1, low: 1 }, fixing: 1 },
+	review: { state: 'reviewed', head: 'abcdef1234567', reviews: 1, open: { critical: 0, high: 1, medium: 1, low: 1 }, fixing: 1, verdict: { approve: false, reasons: ['2 open findings of medium or worse'], head: 'abcdef1234567', at: '2026-11-30T10:00:00Z' } },
 };
 /** What GitHub's search finds for the account beside Anton's own: asked of you, and opened by you. */
 const inboxPull = (repo: string, number: number, title: string, author: string, group: string, reasons: string[], minutes: number, extra: Record<string, unknown> = {}) => ({
@@ -783,6 +783,28 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		}
 		if (path === '/api/compute') return json(res, { provider: 'local', app: null, running: [], others: 0 });
 		if (path === '/api/projects') return json(res, { projects });
+		if (path === '/api/reviews/rules') {
+			const rule = { own: true, others: false, othersSince: null, authors: [], paths: [], labels: [], skipLabels: [], drafts: false, maxReviews: 3, effort: null, spendCap: null, gate: false, gateAt: 'high', shadowApprove: true };
+			return json(res, {
+				rules: { default: rule, repos: { 'acme/billing-api': { ...rule, others: true, othersSince: ago(60 * 24 * 9), paths: ['src/**', '*.sql'], skipLabels: ['no-review'], effort: 'high', spendCap: 2, gate: true } } },
+				repos: ['acme/billing-api', 'acme/web', 'acme/mobile'],
+				gate: true,
+			});
+		}
+		if (path === '/api/reviews/insights') {
+			const row = (key: string, reviews: number, findings: number, fixed: number, invalid: number, cost: number, mergeHours: number | null) => ({
+				key, reviews, cost, findings, fixed, invalid, open: findings - fixed - invalid, precision: fixed + invalid ? Math.round((fixed / (fixed + invalid)) * 1000) / 1000 : null,
+				costPerReview: reviews ? cost / reviews : null, costPerFixed: fixed ? cost / fixed : null, pulls: Math.ceil(reviews / 2), merged: Math.floor(reviews / 3), mergeHours,
+			});
+			return json(res, {
+				days: 30,
+				since: ago(60 * 24 * 30),
+				total: row('All', 41, 63, 38, 9, 14.62, 19.4),
+				byRepo: [row('acme/billing-api', 24, 41, 26, 5, 9.1, 22.5), row('acme/web', 13, 17, 9, 3, 4.12, 11.2), row('acme/mobile', 4, 5, 3, 1, 1.4, 60)],
+				byReviewer: [row('openrouter/anthropic/claude-sonnet-5.5', 29, 47, 30, 6, 11.3, 18), row('openrouter/openai/gpt-5.5-codex', 12, 16, 8, 3, 3.32, 23)],
+				shadow: { verdicts: 18, wouldApprove: 11, mergedAsIs: 8, changedAfter: 3, heldBack: 2 },
+			});
+		}
 		if (path === '/api/reviews') return json(res, reviewQueue);
 		if (path.startsWith('/api/reviews/pull')) {
 			const link = url.searchParams.get('url') ?? pull.url;

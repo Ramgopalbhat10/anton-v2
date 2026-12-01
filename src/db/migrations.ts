@@ -224,6 +224,12 @@ export const migrations: string[][] = [
 	],
 	// 57: how far a review proved a finding, the reproduction a fix must turn green, and a second model's opinion of it.
 	[`ALTER TABLE review_findings ADD COLUMN evidence TEXT`, `ALTER TABLE review_findings ADD COLUMN repro TEXT`, `ALTER TABLE review_findings ADD COLUMN second_json TEXT`],
+	// 58: each pull request review Anton ran: what it read, what it cost and found, and whether it would have approved.
+	[
+		`CREATE TABLE IF NOT EXISTS review_runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, repo TEXT NOT NULL, pr_url TEXT NOT NULL, head TEXT, model TEXT, automatic INTEGER NOT NULL DEFAULT 0, started_at TEXT NOT NULL, posted_at TEXT, findings INTEGER NOT NULL DEFAULT 0, flags INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, verdict_json TEXT)`,
+		`CREATE INDEX IF NOT EXISTS review_runs_pr ON review_runs (pr_url, started_at)`,
+		`CREATE INDEX IF NOT EXISTS review_runs_started ON review_runs (started_at)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

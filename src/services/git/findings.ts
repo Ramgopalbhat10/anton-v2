@@ -18,6 +18,7 @@ import type { PullRequestComment } from '../../core/ports.ts';
 import type { Verdict } from '../../core/review-follow-up.ts';
 import { type FindingRecord, getFindingRecord, insertFindingRecords, listFindingRecords, type NewFinding, releaseFindingClaims, updateFindingRecord } from '../../db/review-findings.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
+import { gateSoon } from './review-gate.ts';
 import { getProviders } from '../../providers/index.ts';
 import { onIdle } from '../tasks/activity.ts';
 
@@ -27,7 +28,10 @@ import { onIdle } from '../tasks/activity.ts';
  * mark fixed or invalid, post to GitHub), and the agent's answers settle them.
  */
 
-const changed = (id: string) => announce({ kind: 'task', id, what: 'findings' });
+const changed = (id: string) => {
+	announce({ kind: 'task', id, what: 'findings' });
+	gateSoon(id);
+};
 
 const rank = (finding: Pick<Finding, 'severity'>) => (finding.severity ? SEVERITIES.indexOf(finding.severity) : SEVERITIES.length);
 const sameFinding = (record: FindingRecord, finding: Finding) => record.path === finding.path.replace(/^\.?\//, '') && record.title.toLowerCase() === titleOf(finding).toLowerCase();

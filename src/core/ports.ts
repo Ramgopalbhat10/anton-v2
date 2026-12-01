@@ -182,11 +182,19 @@ export type GitHost = {
 	reviewInbox?(): Promise<ReviewInbox>;
 	/** A review from the person whose account Anton uses: their words, their verdict, their line comments. */
 	submitReview?(url: string, review: PersonalReview): Promise<void>;
+	/** Sets a commit status on `sha` under `status.context`, replacing the one it had there. */
+	setCommitStatus?(fullName: string, sha: string, status: CommitStatusInput): Promise<void>;
+	/** When it opened and merged, and the head it had: enough for time to merge, in one request. */
+	pullRequestTimes?(url: string): Promise<PullRequestTimes>;
 	accountName(): Promise<string | null>;
 	listRepos(): Promise<string[]>;
 	searchRepos(query: string, limit: number): Promise<RepoHit[]>;
 	searchFiles(query: string, filename: string, limit: number): Promise<FileHit[]>;
 };
+
+export type CommitStatusInput = { context: string; state: 'pending' | 'success' | 'failure' | 'error'; description: string; targetUrl?: string | null };
+
+export type PullRequestTimes = { state: PullRequestState; createdAt: string; mergedAt: string | null; headSha: string };
 
 export type RepoHit = { fullName: string; description: string; stars: number };
 export type FileHit = { repo: string; path: string; ref: string };
@@ -255,6 +263,8 @@ export type PullRequestSummary = {
 	headBranch: string;
 	headSha: string;
 	updatedAt: string;
+	/** Hosts that list none leave it out. */
+	labels?: string[];
 };
 
 export type PullRequestInfo = PullRequestSummary & {

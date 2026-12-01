@@ -10,6 +10,11 @@ import { pullRequestByUrl, pullRequestDiffByUrl, pullRequestFilesByUrl, submitRe
 import { briefView, writeBrief } from '../services/git/review-brief.ts';
 import { askAboutPullRequest } from '../services/git/review-ask.ts';
 import { InvalidInputError } from '../core/errors.ts';
+import { GATE_LEVELS, MAX_REVIEW_RUNS, MAX_SPEND_CAP } from '../core/review-rules.ts';
+import { REASONING_LEVELS } from '../core/ports.ts';
+import { reviewRules, setReviewRules } from '../services/git/review-rules.ts';
+import { INSIGHT_DAYS, reviewInsights } from '../services/git/review-insights.ts';
+import { listProjects } from '../db/projects.ts';
 import { streamChanges } from '../services/tasks/change-stream.ts';
 import { recentProblems } from '../core/log.ts';
 import { body } from './shared.ts';
@@ -78,6 +83,36 @@ app.post('/api/reviews/pull/ask', async (c) => {
 		}),
 	);
 	return c.json(await askAboutPullRequest(url, input));
+});
+
+// Which pull requests Anton reviews on its own: one default rule and a rule per repository that wants its own.
+app.get('/api/reviews/rules', async (c) => {
+	const [rules, projects] = await Promise.all([reviewRules(), listProjects()]);
+	return c.json({ rules, repos: projects.map((project) => project.repoFullName), gate: Boolean(getProviders().git.setCommitStatus) });
+});
+const NAMES = v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(40));
+const RULE = v.object({
+	own: v.boolean(),
+	others: v.boolean(),
+	authors: NAMES,
+	paths: NAMES,
+	labels: NAMES,
+	skipLabels: NAMES,
+	drafts: v.boolean(),
+	maxReviews: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_REVIEW_RUNS)),
+	effort: v.nullable(v.picklist(REASONING_LEVELS)),
+	spendCap: v.nullable(v.pipe(v.number(), v.minValue(0.01), v.maxValue(MAX_SPEND_CAP))),
+	gate: v.boolean(),
+	gateAt: v.picklist(GATE_LEVELS),
+	shadowApprove: v.boolean(),
+});
+app.put('/api/reviews/rules', async (c) => {
+	const input = await body(c, v.object({ default: RULE, repos: v.pipe(v.record(v.pipe(v.string(), v.maxLength(200)), RULE), v.check((repos) => Object.keys(repos).length <= 200, 'Too many repositories')) }));
+	return c.json({ rules: await setReviewRules(input) });
+});
+app.get('/api/reviews/insights', async (c) => {
+	const days = Number(c.req.query('days') ?? 30);
+	return c.json(await reviewInsights((INSIGHT_DAYS as readonly number[]).includes(days) ? days : 30));
 });
 
 export const miscRoutes = app;

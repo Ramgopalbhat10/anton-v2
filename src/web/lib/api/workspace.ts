@@ -1,6 +1,9 @@
 import type { Severity } from './findings';
 import { json, post, request } from './http';
 import type { Session } from './sessions';
+import type { ReviewRule, ReviewRules } from '../../../core/review-rules';
+
+export type { ReviewRule, ReviewRules };
 
 /** Where a view's data came from: the running machine, the last checkpoint, or the starting commit. */
 export type Source = 'live' | 'saved' | 'base';
@@ -101,6 +104,8 @@ export type ReviewState = {
 	reviews: number;
 	open: Record<Severity, number>;
 	fixing: number;
+	/** Shadow approval after its latest review: whether Anton would approve it, and why not. It never approves. */
+	verdict: { approve: boolean; reasons: string[]; head: string | null; at: string } | null;
 };
 export type ReviewItem = {
 	/** The task that opened or reviews it; null until Anton is asked to review one GitHub's search found. */
@@ -125,6 +130,27 @@ export type ReviewItem = {
 	updatedAt: string;
 	review: ReviewState;
 };
+/** `repos` are the repositories Anton knows; `gate` whether the git host takes commit statuses. */
+export type ReviewRulesView = { rules: ReviewRules; repos: string[]; gate: boolean };
+
+export type InsightRow = {
+	key: string;
+	reviews: number;
+	cost: number;
+	findings: number;
+	fixed: number;
+	invalid: number;
+	open: number;
+	precision: number | null;
+	costPerReview: number | null;
+	costPerFixed: number | null;
+	pulls: number;
+	merged: number;
+	mergeHours: number | null;
+};
+export type ShadowInsight = { verdicts: number; wouldApprove: number; mergedAsIs: number; changedAfter: number; heldBack: number };
+export type ReviewInsights = { days: number; since: string; total: InsightRow; byRepo: InsightRow[]; byReviewer: InsightRow[]; shadow: ShadowInsight };
+
 export type ReviewQueue = { viewer: string | null; inboxError: string | null; reviews: ReviewItem[] };
 export type ReviewVerdict = 'comment' | 'approve' | 'request-changes';
 export type ClaimVerdict = 'done' | 'partly' | 'missing' | 'unclear';
@@ -203,6 +229,9 @@ export type DiffFileContents = { oldText: string | null; newText: string | null 
 export const workspaceApi = {
 	reviews: () => json<ReviewQueue>('/api/reviews'),
 	reviewAnyPullRequest: (url: string) => post<Session>('/api/reviews', { url }),
+	reviewRules: () => json<ReviewRulesView>('/api/reviews/rules'),
+	saveReviewRules: (rules: { default: ReviewRule; repos: Record<string, ReviewRule> }) => json<{ rules: ReviewRules }>('/api/reviews/rules', { method: 'PUT', body: JSON.stringify(rules) }),
+	reviewInsights: (days: number) => json<ReviewInsights>(`/api/reviews/insights?days=${days}`),
 	/** Any pull request by its link, read from GitHub without a task. */
 	reviewPull: (url: string) => json<PullRequestDetail>(`/api/reviews/pull?${new URLSearchParams({ url })}`),
 	reviewPullDiff: (url: string) => json<{ patch: string }>(`/api/reviews/pull/diff?${new URLSearchParams({ url })}`),

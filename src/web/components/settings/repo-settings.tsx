@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { BookOpen, Box, Plus, Trash2, Workflow, X } from '@/lib/icons';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Automations } from '@/components/settings/automations';
-import { Block, FIELD as WELL_FIELD, PageHeading, SaveState, SubBlock } from '@/components/settings/parts';
+import { Block, FIELD as WELL_FIELD, PageHeading, ReviewRulesLink, SaveState, SubBlock } from '@/components/settings/parts';
 import { Btn, EmptyState, IconBtn, Spinner, Switch } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Project, SettingsChange } from '@/lib/api/projects';
@@ -93,7 +93,8 @@ function SettingsForm({ project }: { project: Project }) {
 	const [baseImage, setBaseImage] = useState(project.baseImage ?? '');
 	const [fullVm, setFullVm] = useState(project.fullVm);
 	const [followUps, setFollowUps] = useState(project.followUps);
-	const [reviewOthers, setReviewOthers] = useState(project.reviewOthers);
+	// Set in Reviews › Rules now; sent back as it is.
+	const [reviewOthers] = useState(project.reviewOthers);
 	const save = useMutation({
 		mutationFn: async () => api.updateProjectSettings(project.id, toChange({ variables, setupScript, checkCommand, ports, baseImage, fullVm, followUps, reviewOthers })),
 		onSuccess: (saved) => {
@@ -186,12 +187,10 @@ function SettingsForm({ project }: { project: Project }) {
 				>
 					<Switch checked={followUps} onChange={setFollowUps} label="Follow up on conflicts, CI and reviews" className="self-start" />
 				</Section>
-				<Section
-					title="Review every pull request"
-					help="Pull requests people open get a review too."
-					info="Each in a task of its own: a correctness pass and a security pass, posted on GitHub, and again after each push, up to three times. Only pull requests opened or updated after you turn this on, and not drafts or ones from people who can't push to the repository. Paste any pull request on the Reviews page to review it by hand."
-				>
-					<Switch checked={reviewOthers} onChange={setReviewOthers} label="Review others' pull requests" className="self-start" />
+				<Section title="Pull request reviews" help="Whether Anton reviews pull requests people open here, and how, is set in Reviews › Rules, where this repository can have rules of its own.">
+					<div className="self-start">
+						<ReviewRulesLink />
+					</div>
 				</Section>
 				<Section
 					title="MCP servers"

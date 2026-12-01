@@ -54,6 +54,7 @@ type PullRequest = {
 	additions?: number;
 	deletions?: number;
 	changed_files?: number;
+	labels?: Array<{ name: string }>;
 };
 type CommitStatus = { context: string; state: 'error' | 'failure' | 'pending' | 'success'; description: string | null; target_url: string | null };
 type CheckRun = { name: string; status: string; conclusion: string | null; html_url: string; output?: { title?: string | null; summary?: string | null } };
@@ -106,6 +107,7 @@ function summaryOf(pull: PullRequest): PullRequestSummary {
 		headBranch: pull.head.ref,
 		headSha: pull.head.sha,
 		updatedAt: pull.updated_at,
+		...(pull.labels ? { labels: pull.labels.map((label) => label.name) } : {}),
 	};
 }
 
@@ -509,6 +511,15 @@ export function githubHost({ token, apiUrl }: GitHubOptions): GitHost {
 		async listPullRequests(fullName) {
 			const pulls = await json<PullRequest[]>(`/repos/${fullName}/pulls?state=open&sort=updated&direction=desc&per_page=100`);
 			return pulls.map(summaryOf);
+		},
+		async setCommitStatus(fullName, sha, { context, state, description, targetUrl }) {
+			// GitHub cuts a longer description off with an error rather than shortening it.
+			await post(`/repos/${fullName}/statuses/${sha}`, { context, state, description: description.slice(0, 140), ...(targetUrl ? { target_url: targetUrl } : {}) });
+		},
+		async pullRequestTimes(url) {
+			const { repo, number } = pullOf(url);
+			const pull = await json<PullRequest>(`/repos/${repo}/pulls/${number}`);
+			return { state: stateOf(pull), createdAt: pull.created_at ?? pull.updated_at, mergedAt: pull.merged_at, headSha: pull.head.sha };
 		},
 		async mergeBase(fullName, a, b) {
 			const compared = await json<{ merge_base_commit: { sha: string } }>(`/repos/${fullName}/compare/${a}...${b}?per_page=1`);
