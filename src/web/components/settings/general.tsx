@@ -23,7 +23,8 @@ const seesInBackground = (model: ModelInfo) => inBackground(model) && model.visi
 
 const NO_BACKGROUND = { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null };
 
-const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; info: string; only?: (model: ModelInfo) => boolean }> = [
+/** `optIn`: off until turned on, as each makes a model call of its own on every reply, pull request or review. */
+const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; info: string; only?: (model: ModelInfo) => boolean; optIn?: boolean }> = [
 	{
 		task: 'webDigest',
 		title: 'Web results',
@@ -48,22 +49,25 @@ const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; inf
 		task: 'replyCheck',
 		title: 'Reply check',
 		help: 'Checks a change against its request when a reply ends.',
-		info: "One call reads the request and the diff and lists what the change misses; the agent is sent back only for those. It runs when an agent's reply ends on a task that changed code. The task's own model does it when Anton can call it directly; this model does it for tasks on Claude Code, Cursor, Devin or Antigravity. Without one, the agent is sent back to check its own change, a whole extra round of its conversation. A fast, cheap model fits.",
+		info: "One call reads the request and the diff and lists what the change misses; the agent is sent back only for those. It runs when an agent's reply ends on a task that changed code. The task's own model does it when Anton can call it directly; this model does it for tasks on Claude Code, Cursor, Devin or Antigravity. Off, those tasks' agents are sent back to check their own change, a whole extra round of their conversation. Off until you turn it on. A fast, cheap model fits.",
 		only: inBackground,
+		optIn: true,
 	},
 	{
 		task: 'reviewBrief',
 		title: 'Pull request briefs',
 		help: "Writes a pull request's brief and walkthrough on the Reviews page.",
-		info: "One call reads the pull request's description and diff and writes what it does, how its claims hold up against the code, what changed without a test, what to check by hand, and its hunks grouped into chapters to read in order. It runs once for each commit you open, and answers questions you ask about the change. It runs only when you open a pull request on the Reviews page. A fast model that reads long input fits.",
+		info: "One call reads the pull request's description and diff and writes what it does, how its claims hold up against the code, what changed without a test, what to check by hand, and its hunks grouped into chapters to read in order. It runs once for each commit you open, and answers questions you ask about the change. It runs only when you open a pull request on the Reviews page. Off until you turn it on; off, the Reviews page shows the diff without a brief. A fast model that reads long input fits.",
 		only: inBackground,
+		optIn: true,
 	},
 	{
 		task: 'secondOpinion',
 		title: 'Second opinion',
 		help: "Reads a review's critical and high findings again, with fresh eyes.",
-		info: "When a review of a pull request finds something critical or high, one call to this model reads the diff and those findings and says whether it agrees with each, and why. Bugs shows its answer beside the finding, so a fix round starts from findings two models agree on. You can also ask for one from the Bugs list. A model of another family than the reviewer's catches more of what it misses.",
+		info: "When a review of a pull request finds something critical or high, one call to this model reads the diff and those findings and says whether it agrees with each, and why. Bugs shows its answer beside the finding, so a fix round starts from findings two models agree on. You can also ask for one from the Bugs list. Off until you turn it on; off, it never runs and Bugs has no Second opinion button. A model of another family than the reviewer's catches more of what it misses.",
 		only: inBackground,
+		optIn: true,
 	},
 ];
 
@@ -72,6 +76,7 @@ function BackgroundModel({
 	help,
 	info,
 	only,
+	optIn,
 	value,
 	reasoning,
 	fallback,
@@ -83,6 +88,7 @@ function BackgroundModel({
 	help: string;
 	info: string;
 	only?: (model: ModelInfo) => boolean;
+	optIn?: boolean;
 	value: string | null;
 	reasoning: Reasoning | null;
 	fallback: string;
@@ -90,19 +96,35 @@ function BackgroundModel({
 	disabled: boolean;
 	onChange: (value: string | null, reasoning: Reasoning | null) => void;
 }) {
+	const picker = value ? (
+		<ModelPicker
+			value={{ model: value, reasoning }}
+			// Picking another model starts from its own default effort, as everywhere else.
+			onChange={(change) => onChange(change.model ?? value, change.reasoning !== undefined ? change.reasoning : reasoning)}
+			height={28}
+			side="bottom"
+			only={only}
+		/>
+	) : null;
+	// On and off for real: turned on, it starts on its default model, which the picker then changes.
+	if (optIn)
+		return (
+			<SettingRow title={title} help={help} info={info}>
+				{picker ?? <span className="text-small text-(--text-3)">Off</span>}
+				<Switch
+					checked={value !== null}
+					disabled={disabled || (!value && !fallback)}
+					onChange={(on) => onChange(on ? fallback : null, null)}
+					label={<span className="sr-only">{title}</span>}
+				/>
+			</SettingRow>
+		);
 	return (
 		<SettingRow title={title} help={help} info={info}>
 			{/* It always says what it runs on: the default until a model is picked, which "Use the default" undoes. */}
 			{value ? (
 				<>
-					<ModelPicker
-						value={{ model: value, reasoning }}
-						// Picking another model starts from its own default effort, as everywhere else.
-						onChange={(change) => onChange(change.model ?? value, change.reasoning !== undefined ? change.reasoning : reasoning)}
-						height={28}
-						side="bottom"
-						only={only}
-					/>
+					{picker}
 					<IconBtn icon={RotateCcw} size="sm" label={`${title}: use the default`} disabled={disabled} onClick={() => onChange(null, null)} />
 				</>
 			) : fallback ? (
@@ -342,7 +364,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 				title="Background models"
 				icon={Workflow}
 				help="What Anton's own work behind the agents runs on."
-				info="Each call counts in its task's spend. Each runs on its default, set on the server, until you pick another model: one on OpenRouter, Vercel, or a ChatGPT, OpenCode Go, Claude or Cursor plan."
+				info="Each call counts in its task's spend. Reply check, Pull request briefs and Second opinion run only once turned on. Each runs on its default, set on the server, until you pick another model: one on OpenRouter, Vercel, or a ChatGPT, OpenCode Go, Claude or Cursor plan."
 			>
 				{BACKGROUND.map((row) => {
 					const fallback = background.data?.defaults[row.task] ?? null;
@@ -353,6 +375,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 							help={row.help}
 							info={row.info}
 							only={row.only}
+							optIn={row.optIn}
 							value={settings.backgroundModels?.[row.task] ?? null}
 							reasoning={settings.backgroundReasoning?.[row.task] ?? null}
 							fallback={fallback && fallback !== 'off' ? fallback : model}

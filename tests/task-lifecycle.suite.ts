@@ -1118,6 +1118,19 @@ test('your own review goes to GitHub with its line comments, and asks for words 
 	assert.deepEqual(submitted, [{ url, verdict: 'approve', body: '', commit: 'a'.repeat(40), comments: [{ path: 'src/a.ts', line: 7, startLine: 5, side: 'new', body: 'Nice.' }] }]);
 });
 
+/** Turns on a background task that is off until turned on (`OPT_IN_BACKGROUND`); the returned call puts the settings back. */
+async function turnOnBackground(task: 'replyCheck' | 'reviewBrief' | 'secondOpinion', model = 'openrouter/acme/background'): Promise<() => Promise<void>> {
+	const { getSetting, setSetting } = await import('../src/db/settings.ts');
+	const { generalSettings } = await import('../src/services/models/general.ts');
+	const stored = await getSetting<Record<string, unknown>>('general', {});
+	await setSetting('general', { ...stored, backgroundModels: { ...(stored.backgroundModels as object | undefined), [task]: model } });
+	await generalSettings();
+	return async () => {
+		await setSetting('general', stored);
+		await generalSettings();
+	};
+}
+
 test('a pull request brief is written once a head, never shown a lock file, and keeps every hunk in a chapter', async () => {
 	const { briefView, writeBrief } = await import('../src/services/git/review-brief.ts');
 	const { askAboutPullRequest } = await import('../src/services/git/review-ask.ts');
@@ -1156,6 +1169,7 @@ test('a pull request brief is written once a head, never shown a lock file, and 
 		git: { ...providers.git, pullRequestDiff: async () => patch },
 		text: { runs: () => true, write: async ({ prompt }) => (prompts.push(prompt), { text: prompts.length === 1 ? `Here it is:\n${answer}` : 'It renames a value.', inputTokens: 10, outputTokens: 5, cost: 0.002 }) },
 	});
+	const restore = await turnOnBackground('reviewBrief');
 	try {
 		const url = 'https://github.com/acme/briefed/pull/5';
 		assert.equal((await briefView(url, 'sha-1')).brief, null);
@@ -1181,6 +1195,7 @@ test('a pull request brief is written once a head, never shown a lock file, and 
 		assert.match(prompts[1]!, /<quote>\nThe rename\n<\/quote>/);
 		await assert.rejects(askAboutPullRequest(url, { question: '  ', history: [] }), /Ask a question first/);
 	} finally {
+		await restore();
 		setProviders(providers);
 	}
 });
@@ -1214,6 +1229,7 @@ test('a second opinion reads the open findings against the diff and keeps its ve
 			),
 		},
 	});
+	const restore = await turnOnBackground('secondOpinion');
 	try {
 		assert.equal(await secondOpinion(session.id, { automatic: true }), 1, 'on its own it reads only the critical and high ones');
 		assert.match(prompts[0]!, /Reproduction: npm test -- page/);
@@ -1226,6 +1242,7 @@ test('a second opinion reads the open findings against the diff and keeps its ve
 		assert.doesNotMatch(prompts[1]!, /Worth a look/, 'never a flag');
 		assert.ok(low);
 	} finally {
+		await restore();
 		setProviders(providers);
 		await sessions.deleteSession(session.id);
 	}

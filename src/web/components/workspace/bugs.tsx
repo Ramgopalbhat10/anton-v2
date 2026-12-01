@@ -13,6 +13,7 @@ import { taskQueries } from '@/lib/task-queries';
 import { sendToThread } from '@/lib/thread-send';
 import { cn } from '@/lib/utils';
 import { focusChange, ShowPanel } from '@/lib/workspace';
+import { useGeneralSettings } from '@/components/settings/general-settings';
 import { REPRO_RULE } from '../../../core/findings';
 
 /** How bad a finding is: its colour, and how many of SeverityBars' four bars it lights, so it never rests on colour alone. */
@@ -544,6 +545,8 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 	const [only, setOnly] = useState<Severity | null>(null);
 	const [open, setOpen] = useState<string | null>(() => [...left].sort(bySeverity)[0]?.id ?? null);
 	const queryClient = useQueryClient();
+	// Off until turned on in Settings › General, and then also offered here.
+	const secondOn = Boolean(useGeneralSettings().data?.backgroundModels?.secondOpinion);
 	const second = useMutation({ mutationFn: () => api.secondOpinion(sessionId), onSuccess: (data) => queryClient.setQueryData(['findings', sessionId], data) });
 	const views: Array<{ id: View; label: string; count: number }> = [
 		{ id: 'open', label: 'Open', count: left.length },
@@ -572,7 +575,7 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 					</button>
 				) : null}
 				<span className="flex-1" />
-				{canPost && left.some((finding) => !isFlag(finding)) ? (
+				{canPost && secondOn && left.some((finding) => !isFlag(finding)) ? (
 					<Btn size="xs" variant="ghost" icon={Scale} disabled={second.isPending} onClick={() => second.mutate()} title="Another model reads the open findings against the diff and says whether it agrees">
 						{second.isPending ? 'Reading…' : 'Second opinion'}
 					</Btn>
