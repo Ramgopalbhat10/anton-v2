@@ -244,14 +244,33 @@ describe('Reviews', () => {
 			byRepo: [row('acme/billing')],
 			byReviewer: [row('openrouter/anthropic/claude-sonnet-5.5')],
 			shadow: { verdicts: 3, wouldApprove: 2, mergedAsIs: 1, changedAfter: 1, heldBack: 1 },
+			daily: [{ day: '2026-11-30', repo: 'acme/billing', reviews: 4, cost: 1.2 }],
+			outcomes: [
+				{ day: '2026-11-30', status: 'fixed', count: 3 },
+				{ day: '2026-11-30', status: 'invalid', count: 1 },
+			],
+			bySeverity: [
+				{ severity: 'critical', fixed: 0, invalid: 0, open: 0 },
+				{ severity: 'high', fixed: 3, invalid: 1, open: 2 },
+				{ severity: 'medium', fixed: 0, invalid: 0, open: 0 },
+				{ severity: 'low', fixed: 0, invalid: 0, open: 0 },
+			],
+			mergeHours: [20, 40],
 		});
 		setup();
 		fireEvent.click(await screen.findByRole('button', { name: 'Review insights' }));
-		expect(await screen.findByText('75%', { selector: '.in-figure' })).toBeTruthy();
+		expect(await screen.findByRole('meter', { name: /Precision/ })).toBeTruthy();
+		expect(screen.getByText('75%', { selector: '.in-figure' })).toBeTruthy();
 		expect(screen.getByText('30h', { selector: '.in-figure' })).toBeTruthy();
+		expect(within(screen.getByRole('list', { name: 'Precision by severity' })).getAllByRole('listitem')).toHaveLength(4);
+		expect(within(screen.getByRole('list', { name: 'Merged pull requests by time to merge' })).getByRole('listitem', { name: '1–3d: 1' })).toBeTruthy();
 		const byRepo = screen.getByRole('region', { name: 'By repository' });
-		expect(within(byRepo).getByText('acme/billing')).toBeTruthy();
-		expect(within(screen.getByRole('region', { name: 'By reviewer model' })).getByText('claude-sonnet-5.5')).toBeTruthy();
+		expect(within(byRepo).getByRole('rowheader', { name: /acme\/billing/ })).toBeTruthy();
+		fireEvent.click(within(byRepo).getByRole('radio', { name: 'Reviewer' }));
+		const byReviewer = screen.getByRole('region', { name: 'By reviewer model' });
+		expect(within(byReviewer).getByText('claude-sonnet-5.5')).toBeTruthy();
+		fireEvent.click(within(byReviewer).getByRole('button', { name: 'Show as a table' }));
+		expect(within(byReviewer).getByRole('columnheader', { name: 'Per fixed bug' })).toBeTruthy();
 		expect(within(screen.getByRole('region', { name: 'Shadow approval' })).getByText('merged though it would not')).toBeTruthy();
 		fireEvent.click(screen.getByRole('radio', { name: '90 days' }));
 		await waitFor(() => expect(api.reviewInsights).toHaveBeenCalledWith(90));

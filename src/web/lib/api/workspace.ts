@@ -149,7 +149,21 @@ export type InsightRow = {
 	mergeHours: number | null;
 };
 export type ShadowInsight = { verdicts: number; wouldApprove: number; mergedAsIs: number; changedAfter: number; heldBack: number };
-export type ReviewInsights = { days: number; since: string; total: InsightRow; byRepo: InsightRow[]; byReviewer: InsightRow[]; shadow: ShadowInsight };
+export type InsightDay = { day: string; repo: string; reviews: number; cost: number };
+export type OutcomeDay = { day: string; status: 'fixed' | 'invalid' | 'open'; count: number };
+export type SeverityOutcome = { severity: Severity; fixed: number; invalid: number; open: number };
+export type ReviewInsights = {
+	days: number;
+	since: string;
+	total: InsightRow;
+	byRepo: InsightRow[];
+	byReviewer: InsightRow[];
+	shadow: ShadowInsight;
+	daily: InsightDay[];
+	outcomes: OutcomeDay[];
+	bySeverity: SeverityOutcome[];
+	mergeHours: number[];
+};
 
 export type ReviewQueue = { viewer: string | null; inboxError: string | null; reviews: ReviewItem[] };
 export type ReviewVerdict = 'comment' | 'approve' | 'request-changes';

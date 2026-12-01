@@ -803,6 +803,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				byRepo: [row('acme/billing-api', 24, 41, 26, 5, 9.1, 22.5), row('acme/web', 13, 17, 9, 3, 4.12, 11.2), row('acme/mobile', 4, 5, 3, 1, 1.4, 60)],
 				byReviewer: [row('openrouter/anthropic/claude-sonnet-5.5', 29, 47, 30, 6, 11.3, 18), row('openrouter/openai/gpt-5.5-codex', 12, 16, 8, 3, 3.32, 23)],
 				shadow: { verdicts: 18, wouldApprove: 11, mergedAsIs: 8, changedAfter: 3, heldBack: 2 },
+				...insightSeries(),
 			});
 		}
 		if (path === '/api/reviews') return json(res, reviewQueue);
@@ -960,5 +961,38 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		name: 'anton-perf-mock-api',
 		configureServer: (server) => void server.middlewares.use(handle),
 		configurePreviewServer: (server) => void server.middlewares.use(handle),
+	};
+}
+
+/** Thirty days of review activity for the insights charts: a steady pattern, quieter at weekends, so screenshots stay the same run to run. */
+function insightSeries() {
+	const repos = ['acme/billing-api', 'acme/web', 'acme/mobile'];
+	const daily: Array<{ day: string; repo: string; reviews: number; cost: number }> = [];
+	const outcomes: Array<{ day: string; status: 'fixed' | 'invalid' | 'open'; count: number }> = [];
+	for (let back = 29; back >= 0; back -= 1) {
+		const date = new Date(Date.now() - back * 86_400_000);
+		const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+		const weekend = date.getDay() === 0 || date.getDay() === 6;
+		repos.forEach((repo, index) => {
+			const reviews = weekend ? (index === 0 && back % 3 === 0 ? 1 : 0) : Math.max(0, ((back * 7 + index * 3) % 4) - index);
+			if (reviews) daily.push({ day, repo, reviews, cost: Math.round(reviews * (0.28 + ((back + index) % 5) * 0.04) * 100) / 100 });
+		});
+		if (weekend) continue;
+		const found = 1 + ((back * 5) % 4);
+		const open = back < 4 ? found - 1 : back % 6 === 0 ? 1 : 0;
+		const invalid = back % 4 === 1 ? 1 : 0;
+		const fixed = Math.max(0, found - open - invalid);
+		for (const [status, count] of [['fixed', fixed], ['invalid', invalid], ['open', open]] as const) if (count) outcomes.push({ day, status, count });
+	}
+	return {
+		daily,
+		outcomes,
+		bySeverity: [
+			{ severity: 'critical', fixed: 4, invalid: 0, open: 1 },
+			{ severity: 'high', fixed: 15, invalid: 2, open: 4 },
+			{ severity: 'medium', fixed: 14, invalid: 4, open: 6 },
+			{ severity: 'low', fixed: 5, invalid: 3, open: 5 },
+		],
+		mergeHours: [0.4, 0.8, 2.1, 3.5, 3.9, 6, 9.5, 14, 18.2, 19.4, 22, 26, 31, 44, 52, 70, 98, 190],
 	};
 }
