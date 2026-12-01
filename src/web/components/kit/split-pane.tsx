@@ -30,6 +30,8 @@ export function ResizeHandle({
 	max,
 	initial,
 	onResize,
+	onReset,
+	grows = 'right',
 	className,
 }: {
 	label: string;
@@ -38,11 +40,16 @@ export function ResizeHandle({
 	max: number;
 	initial: number;
 	onResize: (width: number) => void;
+	/** Double-click puts it back this way instead of to `initial`, for a panel whose default follows the room it has. */
+	onReset?: () => void;
+	/** Which way a drag widens the panel: right for one on the left, left for one on the right. */
+	grows?: 'left' | 'right';
 	className?: string;
 }) {
 	const drag = useRef<{ pointer: number; x: number; width: number } | null>(null);
 	const [dragging, setDragging] = useState(false);
 	const clamp = (value: number) => Math.round(Math.min(max, Math.max(min, value)));
+	const sign = grows === 'left' ? -1 : 1;
 	return (
 		<div
 			role="separator"
@@ -54,9 +61,9 @@ export function ResizeHandle({
 			tabIndex={0}
 			data-dragging={dragging || undefined}
 			// The default as asked for, not squeezed to today's room, so it holds when there is more space again.
-			onDoubleClick={() => onResize(initial)}
+			onDoubleClick={() => (onReset ? onReset() : onResize(initial))}
 			onKeyDown={(event) => {
-				const next = { ArrowLeft: width - 16, ArrowRight: width + 16, Home: min, End: max }[event.key];
+				const next = { ArrowLeft: width - 16 * sign, ArrowRight: width + 16 * sign, Home: min, End: max }[event.key];
 				if (next === undefined) return;
 				event.preventDefault();
 				onResize(clamp(next));
@@ -71,7 +78,7 @@ export function ResizeHandle({
 			}}
 			onPointerMove={(event) => {
 				const start = drag.current;
-				if (start?.pointer === event.pointerId) onResize(clamp(start.width + event.clientX - start.x));
+				if (start?.pointer === event.pointerId) onResize(clamp(start.width + sign * (event.clientX - start.x)));
 			}}
 			onPointerUp={(event) => {
 				if (drag.current?.pointer !== event.pointerId) return;

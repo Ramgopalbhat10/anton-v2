@@ -26,7 +26,7 @@ vi.mock('@tanstack/react-router', async (original) => ({
 	Link: ({ children, className }: { children: ReactNode; className?: string }) => <a className={className}>{children}</a>,
 }));
 const { ReviewsPage, linkedItem, sectionOf } = await import('@/components/pages/reviews-page');
-const { lineCommentOf } = await import('@/components/review/review-workspace');
+const { lineCommentOf, railWidth } = await import('@/components/review/review-workspace');
 const { chapterFiles } = await import('@/components/review/review-brief');
 
 const none = { critical: 0, high: 0, medium: 0, low: 0 };
@@ -298,5 +298,15 @@ describe('Review helpers', () => {
 	it('sends a range comment as GitHub takes it, ending on its last line', () => {
 		expect(lineCommentOf({ path: 'a.ts', side: 'new', line: 4, endLine: 6, code: '', text: ' Why? ' })).toEqual({ path: 'a.ts', side: 'new', line: 6, startLine: 4, body: 'Why?' });
 		expect(lineCommentOf({ path: 'a.ts', side: 'old', line: 4, code: '', text: 'Gone' })).toEqual({ path: 'a.ts', side: 'old', line: 4, body: 'Gone' });
+	});
+
+	it('gives the review rail the room the reader leaves, within its bounds, unless it was dragged', () => {
+		expect(railWidth(1446, null).width).toBe(486);
+		expect(railWidth(1200, null).width).toBe(360);
+		expect(railWidth(1600, 320).width).toBe(320);
+		expect(railWidth(2400, null).width).toBe(760);
+		expect(railWidth(1600, 500).width).toBe(500);
+		// A wider choice gives way to the reader on a narrower row.
+		expect(railWidth(1000, 700)).toEqual({ width: 440, max: 440 });
 	});
 });
