@@ -21,7 +21,7 @@ import { taskQueries } from '@/lib/task-queries';
 const STATE_LABEL: Record<PullRequestState, string> = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' };
 const STATE_ICON = PR_ICON;
 
-function StatePill({ state, size = 'md' }: { state: PullRequestState | null; size?: 'sm' | 'md' }) {
+export function StatePill({ state, size = 'md' }: { state: PullRequestState | null; size?: 'sm' | 'md' }) {
 	return (
 		<span
 			className={cn('inline-flex shrink-0 items-center gap-1 rounded-inner font-medium whitespace-nowrap', size === 'md' ? 'h-5 px-1.5 text-small' : 'h-[18px] px-1.5 text-micro')}
@@ -33,7 +33,7 @@ function StatePill({ state, size = 'md' }: { state: PullRequestState | null; siz
 	);
 }
 
-function BranchChip({ name }: { name: string }) {
+export function BranchChip({ name }: { name: string }) {
 	const [copied, setCopied] = useState(false);
 	return (
 		<span className="inline-flex h-5 min-w-0 items-center gap-1 rounded-control bg-(--bg-active) pr-0.5 pl-1.5 text-micro text-(--text-2)">
@@ -101,7 +101,7 @@ function belongsToPull(finding: Finding, item: PullRequestItem, only: boolean): 
 }
 
 /** Line comments grouped into threads: starters carry their replies, so the inline card reads like the host's conversation. */
-function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
+export function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
 	const starters = pull.discussion.filter((entry) => entry.kind === 'line' && entry.path && entry.line && !entry.replyTo);
 	const replies = new Map<string, Array<{ author: string; body: string; at: string }>>();
 	for (const entry of pull.discussion) {
@@ -140,7 +140,7 @@ function PullChanges({ sessionId, number, bounded = false, foreign = [] }: { ses
 	return <DiffList files={files} empty="This pull request changes no files." loadDiffFiles={loadDiffFiles} bounded={bounded} foreign={foreign} selected={focused} />;
 }
 
-function Discussion({ pull, onJump }: { pull: PullRequestDetail; onJump?: (entry: DiscussionEntry) => void }) {
+export function Discussion({ pull, onJump }: { pull: PullRequestDetail; onJump?: (entry: DiscussionEntry) => void }) {
 	if (pull.discussion.length === 0) return <EmptyState icon={MessageSquare} title="No discussion yet" body="Comments and reviews on GitHub show up here." />;
 	// Replies nest under their thread starter instead of floating loose in the timeline.
 	const repliesOf = new Map<string, DiscussionEntry[]>();
@@ -224,7 +224,7 @@ function Discussion({ pull, onJump }: { pull: PullRequestDetail; onJump?: (entry
 	);
 }
 
-function Commits({ pull }: { pull: PullRequestDetail }) {
+export function Commits({ pull }: { pull: PullRequestDetail }) {
 	if (pull.commits.length === 0) return <EmptyState icon={GitCommitHorizontal} title="No commits" />;
 	return (
 		<ol className="in-well m-0 list-none p-0">
@@ -239,7 +239,7 @@ function Commits({ pull }: { pull: PullRequestDetail }) {
 	);
 }
 
-function Checks({ pull }: { pull: PullRequestDetail }) {
+export function Checks({ pull }: { pull: PullRequestDetail }) {
 	if (pull.checks.length === 0) return <EmptyState icon={CircleCheck} title="No checks" body="This repository runs no checks on the pull request's head." />;
 	return (
 		<ol className="in-well m-0 list-none p-0">
@@ -259,7 +259,7 @@ function Checks({ pull }: { pull: PullRequestDetail }) {
 	);
 }
 
-function Loading({ children }: { children: ReactNode }) {
+export function Loading({ children }: { children: ReactNode }) {
 	return (
 		<div className="flex h-7 items-center gap-2 text-small text-(--text-3)">
 			<Spinner size={12} />

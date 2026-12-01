@@ -4,6 +4,8 @@ import type {
 	CommitSource,
 	DiscussionEntry,
 	GitHost,
+	InboxPullRequest,
+	InboxReason,
 	PullRequestDetail,
 	PullRequestComment,
 	PullRequestInfo,
@@ -12,6 +14,8 @@ import type {
 	PullRequestSummary,
 	RepoInfo,
 	ReviewComment,
+	ReviewInbox,
+	ReviewVerdict,
 	TreeChange,
 	TreeEntry,
 } from '../../core/ports.ts';
@@ -400,7 +404,20 @@ export function githubHost({ token, apiUrl }: GitHubOptions): GitHost {
 				...reviews.filter(isTrusted).map((review) => commentOf('review', review)),
 			].filter((comment) => comment.body);
 			const checks = [...runs.check_runs.map(checkOf), ...statuses.statuses.map(statusCheckOf)];
-			return { state, headSha: pull.head.sha, headBranch: pull.head.ref, baseBranch: pull.base.ref, checks, comments, approved: approvedBy(reviews), conflicts: pull.mergeable === false, baseSha: pull.base.sha };
+			return {
+				state,
+				headSha: pull.head.sha,
+				headBranch: pull.head.ref,
+				baseBranch: pull.base.ref,
+				checks,
+				comments,
+				approved: approvedBy(reviews),
+				conflicts: pull.mergeable === false,
+				baseSha: pull.base.sha,
+				author: pull.user?.login ?? 'someone',
+				additions: pull.additions ?? 0,
+				deletions: pull.deletions ?? 0,
+			};
 		},
 		async pullRequest(url): Promise<PullRequestInfo> {
 			const { repo, number } = pullOf(url);
@@ -551,6 +568,85 @@ export function githubHost({ token, apiUrl }: GitHubOptions): GitHost {
 				comments: node.comments.nodes.map((comment) => ({ author: comment.author?.login ?? 'someone', body: (comment.body ?? '').trim(), at: comment.createdAt })),
 			}));
 		},
+		async reviewInbox(): Promise<ReviewInbox> {
+			const found = await graphql<{ viewer: { login: string }; requested: { nodes: InboxNode[] }; authored: { nodes: InboxNode[] } }>(INBOX_QUERY, {
+				requested: 'is:pr is:open archived:false review-requested:@me',
+				authored: 'is:pr is:open archived:false author:@me',
+			});
+			const pulls = new Map<string, InboxPullRequest>();
+			const add = (nodes: InboxNode[], reason: InboxReason) => {
+				for (const node of nodes) {
+					// Search hits that are not pull requests come back as empty objects.
+					if (!node?.url) continue;
+					const known = pulls.get(node.url);
+					if (known) known.reasons.push(reason);
+					else pulls.set(node.url, inboxPullOf(node, reason));
+				}
+			};
+			add(found.requested.nodes, 'requested');
+			add(found.authored.nodes, 'authored');
+			return { login: found.viewer.login, pulls: [...pulls.values()] };
+		},
+		async submitReview(url, { verdict, body, commit, comments }) {
+			const { repo, number } = pullOf(url);
+			await post(`/repos/${repo}/pulls/${number}/reviews`, {
+				...(commit ? { commit_id: commit } : {}),
+				event: EVENTS[verdict],
+				...(body.trim() ? { body: body.trim() } : {}),
+				comments: comments.map(({ path, line, startLine, side, body: text }) => {
+					const githubSide = side === 'old' ? 'LEFT' : 'RIGHT';
+					return { path, line, side: githubSide, body: text, ...(startLine !== undefined && startLine < line ? { start_line: startLine, start_side: githubSide } : {}) };
+				}),
+			});
+		},
+	};
+}
+
+const EVENTS: Record<ReviewVerdict, string> = { comment: 'COMMENT', approve: 'APPROVE', 'request-changes': 'REQUEST_CHANGES' };
+
+type InboxNode = {
+	url: string;
+	number: number;
+	title: string;
+	isDraft: boolean;
+	createdAt: string;
+	updatedAt: string;
+	additions: number;
+	deletions: number;
+	changedFiles: number;
+	mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+	reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
+	author: { login: string } | null;
+	repository: { nameWithOwner: string };
+	commits: { nodes: Array<{ commit: { statusCheckRollup: { state: 'SUCCESS' | 'FAILURE' | 'ERROR' | 'PENDING' | 'EXPECTED' } | null } }> };
+};
+
+const INBOX_FIELDS =
+	'url number title isDraft createdAt updatedAt additions deletions changedFiles mergeable reviewDecision author{login} repository{nameWithOwner} commits(last:1){nodes{commit{statusCheckRollup{state}}}}';
+
+/** Both searches in one request: the inbox is read every few minutes and its checks come with it. */
+const INBOX_QUERY = `query($requested:String!,$authored:String!){viewer{login} requested:search(query:$requested,type:ISSUE,first:30){nodes{...on PullRequest{${INBOX_FIELDS}}}} authored:search(query:$authored,type:ISSUE,first:30){nodes{...on PullRequest{${INBOX_FIELDS}}}}}`;
+
+const ROLLUP: Record<string, InboxPullRequest['checks']> = { SUCCESS: 'passed', FAILURE: 'failed', ERROR: 'failed', PENDING: 'pending', EXPECTED: 'pending' };
+
+function inboxPullOf(node: InboxNode, reason: InboxReason): InboxPullRequest {
+	const rollup = node.commits.nodes[0]?.commit.statusCheckRollup?.state;
+	return {
+		url: node.url,
+		repo: node.repository.nameWithOwner,
+		number: node.number,
+		title: node.title,
+		author: node.author?.login ?? 'someone',
+		draft: node.isDraft,
+		createdAt: node.createdAt,
+		updatedAt: node.updatedAt,
+		additions: node.additions,
+		deletions: node.deletions,
+		changedFiles: node.changedFiles,
+		checks: rollup ? (ROLLUP[rollup] ?? null) : null,
+		conflicts: node.mergeable === 'CONFLICTING',
+		decision: node.reviewDecision === 'APPROVED' ? 'approved' : node.reviewDecision === 'CHANGES_REQUESTED' ? 'changes-requested' : null,
+		reasons: [reason],
 	};
 }
 

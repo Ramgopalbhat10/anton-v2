@@ -1,42 +1,63 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { ChevronLeft, ChevronRight, GitPullRequest, Github, MessageSquare, ShieldCheck } from '@/lib/icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { FolderGit2, GitPullRequest, Link2, MessageSquare, RefreshCw, ShieldCheck } from '@/lib/icons';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { BranchArt } from '@/components/marks/illustrations';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
-import { PullView } from '@/components/workspace/pr-tab';
-import { PR_ICON, PrFlag, prColor, prNumber } from '@/components/marks/pr-status';
+import { PR_ICON, PrFlag, prColor } from '@/components/marks/pr-status';
+import { ReviewWorkspace } from '@/components/review/review-workspace';
+import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import { FIELD } from '@/components/settings/parts';
-import { Badge, Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { Badge, Btn, EmptyState, FilterChip, FilterMenu, Icon, IconBtn, SearchField, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
-import type { PullRequestItem, PullRequestState, ReviewGroup, ReviewItem } from '@/lib/api/workspace';
+import type { Severity } from '@/lib/api/findings';
+import type { PullRequestState, ReviewItem } from '@/lib/api/workspace';
 import { age } from '@/lib/format';
-import { taskQueries } from '@/lib/task-queries';
 import { cn } from '@/lib/utils';
 
-const GROUPS: Record<ReviewGroup, { label: string; help: string }> = {
-	ready: { label: 'Waiting on you', help: 'Checks passed or there are none. Review and merge on GitHub.' },
-	failing: { label: 'Failing or conflicting', help: "Anton sends failed checks and merge conflicts on its own pull requests to the agent, unless follow-ups are off for the repository." },
+/** The queue's sections, in the order they are read: what waits on a person first, what only waits on CI last. */
+type Section = 'asked' | 'bugs' | 'failing' | 'checking' | 'ready' | 'unknown' | 'merged' | 'closed';
+
+const SECTIONS: Record<Section, { label: string; help: string }> = {
+	asked: { label: 'Asked of you', help: 'GitHub lists you as a requested reviewer.' },
+	bugs: { label: 'Bugs to settle', help: "Anton's reviews found problems nobody has settled yet." },
+	failing: { label: 'Failing or conflicting', help: 'Anton sends failed checks and merge conflicts on its own pull requests to the agent, unless follow-ups are off for the repository.' },
 	checking: { label: 'Checks running', help: 'Waiting on CI.' },
+	ready: { label: 'Ready', help: 'Checks passed or there are none, and no bugs wait on you.' },
 	unknown: { label: 'Could not check', help: 'GitHub did not answer for these.' },
 	merged: { label: 'Merged', help: '' },
 	closed: { label: 'Closed', help: '' },
 };
 
-/** The order the queue lists its groups in: what waits on you first, what is done last. */
-const OPEN_GROUPS: ReviewGroup[] = ['ready', 'failing', 'checking', 'unknown'];
+const OPEN_ORDER: Section[] = ['asked', 'bugs', 'failing', 'checking', 'ready', 'unknown'];
+
+const isDone = (item: ReviewItem) => item.group === 'merged' || item.group === 'closed';
+const openBugs = (item: ReviewItem) => Object.values(item.review.open).reduce((sum, count) => sum + count, 0);
+const worst = (item: ReviewItem): Severity | null => (['critical', 'high', 'medium', 'low'] as const).find((severity) => item.review.open[severity] > 0) ?? null;
+
+export function sectionOf(item: ReviewItem): Section {
+	if (item.group === 'merged' || item.group === 'closed') return item.group;
+	if (item.reasons.includes('requested')) return 'asked';
+	if (openBugs(item) > 0) return 'bugs';
+	return item.group;
+}
 
 const TABS = [
-	{ id: 'open', label: 'Open', test: (group: ReviewGroup) => group !== 'merged' && group !== 'closed' },
-	{ id: 'merged', label: 'Merged', test: (group: ReviewGroup) => group === 'merged' },
-	{ id: 'closed', label: 'Closed', test: (group: ReviewGroup) => group === 'closed' },
+	{ id: 'open', label: 'Open' },
+	{ id: 'done', label: 'Done' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
-function checksText({ passed, failed, pending }: ReviewItem['checks']): string {
-	const parts = [failed && `${failed} failed`, pending && `${pending} running`, passed && `${passed} passed`].filter(Boolean);
-	return parts.length ? parts.join(', ') : 'no checks';
+/** Whose pull requests to show: all, the ones asked of you, or yours (opened by you or by Anton for you). */
+type Whose = 'all' | 'asked' | 'yours';
+
+function checksText(item: ReviewItem): string {
+	if (item.checks) {
+		const { passed, failed, pending } = item.checks;
+		const parts = [failed && `${failed} failed`, pending && `${pending} running`, passed && `${passed} passed`].filter(Boolean);
+		return parts.length ? parts.join(', ') : 'no checks';
+	}
+	return item.group === 'failing' ? (item.conflicts ? 'conflicts' : 'checks failing') : item.group === 'checking' ? 'checks running' : 'checks passed';
 }
 
 /** The icon's colour is the pull request's own state; conflicts and failing checks read in the meta line. */
@@ -46,10 +67,42 @@ function rowState(item: ReviewItem): PullRequestState | null {
 	return item.draft ? 'draft' : 'open';
 }
 
+/** Anton's reading of the pull request, in a word: reviewing, the worst open bug, clean, or behind. */
+function ReviewMark({ item }: { item: ReviewItem }) {
+	const { state, fixing } = item.review;
+	const bugs = openBugs(item);
+	const severity = worst(item);
+	if (state === 'running') {
+		return (
+			<span className="inline-flex items-center gap-1 text-(--accent-text)">
+				<Spinner size={10} />
+				Reviewing
+			</span>
+		);
+	}
+	if (severity) {
+		return (
+			<span className="inline-flex items-center gap-1" title={`${bugs} open, the worst ${SEVERITY[severity].label.toLowerCase()}${fixing ? `; Anton is fixing ${fixing}` : ''}`}>
+				<SeverityBars severity={severity} size={10} decorative />
+				<span className="in-num">{bugs}</span> {bugs === 1 ? 'bug' : 'bugs'}
+			</span>
+		);
+	}
+	if (state === 'outdated') return <span className="text-(--text-3)">new commits</span>;
+	if (state === 'reviewed') {
+		return (
+			<span className="inline-flex items-center gap-1 text-(--ok)">
+				<Icon icon={ShieldCheck} size={11} />
+				clean
+			</span>
+		);
+	}
+	return null;
+}
+
 function ReviewRow({ item, selected, onSelect }: { item: ReviewItem; selected: boolean; onSelect: () => void }) {
 	const state = rowState(item);
-	const number = prNumber(item.url);
-	const open = item.group !== 'merged' && item.group !== 'closed';
+	const open = !isDone(item);
 	return (
 		<button
 			type="button"
@@ -70,133 +123,90 @@ function ReviewRow({ item, selected, onSelect }: { item: ReviewItem; selected: b
 					{item.draft ? <PrFlag tone="draft">Draft</PrFlag> : null}
 					{open && item.conflicts ? <PrFlag tone="conflicts">Conflicts</PrFlag> : null}
 				</span>
-				<span className="truncate text-small text-(--text-3)">
-					{number ? <span className="in-num">#{number}</span> : null} {item.repo}
-					<span className="text-(--text-4)"> · </span>
-					{open ? checksText(item.checks) : item.group}
+				<span className="flex min-w-0 items-center gap-1 truncate text-small text-(--text-3)">
+					<span className="truncate">
+						<span className="in-num">#{item.number}</span> {item.repo}
+						{item.author && item.reasons.includes('requested') ? <span> · {item.author}</span> : null}
+						<span className="text-(--text-4)"> · </span>
+						{open ? checksText(item) : item.group}
+					</span>
 					{item.comments ? (
-						<>
-							<span className="text-(--text-4)"> · </span>
-							<span className="inline-flex items-center gap-1">
-								<Icon icon={MessageSquare} size={11} className="text-(--text-4)" />
-								{item.comments}
-							</span>
-						</>
+						<span className="inline-flex shrink-0 items-center gap-1">
+							<span className="text-(--text-4)">·</span>
+							<Icon icon={MessageSquare} size={11} className="text-(--text-4)" />
+							{item.comments}
+						</span>
 					) : null}
 				</span>
 			</span>
-			<span className="in-num shrink-0 pt-0.5 text-micro text-(--text-4)">{age(item.createdAt)}</span>
+			<span className="flex shrink-0 flex-col items-end gap-0.5 pt-0.5 text-micro text-(--text-4)">
+				<span className="in-num">{age(item.updatedAt)}</span>
+				<ReviewMark item={item} />
+			</span>
 		</button>
 	);
 }
 
-/** Any pull request by its link: Anton reviews it in a task of its own (its own pull requests in the task that opened them) and posts the review on GitHub. */
-function ReviewAny({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-	const [url, setUrl] = useState('');
-	const navigate = useNavigate();
-	const queryClient = useQueryClient();
-	const review = useMutation({
-		mutationFn: () => api.reviewAnyPullRequest(url),
-		onSuccess: (session) => {
-			setUrl('');
-			onToggle();
-			void queryClient.invalidateQueries({ queryKey: ['reviews'] });
-			void navigate({ to: '/agents/$sessionId', params: { sessionId: session.id }, search: { app: 'code' } });
-		},
-	});
-	if (!open) return null;
+const PULL_LINK = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/;
+
+/** A pull request opened by its link alone: read from GitHub, with nothing started until you ask for a review. */
+export function linkedItem(link: string): ReviewItem | null {
+	const match = PULL_LINK.exec(link.trim());
+	if (!match) return null;
+	return {
+		sessionId: null,
+		title: `${match[1]} #${match[2]}`,
+		repo: match[1],
+		url: `https://github.com/${match[1]}/pull/${match[2]}`,
+		number: Number(match[2]),
+		author: null,
+		group: 'unknown',
+		draft: false,
+		reviewing: null,
+		conflicts: false,
+		checks: null,
+		comments: 0,
+		additions: null,
+		deletions: null,
+		reasons: [],
+		createdAt: new Date().toISOString(),
+		updatedAt: new Date().toISOString(),
+		review: { state: 'none', head: null, reviews: 0, open: { critical: 0, high: 0, medium: 0, low: 0 }, fixing: 0 },
+	};
+}
+
+function OpenByLink({ onOpen, onClose }: { onOpen: (item: ReviewItem) => void; onClose: () => void }) {
+	const [link, setLink] = useState('');
+	const [wrong, setWrong] = useState(false);
+	const submit = (event: FormEvent) => {
+		event.preventDefault();
+		const item = linkedItem(link);
+		if (!item) return setWrong(true);
+		setLink('');
+		onOpen(item);
+		onClose();
+	};
 	return (
 		<div className="flex shrink-0 flex-col border-b border-(--line)">
-			<form
-				className="flex h-11 items-center gap-2 px-3"
-				onSubmit={(event) => {
-					event.preventDefault();
-					if (url.trim()) review.mutate();
-				}}
-			>
-				<Icon icon={ShieldCheck} size={13} className="shrink-0 text-(--text-3)" />
+			<form className="flex h-11 items-center gap-2 px-3" onSubmit={submit}>
+				<Icon icon={Link2} size={13} className="shrink-0 text-(--text-3)" />
 				<input
-					value={url}
+					autoFocus
+					value={link}
 					onChange={(event) => {
-						setUrl(event.target.value);
-						review.reset();
+						setLink(event.target.value);
+						setWrong(false);
 					}}
+					onKeyDown={(event) => event.key === 'Escape' && onClose()}
 					placeholder="https://github.com/owner/repo/pull/12"
 					aria-label="Pull request link"
 					className={`${FIELD} min-w-0 flex-1 font-mono text-small`}
 				/>
-				<Btn type="submit" variant="primary" size="sm" disabled={!url.trim() || review.isPending}>
-					{review.isPending ? 'Starting…' : 'Review'}
+				<Btn type="submit" variant="primary" size="sm" disabled={!link.trim()}>
+					Open
 				</Btn>
 			</form>
-			{review.isError ? <p className="m-0 px-3 pb-2 text-small text-(--bad)">{review.error.message}</p> : null}
-		</div>
-	);
-}
-
-/** The pull request a queue row stands for, as the PR panel takes it; synthesised until the task's own list answers. */
-function queueItem(item: ReviewItem): PullRequestItem {
-	const number = Number(prNumber(item.url));
-	return {
-		url: item.url,
-		repo: item.repo,
-		number,
-		title: item.title,
-		head: '',
-		base: '',
-		state: item.group === 'merged' || item.group === 'closed' ? item.group : item.group === 'unknown' ? null : item.draft ? 'draft' : 'open',
-		openedAt: item.createdAt,
-		mergedAt: null,
-		current: true,
-	};
-}
-
-function ReviewDetail({ item, onBack }: { item: ReviewItem; onBack: () => void }) {
-	const pulls = useQuery(taskQueries.pulls(item.sessionId));
-	const list = useMemo(() => pulls.data?.pulls ?? [], [pulls.data]);
-	const [chosen, setChosen] = useState<number | null>(null);
-	useEffect(() => {
-		if (chosen !== null && !list.some((pull) => pull.number === chosen)) setChosen(null);
-	}, [list, chosen]);
-	const matched = list.find((pull) => pull.url === item.url) ?? queueItem(item);
-	const shown = list.find((pull) => pull.number === chosen) ?? matched;
-	const number = prNumber(item.url);
-	return (
-		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
-			<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
-				<IconBtn icon={ChevronLeft} size="sm" label="Back to the list" className="md:hidden" onClick={onBack} />
-				<nav aria-label="The pull request picked" className="flex min-w-0 items-center gap-1.5 text-body text-(--text-3)">
-					<span className="truncate">{item.repo}</span>
-					{number ? (
-						<>
-							<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-4)" />
-							<span className="in-num shrink-0 font-medium text-(--text)">#{number}</span>
-						</>
-					) : null}
-				</nav>
-				<span className="min-w-2 flex-1" />
-				<Link to="/agents/$sessionId" params={{ sessionId: item.sessionId }} search={{ app: 'code' }} className="sg-btn sg-btn--ghost sg-btn--sm shrink-0">
-					<Icon icon={MessageSquare} size={13} />
-					Open task
-				</Link>
-				<a href={item.url} target="_blank" rel="noreferrer" className="sg-btn sg-btn--ghost sg-btn--sm shrink-0">
-					<Icon icon={Github} size={13} />
-					<span className="max-sm:hidden">GitHub</span>
-				</a>
-			</header>
-			<div className="min-h-0 flex-1 overflow-y-auto">
-				<div className="flex w-full max-w-[760px] flex-col gap-3 px-5 py-6 md:px-8 md:py-7">
-					<PullView
-						key={shown.url}
-						sessionId={item.sessionId}
-						item={shown}
-						pulls={list.length ? list : [shown]}
-						onSelect={setChosen}
-						ownWork={!item.reviewing}
-						page
-					/>
-				</div>
-			</div>
+			{wrong ? <p className="m-0 px-3 pb-2 text-small text-(--bad)">Paste a GitHub pull request link, such as https://github.com/owner/repo/pull/12</p> : null}
 		</div>
 	);
 }
@@ -205,29 +215,48 @@ function ReviewDetail({ item, onBack }: { item: ReviewItem; onBack: () => void }
 const sideBySide = () => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 768px)').matches;
 
 export function ReviewsPage() {
+	const queryClient = useQueryClient();
 	// Pull request state lives on GitHub, which tells Anton nothing, so this asks again every few minutes.
 	const reviews = useQuery({ queryKey: ['reviews'], queryFn: api.reviews, refetchInterval: 5 * 60_000 });
 	const [tab, setTab] = useState<TabId>('open');
+	const [whose, setWhose] = useState<Whose>('all');
+	const [repo, setRepo] = useState<string | null>(null);
+	const [search, setSearch] = useState('');
 	const [selected, setSelected] = useState<string | null>(null);
-	const [reviewAny, setReviewAny] = useState(false);
+	const [linking, setLinking] = useState(false);
+	const [linked, setLinked] = useState<ReviewItem | null>(null);
 	const items = useMemo(() => reviews.data?.reviews ?? [], [reviews.data]);
+	const viewer = reviews.data?.viewer ?? null;
+
+	const repos = useMemo(() => [...new Set(items.map((item) => item.repo))].sort(), [items]);
+	const filtered = useMemo(() => {
+		const words = search.trim().toLowerCase();
+		return items.filter((item) => {
+			if (repo && item.repo !== repo) return false;
+			if (whose === 'asked' && !item.reasons.includes('requested')) return false;
+			if (whose === 'yours' && !(item.reasons.includes('authored') || (item.reasons.includes('anton') && !item.reviewing))) return false;
+			if (!words) return true;
+			return `${item.title} #${item.number} ${item.repo} ${item.author ?? ''}`.toLowerCase().includes(words);
+		});
+	}, [items, repo, whose, search]);
 
 	const sections = useMemo(() => {
-		const active = TABS.find((entry) => entry.id === tab)!;
-		const visible = items.filter((item) => active.test(item.group));
-		if (tab !== 'open') return visible.length ? [{ group: null as ReviewGroup | null, rows: visible }] : [];
-		return OPEN_GROUPS.map((group) => ({ group, rows: visible.filter((item) => item.group === group) })).filter((section) => section.rows.length > 0);
-	}, [items, tab]);
-	const flat = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
+		const visible = filtered.filter((item) => (tab === 'done' ? isDone(item) : !isDone(item)));
+		const order: Section[] = tab === 'done' ? ['merged', 'closed'] : OPEN_ORDER;
+		return order.map((section) => ({ section, rows: visible.filter((item) => sectionOf(item) === section) })).filter((entry) => entry.rows.length > 0);
+	}, [filtered, tab]);
+	const flat = useMemo(() => sections.flatMap((entry) => entry.rows), [sections]);
 
-	// Beside the list the panel always shows a pull request: the chosen one, or the first the tab has.
+	// Beside the list the workspace always shows a pull request: the chosen one, or the first the tab has.
 	// Where the two cannot sit side by side the list comes first, and a pull request opens when picked.
 	useEffect(() => {
-		setSelected((current) => (current !== null && flat.some((item) => item.url === current) ? current : sideBySide() ? (flat[0]?.url ?? null) : null));
-	}, [flat]);
+		setSelected((current) => (current !== null && (flat.some((item) => item.url === current) || current === linked?.url) ? current : sideBySide() ? (flat[0]?.url ?? null) : null));
+	}, [flat, linked]);
 
-	const counts = useMemo(() => Object.fromEntries(TABS.map((entry) => [entry.id, items.filter((item) => entry.test(item.group)).length])) as Record<TabId, number>, [items]);
-	const current = flat.find((item) => item.url === selected) ?? null;
+	const counts = useMemo(() => ({ open: filtered.filter((item) => !isDone(item)).length, done: filtered.filter(isDone).length }), [filtered]);
+	const asked = items.filter((item) => !isDone(item) && item.reasons.includes('requested')).length;
+	// A pasted pull request the list also has opens as the list's row, with what Anton knows of it.
+	const current = items.find((item) => item.url === selected) ?? (linked?.url === selected ? linked : null);
 
 	return (
 		<div className="flex min-h-0 flex-1">
@@ -247,9 +276,45 @@ export function ReviewsPage() {
 							))}
 						</Segmented>
 					</div>
-					<IconBtn icon={ShieldCheck} size="sm" label="Review a pull request" onClick={() => setReviewAny((open) => !open)} className={cn(reviewAny && 'bg-(--bg-active) text-(--text)')} />
+					<IconBtn
+						icon={RefreshCw}
+						size="sm"
+						label="Check GitHub again"
+						disabled={reviews.isFetching}
+						onClick={() => void queryClient.invalidateQueries({ queryKey: ['reviews'] })}
+					/>
+					<IconBtn icon={Link2} size="sm" label="Open a pull request by its link" onClick={() => setLinking((open) => !open)} className={cn(linking && 'bg-(--bg-active) text-(--text)')} />
 				</header>
-				<ReviewAny open={reviewAny} onToggle={() => setReviewAny(false)} />
+				{linking ? (
+					<OpenByLink
+						onClose={() => setLinking(false)}
+						onOpen={(item) => {
+							if (!items.some((known) => known.url === item.url)) setLinked(item);
+							setSelected(item.url);
+						}}
+					/>
+				) : null}
+				<div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-(--line) px-3 py-2">
+					<FilterChip size="sm" label="Asked of you" on={whose === 'asked'} count={asked || undefined} onToggle={() => setWhose(whose === 'asked' ? 'all' : 'asked')} />
+					<FilterChip size="sm" label="Yours" on={whose === 'yours'} onToggle={() => setWhose(whose === 'yours' ? 'all' : 'yours')} />
+					{repos.length > 1 ? (
+						<FilterMenu
+							icon={FolderGit2}
+							label="Repository"
+							anyLabel="Every repository"
+							value={repo}
+							valueLabel={repo}
+							options={repos.map((name) => ({ id: name, label: name, hint: items.filter((item) => item.repo === name && !isDone(item)).length }))}
+							onPick={setRepo}
+						/>
+					) : null}
+					<SearchField size="sm" value={search} onChange={setSearch} placeholder="Filter" label="Filter pull requests" className="min-w-[120px] flex-1" />
+				</div>
+				{reviews.data?.inboxError ? (
+					<p className="m-0 border-b border-(--line) px-3.5 py-2 text-small text-(--warn)" title={reviews.data.inboxError}>
+						GitHub's search did not answer, so pull requests asked of you may be missing.
+					</p>
+				) : null}
 				<div className="min-h-0 flex-1 overflow-y-auto">
 					{reviews.isPending ? (
 						<div className="p-4">
@@ -259,23 +324,25 @@ export function ReviewsPage() {
 						<p className="m-0 p-4 text-small text-(--bad)">Could not load pull requests: {reviews.error.message}</p>
 					) : items.length === 0 ? (
 						<div className="p-4">
-							<EmptyState art={<BranchArt className="w-full max-w-[320px]" />} title="No pull requests yet" body="Pull requests the agent opens or reviews show up here, with their checks and comments." />
+							<EmptyState
+								art={<BranchArt className="w-full max-w-[320px]" />}
+								title="No pull requests yet"
+								body="Pull requests asked of you, the ones you open, and the ones Anton opens or reviews show up here, with Anton's review beside each."
+							/>
 						</div>
 					) : flat.length === 0 ? (
 						<div className="p-4">
-							<EmptyState icon={GitPullRequest} title={`No ${TABS.find((entry) => entry.id === tab)!.label.toLowerCase()} pull requests`} />
+							<EmptyState icon={GitPullRequest} title={tab === 'done' ? 'Nothing merged or closed' : 'Nothing open here'} body={search || repo || whose !== 'all' ? 'Clear the filters to see the rest.' : undefined} />
 						</div>
 					) : (
-						sections.map((section) => (
-							<section key={section.group ?? 'all'} aria-label={section.group ? GROUPS[section.group].label : undefined}>
-								{section.group ? (
-									<div className="flex items-center gap-1.5 px-3.5 pt-3 pb-1 text-micro font-medium text-(--text-3)" title={GROUPS[section.group].help || undefined}>
-										{GROUPS[section.group].label}
-										<span className="in-num">{section.rows.length}</span>
-									</div>
-								) : null}
+						sections.map(({ section, rows }) => (
+							<section key={section} aria-label={SECTIONS[section].label}>
+								<div className="flex items-center gap-1.5 px-3.5 pt-3 pb-1 text-micro font-medium text-(--text-3)" title={SECTIONS[section].help || undefined}>
+									{SECTIONS[section].label}
+									<span className="in-num">{rows.length}</span>
+								</div>
 								<div className="flex flex-col">
-									{section.rows.map((item, index) => (
+									{rows.map((item, index) => (
 										<div key={item.url} className={cn(index > 0 && 'border-t border-(--line)')}>
 											<ReviewRow item={item} selected={item.url === selected} onSelect={() => setSelected(item.url)} />
 										</div>
@@ -287,10 +354,10 @@ export function ReviewsPage() {
 				</div>
 			</div>
 			{current ? (
-				<ReviewDetail key={current.url} item={current} onBack={() => setSelected(null)} />
+				<ReviewWorkspace key={current.url} item={current} viewer={viewer} onBack={() => setSelected(null)} />
 			) : flat.length ? (
 				<div className="hidden min-h-0 min-w-0 flex-1 items-center justify-center md:flex">
-					<EmptyState icon={GitPullRequest} title="Nothing selected" body="Pick a pull request on the left to read its checks, discussion and merge box." />
+					<EmptyState icon={GitPullRequest} title="Nothing selected" body="Pick a pull request on the left to read the change, Anton's review and its bugs, and post your own review." />
 				</div>
 			) : (
 				<div className="hidden min-h-0 min-w-0 flex-1 md:block" />

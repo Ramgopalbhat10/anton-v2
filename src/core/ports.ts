@@ -178,6 +178,10 @@ export type GitHost = {
 	answerComment?(url: string, comment: string, body: string, resolve: boolean): Promise<void>;
 	/** The pull request's line comment threads, oldest first, each with its replies and whether it is resolved. */
 	reviewThreads?(url: string): Promise<ReviewThread[]>;
+	/** Open pull requests the account was asked to review or opened, across every repository it can read, in one request. */
+	reviewInbox?(): Promise<ReviewInbox>;
+	/** A review from the person whose account Anton uses: their words, their verdict, their line comments. */
+	submitReview?(url: string, review: PersonalReview): Promise<void>;
 	accountName(): Promise<string | null>;
 	listRepos(): Promise<string[]>;
 	searchRepos(query: string, limit: number): Promise<RepoHit[]>;
@@ -204,6 +208,39 @@ export type ReviewComment = { path: string; line: number; body: string };
 
 /** `commit` is the head the review read; null means the pull request's latest. */
 export type ReviewInput = { commit: string | null; body: string; comments: ReviewComment[] };
+
+export type ReviewVerdict = 'comment' | 'approve' | 'request-changes';
+
+/** `startLine` begins a range that ends at `line`; `side` is which file the lines count in. */
+export type PersonalReviewComment = { path: string; line: number; startLine?: number; side: 'old' | 'new'; body: string };
+
+/** `commit` pins the comments to the head the person read; the host refuses them if it moved. */
+export type PersonalReview = { verdict: ReviewVerdict; body: string; commit: string | null; comments: PersonalReviewComment[] };
+
+/** Why a pull request is in the account's inbox. */
+export type InboxReason = 'requested' | 'authored';
+
+/** `checks` is the head's combined state, null when it has none. */
+export type InboxPullRequest = {
+	url: string;
+	repo: string;
+	number: number;
+	title: string;
+	author: string;
+	draft: boolean;
+	createdAt: string;
+	updatedAt: string;
+	additions: number;
+	deletions: number;
+	changedFiles: number;
+	checks: 'passed' | 'failed' | 'pending' | null;
+	conflicts: boolean;
+	decision: 'approved' | 'changes-requested' | null;
+	reasons: InboxReason[];
+};
+
+/** `login` is the account's own, so a page can tell its pull requests from others'. */
+export type ReviewInbox = { login: string; pulls: InboxPullRequest[] };
 
 export type ChangedFile = { path: string; patch: string | null };
 
@@ -270,6 +307,9 @@ export type PullRequestActivity = {
 	approved?: boolean;
 	conflicts?: boolean;
 	baseSha?: string;
+	author?: string;
+	additions?: number;
+	deletions?: number;
 };
 
 export const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;

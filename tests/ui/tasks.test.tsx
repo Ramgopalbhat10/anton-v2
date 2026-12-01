@@ -6,12 +6,17 @@ import { session } from './render';
 
 const api = vi.hoisted(() => ({
 	sessions: vi.fn(async (): Promise<{ sessions: unknown[] }> => ({ sessions: [] })),
-	reviews: vi.fn(async (): Promise<{ reviews: unknown[] }> => ({ reviews: [] })),
+	reviews: vi.fn(async (): Promise<{ viewer?: string | null; inboxError?: string | null; reviews: unknown[] }> => ({ viewer: null, inboxError: null, reviews: [] })),
 	pulls: vi.fn(async (_id: string): Promise<{ pulls: unknown[] }> => ({ pulls: [] })),
 	pull: vi.fn(async (_id: string, _number: number): Promise<unknown> => {
 		throw new Error('no pull request');
 	}),
 	pullDiff: vi.fn(async (_id: string, _number: number): Promise<{ patch: string }> => ({ patch: '' })),
+	reviewPull: vi.fn(async (_url: string): Promise<unknown> => {
+		throw new Error('no pull request');
+	}),
+	reviewPullDiff: vi.fn(async (_url: string): Promise<{ patch: string }> => ({ patch: '' })),
+	findings: vi.fn(async () => ({ findings: [] })),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 
@@ -94,65 +99,68 @@ describe('Tasks and Reviews', () => {
 	});
 
 	it('groups pull requests by what each waits on and opens the selected one beside the list', async () => {
-		const item = { repo: 'acme/web', draft: false, comments: 0, createdAt: '2026-10-03T00:00:00Z', reviewing: null };
-		const pull = (sessionId: string, number: number, title: string, state: string) => ({
-			url: `https://github.com/acme/web/pull/${number}`,
+		const none = { critical: 0, high: 0, medium: 0, low: 0 };
+		const item = {
 			repo: 'acme/web',
-			number,
-			title,
-			head: 'anton/work',
-			base: 'main',
-			state,
-			openedAt: '2026-10-03T00:00:00Z',
-			mergedAt: null,
-			current: true,
-			sessionId,
-		});
-		api.reviews.mockResolvedValue({
-			reviews: [
-				{ ...item, sessionId: 'a', title: 'Ready one', url: 'https://github.com/acme/web/pull/7', group: 'ready', checks: { passed: 2, failed: 0, pending: 0 }, comments: 3 },
-				{ ...item, sessionId: 'b', title: 'Merged one', url: 'https://github.com/acme/web/pull/5', group: 'merged', checks: { passed: 0, failed: 0, pending: 0 } },
-			],
-		});
-		api.pulls.mockImplementation(async (id: string) => ({
-			pulls: id === 'a' ? [pull('a', 7, 'Ready one', 'open')] : [pull('b', 5, 'Merged one', 'merged')],
-		}));
-		api.pull.mockImplementation(async (_id: string, number: number) => ({
-			url: `https://github.com/acme/web/pull/${number}`,
-			number,
-			repo: 'acme/web',
-			title: number === 7 ? 'Ready one' : 'Merged one',
-			body: '',
-			author: 'anton',
-			state: number === 7 ? 'open' : 'merged',
 			draft: false,
-			headBranch: 'anton/work',
-			headSha: 'abc123',
-			baseBranch: 'main',
+			comments: 0,
 			createdAt: '2026-10-03T00:00:00Z',
-			mergedAt: number === 7 ? null : '2026-10-04T00:00:00Z',
-			mergedBy: number === 7 ? null : 'anton',
-			closedAt: null,
+			updatedAt: '2026-10-03T00:00:00Z',
+			reviewing: null,
+			author: 'anton',
+			conflicts: false,
 			additions: 10,
 			deletions: 2,
-			changedFiles: 3,
-			mergeable: true,
-			approved: false,
-			commits: [],
-			checks: [],
-			discussion: [],
-		}));
+			reasons: ['anton'],
+			review: { state: 'none', head: null, reviews: 0, open: none, fixing: 0 },
+		};
+		api.reviews.mockResolvedValue({
+			viewer: 'ada',
+			inboxError: null,
+			reviews: [
+				{ ...item, sessionId: 'a', number: 7, title: 'Ready one', url: 'https://github.com/acme/web/pull/7', group: 'ready', checks: { passed: 2, failed: 0, pending: 0 }, comments: 3 },
+				{ ...item, sessionId: 'b', number: 5, title: 'Merged one', url: 'https://github.com/acme/web/pull/5', group: 'merged', checks: { passed: 0, failed: 0, pending: 0 } },
+			],
+		});
+		api.reviewPull.mockImplementation(async (url: string) => {
+			const number = Number(url.split('/').pop());
+			return {
+				url,
+				number,
+				repo: 'acme/web',
+				title: number === 7 ? 'Ready one' : 'Merged one',
+				body: '',
+				author: 'anton',
+				state: number === 7 ? 'open' : 'merged',
+				draft: false,
+				headBranch: 'anton/work',
+				headSha: 'abc123',
+				baseBranch: 'main',
+				createdAt: '2026-10-03T00:00:00Z',
+				mergedAt: number === 7 ? null : '2026-10-04T00:00:00Z',
+				mergedBy: number === 7 ? null : 'anton',
+				closedAt: null,
+				additions: 10,
+				deletions: 2,
+				changedFiles: 3,
+				mergeable: true,
+				approved: false,
+				commits: [],
+				checks: [],
+				discussion: [],
+			};
+		});
 		open('/reviews');
-		expect(await screen.findByText('Waiting on you')).toBeTruthy();
+		expect(await screen.findByRole('region', { name: 'Ready' })).toBeTruthy();
 		const row = await screen.findByRole('button', { name: /Ready one/ });
 		expect(within(row).getByText(/2 passed/)).toBeTruthy();
-		// The first open pull request is selected, and the panel shows it as the task's PR view.
+		// The first open pull request is selected, and the workspace reads it from GitHub beside the list.
 		expect(await screen.findByText('anton/work')).toBeTruthy();
 		expect(screen.getByRole('link', { name: 'Open task' })).toBeTruthy();
 
-		// The merged pull request waits under its own tab, and the panel follows the selection.
-		fireEvent.click(screen.getByRole('tab', { name: /Merged/ }));
-		expect((await screen.findAllByText('Merged one')).length).toBeGreaterThan(0);
-		expect(await screen.findByText(/Merged by anton/)).toBeTruthy();
+		// The merged pull request waits under Done, and the workspace follows the selection.
+		fireEvent.click(screen.getByRole('tab', { name: /Done/ }));
+		expect(within(await screen.findByRole('region', { name: 'Merged' })).getByText('Merged one')).toBeTruthy();
+		expect((await screen.findAllByText('Merged one')).length).toBeGreaterThan(1);
 	});
 });

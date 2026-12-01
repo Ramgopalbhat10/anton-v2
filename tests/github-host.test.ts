@@ -442,3 +442,75 @@ test('the PR detail still works when GraphQL is unreachable', async () => {
 	assert.equal(moved?.outdated, true, 'the REST heuristic still marks the line outdated');
 	assert.equal(moved?.resolved, undefined);
 });
+
+test('the review inbox is one GraphQL request, and a pull request both searches find is listed once with both reasons', async () => {
+	const calls: Array<{ url: string; body: { query?: string; variables?: Record<string, string> } }> = [];
+	const node = (number: number, extra: Record<string, unknown> = {}) => ({
+		url: `https://github.com/acme/demo/pull/${number}`,
+		number,
+		title: `Change ${number}`,
+		isDraft: false,
+		createdAt: '2026-11-01T00:00:00Z',
+		updatedAt: '2026-11-02T00:00:00Z',
+		additions: 10,
+		deletions: 2,
+		changedFiles: 3,
+		mergeable: 'MERGEABLE',
+		reviewDecision: null,
+		author: { login: 'grace' },
+		repository: { nameWithOwner: 'acme/demo' },
+		commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
+		...extra,
+	});
+	globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+		calls.push({ url: String(input), body: JSON.parse(String(init?.body ?? '{}')) });
+		const data = {
+			viewer: { login: 'ada' },
+			requested: { nodes: [node(1, { mergeable: 'CONFLICTING', reviewDecision: 'CHANGES_REQUESTED', commits: { nodes: [{ commit: { statusCheckRollup: { state: 'ERROR' } } }] } }), node(2), {}] },
+			authored: { nodes: [node(2), node(3, { author: null, commits: { nodes: [{ commit: { statusCheckRollup: null } }] } })] },
+		};
+		return new Response(JSON.stringify({ data }), { status: 200 });
+	}) as typeof fetch;
+	const inbox = await githubHost({ token: 't', apiUrl: API }).reviewInbox!();
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].url, `${API}/graphql`);
+	assert.match(calls[0].body.variables?.requested ?? '', /review-requested:@me/);
+	assert.match(calls[0].body.variables?.authored ?? '', /author:@me/);
+	assert.equal(inbox.login, 'ada');
+	assert.deepEqual(
+		inbox.pulls.map((pull) => [pull.number, pull.reasons, pull.checks, pull.conflicts, pull.decision, pull.author]),
+		[
+			[1, ['requested'], 'failed', true, 'changes-requested', 'grace'],
+			[2, ['requested', 'authored'], 'passed', false, null, 'grace'],
+			[3, ['authored'], null, false, null, 'someone'],
+		],
+		'a search hit that is not a pull request is skipped',
+	);
+});
+
+test('your review posts as one GitHub review: the verdict as its event, ranges with their first line', async () => {
+	const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+	globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+		calls.push({ url: String(input), body: JSON.parse(String(init?.body ?? '{}')) });
+		return new Response('{}', { status: 200 });
+	}) as typeof fetch;
+	await githubHost({ token: 't', apiUrl: API }).submitReview!('https://github.com/acme/demo/pull/7', {
+		verdict: 'request-changes',
+		body: ' Please split this. ',
+		commit: 'abc',
+		comments: [
+			{ path: 'src/a.ts', line: 9, startLine: 7, side: 'new', body: 'Too long.' },
+			{ path: 'src/b.ts', line: 3, side: 'old', body: 'Why removed?' },
+		],
+	});
+	assert.equal(calls[0].url, `${API}/repos/acme/demo/pulls/7/reviews`);
+	assert.deepEqual(calls[0].body, {
+		commit_id: 'abc',
+		event: 'REQUEST_CHANGES',
+		body: 'Please split this.',
+		comments: [
+			{ path: 'src/a.ts', line: 9, side: 'RIGHT', body: 'Too long.', start_line: 7, start_side: 'RIGHT' },
+			{ path: 'src/b.ts', line: 3, side: 'LEFT', body: 'Why removed?' },
+		],
+	});
+});

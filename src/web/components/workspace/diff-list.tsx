@@ -997,6 +997,7 @@ export function DiffList({
 	selected,
 	loadDiffFiles,
 	bounded = false,
+	review,
 }: {
 	files: FileDiff[];
 	empty?: string;
@@ -1007,6 +1008,8 @@ export function DiffList({
 	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; at: number } | null;
 	loadDiffFiles?: FileDiffContentsLoader;
 	bounded?: boolean;
+	/** Draft line comments: given, the lines take comments (a click in the gutter, or c on a focused line). */
+	review?: ReturnType<typeof useReviewComments>;
 }) {
 	const open = useOpenFiles(files, { virtualized: bounded });
 	const [wellRef, wellSize] = useElementSize<HTMLDivElement>();
@@ -1016,7 +1019,7 @@ export function DiffList({
 	if (files.length === 0) {
 		return <EmptyState art={<ChangesArt className="w-full max-w-[400px]" branch={branch} base={base} />} title="No changes yet" body={empty ?? 'Files the agent edits show up here as a diff.'} />;
 	}
-	const changes = <ChangeList files={files} open={open} sessionId={sessionId} narrow={narrow} foreign={foreign} selected={selected} loadDiffFiles={loadDiffFiles} />;
+	const changes = <ChangeList files={files} open={open} sessionId={sessionId} narrow={narrow} foreign={foreign} selected={selected} loadDiffFiles={loadDiffFiles} review={review} />;
 	return (
 		<FileIcons>
 			<div ref={wellRef} className={cn('in-well', bounded && 'flex min-h-0 flex-1 flex-col')}>

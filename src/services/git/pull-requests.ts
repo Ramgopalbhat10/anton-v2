@@ -139,9 +139,14 @@ export async function pullRequestDiff(id: string, number: number): Promise<strin
 }
 
 export async function pullRequestDiffFiles(id: string, number: number, input: { path: string; prevPath?: string }): Promise<DiffFileContents> {
+	const { url } = await detailRecord(id, number);
+	return diffFilesOf(url, input);
+}
+
+/** Both sides of one file the pull request changes, read from the host at its merge base and its head. */
+export async function diffFilesOf(url: string, input: { path: string; prevPath?: string }): Promise<DiffFileContents> {
 	const path = safeRelativePath(input.path);
 	const oldPath = input.prevPath ? safeRelativePath(input.prevPath) : path;
-	const { url } = await detailRecord(id, number);
 	const { git } = getProviders();
 	const info = await git.pullRequest(url);
 	const oldRef = info.baseSha ? await git.mergeBase(info.repo, info.baseSha, info.headSha).catch(() => info.baseSha!) : info.baseBranch;
