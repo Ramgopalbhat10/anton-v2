@@ -1,11 +1,12 @@
 import { unrouted } from '../../../core/model-route';
+import { isAgentProgram, runsInBackground } from '../../../core/background-gateways';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Bot, Braces, Cpu, GitPullRequest, ImagePlus, LayoutPanelTop, ListChecks, Workflow } from '@/lib/icons';
+import { Bot, Braces, Cpu, RotateCcw, GitPullRequest, ImagePlus, LayoutPanelTop, ListChecks, Workflow } from '@/lib/icons';
 import { Segmented, SegmentedItem, StatusDot } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
-import { Btn, FilterChip, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
+import { Btn, FilterChip, IconBtn, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import type { Severity } from '@/lib/api/findings';
 import { api } from '@/lib/api';
@@ -14,9 +15,11 @@ import type { ImageModelInfo, ModelInfo, Reasoning } from '@/lib/api/plans';
 import { useGeneralSettings } from './general-settings';
 import { Block, HelperModel, HELPERS, PageHeading, ReviewRulesLink, SaveState, SettingRow } from './parts';
 
-/** Web reading and screen reading go through Anton's OpenRouter ports; a compaction summary can come from any model. */
 const onOpenRouter = (model: ModelInfo) => model.id.startsWith('openrouter/');
-const seesOnOpenRouter = (model: ModelInfo) => onOpenRouter(model) && model.vision;
+/** One-off calls reach OpenRouter and the gateways and plans Anton can call itself; a compaction summary can come from any model. */
+const inBackground = (model: ModelInfo) => runsInBackground(model.id);
+/** A vendor's agent program cannot be handed a screenshot. */
+const seesInBackground = (model: ModelInfo) => inBackground(model) && model.vision && !isAgentProgram(model.id);
 
 const NO_BACKGROUND = { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null };
 
@@ -26,14 +29,14 @@ const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; inf
 		title: 'Web results',
 		help: 'Reads long web results for the agent.',
 		info: "A long web search or page is read against what the agent asked for, and the agent gets only what bears on it; the whole stays readable. It runs only when it costs less than the tokens it saves on the task's model, so never for cheap or plan models, which get the result cut instead.",
-		only: onOpenRouter,
+		only: inBackground,
 	},
 	{
 		task: 'vision',
 		title: 'Screen reading',
 		help: "Sees the screen when the task's model cannot.",
 		info: "For the computer helper: its own model reads the screen when it can see images, else the task's, else this one.",
-		only: seesOnOpenRouter,
+		only: seesInBackground,
 	},
 	{
 		task: 'compaction',
@@ -45,22 +48,22 @@ const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; inf
 		task: 'replyCheck',
 		title: 'Reply check',
 		help: 'Checks a change against its request when a reply ends.',
-		info: "One call reads the request and the diff and lists what the change misses; the agent is sent back only for those. It is used when Anton cannot call the task's own model, as with Devin, Antigravity and plan models. Without one, the agent is sent back to check its own change, a whole extra round of its conversation. A fast, cheap OpenRouter model fits.",
-		only: onOpenRouter,
+		info: "One call reads the request and the diff and lists what the change misses; the agent is sent back only for those. It runs when an agent's reply ends on a task that changed code. The task's own model does it when Anton can call it directly; this model does it for tasks on Claude Code, Cursor, Devin or Antigravity. Without one, the agent is sent back to check its own change, a whole extra round of its conversation. A fast, cheap model fits.",
+		only: inBackground,
 	},
 	{
 		task: 'reviewBrief',
 		title: 'Pull request briefs',
 		help: "Writes a pull request's brief and walkthrough on the Reviews page.",
-		info: "One call reads the pull request's description and diff and writes what it does, how its claims hold up against the code, what changed without a test, what to check by hand, and its hunks grouped into chapters to read in order. It runs once for each commit you open, and answers questions you ask about the change. A fast OpenRouter model that reads long input fits.",
-		only: onOpenRouter,
+		info: "One call reads the pull request's description and diff and writes what it does, how its claims hold up against the code, what changed without a test, what to check by hand, and its hunks grouped into chapters to read in order. It runs once for each commit you open, and answers questions you ask about the change. It runs only when you open a pull request on the Reviews page. A fast model that reads long input fits.",
+		only: inBackground,
 	},
 	{
 		task: 'secondOpinion',
 		title: 'Second opinion',
 		help: "Reads a review's critical and high findings again, with fresh eyes.",
 		info: "When a review of a pull request finds something critical or high, one call to this model reads the diff and those findings and says whether it agrees with each, and why. Bugs shows its answer beside the finding, so a fix round starts from findings two models agree on. You can also ask for one from the Bugs list. A model of another family than the reviewer's catches more of what it misses.",
-		only: onOpenRouter,
+		only: inBackground,
 	},
 ];
 
@@ -89,24 +92,24 @@ function BackgroundModel({
 }) {
 	return (
 		<SettingRow title={title} help={help} info={info}>
+			{/* It always says what it runs on: the default until a model is picked, which "Use the default" undoes. */}
 			{value ? (
-				<ModelPicker
-					value={{ model: value, reasoning }}
-					// Picking another model starts from its own default effort, as everywhere else.
-					onChange={(change) => onChange(change.model ?? value, change.reasoning !== undefined ? change.reasoning : reasoning)}
-					height={28}
-					side="bottom"
-					only={only}
-				/>
+				<>
+					<ModelPicker
+						value={{ model: value, reasoning }}
+						// Picking another model starts from its own default effort, as everywhere else.
+						onChange={(change) => onChange(change.model ?? value, change.reasoning !== undefined ? change.reasoning : reasoning)}
+						height={28}
+						side="bottom"
+						only={only}
+					/>
+					<IconBtn icon={RotateCcw} size="sm" label={`${title}: use the default`} disabled={disabled} onClick={() => onChange(null, null)} />
+				</>
+			) : fallback ? (
+				<PickerChip icon={Cpu} label={fallbackLabel} height={28} title="Runs on this until you pick another" disabled={disabled} onClick={() => onChange(fallback, null)} />
 			) : (
 				<span className="text-small text-(--text-3)">{fallbackLabel}</span>
 			)}
-			<Switch
-				checked={value !== null}
-				disabled={disabled || (!value && !fallback)}
-				onChange={(on) => onChange(on ? fallback : null, null)}
-				label={<span className="sr-only">{title} uses a model picked here</span>}
-			/>
 		</SettingRow>
 	);
 }
@@ -339,7 +342,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 				title="Background models"
 				icon={Workflow}
 				help="What Anton's own work behind the agents runs on."
-				info="Each call counts in its task's spend. Off, each uses its default, set on the server."
+				info="Each call counts in its task's spend. Each runs on its default, set on the server, until you pick another model: one on OpenRouter, Vercel, or a ChatGPT, OpenCode Go, Claude or Cursor plan."
 			>
 				{BACKGROUND.map((row) => {
 					const fallback = background.data?.defaults[row.task] ?? null;

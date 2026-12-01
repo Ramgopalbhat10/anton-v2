@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, Rows3, Scale, Table2, Target } from '@/lib/icons';
-import { type ReactNode, useState } from 'react';
-import { ArcDial } from '@/components/kit/charts';
-import { Caption, Card, CardFooter, CardSection, Segmented, SegmentedItem, SplitBar } from '@/components/kit/instrument';
+import { ChevronDown, ChevronLeft, Rows3, Scale, Table2, Target } from '@/lib/icons';
+import { type ReactNode, useId, useMemo, useState } from 'react';
+import { ArcDial, DATA_COLORS, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
+import { Caption, Card, CardFooter, CardSection, Segmented, SegmentedItem, ShareRow, SplitBar } from '@/components/kit/instrument';
 import { cn } from '@/lib/utils';
-import { EmptyState, IconBtn, Spinner } from '@/components/kit/signal';
+import { EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { PageHeading } from '@/components/settings/parts';
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import { api } from '@/lib/api';
-import type { InsightRow, ReviewInsights, SeverityOutcome, ShadowInsight } from '@/lib/api/workspace';
+import type { InsightDay, InsightRow, ReviewInsights, SeverityOutcome, ShadowInsight } from '@/lib/api/workspace';
 import { dollars } from '@/lib/format';
 
 const DAYS = [7, 30, 90] as const;
@@ -16,6 +16,7 @@ const DAYS = [7, 30, 90] as const;
 const percent = (value: number | null) => (value === null ? '–' : `${Math.round(value * 100)}%`);
 const money = (value: number | null) => (value === null ? '–' : dollars(value));
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const count = (value: number) => String(Math.round(value));
 
 /** Hours under two days, days past. */
 export function mergeTime(hours: number | null): string {
@@ -35,6 +36,9 @@ const OUTCOMES = [
 /** A model id as people say it: the last part of its path. */
 const modelName = (id: string) => (id === 'unknown' ? 'Unknown' : (id.split('/').pop() ?? id));
 
+/** How many repositories a daily chart names before the rest fold into one. */
+const CHART_SERIES = 4;
+
 function Legend({ items }: { items: Array<{ label: string; color: string; value?: ReactNode }> }) {
 	return (
 		<div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -50,18 +54,166 @@ function Legend({ items }: { items: Array<{ label: string; color: string; value?
 }
 
 
-function Tile({ label, value, note, title }: { label: string; value: string; note?: string; title?: string }) {
+/** A figure that opens its detail below the figures; the open one is marked. */
+function Tile({ label, value, note, title, open, controls, onToggle }: { label: string; value: string; note?: string; title?: string; open: boolean; controls: string; onToggle: () => void }) {
 	return (
-		<div title={title} className="flex min-w-0 flex-col gap-1.5 bg-(--bg-surface) px-4 py-3">
-			<Caption>{label}</Caption>
-			<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+		<button
+			type="button"
+			title={title}
+			aria-expanded={open}
+			aria-controls={controls}
+			onClick={onToggle}
+			className={cn(
+				'group relative flex min-w-0 flex-col gap-1.5 px-4 py-3 text-left outline-none focus-visible:z-10 focus-visible:shadow-(--focus)',
+				open ? 'bg-(--bg-hover)' : 'bg-(--bg-surface) hover:bg-(--bg-hover)',
+			)}
+		>
+			<span className="flex items-center gap-1">
+				<Caption className="min-w-0 flex-1 truncate">{label}</Caption>
+				<Icon icon={ChevronDown} size={12} className={cn('text-(--text-4) transition-transform group-hover:text-(--text-3)', open && 'rotate-180 text-(--text-3)')} />
+			</span>
+			<span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
 				<span className="in-figure text-h2 leading-[24px] text-(--text)">{value}</span>
 				{note ? <span className="in-num truncate text-micro text-(--text-3)">{note}</span> : null}
-			</div>
+			</span>
+			{open ? <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 bg-(--accent)" /> : null}
+		</button>
+	);
+}
+
+type Detail = 'precision' | 'reviews' | 'spent' | 'perFix' | 'merge';
+
+/** Each day's rows stacked by repository: the busiest few by name, the rest as one. */
+function byRepository(daily: InsightDay[], pick: (entry: InsightDay) => number): { rows: StackRow[]; series: string[] } {
+	const totals = new Map<string, number>();
+	for (const entry of daily) totals.set(entry.repo, (totals.get(entry.repo) ?? 0) + pick(entry));
+	const ranked = [...totals.entries()].filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]).map(([repo]) => repo);
+	const top = ranked.slice(0, CHART_SERIES);
+	const other = 'Other repositories';
+	const merged = new Map<string, StackRow>();
+	for (const entry of daily) {
+		const name = top.includes(entry.repo) ? entry.repo : other;
+		const row = merged.get(`${entry.day} ${name}`) ?? { day: entry.day, series: name, value: 0 };
+		row.value += pick(entry);
+		merged.set(`${entry.day} ${name}`, row);
+	}
+	return { rows: [...merged.values()], series: ranked.length > CHART_SERIES ? [...top, other] : top };
+}
+
+function DayChart({ data, metric }: { data: ReviewInsights; metric: 'reviews' | 'cost' }) {
+	const days = useMemo(() => lastDays(data.days), [data.days]);
+	const { rows, series } = useMemo(() => byRepository(data.daily, (entry) => entry[metric]), [data.daily, metric]);
+	const format = metric === 'cost' ? dollars : count;
+	return (
+		<>
+			{series.length > 1 ? <Legend items={series.map((name, index) => ({ label: name, color: DATA_COLORS[index] }))} /> : null}
+			<StackedDaysChart
+				rows={rows}
+				days={days}
+				series={series.length ? series : ['Reviews']}
+				format={format}
+				whole={metric === 'reviews'}
+				label={`${metric === 'cost' ? 'Spend on reviews' : 'Reviews posted'} per day over the last ${data.days} days, by repository`}
+				height={176}
+			/>
+		</>
+	);
+}
+
+function OutcomeChart({ data }: { data: ReviewInsights }) {
+	const days = useMemo(() => lastDays(data.days), [data.days]);
+	const rows = data.outcomes.map((entry) => ({ day: entry.day, series: OUTCOMES.find((outcome) => outcome.key === entry.status)!.label, value: entry.count }));
+	return (
+		<>
+			<Legend items={OUTCOMES.map((outcome) => ({ label: outcome.label, color: outcome.color, value: data.total[outcome.key] }))} />
+			<StackedDaysChart
+				rows={rows}
+				days={days}
+				series={OUTCOMES.map((outcome) => outcome.label)}
+				colors={OUTCOMES.map((outcome) => outcome.color)}
+				format={count}
+				whole
+				label={`Bugs found per day over the last ${data.days} days, by whether they were fixed, found invalid or are still open`}
+				height={160}
+			/>
+		</>
+	);
+}
+
+/** What a fixed bug cost in each repository and with each reviewer model, the dearest bar full. */
+function PerFix({ data }: { data: ReviewInsights }) {
+	const groups = [
+		{ label: 'By repository', rows: data.byRepo, name: (key: string) => key },
+		{ label: 'By reviewer model', rows: data.byReviewer, name: modelName },
+	];
+	const dearest = Math.max(0, ...groups.flatMap((group) => group.rows.map((row) => row.costPerFixed ?? 0)));
+	return (
+		<div className="grid gap-x-8 gap-y-3 lg:grid-cols-2">
+			{groups.map((group) => (
+				<div key={group.label} className="flex min-w-0 flex-col">
+					<Caption>{group.label}</Caption>
+					{group.rows.map((row) => (
+						<ShareRow
+							key={row.key}
+							label={group.name(row.key)}
+							sub={`${plural(row.fixed, 'fix', 'fixes')} · ${dollars(row.cost)} spent`}
+							share={dearest && row.costPerFixed !== null ? row.costPerFixed / dearest : 0}
+							value={money(row.costPerFixed)}
+						/>
+					))}
+				</div>
+			))}
 		</div>
 	);
 }
 
+const BUCKETS = [
+	{ label: '<1h', upTo: 1 },
+	{ label: '1–4h', upTo: 4 },
+	{ label: '4–24h', upTo: 24 },
+	{ label: '1–3d', upTo: 72 },
+	{ label: '3–7d', upTo: 168 },
+	{ label: '>7d', upTo: Number.POSITIVE_INFINITY },
+];
+
+/** How long merged pull requests stayed open, the median's bucket lit. */
+function MergeTimes({ hours, median }: { hours: number[]; median: number | null }) {
+	const counts = BUCKETS.map((bucket, index) => hours.filter((value) => value < bucket.upTo && (index === 0 || value >= BUCKETS[index - 1].upTo)).length);
+	const peak = Math.max(1, ...counts);
+	const medianAt = median === null ? -1 : BUCKETS.findIndex((bucket) => median < bucket.upTo);
+	if (!hours.length) return <p className="m-0 text-small text-(--text-3)">No pull request merged in these days yet.</p>;
+	return (
+		<div role="list" aria-label="Merged pull requests by time to merge" className="flex h-[132px] items-end gap-2">
+			{BUCKETS.map((bucket, index) => (
+				<div role="listitem" key={bucket.label} aria-label={`${bucket.label}: ${counts[index]}`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5">
+					<span className={cn('in-num text-micro', counts[index] ? 'text-(--text-2)' : 'text-(--text-4)')}>{counts[index]}</span>
+					<span
+						title={`${plural(counts[index], 'pull request')} merged in ${bucket.label}${index === medianAt ? ', the median' : ''}`}
+						className={cn('w-full max-w-14 rounded-mark', index === medianAt ? 'bg-(--accent)' : counts[index] ? 'bg-(--accent) opacity-40' : 'bg-(--bg-active)')}
+						style={{ height: counts[index] ? `${Math.max(6, (counts[index] / peak) * 88)}px` : '2px' }}
+					/>
+					<span className={cn('in-num text-micro whitespace-nowrap', index === medianAt ? 'text-(--text)' : 'text-(--text-3)')}>{bucket.label}</span>
+				</div>
+			))}
+		</div>
+	);
+}
+
+const DETAILS: Record<Detail, { title: string; hint: (data: ReviewInsights) => string }> = {
+	precision: { title: 'Findings by the day they were found', hint: (data) => `${plural(data.total.findings, 'bug')} found` },
+	reviews: { title: 'Reviews by day', hint: (data) => `${plural(data.total.reviews, 'review')} on ${plural(data.total.pulls, 'pull request')}` },
+	spent: { title: 'Spend by day', hint: (data) => `${dollars(data.total.cost)} in ${data.days} days` },
+	perFix: { title: 'What a fixed bug cost', hint: (data) => `${money(data.total.costPerFixed)} overall` },
+	merge: { title: 'Time to merge', hint: (data) => `median ${mergeTime(data.total.mergeHours)} over ${plural(data.mergeHours.length, 'merge')}` },
+};
+
+function DetailBody({ data, detail }: { data: ReviewInsights; detail: Detail }) {
+	if (detail === 'precision') return <OutcomeChart data={data} />;
+	if (detail === 'reviews') return <DayChart data={data} metric="reviews" />;
+	if (detail === 'spent') return <DayChart data={data} metric="cost" />;
+	if (detail === 'perFix') return <PerFix data={data} />;
+	return <MergeTimes hours={data.mergeHours} median={data.total.mergeHours} />;
+}
 
 /** Anton's last verdict on each pull request, said in a sentence: it never approves, so this is only what it would have done. */
 function shadowLine(shadow: ShadowInsight): string {
@@ -73,10 +225,13 @@ function shadowLine(shadow: ShadowInsight): string {
 	return `Anton would have approved ${shadow.wouldApprove} of the ${plural(shadow.verdicts, 'pull request')} it gave a verdict on${merged.length ? `: ${merged.join(', ')}` : ''}. It never approves on its own.`;
 }
 
-/** The headline: how often findings hold up, beside what reviews cost and how fast pull requests merge. */
+/** The headline: how often findings hold up, beside what reviews cost and how fast pull requests merge. Each figure opens its detail. */
 function Overview({ data }: { data: ReviewInsights }) {
 	const { total, shadow } = data;
 	const settled = total.fixed + total.invalid;
+	const [detail, setDetail] = useState<Detail | null>(null);
+	const panel = useId();
+	const tile = (which: Detail) => ({ open: detail === which, controls: panel, onToggle: () => setDetail((current) => (current === which ? null : which)) });
 	return (
 		<Card
 			icon={Target}
@@ -99,22 +254,40 @@ function Overview({ data }: { data: ReviewInsights }) {
 		>
 			{/* Inset a pixel so the card keeps its edge round the figures. */}
 			<div className="mx-px grid gap-px border-t border-(--line) bg-(--line) md:grid-cols-[220px_minmax(0,1fr)]">
-				<div className="flex flex-col items-center justify-center gap-2 bg-(--bg-surface) px-4 py-4">
+				<button
+					type="button"
+					aria-expanded={detail === 'precision'}
+					aria-controls={panel}
+					aria-label="Precision: show findings by day"
+					onClick={tile('precision').onToggle}
+					className={cn(
+						'relative flex flex-col items-center justify-center gap-2 px-4 py-4 outline-none focus-visible:z-10 focus-visible:shadow-(--focus)',
+						detail === 'precision' ? 'bg-(--bg-hover)' : 'bg-(--bg-surface) hover:bg-(--bg-hover)',
+					)}
+				>
 					<ArcDial label="Precision: fixed out of fixed and invalid" value={total.precision ?? 0} max={1} warnAt={2} end="plain">
 						<span className="in-figure text-h2 leading-none text-(--text)">{percent(total.precision)}</span>
 						<span className="in-caption">precision</span>
 					</ArcDial>
-					<p className="m-0 text-center text-micro text-(--text-3)">
+					<span className="text-center text-micro text-(--text-3)">
 						{settled ? `${total.fixed} fixed and ${total.invalid} invalid of ${plural(settled, 'settled finding')}` : 'No findings settled yet'}
 						{total.open ? `, ${total.open} still open` : ''}
-					</p>
+					</span>
+					{detail === 'precision' ? <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 bg-(--accent)" /> : null}
+				</button>
+				<div role="group" aria-label="Totals" className="grid grid-cols-2 gap-px">
+					<Tile label="Reviews" value={String(total.reviews)} note={plural(total.pulls, 'pull request')} {...tile('reviews')} />
+					<Tile label="Spent" value={dollars(total.cost)} note={total.costPerReview === null ? undefined : `${money(total.costPerReview)} a review`} {...tile('spent')} />
+					<Tile label="Per fixed bug" value={money(total.costPerFixed)} note={total.fixed ? plural(total.fixed, 'fix', 'fixes') : undefined} title="What reviews cost for each finding that was fixed" {...tile('perFix')} />
+					<Tile label="Median to merge" value={mergeTime(total.mergeHours)} note={`${total.merged} of ${total.pulls} merged`} title="From opening to merging, over the merged pull requests" {...tile('merge')} />
 				</div>
-				<dl aria-label="Totals" className="m-0 grid grid-cols-2 gap-px">
-					<Tile label="Reviews" value={String(total.reviews)} note={plural(total.pulls, 'pull request')} />
-					<Tile label="Spent" value={dollars(total.cost)} note={total.costPerReview === null ? undefined : `${money(total.costPerReview)} a review`} />
-					<Tile label="Per fixed bug" value={money(total.costPerFixed)} note={total.fixed ? plural(total.fixed, 'fix', 'fixes') : undefined} title="What reviews cost for each finding that was fixed" />
-					<Tile label="Median to merge" value={mergeTime(total.mergeHours)} note={`${total.merged} of ${total.pulls} merged`} title="From opening to merging, over the merged pull requests" />
-				</dl>
+			</div>
+			<div id={panel} role="region" aria-label={detail ? DETAILS[detail].title : 'Detail'} hidden={!detail}>
+				{detail ? (
+					<CardSection label={DETAILS[detail].title} hint={DETAILS[detail].hint(data)}>
+						<DetailBody data={data} detail={detail} />
+					</CardSection>
+				) : null}
 			</div>
 		</Card>
 	);

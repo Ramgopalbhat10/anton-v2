@@ -3,6 +3,7 @@ import { ChevronLeft, FolderGit2, Gauge, Minus, Plus, ShieldCheck } from '@/lib/
 import { MAX_REVIEW_RUNS } from '../../../core/review-rules';
 import { useState } from 'react';
 import { Btn, IconBtn, Spinner, Switch } from '@/components/kit/signal';
+import { StatusDot } from '@/components/kit/instrument';
 import { Block, FIELD, Note, PageHeading, SaveState, Select, SettingRow } from '@/components/settings/parts';
 import { api } from '@/lib/api';
 import type { Severity } from '@/lib/api/findings';
@@ -257,23 +258,34 @@ export function ReviewRulesView({ onBack }: { onBack: () => void }) {
 									</Btn>
 								</div>
 							)}
-							<div className="sticky bottom-0 flex items-center gap-3 border-t border-(--line) bg-(--bg-app) py-3">
-								<Btn variant="primary" size="sm" disabled={!draft || save.isPending} onClick={() => draft && save.mutate(draft)}>
-									{save.isPending ? 'Saving…' : 'Save rules'}
+							{/* The page's own footer after the last card, as in Settings › General, so it never covers one. */}
+							<div role="group" aria-label="Save changes" className="flex items-center gap-3 self-stretch border-t border-(--line) pt-4">
+								<span className="min-w-0 flex-1 text-small">
+									{draft ? (
+										<span className="inline-flex items-center gap-1.5 text-(--text-2)">
+											<StatusDot tone="accent" />
+											Unsaved changes
+										</span>
+									) : (
+										<SaveState pending={save.isPending} success={save.isSuccess} error={save.error} saved="Saved." />
+									)}
+								</span>
+								{draft && save.error ? <span className="text-small text-(--bad)">{save.error.message}</span> : null}
+								<Btn
+									size="sm"
+									variant="ghost"
+									disabled={!draft || save.isPending}
+									onClick={() => {
+										setDraft(null);
+										setVersion((count) => count + 1);
+										save.reset();
+									}}
+								>
+									Cancel
 								</Btn>
-								{draft ? (
-									<Btn
-										size="sm"
-										variant="ghost"
-										onClick={() => {
-											setDraft(null);
-											setVersion((count) => count + 1);
-										}}
-									>
-										Discard
-									</Btn>
-								) : null}
-								<SaveState pending={save.isPending} success={save.isSuccess} error={save.error} />
+								<Btn size="sm" variant="primary" disabled={!draft || save.isPending} onClick={() => draft && save.mutate(draft)}>
+									{save.isPending ? 'Saving…' : 'Save'}
+								</Btn>
 							</div>
 						</>
 					)}

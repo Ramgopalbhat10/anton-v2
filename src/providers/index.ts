@@ -47,6 +47,7 @@ import { openRouterDecisions } from './openrouter/decisions.ts';
 import { openRouterImages } from './openrouter/images.ts';
 import { openRouterKey } from './openrouter/key.ts';
 import { openRouterText } from './openrouter/text.ts';
+import { eitherText, eitherVision } from '../flue/background-models.ts';
 import { openRouterVision } from './openrouter/vision.ts';
 import { openCodeGoPlan } from './opencode-go/plan.ts';
 import type { KeySlot } from './key-slot.ts';
@@ -180,14 +181,15 @@ function production(): Providers {
 		],
 		keyPlans: [openCodeGoPlan(), cursorPlan({ dir: path.join(config.dataDir, 'cursor') })],
 		browsers: config.kernel.apiKey ? kernelBrowsers(config.kernel) : null,
+		// Other gateways' and plans' models answer too, through the agents' providers (src/flue/background-models.ts).
 		get vision() {
-			return openRouterKey() ? vision : null;
+			return eitherVision(openRouterKey() ? vision : null);
 		},
 		get images() {
 			return openRouterKey() ? images : null;
 		},
 		get text() {
-			return openRouterKey() ? text : null;
+			return eitherText(openRouterKey() ? text : null);
 		},
 		push: webPushSender(),
 		accounts: [googleSignIn()],
