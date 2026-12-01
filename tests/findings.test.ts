@@ -162,3 +162,42 @@ test("the reviewer subagent hands the agent only the findings Fix on its own pic
 	const all = reviewerHandoff(recorded, ['critical', 'high', 'medium', 'low']);
 	assert.equal(all, 'Recorded Races readers as bug-1; Stale cache as bug-2; Stray space as bug-3. Name each by its id in your answer.');
 });
+
+test('flags are kept for a person: never claimed, never sent in a fix round, and named apart from bugs', async () => {
+	await session('f10');
+	const FLAG = { title: 'Retry count may be off', path: 'src/retry.ts', line: 8, kind: 'check', severity: 'low', body: 'Could not confirm whether 0 means none.' } as const;
+	const recorded = await recordFindings('f10', 'pre-push', [FLAG, HIGH], { claim: ['critical', 'high', 'medium', 'low'] });
+	assert.deepEqual(
+		recorded.map((finding) => [finding.kind, Boolean(finding.claimedAt)]),
+		[
+			['bug', true],
+			['check', false],
+		],
+	);
+	const told = reviewerHandoff(recorded, ['critical', 'high', 'medium', 'low']);
+	assert.match(told, /bug-2 \(check this\) is the user's, not the agent's: flags are for a person to weigh\./);
+	assert.match(told, /exactly: Fix only bug-1\. bug-2 stays with the user/);
+	const body = commentBody(FLAG);
+	assert.match(body, /^\*\*Check this\*\*\n\nCould not confirm/);
+	assert.equal(severityOfComment(body), null);
+	assert.deepEqual(heldBack([{ id: 'line-9', author: 'anton', body, at: '', path: 'src/retry.ts', line: 8, replyTo: null }], ['critical', 'high', 'medium', 'low']), ['line-9']);
+});
+
+test('a reproduction travels with the finding: kept, written into its comment, and named in the handoff as what a fix must turn green', async () => {
+	await session('f11');
+	const repro = 'npx vitest run tests/cache.test.ts -t ttl\n× expected 60000, got 60';
+	const [kept] = await recordFindings('f11', 'pre-push', [{ ...HIGH, evidence: 'reproduced', repro }]);
+	assert.deepEqual([kept!.evidence, kept!.repro], ['reproduced', repro]);
+	assert.match(commentBody({ ...HIGH, evidence: 'reproduced', repro }), /\*\*Reproduction\*\* \(reproduced\):\n\n```\nnpx vitest run/);
+	assert.match(commentBody({ ...HIGH, evidence: 'traced' }), /_Evidence: traced\._$/);
+	assert.match(reviewerHandoff([kept!], ['high']), /Give each reproduction in full: A finding with a reproduction is fixed only when it passes/);
+	const [again] = await recordFindings('f11', 'pre-push', [HIGH]);
+	assert.equal(again!.repro, repro, 'a re-review that leaves it out keeps the reproduction');
+});
+
+test('a reason given with Invalid is kept as the user\'s note', async () => {
+	await session('f12');
+	const [kept] = await recordFindings('f12', 'pr', [HIGH], { prUrl: 'https://github.com/acme/bugs/pull/1' });
+	const settled = await setFindingStatus('f12', kept!.number, 'invalid', 'user', 'The TTL is in seconds on purpose');
+	assert.deepEqual([settled.status, settled.resolvedBy, settled.note], ['invalid', 'user', 'The TTL is in seconds on purpose']);
+});

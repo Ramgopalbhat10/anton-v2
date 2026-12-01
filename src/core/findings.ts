@@ -6,8 +6,24 @@ export type Severity = (typeof SEVERITIES)[number];
 /** What the agent fixes of the pull request reviewer's findings unless Settings › General says otherwise. */
 export const DEFAULT_FIX_SEVERITIES: Severity[] = ['critical', 'high', 'medium'];
 
-export const FINDING_KINDS = ['bug', 'security'] as const;
+/**
+ * `check` and `fyi` are flags, not problems to fix: something the reviewer could not confirm that a person should look at
+ * ("Check this"), or something worth knowing that needs no change. A flag never starts a fix round on its own.
+ */
+export const FINDING_KINDS = ['bug', 'security', 'check', 'fyi'] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
+export const isFlag = (kind: FindingKind | undefined | null): boolean => kind === 'check' || kind === 'fyi';
+
+/** How far the reviewer proved it: followed the code path (`traced`), or ran something that shows it (`reproduced`). */
+export const EVIDENCE = ['traced', 'reproduced'] as const;
+export type Evidence = (typeof EVIDENCE)[number];
+
+/** What a fix of a finding with a reproduction must do, wherever the fix is asked for. */
+export const REPRO_RULE =
+	'A finding with a reproduction is fixed only when it passes: add it as a test (or run its command) first and see it fail, fix the code, run it again, and answer the finding fixed only once it passes.';
+
+/** Second opinion: another model's reading of the finding. */
+export type SecondOpinion = { verdict: 'agree' | 'disagree' | 'unsure'; note: string; model: string };
 
 /** Open needs a person or the agent; fixed and invalid are settled. */
 export const FINDING_STATUSES = ['open', 'fixed', 'invalid'] as const;
@@ -19,7 +35,18 @@ export type FindingSource = 'pre-push' | 'pr';
 /** Who settled it: the agent answering it, or the user from the Bugs list. */
 export type FindingResolver = 'agent' | 'user';
 
-export type Finding = { path: string; line: number; body: string; title?: string; kind?: FindingKind; severity?: Severity; exploit?: string };
+export type Finding = {
+	path: string;
+	line: number;
+	body: string;
+	title?: string;
+	kind?: FindingKind;
+	severity?: Severity;
+	exploit?: string;
+	evidence?: Evidence;
+	/** The command run and what it printed, or a failing test the fix must turn green. */
+	repro?: string;
+};
 
 /** The id the agent answers a finding by, as answer_review_comment takes it. */
 export const findingRef = (number: number): string => `bug-${number}`;
@@ -31,11 +58,24 @@ export const FINDING_REF = /^bug-(\d+)$/;
  */
 export const FINDING_MARK = '<!-- anton-finding -->';
 
-/** The pull request line comment for a finding. Follow-ups read its severity back (`severityOfComment`). */
-export function commentBody({ kind, severity, body, exploit }: Finding): string {
-	const label = [kind === 'security' ? 'Security' : kind === 'bug' ? 'Bug' : null, severity].filter(Boolean).join(' · ');
-	return [label ? `**${label}**` : null, body.trim(), kind === 'security' && exploit?.trim() ? `**Exploit path:** ${exploit.trim()}` : null].filter(Boolean).join('\n\n');
+const FENCE = (text: string) => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((match) => match[0].length + 1)));
+
+/** The pull request line comment for a finding. Follow-ups read its severity back (`severityOfComment`), and a flag's label (`isFlagComment`). */
+export function commentBody({ kind, severity, body, exploit, evidence, repro }: Finding): string {
+	const label = isFlag(kind) ? (kind === 'check' ? 'Check this' : 'FYI') : [kind === 'security' ? 'Security' : kind === 'bug' ? 'Bug' : null, severity].filter(Boolean).join(' · ');
+	const proof = repro?.trim();
+	return [
+		label ? `**${label}**` : null,
+		body.trim(),
+		kind === 'security' && exploit?.trim() ? `**Exploit path:** ${exploit.trim()}` : null,
+		proof ? `**Reproduction** (${evidence ?? 'reproduced'}):\n\n${FENCE(proof)}\n${proof}\n${FENCE(proof)}` : evidence ? `_Evidence: ${evidence}._` : null,
+	]
+		.filter(Boolean)
+		.join('\n\n');
 }
+
+/** A line comment `commentBody` wrote for a flag (Check this, FYI): it never wakes the agent. */
+export const isFlagComment = (body: string): boolean => /^\*\*(?:Check this|FYI)\*\*/.test(body.trimStart());
 
 /** The severity of a line comment `commentBody` wrote; null for any other comment. */
 export function severityOfComment(body: string): Severity | null {
@@ -68,10 +108,10 @@ const listed = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).jo
  * ones to the user. So the findings outside `fix` reach the agent only as ids marked the user's, with no fix to follow,
  * and the answer ends on one line that says which ids the agent fixes.
  */
-export function reviewerHandoff(recorded: { number: number; title: string; severity: Severity }[], fix: readonly Severity[]): string {
-	const named = `Recorded ${recorded.map((finding) => `${finding.title} as ${findingRef(finding.number)}`).join('; ')}.`;
-	const agents = recorded.filter((finding) => fix.includes(finding.severity)).map((finding) => findingRef(finding.number));
-	const users = recorded.filter((finding) => !fix.includes(finding.severity));
+export function reviewerHandoff(recorded: { number: number; title: string; severity: Severity; kind?: FindingKind; repro?: string | null }[], fix: readonly Severity[]): string {
+	const named = `Recorded ${recorded.map((finding) => `${finding.title} as ${findingRef(finding.number)}`).join('; ')}.${recorded.some((finding) => finding.repro && !isFlag(finding.kind)) ? ` Give each reproduction in full: ${REPRO_RULE}` : ''}`;
+	const agents = recorded.filter((finding) => !isFlag(finding.kind) && fix.includes(finding.severity)).map((finding) => findingRef(finding.number));
+	const users = recorded.filter((finding) => isFlag(finding.kind) || !fix.includes(finding.severity));
 	if (users.length === 0) return `${named} Name each by its id in your answer.`;
 	const ids = users.map((finding) => findingRef(finding.number));
 	const theirs = `${listed(ids)} ${ids.length === 1 ? 'stays' : 'stay'} with the user`;
@@ -81,7 +121,7 @@ export function reviewerHandoff(recorded: { number: number; title: string; sever
 		: `Fix none of these: ${theirs}. Do not change code for ${ids.length === 1 ? 'it' : 'them'} or answer ${ids.length === 1 ? 'it' : 'them'}.`;
 	return [
 		named,
-		`${users.map((finding) => `${findingRef(finding.number)} (${finding.severity})`).join(', ')} ${users.length === 1 ? 'is' : 'are'} the user's, not the agent's: ${covers}.`,
+		`${users.map((finding) => `${findingRef(finding.number)} (${isFlag(finding.kind) ? (finding.kind === 'check' ? 'check this' : 'fyi') : finding.severity})`).join(', ')} ${users.length === 1 ? 'is' : 'are'} the user's, not the agent's: ${users.every((finding) => isFlag(finding.kind)) ? 'flags are for a person to weigh' : users.some((finding) => isFlag(finding.kind)) ? `${covers}, and flags are for a person to weigh` : covers}.`,
 		`In your answer, name each of those once by its id, severity, file and title under "Left for the user", with no fix and no how-to; report the rest in full, each by its id.`,
 		`End your answer with this line, exactly: ${last}`,
 	].join(' ');

@@ -5,7 +5,7 @@ import { type ReactNode, useMemo, useState, useSyncExternalStore } from 'react';
 import { Markdown } from '@/components/content/markdown';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
-import { BugsList, fixesMessage, SEVERITY, SeverityBars, useFindings } from '@/components/workspace/bugs';
+import { BugsList, fixesMessage, isFlag, SEVERITY, SeverityBars, useFindings } from '@/components/workspace/bugs';
 import { DiffList } from '@/components/workspace/diff-list';
 import { Ask, Brief, useBrief, Walkthrough } from '@/components/review/review-brief';
 import { MergeBox } from '@/components/workspace/pr-merge';
@@ -335,7 +335,8 @@ function AntonReview({ item, pull, onJump }: { item: ReviewItem; pull: PullReque
 function Bugs({ sessionId, item, pull, onJump, onFix }: { sessionId: string; item: ReviewItem; pull: PullRequestDetail | undefined; onJump: (finding: Finding) => void; onFix: (text: string) => void }) {
 	const found = useFindings(sessionId);
 	const bugs = ofPull(found.data?.findings ?? [], item.url);
-	const left = bugs.filter((finding) => finding.status === 'open');
+	// Flags are for you to weigh: Fix all and the counts are about the bugs.
+	const left = bugs.filter((finding) => finding.status === 'open' && !isFlag(finding));
 	const ownWork = !item.reviewing;
 	const canFix = ownWork && isOpen(pull);
 	if (!found.data) return null;

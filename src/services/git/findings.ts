@@ -6,6 +6,7 @@ import {
 	FINDING_MARK,
 	FINDING_REF,
 	findingRef,
+	isFlag,
 	type FindingResolver,
 	type FindingSource,
 	type FindingStatus,
@@ -49,12 +50,22 @@ export async function recordFindings(
 	const kept: FindingRecord[] = [];
 	const fresh: NewFinding[] = [];
 	const at = new Date().toISOString();
-	const claimed = (severity: Severity) => (meta.claim?.includes(severity) ? at : null);
+	// A flag is for a person to weigh: no reply ever claims one on its own.
+	const claimed = (severity: Severity, kind?: Finding['kind']) => (!isFlag(kind) && meta.claim?.includes(severity) ? at : null);
 	for (const finding of ordered) {
 		const again = known.find((record) => sameFinding(record, finding) && !kept.includes(record));
 		if (again) {
 			const severity = finding.severity ?? again.severity;
-			const update = { severity, body: finding.body.trim(), line: finding.line, head: meta.head ?? again.head, runId: meta.runId ?? again.runId, claimedAt: claimed(severity) ?? again.claimedAt };
+			const update = {
+				severity,
+				body: finding.body.trim(),
+				line: finding.line,
+				evidence: finding.evidence ?? again.evidence,
+				repro: finding.repro?.trim() || again.repro,
+				head: meta.head ?? again.head,
+				runId: meta.runId ?? again.runId,
+				claimedAt: claimed(severity, again.kind) ?? again.claimedAt,
+			};
 			await updateFindingRecord(again.id, update);
 			kept.push({ ...again, ...update });
 			continue;
@@ -69,9 +80,11 @@ export async function recordFindings(
 			title: titleOf(finding),
 			body: finding.body.trim(),
 			exploit: finding.exploit?.trim() || null,
+			evidence: finding.evidence ?? null,
+			repro: finding.repro?.trim() || null,
 			path: finding.path.replace(/^\.?\//, '') || null,
 			line: finding.line || null,
-			claimedAt: claimed(finding.severity ?? 'medium'),
+			claimedAt: claimed(finding.severity ?? 'medium', finding.kind),
 		});
 	}
 	const added = await insertFindingRecords(id, fresh);
@@ -163,7 +176,16 @@ export async function postFinding(id: string, number: number): Promise<FindingRe
 	if (!session?.prUrl) throw new InvalidInputError('This task has no pull request to post on yet.');
 	if (record.source === 'pr' || record.postedAt) throw new InvalidInputError(`${findingRef(number)} is already on the pull request.`);
 	if (!record.path || !record.line) throw new InvalidInputError(`${findingRef(number)} names no line to comment on.`);
-	const body = commentBody({ path: record.path, line: record.line, body: record.body, kind: record.kind, severity: record.severity, exploit: record.exploit ?? undefined });
+	const body = commentBody({
+		path: record.path,
+		line: record.line,
+		body: record.body,
+		kind: record.kind,
+		severity: record.severity,
+		exploit: record.exploit ?? undefined,
+		evidence: record.evidence ?? undefined,
+		repro: record.repro ?? undefined,
+	});
 	await getProviders().git.postReview(session.prUrl, {
 		commit: null,
 		body: `**${record.title}**, from Anton's review before the push.\n\n${FINDING_MARK}`,

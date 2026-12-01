@@ -103,6 +103,8 @@ export const config = {
 	replyCheckModel: read('ANTON_REPLY_CHECK_MODEL', 'openrouter/anthropic/claude-haiku-5.5'),
 	/** Writes a pull request's brief and walkthrough on the Reviews page, and answers questions about it; `off` leaves them out. */
 	reviewBriefModel: read('ANTON_REVIEW_BRIEF_MODEL', 'openrouter/anthropic/claude-haiku-5.5'),
+	/** Reads a review's serious findings again on a high-risk pull request and says whether it agrees; `off` leaves it out. A model of another family than the reviewer's catches what it misses. */
+	secondOpinionModel: read('ANTON_SECOND_OPINION_MODEL', 'openrouter/anthropic/claude-sonnet-5.5'),
 	/** generate_image's model when Settings › General names none and the task's model cannot draw. */
 	imageModel: read('ANTON_IMAGE_MODEL', 'openrouter/openai/gpt-image-2.5-flare'),
 	/** Flue's default of 1 hour cuts off long features mid-work. */

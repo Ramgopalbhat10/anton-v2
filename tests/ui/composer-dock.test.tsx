@@ -24,7 +24,7 @@ const changes = (text: string) => ({ source: 'saved', at: null, branch: 'anton/t
 const todos: TodoList = { updatedAt: '', todos: [{ content: 'Read the code', status: 'completed' }, { content: 'Measure renders', status: 'in_progress' }, { content: 'Open a PR', status: 'pending' }] };
 const finding = (patch: Partial<Finding>): Finding => ({
 	id: `f${patch.number}`, ref: `bug-${patch.number}`, number: 1, source: 'pre-push', runId: null, prUrl: null, severity: 'medium', kind: 'bug', title: 'A problem', body: 'Body.',
-	exploit: null, path: 'src/a.ts', line: 2, status: 'open', resolvedBy: null, note: null, commentId: null, postedAt: null, claimedAt: null, url: null, createdAt: '', updatedAt: '', ...patch,
+	exploit: null, evidence: null, repro: null, second: null, path: 'src/a.ts', line: 2, status: 'open', resolvedBy: null, note: null, commentId: null, postedAt: null, claimedAt: null, url: null, createdAt: '', updatedAt: '', ...patch,
 });
 
 function dock(id: string, seed: { changes?: string; todos?: TodoList | null; findings?: Finding[]; working?: boolean }, props: { idle?: boolean; asking?: boolean } = {}) {

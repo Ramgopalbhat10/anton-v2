@@ -14,8 +14,9 @@ import { bringCommit, OFFLINE_GIT } from './host-commits.ts';
 import { logProblem } from '../../core/log.ts';
 import { answerOf } from '../../core/review-follow-up.ts';
 import { machineFor } from '../sandbox/workspace.ts';
-import { commentBody, type Finding, SEVERITIES, severityOfComment } from '../../core/findings.ts';
+import { commentBody, type Finding, isFlag, SEVERITIES, severityOfComment } from '../../core/findings.ts';
 import { recordFindings } from './findings.ts';
+import { specialistMessage } from '../../core/review-specialists.ts';
 
 /** What any review of a change looks for, wherever its findings go. */
 export const REVIEW_RUBRIC = [
@@ -24,7 +25,9 @@ export const REVIEW_RUBRIC = [
 	"Report only problems a careful reviewer would ask to fix before merging: bugs and wrong behavior, data loss, unhandled failures that matter, changed behavior with no test where the repository tests that kind of code, and clear breaks of the repository's written rules.",
 	'Then make a security pass over the change: follow untrusted input (requests, form fields, URLs, files, headers, webhooks, other services, the environment) to where the change uses it, and look for injection (SQL, shell, template), cross-site scripting, broken authentication or authorization, server-side request forgery, path traversal, unsafe deserialization, secrets in code or logs, weak cryptography, and new dependencies or permissions that widen what can be reached.',
 	'Report a security problem only with an exploit path you traced in the code: who can trigger it, through what input, and what they gain. Give it a severity: critical (anyone can take over accounts, data or the server), high (a realistic attacker gets data or actions they should not), medium (needs unusual access or conditions), low (defense in depth).',
-	'Leave out style, naming and matters of taste unless REVIEW.md asks for them. Confirm each problem in the code before you report it, and drop anything you are not sure of.',
+	'Leave out style, naming and matters of taste unless REVIEW.md asks for them. Confirm each problem in the code before you report it, and say how: evidence traced when you followed the code path, reproduced when you ran something that shows it.',
+	'Where a test or command can show a bug, run it, and give it as repro: the command and what it printed, or the failing test to add. A fix must turn it green.',
+	'Something you suspect but could not confirm is not a bug: report it as a check flag, at low severity, saying what to look at. Something a person should know that needs no change is an fyi flag. Flags never start a fix; keep them few.',
 ].join(' ');
 
 /**
@@ -102,12 +105,21 @@ export function answersMessage(comments: PullRequestComment[]): string | null {
 	].join('\n');
 }
 
-function reviewMessage(url: string, baseSha: string, head: string, previous?: string, answers?: string | null): string {
+/** The specialist passes for the files the pull request changes (`src/core/review-specialists.ts`). */
+async function passesFor(url: string): Promise<string | null> {
+	const files = await getProviders()
+		.git.changedFiles(url)
+		.catch(() => []);
+	return specialistMessage(files.map((file) => file.path));
+}
+
+function reviewMessage(url: string, baseSha: string, head: string, previous?: string, answers?: string | null, passes?: string | null): string {
 	return [
 		`Review the pull request ${url} at ${head.slice(0, 7)}.`,
 		`The change is \`git diff ${baseSha}...${head}\` in the repository, and \`git log ${baseSha}..${head}\` lists its commits.`,
 		...(previous && previous !== head ? [`You last reviewed it at ${previous.slice(0, 7)}: what changed since is \`git diff ${previous}..${head}\`.`] : []),
 		...(answers ? [answers] : []),
+		...(passes ? [passes] : []),
 		'Call post_review once when you are done.',
 	].join('\n');
 }
@@ -165,7 +177,7 @@ export async function requestReview(id: string, { automatic }: { automatic: bool
 	if (session.stoppedAt) await updateSession(id, { stoppedAt: null });
 	started.add(id);
 	if (!session.review) {
-		await sendToAgent(id, reviewMessage(session.prUrl, session.baseSha, activity.headSha, lastReviewed.get(id), answersMessage(activity.comments)), 'reviewer');
+		await sendToAgent(id, reviewMessage(session.prUrl, session.baseSha, activity.headSha, lastReviewed.get(id), answersMessage(activity.comments), await passesFor(session.prUrl)), 'reviewer');
 		return true;
 	}
 	preparing.add(id);
@@ -189,7 +201,7 @@ async function reviewTheirs(id: string, url: string): Promise<void> {
 	if (!session) return;
 	const base = await checkOutPullRequest(session, info, machine);
 	reviewing.set(id, info.headSha);
-	await sendToAgent(id, theirReviewMessage(info, base));
+	await sendToAgent(id, theirReviewMessage(info, base, await passesFor(url)));
 	// Recorded only once the agent has the review, so one that failed to start (a spending cap, a restore) is tried again.
 	if (session.review) await updateSession(id, { errorMessage: null, reviewJson: JSON.stringify({ ...session.review, reviewedHead: info.headSha }) });
 }
@@ -213,7 +225,7 @@ async function checkOutPullRequest(session: SessionRecord, info: PullRequestInfo
 
 const MAX_DESCRIPTION = 4000;
 
-function theirReviewMessage(info: PullRequestInfo, base: string): string {
+function theirReviewMessage(info: PullRequestInfo, base: string, passes: string | null = null): string {
 	const description = info.body.slice(0, MAX_DESCRIPTION) || '(no description)';
 	return [
 		`Review pull request #${info.number}, "${info.title}" by @${info.author} (${info.url}), at ${info.headSha.slice(0, 7)}.`,
@@ -225,6 +237,7 @@ function theirReviewMessage(info: PullRequestInfo, base: string): string {
 		description,
 		'</description>',
 		'',
+		...(passes ? [passes, ''] : []),
 		'Review it as your instructions say, call post_review once, then tell me in a few lines what you found.',
 	].join('\n');
 }
@@ -236,11 +249,14 @@ export function reviewAfterPush(id: string): void {
 /** A line comment `commentBody` wrote for a low-severity finding. */
 export const isMinorFinding = (body: string): boolean => severityOfComment(body) === 'low';
 
-function headingOf(findings: Finding[]): string {
-	if (findings.length === 0) return '**Anton review:** no problems found.';
+function headingOf(all: Finding[]): string {
+	const findings = all.filter((finding) => !isFlag(finding.kind));
+	const flags = all.length - findings.length;
+	const flagged = flags ? `${flags === 1 ? '1 flag' : `${flags} flags`} to look at` : '';
+	if (findings.length === 0) return flags ? `**Anton review:** no problems found; ${flagged}.` : '**Anton review:** no problems found.';
 	const security = findings.filter((finding) => finding.kind === 'security').length;
 	const count = findings.length === 1 ? '1 problem' : `${findings.length} problems`;
-	return `**Anton review:** ${count} to fix${security ? `, ${security === findings.length ? (security === 1 ? 'a security one' : 'all security') : `${security} of them security`}` : ''}.`;
+	return `**Anton review:** ${count} to fix${security ? `, ${security === findings.length ? (security === 1 ? 'a security one' : 'all security') : `${security} of them security`}` : ''}${flags ? `; ${flagged}` : ''}.`;
 }
 
 export async function postReview(id: string, { summary, findings }: { summary: string; findings: Finding[] }): Promise<string> {
@@ -259,6 +275,9 @@ export async function postReview(id: string, { summary, findings }: { summary: s
 	started.delete(id);
 	if (head) postedHeads.set(id, head);
 	await recordFindings(id, 'pr', ordered, { prUrl: session.prUrl, head: head ?? null }).catch((error: unknown) => logProblem('warn', 'Could not keep the review findings', error, id));
+	// Loaded when used: the second opinion reads the diff through the brief's helpers, which import this module.
+	const serious = ordered.filter((finding) => !isFlag(finding.kind)).map((finding) => finding.severity ?? 'medium');
+	if (serious.length) void import('./second-opinion.ts').then(({ secondOpinionAfterReview }) => secondOpinionAfterReview(id, serious)).catch(() => undefined);
 	const done = session.review ? 'Now tell the user what you found.' : 'You are done.';
 	return clean ? `Posted: no problems found. ${done}` : `Posted ${findings.length} finding${findings.length === 1 ? '' : 's'} on the pull request. ${done}`;
 }

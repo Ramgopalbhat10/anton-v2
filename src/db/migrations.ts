@@ -222,6 +222,8 @@ export const migrations: string[][] = [
 	[
 		`CREATE TABLE IF NOT EXISTS review_briefs (url TEXT NOT NULL, head TEXT NOT NULL, json TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (url, head))`,
 	],
+	// 57: how far a review proved a finding, the reproduction a fix must turn green, and a second model's opinion of it.
+	[`ALTER TABLE review_findings ADD COLUMN evidence TEXT`, `ALTER TABLE review_findings ADD COLUMN repro TEXT`, `ALTER TABLE review_findings ADD COLUMN second_json TEXT`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

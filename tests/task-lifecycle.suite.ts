@@ -957,7 +957,7 @@ test('General settings decide how a new task starts when the launcher does not s
 	await assert.rejects(() => setGeneralSettings({ ...before, titleModel: 'vercel/plain/no-reasoning' }), /not one/);
 	await setGeneralSettings(before);
 	await assert.rejects(() => setGeneralSettings({ ...before, model: 'openrouter/nobody/unknown' }), /Unknown model/);
-	assert.deepEqual(before.backgroundModels, { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null }, 'background work uses its defaults unless a model is chosen');
+	assert.deepEqual(before.backgroundModels, { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null }, 'background work uses its defaults unless a model is chosen');
 	await assert.rejects(() => setGeneralSettings({ ...before, backgroundModels: { ...before.backgroundModels, vision: 'openrouter/plain/no-reasoning' } }), /does not read images/);
 	await assert.rejects(() => setGeneralSettings({ ...before, backgroundModels: { ...before.backgroundModels, webDigest: 'openrouter/nobody/unknown' } }), /Unknown model/);
 	await setGeneralSettings({
@@ -976,8 +976,8 @@ test('General settings decide how a new task starts when the launcher does not s
 		compactAt: null,
 		claudeCodeCompactAt: 200_000,
 		agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null },
-		backgroundModels: { webDigest: 'openrouter/plain/no-reasoning', vision: null, compaction: 'openrouter/plain/no-reasoning', replyCheck: null, reviewBrief: null },
-		backgroundReasoning: { webDigest: 'low', vision: 'high', compaction: 'medium', replyCheck: null, reviewBrief: null },
+		backgroundModels: { webDigest: 'openrouter/plain/no-reasoning', vision: null, compaction: 'openrouter/plain/no-reasoning', replyCheck: null, reviewBrief: null, secondOpinion: null },
+		backgroundReasoning: { webDigest: 'low', vision: 'high', compaction: 'medium', replyCheck: null, reviewBrief: null, secondOpinion: null },
 	});
 	const { backgroundModel, backgroundReasoning } = await import('../src/services/models/general.ts');
 	const { compactionFor } = await import('../src/services/context/context-usage.ts');
@@ -1177,6 +1177,52 @@ test('a pull request brief is written once a head, never shown a lock file, and 
 		await assert.rejects(askAboutPullRequest(url, { question: '  ', history: [] }), /Ask a question first/);
 	} finally {
 		setProviders(providers);
+	}
+});
+
+test('a second opinion reads the open findings against the diff and keeps its verdict on each', async () => {
+	const { secondOpinion } = await import('../src/services/git/second-opinion.ts');
+	const { recordFindings, findingsView } = await import('../src/services/git/findings.ts');
+	const { getProviders } = await import('../src/providers/index.ts');
+	const providers = getProviders();
+	const project = await addProject('acme/opinions');
+	const session = await sessions.createSession({ projectId: project.id, title: 'Opinions' });
+	const prUrl = 'https://github.com/acme/opinions/pull/3';
+	await updateSession(session.id, { prUrl });
+	const [high, low] = await recordFindings(
+		session.id,
+		'pr',
+		[
+			{ title: 'Drops the last row', path: 'src/page.ts', line: 4, kind: 'bug', severity: 'high', body: 'Off by one.', repro: 'npm test -- page' },
+			{ title: 'Odd name', path: 'src/page.ts', line: 9, kind: 'bug', severity: 'low', body: 'Rename it.' },
+			{ title: 'Worth a look', path: 'src/page.ts', line: 12, kind: 'fyi', severity: 'low', body: 'Uses the old helper.' },
+		],
+		{ prUrl },
+	);
+	const prompts: string[] = [];
+	setProviders({
+		...providers,
+		text: {
+			runs: () => true,
+			write: async ({ prompt }) => (
+				prompts.push(prompt), { text: JSON.stringify({ opinions: [{ ref: `bug-${high!.number}`, verdict: 'agree', note: 'Line 4 stops one short.' }] }), inputTokens: 5, outputTokens: 5, cost: 0.001 }
+			),
+		},
+	});
+	try {
+		assert.equal(await secondOpinion(session.id, { automatic: true }), 1, 'on its own it reads only the critical and high ones');
+		assert.match(prompts[0]!, /Reproduction: npm test -- page/);
+		assert.doesNotMatch(prompts[0]!, /Odd name|Worth a look/);
+		const kept = (await findingsView(session.id)).find((finding) => finding.number === high!.number);
+		assert.equal(kept?.second?.verdict, 'agree');
+		assert.equal(await secondOpinion(session.id, { automatic: true }), 0, 'one already read is not read again on its own');
+		await secondOpinion(session.id, { automatic: false });
+		assert.match(prompts[1]!, /Odd name/, 'asked by hand it reads every open bug');
+		assert.doesNotMatch(prompts[1]!, /Worth a look/, 'never a flag');
+		assert.ok(low);
+	} finally {
+		setProviders(providers);
+		await sessions.deleteSession(session.id);
 	}
 });
 
