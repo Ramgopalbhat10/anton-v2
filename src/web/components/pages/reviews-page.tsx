@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderGit2, GitPullRequest, Link2, MessageSquare, RefreshCw, ShieldCheck } from '@/lib/icons';
+import { ChartColumn, FolderGit2, GitPullRequest, Link2, MessageSquare, RefreshCw, ShieldCheck, SlidersHorizontal } from '@/lib/icons';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { BranchArt } from '@/components/marks/illustrations';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
 import { PR_ICON, PrFlag, prColor } from '@/components/marks/pr-status';
 import { ReviewWorkspace } from '@/components/review/review-workspace';
+import { ReviewRulesView } from '@/components/review/review-rules';
+import { ReviewInsightsView } from '@/components/review/review-insights';
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import { FIELD } from '@/components/settings/parts';
 import { Badge, Btn, EmptyState, FilterChip, FilterMenu, Icon, IconBtn, SearchField, Spinner } from '@/components/kit/signal';
@@ -171,7 +173,7 @@ export function linkedItem(link: string): ReviewItem | null {
 		reasons: [],
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
-		review: { state: 'none', head: null, reviews: 0, open: { critical: 0, high: 0, medium: 0, low: 0 }, fixing: 0 },
+		review: { state: 'none', head: null, reviews: 0, open: { critical: 0, high: 0, medium: 0, low: 0 }, fixing: 0, verdict: null },
 	};
 }
 
@@ -211,6 +213,13 @@ function OpenByLink({ onOpen, onClose }: { onOpen: (item: ReviewItem) => void; o
 	);
 }
 
+/** Rules and Insights take the pull request's place beside the list. `?view=rules` opens one, as Settings links it. */
+type View = 'rules' | 'insights';
+const viewFromAddress = (): View | null => {
+	const view = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('view');
+	return view === 'rules' || view === 'insights' ? view : null;
+};
+
 /** Whether the list and the pull request fit side by side: the width the layout's `md:` classes split at. */
 const sideBySide = () => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 768px)').matches;
 
@@ -225,6 +234,11 @@ export function ReviewsPage() {
 	const [selected, setSelected] = useState<string | null>(null);
 	const [linking, setLinking] = useState(false);
 	const [linked, setLinked] = useState<ReviewItem | null>(null);
+	const [view, setView] = useState<View | null>(viewFromAddress);
+	const pick = (url: string) => {
+		setView(null);
+		setSelected(url);
+	};
 	const items = useMemo(() => reviews.data?.reviews ?? [], [reviews.data]);
 	const viewer = reviews.data?.viewer ?? null;
 
@@ -260,7 +274,7 @@ export function ReviewsPage() {
 
 	return (
 		<div className="flex min-h-0 flex-1">
-			<div className={cn('flex min-h-0 min-w-0 flex-col bg-(--bg-panel) md:w-[380px] md:shrink-0 md:shadow-[-1px_0_0_var(--line)_inset]', current ? 'max-md:hidden' : 'max-md:flex-1')}>
+			<div className={cn('flex min-h-0 min-w-0 flex-col bg-(--bg-panel) md:w-[380px] md:shrink-0 md:shadow-[-1px_0_0_var(--line)_inset]', current || view ? 'max-md:hidden' : 'max-md:flex-1')}>
 				<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-2 pl-2 md:pl-4">
 					<MenuButton />
 					<nav aria-label="Where you are" className="flex min-w-0 shrink-0 items-center text-body">
@@ -284,13 +298,15 @@ export function ReviewsPage() {
 						onClick={() => void queryClient.invalidateQueries({ queryKey: ['reviews'] })}
 					/>
 					<IconBtn icon={Link2} size="sm" label="Open a pull request by its link" onClick={() => setLinking((open) => !open)} className={cn(linking && 'bg-(--bg-active) text-(--text)')} />
+					<IconBtn icon={SlidersHorizontal} size="sm" label="Review rules" aria-pressed={view === 'rules'} onClick={() => setView(view === 'rules' ? null : 'rules')} className={cn(view === 'rules' && 'bg-(--bg-active) text-(--text)')} />
+					<IconBtn icon={ChartColumn} size="sm" label="Review insights" aria-pressed={view === 'insights'} onClick={() => setView(view === 'insights' ? null : 'insights')} className={cn(view === 'insights' && 'bg-(--bg-active) text-(--text)')} />
 				</header>
 				{linking ? (
 					<OpenByLink
 						onClose={() => setLinking(false)}
 						onOpen={(item) => {
 							if (!items.some((known) => known.url === item.url)) setLinked(item);
-							setSelected(item.url);
+							pick(item.url);
 						}}
 					/>
 				) : null}
@@ -344,7 +360,7 @@ export function ReviewsPage() {
 								<div className="flex flex-col">
 									{rows.map((item, index) => (
 										<div key={item.url} className={cn(index > 0 && 'border-t border-(--line)')}>
-											<ReviewRow item={item} selected={item.url === selected} onSelect={() => setSelected(item.url)} />
+											<ReviewRow item={item} selected={!view && item.url === selected} onSelect={() => pick(item.url)} />
 										</div>
 									))}
 								</div>
@@ -353,7 +369,11 @@ export function ReviewsPage() {
 					)}
 				</div>
 			</div>
-			{current ? (
+			{view === 'rules' ? (
+				<ReviewRulesView onBack={() => setView(null)} />
+			) : view === 'insights' ? (
+				<ReviewInsightsView onBack={() => setView(null)} />
+			) : current ? (
 				<ReviewWorkspace key={current.url} item={current} viewer={viewer} onBack={() => setSelected(null)} />
 			) : flat.length ? (
 				<div className="hidden min-h-0 min-w-0 flex-1 items-center justify-center md:flex">

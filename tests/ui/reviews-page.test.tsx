@@ -18,6 +18,9 @@ const api = vi.hoisted(() => ({
 	writeReviewBrief: vi.fn(),
 	askPullRequest: vi.fn(async () => ({ answer: 'It **renames** a value.', model: 'm', cost: 0 })),
 	session: vi.fn(),
+	reviewRules: vi.fn(),
+	saveReviewRules: vi.fn(async (rules: unknown) => ({ rules })),
+	reviewInsights: vi.fn(),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 vi.mock('@tanstack/react-router', async (original) => ({
@@ -48,7 +51,7 @@ const item = (patch: Partial<ReviewItem>): ReviewItem => ({
 	reasons: ['requested'],
 	createdAt: '2026-11-01T00:00:00Z',
 	updatedAt: '2026-11-02T00:00:00Z',
-	review: { state: 'none', head: null, reviews: 0, open: none, fixing: 0 },
+	review: { state: 'none', head: null, reviews: 0, open: none, fixing: 0, verdict: null },
 	...patch,
 });
 
@@ -62,7 +65,7 @@ const BUGGY = item({
 	author: 'ada',
 	reasons: ['anton', 'authored'],
 	checks: { passed: 2, failed: 0, pending: 0 },
-	review: { state: 'reviewed', head: 'abcdef1234', reviews: 1, open: { ...none, high: 1, low: 2 }, fixing: 0 },
+	review: { state: 'reviewed', head: 'abcdef1234', reviews: 1, open: { ...none, high: 1, low: 2 }, fixing: 0, verdict: { approve: false, reasons: ['1 open finding of medium or worse'], head: 'abcdef1234', at: '2026-11-02T00:00:00Z' } },
 });
 const MERGED = item({ title: 'Old work', url: 'https://github.com/acme/demo/pull/3', number: 3, group: 'merged', sessionId: 's2', reasons: ['anton'] });
 
@@ -207,6 +210,63 @@ describe('Reviews', () => {
 		fireEvent.click(within(yours).getByRole('button', { name: 'Write a review' }));
 		fireEvent.click(within(yours).getByRole('radio', { name: 'Approve' }));
 		expect(within(yours).queryByRole('button', { name: 'Approve on GitHub' })).toBeNull();
+		expect(within(review).getByText(/Anton would not approve yet: 1 open finding of medium or worse\./)).toBeTruthy();
+		expect(within(review).getByText(/never approves on its own/)).toBeTruthy();
+	});
+
+	it('edits the default rules and gives one repository its own', async () => {
+		const { DEFAULT_RULE } = await import('../../src/core/review-rules');
+		api.reviewRules.mockResolvedValue({ rules: { default: DEFAULT_RULE, repos: {} }, repos: ['acme/demo', 'acme/billing'], gate: true });
+		setup();
+		fireEvent.click(await screen.findByRole('button', { name: 'Review rules' }));
+		const others = await screen.findByRole('switch', { name: "Other people's" });
+		fireEvent.click(others);
+		fireEvent.change(screen.getByRole('textbox', { name: 'Only these authors' }), { target: { value: 'grace, @linus' } });
+		fireEvent.change(screen.getByRole('textbox', { name: 'Only when it touches' }), { target: { value: 'src/**\n*.sql\n' } });
+		fireEvent.change(screen.getByRole('textbox', { name: 'Spend cap in dollars' }), { target: { value: '2.5' } });
+		fireEvent.click(screen.getByRole('switch', { name: 'Anton Review status' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Fewer reviews' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save rules' }));
+		await waitFor(() => expect(api.saveReviewRules).toHaveBeenCalledTimes(1));
+		expect(api.saveReviewRules.mock.calls[0]![0]).toEqual({
+			default: { ...DEFAULT_RULE, others: true, authors: ['grace', '@linus'], paths: ['src/**', '*.sql'], spendCap: 2.5, gate: true, maxReviews: 2 },
+			repos: {},
+		});
+		expect(await screen.findByText('Saved.')).toBeTruthy();
+	});
+
+	it('shows what reviews cost and how often their findings hold, and how shadow approval did', async () => {
+		const row = (key: string) => ({ key, reviews: 4, cost: 1.2, findings: 6, fixed: 3, invalid: 1, open: 2, precision: 0.75, costPerReview: 0.3, costPerFixed: 0.4, pulls: 3, merged: 2, mergeHours: 30 });
+		api.reviewInsights.mockResolvedValue({
+			days: 30,
+			since: '2026-11-01T00:00:00Z',
+			total: row('All'),
+			byRepo: [row('acme/billing')],
+			byReviewer: [row('openrouter/anthropic/claude-sonnet-5.5')],
+			shadow: { verdicts: 3, wouldApprove: 2, mergedAsIs: 1, changedAfter: 1, heldBack: 1 },
+			bySeverity: [
+				{ severity: 'critical', fixed: 0, invalid: 0, open: 0 },
+				{ severity: 'high', fixed: 3, invalid: 1, open: 2 },
+				{ severity: 'medium', fixed: 0, invalid: 0, open: 0 },
+				{ severity: 'low', fixed: 0, invalid: 0, open: 0 },
+			],
+		});
+		setup();
+		fireEvent.click(await screen.findByRole('button', { name: 'Review insights' }));
+		expect(await screen.findByRole('meter', { name: /Precision/ })).toBeTruthy();
+		expect(screen.getByText('75%', { selector: '.in-figure' })).toBeTruthy();
+		expect(screen.getByText('30h', { selector: '.in-figure' })).toBeTruthy();
+		expect(within(screen.getByRole('list', { name: 'Precision by severity' })).getAllByRole('listitem')).toHaveLength(4);
+		const byRepo = screen.getByRole('region', { name: 'By repository' });
+		expect(within(byRepo).getByRole('rowheader', { name: /acme\/billing/ })).toBeTruthy();
+		fireEvent.click(within(byRepo).getByRole('radio', { name: 'Reviewer' }));
+		const byReviewer = screen.getByRole('region', { name: 'By reviewer model' });
+		expect(within(byReviewer).getByText('claude-sonnet-5.5')).toBeTruthy();
+		fireEvent.click(within(byReviewer).getByRole('button', { name: 'Show as a table' }));
+		expect(within(byReviewer).getByRole('columnheader', { name: 'Per fixed bug' })).toBeTruthy();
+		expect(within(screen.getByRole('region', { name: 'Shadow approval' })).getByText(/1 merged though it would not/)).toBeTruthy();
+		fireEvent.click(screen.getByRole('radio', { name: '90 days' }));
+		await waitFor(() => expect(api.reviewInsights).toHaveBeenCalledWith(90));
 	});
 });
 

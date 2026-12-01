@@ -87,6 +87,17 @@ export async function listFindingRecords(sessionId: string): Promise<FindingReco
 	return result.rows.map((row) => toRecord(row as Row));
 }
 
+/** Pull request reviews' findings since `since`, across every task, each with its task's repository. */
+export async function listPullFindingsSince(since: Date): Promise<Array<FindingRecord & { repo: string | null }>> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT f.*, p.repo_full_name AS repo FROM review_findings f LEFT JOIN sessions s ON s.id = f.session_id LEFT JOIN projects p ON p.id = s.project_id
+			WHERE f.source = 'pr' AND f.created_at >= ? ORDER BY f.created_at`,
+		args: [since.toISOString()],
+	});
+	return result.rows.map((row) => ({ ...toRecord(row as Row), repo: text((row as Row).repo) }));
+}
+
 export async function getFindingRecord(sessionId: string, number: number): Promise<FindingRecord | null> {
 	const db = await appDb();
 	const result = await db.execute({ sql: 'SELECT * FROM review_findings WHERE session_id = ? AND number = ?', args: [sessionId, number] });

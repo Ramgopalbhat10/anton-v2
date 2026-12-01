@@ -3,7 +3,7 @@
 import { type AgentProps, useModel, useSandbox, useTool } from '@flue/runtime';
 import { machineSandbox } from '../flue/machine-sandbox.ts';
 import { helperModelFor } from '../services/tasks/agent-runner.ts';
-import { REVIEW_GUIDE, REVIEW_TESTS } from '../services/git/code-review.ts';
+import { REVIEW_GUIDE, REVIEW_TESTS, reviewEffortFor } from '../services/git/code-review.ts';
 import { agentCompaction } from '../services/context/context-usage.ts';
 import { fullResultTool } from '../services/context/tool-results.ts';
 import { postReviewTool } from './review-tool.ts';
@@ -24,7 +24,8 @@ const PROMPT = [
 /** Its own conversation, so the coder never sees how it reasoned, only its comments. */
 export function Reviewer({ id }: AgentProps) {
 	const { model, reasoning } = helperModelFor(id, 'reviewer') ?? modelFor(id);
-	useModel(model, { thinkingLevel: reasoning, compaction: agentCompaction(model) });
+	// The repository's review rules can set how hard it reads a pull request.
+	useModel(model, { thinkingLevel: reviewEffortFor(id) ?? reasoning, compaction: agentCompaction(model) });
 	useSandbox({
 		async createSandbox() {
 			const [machine, secrets] = await Promise.all([machineFor(id), secretsToHide(id)]);

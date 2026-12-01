@@ -352,9 +352,12 @@ export function ArcDial({
 	children,
 	size = 132,
 	ticks = 44,
+	end = 'bad',
 }: {
 	value: number;
 	max: number;
+	/** What the last tick means: a cap reached (`bad`), or only the top of a scale where more is better (`plain`). */
+	end?: 'bad' | 'plain';
 	/** Where the warning band starts, as a share of `max`. */
 	warnAt?: number;
 	label: string;
@@ -384,7 +387,7 @@ export function ArcDial({
 					const [x2, y2] = point(t, outer);
 					const warn = t >= warnAt;
 					const on = fraction > 0 && t <= fraction;
-					const stroke = t >= 1 ? 'var(--bad)' : warn ? 'var(--warn)' : on ? 'var(--accent)' : 'var(--line-strong)';
+					const stroke = t >= 1 && end === 'bad' ? 'var(--bad)' : warn ? 'var(--warn)' : on ? 'var(--accent)' : 'var(--line-strong)';
 					const opacity = on ? 0.45 + 0.55 * (t / Math.max(fraction, 1e-6)) : warn ? 0.45 : major ? 1 : 0.75;
 					return <line key={index} x1={x1} y1={y1} x2={x2} y2={y2} stroke={stroke} strokeOpacity={opacity} strokeWidth={major ? 1.5 : 1} strokeLinecap="round" />;
 				})}

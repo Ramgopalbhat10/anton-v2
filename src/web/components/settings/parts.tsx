@@ -1,8 +1,9 @@
 import type { IconComponent } from '@/lib/icons';
 import { ChevronDown } from '@/lib/icons';
 import { Children, type ReactNode } from 'react';
+import { useRouter } from '@tanstack/react-router';
 import { ModelPicker } from '@/components/composer/model-picker';
-import { Icon, InfoTip, Menu, MenuContent, MenuItem, MenuTrigger, SectionLabel, Switch } from '@/components/kit/signal';
+import { Btn, Icon, InfoTip, Menu, MenuContent, MenuItem, MenuTrigger, SectionLabel, Switch } from '@/components/kit/signal';
 import type { HelperAgent } from '@/lib/api/settings';
 import type { Reasoning } from '@/lib/api/plans';
 import { cn } from '@/lib/utils';
@@ -263,5 +264,16 @@ export function Select<T extends string | number | null>({
 			</Menu>
 			{help ? <div className="text-small text-pretty text-(--text-4)">{help}</div> : null}
 		</div>
+	);
+}
+
+/** Opens Reviews › Rules, where automatic pull request reviews are set: from the settings card, it closes the card and goes there. */
+export function ReviewRulesLink() {
+	const router = useRouter({ warn: false });
+	const href = '/reviews?view=rules';
+	return (
+		<Btn size="sm" onClick={() => (router ? void router.navigate({ href }) : window.location.assign(href))}>
+			Open review rules
+		</Btn>
 	);
 }

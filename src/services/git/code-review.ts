@@ -2,13 +2,12 @@ import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { Machine, PullRequestComment, PullRequestInfo } from '../../core/ports.ts';
 import { run } from '../../core/shell.ts';
 import type { SessionRecord } from '../../core/types.ts';
-import { getProject } from '../../db/projects.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { isWorking } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { decide, hasDecisionModel, yesOf } from '../models/decisions.ts';
-import { DEFAULT_MAX_REVIEWS, generalSettings } from '../models/general.ts';
+import { DEFAULT_MAX_REVIEWS } from '../models/general.ts';
 import { repoDir } from './git.ts';
 import { bringCommit, OFFLINE_GIT } from './host-commits.ts';
 import { logProblem } from '../../core/log.ts';
@@ -17,6 +16,14 @@ import { machineFor } from '../sandbox/workspace.ts';
 import { commentBody, type Finding, isFlag, SEVERITIES, severityOfComment } from '../../core/findings.ts';
 import { recordFindings } from './findings.ts';
 import { specialistMessage } from '../../core/review-specialists.ts';
+import type { Reasoning } from '../../core/ports.ts';
+import { ruleSkips, shadowVerdict } from '../../core/review-rules.ts';
+import { finishReviewRun, openReviewRun, pullReviewSpend, startReviewRun } from '../../db/review-runs.ts';
+import { findModel, reasoningFor } from '../models/models.ts';
+import { helperModelFor } from '../tasks/agent-runner.ts';
+import { modelFor, primeModel } from '../tasks/sessions.ts';
+import { repoRule } from './review-rules.ts';
+import { openSeverities, updateGate } from './review-gate.ts';
 
 /** What any review of a change looks for, wherever its findings go. */
 export const REVIEW_RUBRIC = [
@@ -61,7 +68,7 @@ export const REVIEW_GUIDE = [
 export const REVIEW_MARK = '<!-- anton-review -->';
 /** Follow-ups never send a clean review to the agent. */
 export const CLEAN_MARK = '<!-- anton-review:clean -->';
-/** A fix that keeps drawing findings then waits for a person, unless Settings › General › Pull request reviews says otherwise. */
+/** A fix that keeps drawing findings then waits for a person, unless the review rules say otherwise. */
 export const MAX_REVIEWS = DEFAULT_MAX_REVIEWS;
 
 export const isAntonReview = (comment: PullRequestComment) => comment.id.startsWith('review-') && (comment.body.includes(REVIEW_MARK) || comment.body.includes(CLEAN_MARK));
@@ -141,23 +148,48 @@ async function documentationOnly(id: string, url: string): Promise<boolean> {
 	return (yesOf(answers?.code) ?? 1) <= CODE_CHANGE;
 }
 
-async function reviewsOn(session: SessionRecord): Promise<boolean> {
-	if (!session.review) return (await generalSettings()).reviewPullRequests;
-	return (await getProject(session.projectId))?.reviewOthers ?? false;
+/** The reasoning the repository's rules give the reviewer subagent for its next review, when they set one. */
+const efforts = new Map<string, Reasoning>();
+export const reviewEffortFor = (id: string): Reasoning | null => efforts.get(id) ?? null;
+
+/**
+ * Why the repository's review rules (Reviews › Rules) leave this automatic review out, or null. Labels and changed files
+ * are read only when the rule names some.
+ */
+async function skippedByRule(session: SessionRecord & { prUrl: string }, activity: { author?: string; state: string }, reviews: number): Promise<string | null> {
+	const rule = await repoRule(session.repo);
+	const { git } = getProviders();
+	const labels = rule.labels.length || rule.skipLabels.length ? ((await git.pullRequest(session.prUrl).catch(() => null))?.labels ?? []) : null;
+	const paths = rule.paths.length ? ((await git.changedFiles(session.prUrl).catch(() => null))?.map((file) => file.path) ?? null) : null;
+	const spent = rule.spendCap === null ? 0 : await pullReviewSpend(session.prUrl).catch(() => 0);
+	return ruleSkips(rule, { own: !session.review, author: session.review?.author ?? activity.author ?? '', draft: activity.state === 'draft', labels, paths, reviews, spent });
 }
 
-/** Settings › General › Pull request reviews: how many automatic reviews one pull request gets, the first when it opens. */
-async function reviewsLeft(session: SessionRecord, reviewed: number): Promise<boolean> {
-	const most = (await generalSettings()).maxReviews;
-	return reviewed < most && !(most === 1 && session.review?.reviewedHead);
+/** Sets the reviewer's reasoning from the rules, and notes the review for Insights. */
+async function startRun(session: SessionRecord & { prUrl: string }, head: string, automatic: boolean): Promise<void> {
+	const rule = await repoRule(session.repo);
+	const own = !session.review;
+	const model = own ? (helperModelFor(session.id, 'reviewer') ?? modelFor(session.id)).model : session.model;
+	if (own) {
+		if (rule.effort) efforts.set(session.id, reasoningFor(await findModel(model).catch(() => undefined), rule.effort));
+		else efforts.delete(session.id);
+	} else if (rule.effort && rule.effort !== session.reasoning) {
+		await updateSession(session.id, { reasoning: rule.effort });
+		await primeModel(session.id);
+	}
+	await startReviewRun({ sessionId: session.id, repo: session.repo, prUrl: session.prUrl, head, model, automatic }).catch((error: unknown) => logProblem('warn', 'Could not note the review', error, session.id));
+	if (rule.gate) void updateGate(session.id, { running: true, head }).catch((error: unknown) => logProblem('warn', 'Could not set the Anton Review status', error, session.id));
 }
 
-/** Automatic requests follow the settings, skip documentation-only changes and stop after the number Settings › General allows (MAX_REVIEWS unless changed); asking by hand always reviews. */
+/** Automatic requests follow the review rules, skip documentation-only changes and stop after the rules' number of reviews or spend; asking by hand always reviews. */
 export async function requestReview(id: string, { automatic }: { automatic: boolean }): Promise<boolean> {
 	const session = await getSessionRecord(id);
 	if (!session) throw new NotFoundError('Session not found');
 	if (!session.prUrl) throw new InvalidInputError('This task has no pull request to review.');
-	if (automatic && !(await reviewsOn(session))) return false;
+	if (automatic) {
+		const rule = await repoRule(session.repo);
+		if (session.review ? !rule.others : !rule.own) return false;
+	}
 	// A reply the user stopped is not reviewed on its own; asking by hand still is.
 	if (automatic && session.stoppedAt) return false;
 	if (session.review && (isWorking(id) || preparing.has(id))) {
@@ -170,12 +202,20 @@ export async function requestReview(id: string, { automatic }: { automatic: bool
 		throw new InvalidInputError(`The pull request is ${activity.state}.`);
 	}
 	if (automatic && session.review?.reviewedHead === activity.headSha) return false;
-	if (automatic && !(await reviewsLeft(session, activity.comments.filter(isAntonReview).length))) return false;
-	if (automatic && (await documentationOnly(id, session.prUrl))) return false;
+	if (automatic) {
+		const reviews = activity.comments.filter(isAntonReview).length || (session.review?.reviewedHead ? 1 : 0);
+		const prUrl = session.prUrl;
+		if ((await skippedByRule({ ...session, prUrl }, activity, reviews)) || (await documentationOnly(id, prUrl))) {
+			// The head moved on without a review: the status follows the findings still open.
+			void updateGate(id).catch((error: unknown) => logProblem('warn', 'Could not set the Anton Review status', error, id));
+			return false;
+		}
+	}
 	reviewing.set(id, activity.headSha);
 	// Asking for a review by hand after a stop is the user's next move: the task is working again.
 	if (session.stoppedAt) await updateSession(id, { stoppedAt: null });
 	started.add(id);
+	await startRun({ ...session, prUrl: session.prUrl }, activity.headSha, automatic);
 	if (!session.review) {
 		await sendToAgent(id, reviewMessage(session.prUrl, session.baseSha, activity.headSha, lastReviewed.get(id), answersMessage(activity.comments), await passesFor(session.prUrl)), 'reviewer');
 		return true;
@@ -259,6 +299,27 @@ function headingOf(all: Finding[]): string {
 	return `**Anton review:** ${count} to fix${security ? `, ${security === findings.length ? (security === 1 ? 'a security one' : 'all security') : `${security} of them security`}` : ''}${flags ? `; ${flagged}` : ''}.`;
 }
 
+/** Notes what the review found and, when the rules ask, whether Anton would approve the pull request now; then sets its status. */
+async function finishRun(id: string, prUrl: string, repo: string, findings: Finding[]): Promise<void> {
+	const rule = await repoRule(repo);
+	const run = await openReviewRun(id);
+	let verdict = null;
+	if (rule.shadowApprove) {
+		const activity = await getProviders().git.pullRequestActivity(prUrl).catch(() => null);
+		if (activity) {
+			verdict = shadowVerdict({
+				open: await openSeverities(id, prUrl),
+				checksFailed: activity.checks.filter((check) => check.status === 'failed').length,
+				conflicts: activity.conflicts ?? false,
+				draft: activity.state === 'draft',
+			});
+		}
+	}
+	const flags = findings.filter((finding) => isFlag(finding.kind)).length;
+	if (run) await finishReviewRun(run.id, { findings: findings.length - flags, flags, verdict });
+	if (rule.gate) await updateGate(id);
+}
+
 export async function postReview(id: string, { summary, findings }: { summary: string; findings: Finding[] }): Promise<string> {
 	const session = await getSessionRecord(id);
 	if (!session?.prUrl) throw new NotFoundError('This task has no pull request');
@@ -275,6 +336,8 @@ export async function postReview(id: string, { summary, findings }: { summary: s
 	started.delete(id);
 	if (head) postedHeads.set(id, head);
 	await recordFindings(id, 'pr', ordered, { prUrl: session.prUrl, head: head ?? null }).catch((error: unknown) => logProblem('warn', 'Could not keep the review findings', error, id));
+	efforts.delete(id);
+	await finishRun(id, session.prUrl, session.repo, ordered).catch((error: unknown) => logProblem('warn', 'Could not note the review', error, id));
 	// Loaded when used: the second opinion reads the diff through the brief's helpers, which import this module.
 	const serious = ordered.filter((finding) => !isFlag(finding.kind)).map((finding) => finding.severity ?? 'medium');
 	if (serious.length) void import('./second-opinion.ts').then(({ secondOpinionAfterReview }) => secondOpinionAfterReview(id, serious)).catch(() => undefined);

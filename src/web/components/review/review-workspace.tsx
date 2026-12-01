@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ChevronLeft, ChevronRight, Github, MessageSquare, RotateCw, ShieldCheck, Wrench, X } from '@/lib/icons';
+import { ChevronLeft, ChevronRight, Github, MessageSquare, RotateCw, Scale, ShieldCheck, Wrench, X } from '@/lib/icons';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Markdown } from '@/components/content/markdown';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
@@ -373,6 +373,7 @@ function AntonReview({ item, pull, onJump }: { item: ReviewItem; pull: PullReque
 					<p className="m-0 text-micro text-(--text-3)">A review runs in a task of its own, with the pull request checked out read-only, and posts its findings on GitHub.</p>
 				)}
 				{start.isSuccess && !item.sessionId ? <p className="m-0 text-micro text-(--text-3)">Started. It shows here as Anton reads it.</p> : null}
+				{item.review.verdict && !finished && state !== 'running' ? <ShadowVerdict verdict={item.review.verdict} head={pull?.headSha ?? null} /> : null}
 				{error ? <p className="m-0 text-small text-(--bad)">{error.message}</p> : null}
 			</RailCard>
 			{item.sessionId ? <Bugs sessionId={item.sessionId} item={item} pull={pull} onJump={onJump} onFix={(text) => {
@@ -380,6 +381,21 @@ function AntonReview({ item, pull, onJump }: { item: ReviewItem; pull: PullReque
 				void navigate({ to: '/agents/$sessionId', params: { sessionId: item.sessionId! }, search: { app: 'code' } });
 			}} /> : null}
 		</>
+	);
+}
+
+/** Shadow approval: what Anton would do with the pull request after its last review. It only records; it never approves. */
+function ShadowVerdict({ verdict, head }: { verdict: NonNullable<ReviewItem['review']['verdict']>; head: string | null }) {
+	const stale = Boolean(head && verdict.head && head !== verdict.head);
+	return (
+		<p className="m-0 flex items-start gap-2 text-small" title="Shadow approval: Anton notes whether it would approve after each review, and never approves or merges. Review rules turn it off.">
+			<Icon icon={verdict.approve ? ShieldCheck : Scale} size={13} className={cn('mt-0.5 shrink-0', verdict.approve ? 'text-(--ok)' : 'text-(--text-3)')} />
+			<span className="text-(--text-2)">
+				{verdict.approve ? 'Anton would approve this.' : `Anton would not approve yet: ${verdict.reasons.join(', ')}.`}
+				{stale ? <span className="text-(--text-4)"> That was before the latest commits.</span> : null}
+				<span className="text-(--text-4)"> It never approves on its own.</span>
+			</span>
+		</p>
 	);
 }
 

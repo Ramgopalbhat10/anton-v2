@@ -112,7 +112,7 @@ describe('Tasks and Reviews', () => {
 			additions: 10,
 			deletions: 2,
 			reasons: ['anton'],
-			review: { state: 'none', head: null, reviews: 0, open: none, fixing: 0 },
+			review: { state: 'none', head: null, reviews: 0, open: none, fixing: 0, verdict: null },
 		};
 		api.reviews.mockResolvedValue({
 			viewer: 'ada',

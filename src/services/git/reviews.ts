@@ -3,6 +3,7 @@ import { isFlag, SEVERITIES, type Severity } from '../../core/findings.ts';
 import type { SessionRecord } from '../../core/types.ts';
 import { logProblem } from '../../core/log.ts';
 import { listFindingRecords } from '../../db/review-findings.ts';
+import { latestPostedRun } from '../../db/review-runs.ts';
 import { listSessionRecords } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { isAntonReview, reviewProgress } from './code-review.ts';
@@ -24,6 +25,8 @@ export type ReviewState = {
 	reviews: number;
 	open: Record<Severity, number>;
 	fixing: number;
+	/** Shadow approval after its latest review: whether Anton would approve it, and why not. It never approves. */
+	verdict: { approve: boolean; reasons: string[]; head: string | null; at: string } | null;
 };
 
 export type ReviewItem = {
@@ -106,10 +109,10 @@ async function inbox(): Promise<{ login: string | null; pulls: InboxPullRequest[
 
 const none = (): Record<Severity, number> => Object.fromEntries(SEVERITIES.map((severity) => [severity, 0])) as Record<Severity, number>;
 
-export const NO_REVIEW: ReviewState = { state: 'none', head: null, reviews: 0, open: none(), fixing: 0 };
+export const NO_REVIEW: ReviewState = { state: 'none', head: null, reviews: 0, open: none(), fixing: 0, verdict: null };
 
 async function reviewStateOf(session: SessionRecord, url: string, activity: PullRequestActivity | null): Promise<ReviewState> {
-	const records = await listFindingRecords(session.id).catch(() => []);
+	const [records, run] = await Promise.all([listFindingRecords(session.id).catch(() => []), latestPostedRun(url).catch(() => null)]);
 	const open = none();
 	let fixing = 0;
 	// Those found before the pull request opened belong to the one the task works on.
@@ -129,7 +132,8 @@ async function reviewStateOf(session: SessionRecord, url: string, activity: Pull
 			: head || reviews > 0 || records.some((record) => record.prUrl === url)
 				? 'reviewed'
 				: 'none';
-	return { state, head, reviews, open, fixing };
+	const verdict = run?.verdict ? { ...run.verdict, head: run.head, at: run.postedAt ?? run.startedAt } : null;
+	return { state, head, reviews, open, fixing, verdict };
 }
 
 async function taskItem(session: SessionRecord): Promise<ReviewItem> {

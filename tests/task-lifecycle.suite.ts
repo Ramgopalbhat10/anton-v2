@@ -12,6 +12,7 @@ import { WebSocket } from 'ws';
 import type {
 	AcquireRequest,
 	ChangedFile,
+	CommitStatusInput,
 	DecisionModel,
 	GitHost,
 	Issue,
@@ -135,6 +136,8 @@ const fakeHost: GitHost = {
 		return new Uint8Array(execFileSync('git', ['cat-file', 'blob', sha], { cwd: remote }));
 	},
 	postReview: async (url, review) => void reviews.push({ url, ...review }),
+	setCommitStatus: async (repo, sha, status) => void statuses.push({ repo, sha, ...status }),
+	pullRequestTimes: async () => ({ state: activity.state, createdAt: '2026-10-01T00:00:00Z', mergedAt: activity.state === 'merged' ? '2026-10-01T06:00:00Z' : null, headSha: activity.headSha }),
 	reviewInbox: async () => inbox,
 	submitReview: async (url, review) => void submitted.push({ url, ...review }),
 	answerComment: async (url, comment, body, resolve) => void answers.push({ url, comment, body, resolve }),
@@ -155,6 +158,8 @@ async function waitFor(ready: () => boolean): Promise<void> {
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
 }
+/** Commit statuses Anton set, Anton Review's among them. */
+const statuses: Array<{ repo: string; sha: string } & CommitStatusInput> = [];
 /** Reviews Anton posted on pull requests. */
 const reviews: Array<{ url: string } & ReviewInput> = [];
 const answers: Array<{ url: string; comment: string; body: string; resolve: boolean }> = [];
@@ -1222,6 +1227,85 @@ test('a second opinion reads the open findings against the diff and keeps its ve
 		assert.ok(low);
 	} finally {
 		setProviders(providers);
+		await sessions.deleteSession(session.id);
+	}
+});
+
+test('review rules pick which pushes Anton reviews, cap their spend, gate the merge and record shadow approval', async () => {
+	const { requestReview, postReview, reviewEffortFor } = await import('../src/services/git/code-review.ts');
+	const { setReviewRules, reviewRules } = await import('../src/services/git/review-rules.ts');
+	const { updateGate } = await import('../src/services/git/review-gate.ts');
+	const { setFindingStatus } = await import('../src/services/git/findings.ts');
+	const { reviewInsights } = await import('../src/services/git/review-insights.ts');
+	const { DEFAULT_RULE } = await import('../src/core/review-rules.ts');
+	const { setSetting } = await import('../src/db/settings.ts');
+	const project = await addProject('acme/ruled');
+	const session = await sessions.createSession({ projectId: project.id, title: 'Ruled' });
+	const prUrl = 'https://github.com/acme/ruled/pull/5';
+	await updateSession(session.id, { prUrl });
+	const ours = (labels: string[]): PullRequestInfo => ({
+		url: prUrl, number: 5, title: 'Ruled', author: 'anton', trusted: true, draft: false, headBranch: 'anton/ruled', headSha: 'r-1', updatedAt: '', repo: 'acme/ruled', body: '', state: 'open', baseBranch: 'main', commits: [], labels,
+	});
+	try {
+		const saved = await setReviewRules({
+			default: DEFAULT_RULE,
+			repos: { 'Acme/Ruled': { ...DEFAULT_RULE, paths: ['src/**'], skipLabels: ['no-review'], gate: true, gateAt: 'high', spendCap: 0.5, effort: 'high' } },
+		});
+		assert.deepEqual(Object.keys(saved.repos), ['acme/ruled'], 'repositories are keyed the same whatever their case');
+		assert.equal((await reviewRules()).repos['acme/ruled']?.spendCap, 0.5);
+		statuses.length = 0;
+		reviewRequests.length = 0;
+		activity = { state: 'open', headSha: 'r-1', checks: [{ name: 'ci', status: 'pending', summary: '', url: '' }], comments: [], author: 'anton' };
+		pulls = [ours(['no-review'])];
+		changed = [{ path: 'src/app.ts', patch: '@@ -1 +1 @@\n-a\n+b' }];
+		assert.equal(await requestReview(session.id, { automatic: true }), false, 'a label the rule skips');
+		pulls = [ours([])];
+		changed = [{ path: 'docs/guide.md', patch: '@@ -1 +1 @@\n-a\n+b' }];
+		assert.equal(await requestReview(session.id, { automatic: true }), false, 'a change outside the paths the rule names');
+		assert.deepEqual(statuses.at(-1), { repo: 'acme/ruled', sha: 'r-1', context: 'Anton Review', state: 'success', description: 'No open findings.', targetUrl: prUrl }, 'the head still gets a status');
+		changed = [{ path: 'src/app.ts', patch: '@@ -1 +1 @@\n-a\n+b' }];
+		assert.equal(await requestReview(session.id, { automatic: true }), true);
+		assert.equal(reviewRequests.length, 1);
+		await waitFor(() => statuses.at(-1)?.state === 'pending');
+		assert.ok(reviewEffortFor(session.id), 'the rule sets how hard the reviewer reads');
+
+		await addSessionUsage(session.id, { inputTokens: 10, outputTokens: 10, cost: 0.6 });
+		await postReview(session.id, { summary: '', findings: [{ path: 'src/app.ts', line: 1, kind: 'bug', severity: 'high', body: 'Drops the row.' }] });
+		assert.equal(reviewEffortFor(session.id), null);
+		assert.equal(statuses.at(-1)?.state, 'failure');
+		assert.match(statuses.at(-1)!.description, /1 high or worse finding is open/);
+		assert.equal(reviews.at(-1)?.url, prUrl, 'shadow approval only records; the review is posted as a comment');
+		const queue = await (await import('../src/services/git/reviews.ts')).reviewQueue();
+		const row = queue.reviews.find((item) => item.url === prUrl);
+		assert.deepEqual(row?.review.verdict?.reasons, ['1 open finding of medium or worse'], 'running checks do not hold it back');
+		assert.equal(row?.review.verdict?.approve, false);
+
+		activity = { ...activity, headSha: 'r-2' };
+		assert.equal(await requestReview(session.id, { automatic: true }), false, 'its reviews spent past the cap');
+		assert.equal(await requestReview(session.id, { automatic: false }), true, 'asking by hand still reviews');
+		const [finding] = await (await import('../src/db/review-findings.ts')).listFindingRecords(session.id);
+		await setFindingStatus(session.id, finding!.number, 'fixed', 'user');
+		await updateGate(session.id);
+		assert.deepEqual([statuses.at(-1)?.sha, statuses.at(-1)?.state], ['r-2', 'success'], 'the gate opens once the finding is settled');
+		await addSessionUsage(session.id, { inputTokens: 1, outputTokens: 1, cost: 0.1 });
+		await postReview(session.id, { summary: '', findings: [] });
+
+		activity = { ...activity, state: 'merged' };
+		const insights = await reviewInsights(30);
+		const repo = insights.byRepo.find((entry) => entry.key === 'acme/ruled');
+		assert.equal(repo?.reviews, 2);
+		assert.ok(Math.abs(repo!.cost - 0.7) < 1e-9);
+		assert.equal(repo?.findings, 1);
+		assert.equal(repo?.fixed, 1);
+		assert.equal(repo?.precision, 1);
+		assert.ok(Math.abs(repo!.costPerFixed! - 0.7) < 1e-9);
+		assert.equal(repo?.mergeHours, 6);
+		assert.equal(insights.shadow.mergedAsIs, 1, 'its last review would have approved the head that merged');
+	} finally {
+		await setSetting('reviewRules', null);
+		activity = { state: 'open', headSha: 'sha-1', checks: [], comments: [] };
+		pulls = [];
+		changed = [];
 		await sessions.deleteSession(session.id);
 	}
 });
