@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
 	setPinnedModels: vi.fn(),
 	imageModels: vi.fn(),
 	modelEndpoints: vi.fn(),
+	backgroundModelDefaults: vi.fn(),
 }));
 
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -44,6 +45,7 @@ function page(settings: object = general, models: object[] = []) {
 			{ id: 'openrouter/google/gemini-3.1-flash-image', name: 'Gemini 3.1 Flash Image', vendor: 'Google', description: '', references: 14, aspectRatios: [], transparent: false },
 		],
 	});
+	api.backgroundModelDefaults.mockResolvedValue({ defaults: { webDigest: null, vision: null, compaction: null, replyCheck: 'openrouter/acme/model', reviewBrief: null, secondOpinion: null } });
 	api.saveGeneralSettings.mockImplementation(async (settings: typeof general) => settings);
 	return renderWithQueries(<GeneralPage />);
 }
@@ -62,7 +64,8 @@ describe('General settings', () => {
 			expect(screen.queryByRole('option', { name: /Plan/ })).toBeNull();
 			expect(screen.queryByRole('radiogroup', { name: 'Reasoning effort' })).toBeNull();
 		}
-		if (caller === 'webDigest' || caller === 'vision' || caller === 'replyCheck' || caller === 'reviewBrief' || caller === 'secondOpinion') expect(screen.queryByRole('option', { name: /Plan/ })).toBeNull();
+		// Background calls reach a ChatGPT plan's models through the agents' providers, not only OpenRouter's.
+		if (caller === 'webDigest' || caller === 'vision' || caller === 'replyCheck' || caller === 'reviewBrief' || caller === 'secondOpinion') expect(screen.getByRole('option', { name: /Plan/ })).toBeTruthy();
 		await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
 		await userEvent.click(screen.getByRole('menuitem', { name: /Latency/ }));
 		await userEvent.keyboard('{Escape}');
@@ -73,6 +76,15 @@ describe('General settings', () => {
 			: callers.slice(2, 7).includes(caller) ? { agentModels: { ...helpers, [caller]: { model: routed, reasoning: 'low' } } }
 			: { backgroundModels: { ...settings.backgroundModels, [caller]: routed } };
 		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, ...patch }));
+	});
+	it('says what a background task runs on, and goes back to its default', async () => {
+		const gatewayModel = { id: 'openrouter/acme/model', name: 'Gateway', vendor: 'Acme', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: [], defaultReasoning: null };
+		page(general, [gatewayModel]);
+		const chip = await screen.findByRole('button', { name: 'Default · Gateway' });
+		fireEvent.click(chip);
+		fireEvent.click(await screen.findByRole('button', { name: 'Reply check: use the default' }));
+		expect(await screen.findByRole('button', { name: 'Default · Gateway' })).toBeTruthy();
+		expect(api.saveGeneralSettings).not.toHaveBeenCalled();
 	});
 	it('retains helper effort when changing context and Fast variants', async () => {
 		const base = { ...gateway, id: 'openai/plan', name: 'Plan', subscription: 'ChatGPT' };

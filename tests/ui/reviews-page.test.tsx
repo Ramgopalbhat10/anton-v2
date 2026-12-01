@@ -226,7 +226,7 @@ describe('Reviews', () => {
 		fireEvent.change(screen.getByRole('textbox', { name: 'Spend cap in dollars' }), { target: { value: '2.5' } });
 		fireEvent.click(screen.getByRole('switch', { name: 'Anton Review status' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Fewer reviews' }));
-		fireEvent.click(screen.getByRole('button', { name: 'Save rules' }));
+		fireEvent.click(within(screen.getByRole('group', { name: 'Save changes' })).getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(api.saveReviewRules).toHaveBeenCalledTimes(1));
 		expect(api.saveReviewRules.mock.calls[0]![0]).toEqual({
 			default: { ...DEFAULT_RULE, others: true, authors: ['grace', '@linus'], paths: ['src/**', '*.sql'], spendCap: 2.5, gate: true, maxReviews: 2 },
@@ -244,6 +244,12 @@ describe('Reviews', () => {
 			byRepo: [row('acme/billing')],
 			byReviewer: [row('openrouter/anthropic/claude-sonnet-5.5')],
 			shadow: { verdicts: 3, wouldApprove: 2, mergedAsIs: 1, changedAfter: 1, heldBack: 1 },
+			daily: [{ day: '2026-11-30', repo: 'acme/billing', reviews: 4, cost: 1.2 }],
+			outcomes: [
+				{ day: '2026-11-30', status: 'fixed', count: 3 },
+				{ day: '2026-11-30', status: 'invalid', count: 1 },
+			],
+			mergeHours: [20, 40],
 			bySeverity: [
 				{ severity: 'critical', fixed: 0, invalid: 0, open: 0 },
 				{ severity: 'high', fixed: 3, invalid: 1, open: 2 },
@@ -257,6 +263,16 @@ describe('Reviews', () => {
 		expect(screen.getByText('75%', { selector: '.in-figure' })).toBeTruthy();
 		expect(screen.getByText('30h', { selector: '.in-figure' })).toBeTruthy();
 		expect(within(screen.getByRole('list', { name: 'Precision by severity' })).getAllByRole('listitem')).toHaveLength(4);
+		// Each figure opens its detail, and a second click closes it.
+		const merge = screen.getByRole('button', { name: /Median to merge/ });
+		fireEvent.click(merge);
+		expect(merge.getAttribute('aria-expanded')).toBe('true');
+		expect(within(screen.getByRole('list', { name: 'Merged pull requests by time to merge' })).getByRole('listitem', { name: '1–3d: 1' })).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: /Spent/ }));
+		expect(screen.getByRole('figure', { name: /Spend on reviews per day/ })).toBeTruthy();
+		expect(merge.getAttribute('aria-expanded')).toBe('false');
+		fireEvent.click(screen.getByRole('button', { name: /Precision: show findings by day/ }));
+		expect(screen.getByRole('figure', { name: /Bugs found per day/ })).toBeTruthy();
 		const byRepo = screen.getByRole('region', { name: 'By repository' });
 		expect(within(byRepo).getByRole('rowheader', { name: /acme\/billing/ })).toBeTruthy();
 		fireEvent.click(within(byRepo).getByRole('radio', { name: 'Reviewer' }));

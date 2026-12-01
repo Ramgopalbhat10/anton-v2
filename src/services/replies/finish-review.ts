@@ -15,6 +15,7 @@ import { liveMachine } from '../sandbox/workspace.ts';
 import { endsOnUser } from './asks.ts';
 import { coversRequest } from './small-change.ts';
 import { backgroundModel } from '../models/general.ts';
+import { isAgentProgram } from '../../core/background-gateways.ts';
 import { passedJobs } from '../sandbox/background-jobs.ts';
 import { passedChecks, passedNote } from './passed-checks.ts';
 
@@ -346,7 +347,8 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 	// Anton can call only some models itself; for the rest (a plan, Devin, Antigravity) a background model reads the change, and the
 	// agent checks it alone only without one: that is a whole round of its conversation, which in Nov 2026 changed a file in 7 of 53.
 	const helper = deps.checker?.() ?? null;
-	const checker = writer?.runs(model) ? model : writer && helper && helper !== 'off' && writer.runs(helper) ? helper : null;
+	// A task on an agent program (Claude Code, Cursor) is not asked through it: that is a slow start on the plan's limits.
+	const checker = writer?.runs(model) && !isAgentProgram(model) ? model : writer && helper && helper !== 'off' && writer.runs(helper) ? helper : null;
 	const passed = () => deps.passed?.(id) ?? [];
 	let byHelper = false;
 	try {

@@ -1,4 +1,4 @@
-import { setProvider } from '@flue/runtime';
+import { registerProvider as setProvider } from '../flue/background-models.ts';
 import { claudeCodeProvider, cursorProvider, runtimeProvider } from '../flue/claude-code-models.ts';
 import { liveOpenRouterProvider, liveVercelProvider } from '../flue/live-models.ts';
 import { openCodeGoProvider } from '../flue/opencode-go-models.ts';
@@ -9,6 +9,7 @@ import { routedModels } from '../services/tasks/sessions.ts';
 import { gatewayKey, gatewayKeyOf, gatewayToken, planKey, planRuntime, runtimeFor, runtimeHooks } from '../services/models/subscriptions.ts';
 
 // Registered once at load; each agent imports this file for its side effect. No `'use agent'`: it defines no agent.
+// Each goes to Flue for the agents and to the background models' registry for one-off calls.
 
 /** An ACP agent's conversation holds a Modal container and no prompt cache worth keeping, unlike Claude Code's hour. */
 const ACP_IDLE_MS = 5 * 60_000;

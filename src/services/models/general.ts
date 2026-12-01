@@ -7,6 +7,7 @@ import type { AgentModel, HelperAgent } from '../../core/types.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { getProviders } from '../../providers/index.ts';
 import { findModel } from './models.ts';
+import { isAgentProgram, runsInBackground } from '../../core/background-gateways.ts';
 import { fixSeveritiesFrom, type Severity } from '../../core/findings.ts';
 
 export type GeneralSettings = {
@@ -65,8 +66,8 @@ export const backgroundDefaults = (): Record<BackgroundTask, string | null> => (
 	reviewBrief: config.reviewBriefModel,
 	secondOpinion: config.secondOpinionModel,
 });
-/** The TextModel and VisionModel ports reach OpenRouter only. */
-const ON_OPENROUTER: BackgroundTask[] = ['webDigest', 'vision', 'replyCheck', 'reviewBrief', 'secondOpinion'];
+/** These go through the TextModel and VisionModel ports, which reach OpenRouter and the gateways and plans in background-gateways.ts; compaction runs in the agent itself. */
+const ON_PORTS: BackgroundTask[] = ['webDigest', 'vision', 'replyCheck', 'reviewBrief', 'secondOpinion'];
 const NO_BACKGROUND_MODELS: Record<BackgroundTask, string | null> = { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null };
 const NO_BACKGROUND_REASONING: Record<BackgroundTask, Reasoning | null> = { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null };
 
@@ -132,8 +133,9 @@ export async function setGeneralSettings(next: GeneralSettings): Promise<General
 		if (!model) continue;
 		const info = await findModel(model);
 		if (!info) throw new InvalidInputError(`Unknown model: ${model}`);
-		if (ON_OPENROUTER.includes(task) && !model.startsWith('openrouter/')) throw new InvalidInputError(`${model} is not an OpenRouter model, which ${task} needs`);
+		if (ON_PORTS.includes(task) && !runsInBackground(model)) throw new InvalidInputError(`${model} cannot run ${task}: it needs a model on OpenRouter, Vercel, a ChatGPT, OpenCode Go, Claude or Cursor plan`);
 		if (task === 'vision' && !info.vision) throw new InvalidInputError(`${model} does not read images`);
+		if (task === 'vision' && isAgentProgram(model)) throw new InvalidInputError(`${model} runs in its vendor's agent program, which Anton cannot hand a screenshot`);
 	}
 	const images = getProviders().images;
 	if (next.imageModel && images && !(await images.list()).some((info) => info.id === next.imageModel)) {
