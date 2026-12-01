@@ -61,13 +61,23 @@ export const CLEAN_MARK = '<!-- anton-review:clean -->';
 /** A fix that keeps drawing findings then waits for a person, unless Settings › General › Pull request reviews says otherwise. */
 export const MAX_REVIEWS = DEFAULT_MAX_REVIEWS;
 
-const isAntonReview = (comment: PullRequestComment) => comment.id.startsWith('review-') && (comment.body.includes(REVIEW_MARK) || comment.body.includes(CLEAN_MARK));
+export const isAntonReview = (comment: PullRequestComment) => comment.id.startsWith('review-') && (comment.body.includes(REVIEW_MARK) || comment.body.includes(CLEAN_MARK));
 
 /** So its line comments land on the lines it read. */
 const reviewing = new Map<string, string>();
 
 /** The head each task's last review read, so a re-review reads only what came after it. Lost on a restart, when the reviewer's conversation still names it. */
 const lastReviewed = new Map<string, string>();
+/** Reviews asked for and not yet posted, by task. One whose reply ended without posting counts as over (`reviewProgress`). */
+const started = new Set<string>();
+/** The head each task's last posted review read, own or someone else's pull request, for the Reviews page. Lost on a restart. */
+const postedHeads = new Map<string, string>();
+
+/** Whether a review of the task's pull request is under way, and the head its last posted one read, when known. */
+export function reviewProgress(session: Pick<SessionRecord, 'id' | 'review'>): { running: boolean; head: string | null } {
+	const running = started.has(session.id) && (preparing.has(session.id) || isWorking(session.id));
+	return { running, head: postedHeads.get(session.id) ?? session.review?.reviewedHead ?? null };
+}
 
 const MAX_ANSWER_CHARS = 400;
 const firstLine = (text: string) => text.replace(/^\*\*[^*]+\*\*\s*/, '').trim().split('\n')[0].slice(0, 160);
@@ -153,6 +163,7 @@ export async function requestReview(id: string, { automatic }: { automatic: bool
 	reviewing.set(id, activity.headSha);
 	// Asking for a review by hand after a stop is the user's next move: the task is working again.
 	if (session.stoppedAt) await updateSession(id, { stoppedAt: null });
+	started.add(id);
 	if (!session.review) {
 		await sendToAgent(id, reviewMessage(session.prUrl, session.baseSha, activity.headSha, lastReviewed.get(id), answersMessage(activity.comments)), 'reviewer');
 		return true;
@@ -161,6 +172,7 @@ export async function requestReview(id: string, { automatic }: { automatic: bool
 	reviewTheirs(session.id, session.prUrl)
 		.catch(async (error: unknown) => {
 			logProblem('warn', 'Could not start the pull request review', error, id);
+			started.delete(id);
 			await updateSession(id, { errorMessage: `The review could not start: ${error instanceof Error ? error.message : String(error)}` });
 		})
 		.finally(() => preparing.delete(id));
@@ -244,6 +256,8 @@ export async function postReview(id: string, { summary, findings }: { summary: s
 	});
 	const head = reviewing.get(id);
 	if (head && !session.review) lastReviewed.set(id, head);
+	started.delete(id);
+	if (head) postedHeads.set(id, head);
 	await recordFindings(id, 'pr', ordered, { prUrl: session.prUrl, head: head ?? null }).catch((error: unknown) => logProblem('warn', 'Could not keep the review findings', error, id));
 	const done = session.review ? 'Now tell the user what you found.' : 'You are done.';
 	return clean ? `Posted: no problems found. ${done}` : `Posted ${findings.length} finding${findings.length === 1 ? '' : 's'} on the pull request. ${done}`;

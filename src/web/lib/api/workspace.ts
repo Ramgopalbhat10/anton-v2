@@ -1,3 +1,4 @@
+import type { Severity } from './findings';
 import { json, post, request } from './http';
 import type { Session } from './sessions';
 
@@ -91,19 +92,47 @@ export type Preview = { port: number; url: string | null; listening: boolean };
 export type PreviewsPayload = { live: boolean; previews: Preview[] };
 
 export type ReviewGroup = 'failing' | 'checking' | 'ready' | 'merged' | 'closed' | 'unknown';
+/** Why a pull request is listed: a task of Anton's has it, it was asked of you, or you opened it. */
+export type ReviewReason = 'anton' | 'requested' | 'authored';
+/** Anton's own reading of the pull request; `open` counts the findings that still need settling, by severity. */
+export type ReviewState = {
+	state: 'none' | 'running' | 'reviewed' | 'outdated';
+	head: string | null;
+	reviews: number;
+	open: Record<Severity, number>;
+	fixing: number;
+};
 export type ReviewItem = {
-	sessionId: string;
+	/** The task that opened or reviews it; null until Anton is asked to review one GitHub's search found. */
+	sessionId: string | null;
 	title: string;
 	repo: string;
 	url: string;
+	number: number;
+	author: string | null;
 	group: ReviewGroup;
 	draft: boolean;
 	/** Someone else's pull request, which the task reviews; its author's login. */
 	reviewing: string | null;
 	conflicts: boolean;
-	checks: { passed: number; failed: number; pending: number };
+	/** Null when only the checks' combined state is known; `group` carries it. */
+	checks: { passed: number; failed: number; pending: number } | null;
 	comments: number;
+	additions: number | null;
+	deletions: number | null;
+	reasons: ReviewReason[];
 	createdAt: string;
+	updatedAt: string;
+	review: ReviewState;
+};
+export type ReviewQueue = { viewer: string | null; inboxError: string | null; reviews: ReviewItem[] };
+export type ReviewVerdict = 'comment' | 'approve' | 'request-changes';
+export type ReviewSubmission = {
+	url: string;
+	verdict: ReviewVerdict;
+	body: string;
+	sha?: string;
+	comments: Array<{ path: string; line: number; startLine?: number; side: 'old' | 'new'; body: string }>;
 };
 
 export type BrowserPage = { url: string; title: string; canGoBack: boolean; canGoForward: boolean };
@@ -151,8 +180,18 @@ export type PickedElement = {
 export type DiffFileContents = { oldText: string | null; newText: string | null };
 
 export const workspaceApi = {
-	reviews: () => json<{ reviews: ReviewItem[] }>('/api/reviews'),
+	reviews: () => json<ReviewQueue>('/api/reviews'),
 	reviewAnyPullRequest: (url: string) => post<Session>('/api/reviews', { url }),
+	/** Any pull request by its link, read from GitHub without a task. */
+	reviewPull: (url: string) => json<PullRequestDetail>(`/api/reviews/pull?${new URLSearchParams({ url })}`),
+	reviewPullDiff: (url: string) => json<{ patch: string }>(`/api/reviews/pull/diff?${new URLSearchParams({ url })}`),
+	reviewPullDiffFiles: (url: string, path: string, prevPath?: string) => {
+		const params = new URLSearchParams({ url, path });
+		if (prevPath) params.set('prevPath', prevPath);
+		return json<DiffFileContents>(`/api/reviews/pull/diff-files?${params}`);
+	},
+	/** Your own review on GitHub: a verdict, a summary and line comments. */
+	submitReview: (review: ReviewSubmission) => post<PullRequestDetail>('/api/reviews/pull/review', review),
 	/** `to: 'pushed'` keeps what was pushed and drops only the edits since. */
 	revertFile: async (id: string, path: string, to: 'base' | 'pushed' = 'base') => void (await post(`/api/sessions/${id}/revert`, { path, to })),
 	previews: (id: string) => json<PreviewsPayload>(`/api/sessions/${id}/previews`),

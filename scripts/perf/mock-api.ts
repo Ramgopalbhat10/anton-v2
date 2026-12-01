@@ -125,7 +125,29 @@ const pull = {
 	],
 	discussion: [{ id: 'c1', kind: 'comment', author: 'perf', body: 'Should the list be paged by cursor or by offset?', path: null, line: null, at: ago(60), verdict: null }],
 };
-const review = { sessionId: 'th-api', title: pull.title, repo: pull.repo, url: pull.url, group: 'ready', draft: false, reviewing: null, conflicts: false, checks: { passed: 2, failed: 0, pending: 0 }, comments: 1, createdAt: pull.createdAt };
+const noBugs = { critical: 0, high: 0, medium: 0, low: 0 };
+const notReviewed = { state: 'none', head: null, reviews: 0, open: noBugs, fixing: 0 };
+const review = {
+	sessionId: 'th-api', title: pull.title, repo: pull.repo, url: pull.url, number: 12, author: 'anton', group: 'ready', draft: false, reviewing: null, conflicts: false,
+	checks: { passed: 2, failed: 0, pending: 0 }, comments: 1, additions: 118, deletions: 50, reasons: ['anton', 'authored'], createdAt: pull.createdAt, updatedAt: ago(30),
+	review: { state: 'reviewed', head: 'abcdef1234567', reviews: 1, open: { critical: 0, high: 1, medium: 1, low: 1 }, fixing: 1 },
+};
+/** What GitHub's search finds for the account beside Anton's own: asked of you, and opened by you. */
+const inboxPull = (repo: string, number: number, title: string, author: string, group: string, reasons: string[], minutes: number, extra: Record<string, unknown> = {}) => ({
+	sessionId: null, title, repo, url: `https://github.com/${repo}/pull/${number}`, number, author, group, draft: false, reviewing: null, conflicts: false, checks: null, comments: 0,
+	additions: 40 + number, deletions: number, reasons, createdAt: ago(minutes + 600), updatedAt: ago(minutes), review: notReviewed, ...extra,
+});
+const reviewQueue = {
+	viewer: 'perf',
+	inboxError: null,
+	reviews: [
+		inboxPull('acme/web', 31, 'Cache the catalog per region', 'grace', 'checking', ['requested'], 12),
+		inboxPull('acme/billing-api', 40, 'Retry webhooks with backoff', 'linus', 'failing', ['requested'], 50, { conflicts: true }),
+		review,
+		inboxPull('acme/web', 28, 'Settings page for billing', 'perf', 'ready', ['authored'], 240),
+		inboxPull('acme/web', 22, 'Drop the legacy invoice exporter', 'perf', 'merged', ['anton'], 3000, { sessionId: 'th-api' }),
+	],
+};
 const spaceThreads = [
 	thread('th-invoices', 'space-billing', 'Name the invoices table', 'waiting', { ...onRepo('p-billing', 'acme/billing-api', 'invoices-table'), asking: 'Invoices or billing for the table name?', lastReply: 'The schema is in. Before I write the migration: should the table be `invoices` or `billing_documents`?', lastInputAt: ago(42) }),
 	thread('th-schema', 'space-billing', 'Migrate the ledger schema', 'working', { ...onRepo('p-billing', 'acme/billing-api', 'ledger-schema'), working: true, status: 'running', lastReply: 'Rerunning the migration tests against the new ledger columns.', lastInputAt: ago(4) }),
@@ -546,6 +568,8 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			return;
 		}
 		const task = `/api/sessions/${SESSION_ID}`;
+		// The Reviews page's pull request #12 is this thread's; its bugs show there whatever the conversation does.
+		if (path === '/api/sessions/th-api/findings') return json(res, { findings: findings.map((item) => ({ ...item, prUrl: item.source === 'pr' ? pull.url : null })) });
 		// Any other task (an incognito chat's, one the UI fixture opens) is answered as the scripted one.
 		const other = path.match(/^\/api\/sessions\/([^/]+)(\/.*)?$/);
 		if (other && other[1] !== SESSION_ID && !other[2]) return json(res, spaceThreads.find((item) => item.id === other[1]) ?? { ...session, working, id: other[1] });
@@ -757,7 +781,18 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		}
 		if (path === '/api/compute') return json(res, { provider: 'local', app: null, running: [], others: 0 });
 		if (path === '/api/projects') return json(res, { projects });
-		if (path === '/api/reviews') return json(res, { reviews: [review] });
+		if (path === '/api/reviews') return json(res, reviewQueue);
+		if (path.startsWith('/api/reviews/pull')) {
+			const link = url.searchParams.get('url') ?? pull.url;
+			const listed = reviewQueue.reviews.find((item) => item.url === link);
+			if (path === '/api/reviews/pull') return json(res, { ...pull, url: link, number: listed?.number ?? pull.number, repo: listed?.repo ?? pull.repo, title: listed?.title ?? pull.title, author: listed?.author ?? pull.author, discussion: link === pull.url ? pull.discussion : [] });
+			if (path === '/api/reviews/pull/diff') return json(res, { patch });
+			if (path === '/api/reviews/pull/diff-files') {
+				const filePath = url.searchParams.get('path') ?? '';
+				return json(res, { oldText: readGitRef('HEAD~10', url.searchParams.get('prevPath') || filePath), newText: readGitRef('HEAD', filePath) });
+			}
+			if (path === '/api/reviews/pull/review') return json(res, pull);
+		}
 		if (path === `${task}/pulls`) return json(res, { pulls: [{ url: pull.url, repo: pull.repo, number: pull.number, title: pull.title, head: pull.headBranch, base: pull.baseBranch, state: 'open', openedAt: pull.createdAt, mergedAt: null, current: true }] });
 		if (path === `${task}/pulls/12` || path === `${task}/pulls/12/metadata`) return json(res, pull);
 		if (path === `${task}/pulls/12/diff`) return json(res, { patch });

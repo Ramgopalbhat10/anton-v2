@@ -21,7 +21,9 @@ import type {
 	ModelInfo,
 	PullRequestActivity,
 	PullRequestInfo,
+	PersonalReview,
 	PullRequestState,
+	ReviewInbox,
 	ReviewInput,
 	TreeEntry,
 } from '../src/core/ports.ts';
@@ -133,6 +135,8 @@ const fakeHost: GitHost = {
 		return new Uint8Array(execFileSync('git', ['cat-file', 'blob', sha], { cwd: remote }));
 	},
 	postReview: async (url, review) => void reviews.push({ url, ...review }),
+	reviewInbox: async () => inbox,
+	submitReview: async (url, review) => void submitted.push({ url, ...review }),
 	answerComment: async (url, comment, body, resolve) => void answers.push({ url, comment, body, resolve }),
 	reviewThreads: async () => [
 		{ id: 'line-2', path: 'README.md', line: 1, resolved: false, outdated: true, comments: [{ author: 'ada', body: '**Bug · medium**\n\nSays reviewed twice.', at: '1' }, { author: 'ada', body: '**Not changed:** It does not.\n\n<!-- anton-answer -->', at: '2' }] },
@@ -154,6 +158,10 @@ async function waitFor(ready: () => boolean): Promise<void> {
 /** Reviews Anton posted on pull requests. */
 const reviews: Array<{ url: string } & ReviewInput> = [];
 const answers: Array<{ url: string; comment: string; body: string; resolve: boolean }> = [];
+/** Reviews posted as the person, from the Reviews page. */
+const submitted: Array<{ url: string } & PersonalReview> = [];
+/** What GitHub's search finds for the account. */
+let inbox: ReviewInbox = { login: 'ada', pulls: [] };
 // What the fake GitHub reports; tests change these.
 let issues: Issue[] = [];
 let activity: PullRequestActivity = { state: 'open', headSha: 'sha-1', checks: [], comments: [] };
@@ -1052,13 +1060,57 @@ test('the review queue groups the agent\'s pull requests by what each waits on',
 	const merged = await opened('Merged', { state: 'merged', headSha: 'c', checks: [], comments: [] });
 	activity = { state: 'open', headSha: 'sha-1', checks: [], comments: [] };
 
-	const queue = (await reviewQueue()).filter((item) => [ready.id, failing.id, merged.id].includes(item.sessionId));
+	const queue = (await reviewQueue()).reviews.filter((item) => item.sessionId && [ready.id, failing.id, merged.id].includes(item.sessionId));
 	assert.deepEqual(
 		queue.map((item) => [item.title, item.group, item.draft]),
 		[['Ready', 'ready', false], ['Failing', 'failing', true], ['Merged', 'merged', false]],
 	);
 	assert.deepEqual(queue[1].checks, { passed: 1, failed: 1, pending: 0 });
-	for (const item of queue) await sessions.deleteSession(item.sessionId);
+	for (const item of queue) await sessions.deleteSession(item.sessionId!);
+});
+
+test('the review queue adds the pull requests GitHub finds for you, once each, with what Anton found in them', async () => {
+	const { reviewQueue, forgetPullRequest } = await import('../src/services/git/reviews.ts');
+	const { recordFindings } = await import('../src/services/git/findings.ts');
+	const project = await addProject('acme/demo');
+	const session = await sessions.createSession({ projectId: project.id, title: 'Anton opened it' });
+	const url = `https://example.test/acme/demo/pull/${session.id.slice(0, 6)}`;
+	await updateSession(session.id, { prUrl: url });
+	activity = { state: 'open', headSha: 'sha-1', checks: [], comments: [], author: 'ada', additions: 12, deletions: 3 };
+	await recordFindings(session.id, 'pr', [{ path: 'src/a.ts', line: 3, body: 'Off by one.', severity: 'high' }, { path: 'src/b.ts', line: 1, body: 'Typo.', severity: 'low' }], { prUrl: url });
+	const theirs = 'https://github.com/acme/other/pull/9';
+	const pull = (at: string, reasons: ReviewInbox['pulls'][number]['reasons'], extra: Partial<ReviewInbox['pulls'][number]> = {}) => ({
+		url: at, repo: 'acme/other', number: 9, title: 'Their change', author: 'grace', draft: false, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z',
+		additions: 4, deletions: 1, changedFiles: 1, checks: 'failed' as const, conflicts: false, decision: null, reasons, ...extra,
+	});
+	inbox = { login: 'ada', pulls: [pull(theirs, ['requested']), pull(url, ['authored'])] };
+	forgetPullRequest(url);
+
+	const queue = await reviewQueue();
+	assert.equal(queue.viewer, 'ada');
+	const mine = queue.reviews.find((item) => item.url === url)!;
+	assert.equal(queue.reviews.filter((item) => item.url === url).length, 1, 'a pull request both know is listed once');
+	assert.deepEqual(mine.reasons, ['anton', 'authored']);
+	assert.equal(mine.sessionId, session.id);
+	assert.deepEqual([mine.additions, mine.deletions, mine.author], [12, 3, 'ada']);
+	assert.equal(mine.review.state, 'reviewed', 'its findings say Anton read it');
+	assert.deepEqual(mine.review.open, { critical: 0, high: 1, medium: 0, low: 1 });
+	const other = queue.reviews.find((item) => item.url === theirs)!;
+	assert.equal(other.sessionId, null, 'nothing is started for a pull request only listed');
+	assert.deepEqual([other.group, other.checks, other.reasons, other.review.state], ['failing', null, ['requested'], 'none']);
+
+	inbox = { login: 'ada', pulls: [] };
+	await sessions.deleteSession(session.id);
+});
+
+test('your own review goes to GitHub with its line comments, and asks for words with anything but an approval', async () => {
+	const { submitReview } = await import('../src/services/git/review-pulls.ts');
+	const url = 'https://github.com/acme/other/pull/9';
+	await assert.rejects(submitReview(url, { verdict: 'request-changes', body: ' ', comments: [] }), /Say what to change/);
+	await assert.rejects(submitReview('https://example.test/not-a-pull', { verdict: 'approve', body: '', comments: [] }), /Paste a GitHub pull request link/);
+	submitted.length = 0;
+	await submitReview(url, { verdict: 'approve', body: '', sha: 'a'.repeat(40), comments: [{ path: 'src/a.ts', line: 7, startLine: 5, side: 'new', body: 'Nice.' }] });
+	assert.deepEqual(submitted, [{ url, verdict: 'approve', body: '', commit: 'a'.repeat(40), comments: [{ path: 'src/a.ts', line: 7, startLine: 5, side: 'new', body: 'Nice.' }] }]);
 });
 
 test('spending caps stop new messages once today or a task has spent enough', async () => {
@@ -1427,7 +1479,8 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.match(delivered[0].text, /1\. \[line-2\] @ada on README\.md/, 'each comment carries the id its answer names');
 	assert.match(delivered[0].text, /answer_review_comment/);
 	assert.equal((await findingsView(session.id))[0].commentId, 'line-2', 'a finding is matched to the comment that carries it');
-	assert.equal((await findingsView(session.id))[0].url, 'https://example.test/pull/1#discussion_r2');
+	// The fake host numbers pull requests in the order the part's tests open them.
+	assert.equal((await findingsView(session.id))[0].url, `${(await getSessionRecord(session.id))!.prUrl}#discussion_r2`);
 
 	// The agent answers each comment where it was made; the reply is sent back once while any is unanswered.
 	const { answerReviewComment, reviewAnswersGate, startReviewAnswers } = await import('../src/services/git/review-answers.ts');
