@@ -1,5 +1,4 @@
 import { isFlag, SEVERITIES, type Severity } from '../../core/findings.ts';
-import { dayKey } from '../models/usage.ts';
 import type { PullRequestTimes } from '../../core/ports.ts';
 import { type FindingRecord, listPullFindingsSince } from '../../db/review-findings.ts';
 import { listReviewRuns, type ReviewRun } from '../../db/review-runs.ts';
@@ -36,10 +35,6 @@ export type InsightRow = {
  */
 export type ShadowInsight = { verdicts: number; wouldApprove: number; mergedAsIs: number; changedAfter: number; heldBack: number };
 
-/** Posted reviews and their cost, by local day and repository. */
-export type InsightDay = { day: string; repo: string; reviews: number; cost: number };
-/** Bugs found each day, by what has become of them since. */
-export type OutcomeDay = { day: string; status: 'fixed' | 'invalid' | 'open'; count: number };
 export type SeverityOutcome = { severity: Severity; fixed: number; invalid: number; open: number };
 
 export type ReviewInsights = {
@@ -49,11 +44,8 @@ export type ReviewInsights = {
 	byRepo: InsightRow[];
 	byReviewer: InsightRow[];
 	shadow: ShadowInsight;
-	daily: InsightDay[];
-	outcomes: OutcomeDay[];
+	/** Bugs found, by severity and what has become of them since. */
 	bySeverity: SeverityOutcome[];
-	/** Hours from opening to merging, one per merged pull request. */
-	mergeHours: number[];
 };
 
 export const INSIGHT_DAYS = [7, 30, 90] as const;
@@ -156,39 +148,14 @@ export async function reviewInsights(days: number, now = new Date()): Promise<Re
 			.sort((a, b) => b.reviews - a.reviews || b.findings - a.findings);
 	};
 	const bugs = findings.filter((finding) => !isFlag(finding.kind));
-	const daily = new Map<string, InsightDay>();
-	for (const run of runs) {
-		if (!run.postedAt) continue;
-		const day = dayKey(new Date(run.postedAt));
-		const repo = run.repo.toLowerCase();
-		const entry = daily.get(`${day} ${repo}`) ?? { day, repo, reviews: 0, cost: 0 };
-		entry.reviews += 1;
-		entry.cost = round(entry.cost + run.cost);
-		daily.set(`${day} ${repo}`, entry);
-	}
-	const outcomes = new Map<string, OutcomeDay>();
-	for (const finding of bugs) {
-		const day = dayKey(new Date(finding.createdAt));
-		const status = finding.status === 'fixed' || finding.status === 'invalid' ? finding.status : 'open';
-		const entry = outcomes.get(`${day} ${status}`) ?? { day, status, count: 0 };
-		entry.count += 1;
-		outcomes.set(`${day} ${status}`, entry);
-	}
 	const bySeverity = SEVERITIES.map((severity) => {
 		const of = bugs.filter((finding) => finding.severity === severity);
 		return { severity, fixed: of.filter((finding) => finding.status === 'fixed').length, invalid: of.filter((finding) => finding.status === 'invalid').length, open: of.filter((finding) => finding.status !== 'fixed' && finding.status !== 'invalid').length };
 	});
-	const mergeHours = [...pulls.values()]
-		.filter((pull): pull is PullRequestTimes => Boolean(pull?.mergedAt))
-		.map((pull) => round((Date.parse(pull.mergedAt!) - Date.parse(pull.createdAt)) / 3_600_000, 2))
-		.filter((hours) => Number.isFinite(hours) && hours >= 0);
 	return {
 		days,
 		since: since.toISOString(),
-		daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
-		outcomes: [...outcomes.values()].sort((a, b) => a.day.localeCompare(b.day)),
 		bySeverity,
-		mergeHours,
 		total: insightRow('All', runs, findings, pulls),
 		byRepo: rows(
 			(run) => run.repo.toLowerCase(),
