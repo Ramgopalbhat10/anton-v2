@@ -957,7 +957,7 @@ test('General settings decide how a new task starts when the launcher does not s
 	await assert.rejects(() => setGeneralSettings({ ...before, titleModel: 'vercel/plain/no-reasoning' }), /not one/);
 	await setGeneralSettings(before);
 	await assert.rejects(() => setGeneralSettings({ ...before, model: 'openrouter/nobody/unknown' }), /Unknown model/);
-	assert.deepEqual(before.backgroundModels, { webDigest: null, vision: null, compaction: null, replyCheck: null }, 'background work uses its defaults unless a model is chosen');
+	assert.deepEqual(before.backgroundModels, { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null }, 'background work uses its defaults unless a model is chosen');
 	await assert.rejects(() => setGeneralSettings({ ...before, backgroundModels: { ...before.backgroundModels, vision: 'openrouter/plain/no-reasoning' } }), /does not read images/);
 	await assert.rejects(() => setGeneralSettings({ ...before, backgroundModels: { ...before.backgroundModels, webDigest: 'openrouter/nobody/unknown' } }), /Unknown model/);
 	await setGeneralSettings({
@@ -976,8 +976,8 @@ test('General settings decide how a new task starts when the launcher does not s
 		compactAt: null,
 		claudeCodeCompactAt: 200_000,
 		agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null },
-		backgroundModels: { webDigest: 'openrouter/plain/no-reasoning', vision: null, compaction: 'openrouter/plain/no-reasoning', replyCheck: null },
-		backgroundReasoning: { webDigest: 'low', vision: 'high', compaction: 'medium', replyCheck: null },
+		backgroundModels: { webDigest: 'openrouter/plain/no-reasoning', vision: null, compaction: 'openrouter/plain/no-reasoning', replyCheck: null, reviewBrief: null },
+		backgroundReasoning: { webDigest: 'low', vision: 'high', compaction: 'medium', replyCheck: null, reviewBrief: null },
 	});
 	const { backgroundModel, backgroundReasoning } = await import('../src/services/models/general.ts');
 	const { compactionFor } = await import('../src/services/context/context-usage.ts');
@@ -1111,6 +1111,73 @@ test('your own review goes to GitHub with its line comments, and asks for words 
 	submitted.length = 0;
 	await submitReview(url, { verdict: 'approve', body: '', sha: 'a'.repeat(40), comments: [{ path: 'src/a.ts', line: 7, startLine: 5, side: 'new', body: 'Nice.' }] });
 	assert.deepEqual(submitted, [{ url, verdict: 'approve', body: '', commit: 'a'.repeat(40), comments: [{ path: 'src/a.ts', line: 7, startLine: 5, side: 'new', body: 'Nice.' }] }]);
+});
+
+test('a pull request brief is written once a head, never shown a lock file, and keeps every hunk in a chapter', async () => {
+	const { briefView, writeBrief } = await import('../src/services/git/review-brief.ts');
+	const { askAboutPullRequest } = await import('../src/services/git/review-ask.ts');
+	const { getProviders } = await import('../src/providers/index.ts');
+	const providers = getProviders();
+	const patch = [
+		'diff --git a/src/a.ts b/src/a.ts',
+		'--- a/src/a.ts',
+		'+++ b/src/a.ts',
+		'@@ -1,1 +1,1 @@',
+		'-old',
+		'+new',
+		'@@ -9,1 +9,1 @@',
+		'-x',
+		'+y',
+		'diff --git a/package-lock.json b/package-lock.json',
+		'--- a/package-lock.json',
+		'+++ b/package-lock.json',
+		'@@ -1 +1 @@',
+		'-1',
+		'+2',
+		'',
+	].join('\n');
+	const prompts: string[] = [];
+	const answer = JSON.stringify({
+		summary: 'Renames old to new.',
+		risk: 'low',
+		riskWhy: 'One file.',
+		claims: [{ claim: 'Renames it', verdict: 'done', note: 'Line 1.' }],
+		untested: [{ path: 'src/a.ts', what: 'The rename' }],
+		checks: ['Open the page'],
+		chapters: [{ title: 'The rename', summary: 'Core.', hunks: ['H2', 'H2', 'H9'] }],
+	});
+	setProviders({
+		...providers,
+		git: { ...providers.git, pullRequestDiff: async () => patch },
+		text: { runs: () => true, write: async ({ prompt }) => (prompts.push(prompt), { text: prompts.length === 1 ? `Here it is:\n${answer}` : 'It renames a value.', inputTokens: 10, outputTokens: 5, cost: 0.002 }) },
+	});
+	try {
+		const url = 'https://github.com/acme/briefed/pull/5';
+		assert.equal((await briefView(url, 'sha-1')).brief, null);
+		const brief = await writeBrief(url);
+		assert.equal(brief.head, 'sha-1');
+		assert.match(prompts[0]!, /\[H1\]\n@@ -1,1/);
+		assert.doesNotMatch(prompts[0]!, /\n\+2\n/, 'a lock file is named, not shown');
+		assert.deepEqual(
+			brief.chapters.map((chapter) => [chapter.title, chapter.hunks]),
+			[
+				['The rename', ['src/a.ts#1']],
+				['Everything else', ['src/a.ts#0', 'package-lock.json#0']],
+			],
+		);
+		assert.deepEqual([brief.claims[0]?.verdict, brief.unread, brief.cost], ['done', 1, 0.002]);
+		await writeBrief(url);
+		assert.equal(prompts.length, 1, 'the kept brief serves the same head');
+		const view = await briefView(url, 'sha-1');
+		assert.deepEqual([view.current, view.available, (await briefView(url, 'sha-2')).current], [true, true, false]);
+		const asked = await askAboutPullRequest(url, { question: 'What does it do?', quote: 'The rename', history: [{ role: 'you', text: 'Hi' }, { role: 'anton', text: 'Hello' }] });
+		assert.equal(asked.answer, 'It renames a value.');
+		assert.match(prompts[1]!, /Reviewer: Hi\nYou: Hello/);
+		assert.match(prompts[1]!, /<quote>\nThe rename\n<\/quote>/);
+		await assert.rejects(askAboutPullRequest(url, { question: '  ', history: [] }), /Ask a question first/);
+	} finally {
+		setProviders(providers);
+	}
 });
 
 test('spending caps stop new messages once today or a task has spent enough', async () => {

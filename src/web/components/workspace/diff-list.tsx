@@ -7,7 +7,7 @@ import type {
 } from '@pierre/diffs';
 import { type DiffLineAnnotation, FileDiff as PierreFileDiff, useVirtualizer } from '@pierre/diffs/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquare, MoreHorizontal, Plus, SlidersHorizontal, Undo2, X } from '@/lib/icons';
+import { Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquare, MoreHorizontal, Plus, SlidersHorizontal, Undo2, X } from '@/lib/icons';
 import { Fragment, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure } from '@/components/kit/disclosure';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
@@ -35,6 +35,8 @@ import {
 import { type ReviewComment, useReviewComments } from '@/lib/review';
 import { useTheme } from '@/lib/theme';
 import { useElementSize } from '@/lib/use-element-size';
+import type { Viewed } from '@/lib/viewed';
+import { isGeneratedPath, isTestPath } from '../../../core/patch-hunks';
 import { cn } from '@/lib/utils';
 import { focusFile, ShowPanel } from '@/lib/workspace';
 
@@ -837,12 +839,13 @@ function FileMenu({ file, sessionId, revertTo }: { file: FileDiff; sessionId?: s
 	);
 }
 
-export function useOpenFiles(files: FileDiff[], { virtualized = false }: { virtualized?: boolean } = {}) {
+export function useOpenFiles(files: FileDiff[], { virtualized = false, closed }: { virtualized?: boolean; closed?: (file: FileDiff) => boolean } = {}) {
 	const [chosen, setChosen] = useState<Map<string, boolean>>(() => new Map());
 	// A handful of files open by themselves; a longer list opens only its first, so it reads as a list.
-	// Virtualized panes keep long diffs open without stalling layout.
-	const opensItself = (file: FileDiff, index: number) => (virtualized || file.lines.length <= 800) && (files.length <= 4 || index === 0);
-	const isOpen = (path: string) => chosen.get(path) ?? opensItself(files.find((file) => file.path === path)!, files.findIndex((file) => file.path === path));
+	// Virtualized panes keep long diffs open without stalling layout. `closed` keeps some shut (read, generated, tests).
+	const openable = closed ? files.filter((file) => !closed(file)) : files;
+	const opensItself = (file: FileDiff) => !closed?.(file) && (virtualized || file.lines.length <= 800) && (openable.length <= 4 || openable[0] === file);
+	const isOpen = (path: string) => chosen.get(path) ?? opensItself(files.find((file) => file.path === path)!);
 	const allOpen = files.length > 0 && files.every((file) => isOpen(file.path));
 	return {
 		isOpen,
@@ -877,6 +880,8 @@ export function ChangeList({
 	foreign,
 	narrow: narrowProp,
 	loadDiffFiles,
+	viewed,
+	fold = false,
 }: {
 	files: FileDiff[];
 	open: OpenFiles;
@@ -887,8 +892,16 @@ export function ChangeList({
 	foreign?: ForeignDiffComment[];
 	narrow?: boolean;
 	loadDiffFiles?: FileDiffContentsLoader;
+	/** Given, each file takes a Viewed mark (the button, or v in its diff); marking one folds it. */
+	viewed?: Viewed;
+	/** Tags generated files and tests, which the caller keeps folded. */
+	fold?: boolean;
 }) {
 	const rows = useRef(new Map<string, HTMLElement>());
+	const markViewed = (file: FileDiff, on: boolean) => {
+		viewed?.set(file.path, file.patch, on);
+		open.set(file.path, !on);
+	};
 	const [listRef, listSize] = useElementSize<HTMLDivElement>();
 	const narrow = narrowProp ?? isDiffPaneNarrow(listSize.width);
 	useEffect(() => {
@@ -903,6 +916,8 @@ export function ChangeList({
 					const isOpen = open.isOpen(file.path);
 					const slash = file.path.lastIndexOf('/');
 					const comments = review?.comments.filter((comment) => comment.path === file.path) ?? [];
+					const seen = viewed?.state(file.path, file.patch) ?? 'unseen';
+					const kind = fold ? (isGeneratedPath(file.path) ? 'Generated' : isTestPath(file.path) ? 'Test' : null) : null;
 					return (
 						<section
 							role="listitem"
@@ -910,6 +925,16 @@ export function ChangeList({
 							ref={(element) => void (element ? rows.current.set(file.path, element) : rows.current.delete(file.path))}
 							aria-label={file.path}
 							className="border-b border-(--line) last:border-b-0"
+							onKeyDown={
+								viewed
+									? (event) => {
+											const target = event.target as HTMLElement;
+											if (event.key !== 'v' || event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, [contenteditable="true"]')) return;
+											event.preventDefault();
+											markViewed(file, seen !== 'viewed');
+										}
+									: undefined
+							}
 						>
 							<div className="sticky top-0 z-[1] flex h-8 items-center gap-1.5 bg-[linear-gradient(180deg,var(--bg-surface),var(--bg-surface))] pr-1 pl-1.5">
 								<button
@@ -931,10 +956,35 @@ export function ChangeList({
 										{comments.length}
 									</span>
 								) : null}
+								{kind ? <span className="shrink-0 rounded-control px-1.5 text-micro text-(--text-3) shadow-[inset_0_0_0_1px_var(--line)]">{kind}</span> : null}
 								{file.status === 'M' ? null : <StatusChip status={file.status} />}
 								<span className="in-num shrink-0">
 									<DiffStat added={file.added} removed={file.removed} />
 								</span>
+								{viewed ? (
+									<button
+										type="button"
+										role="checkbox"
+										aria-checked={seen === 'viewed'}
+										aria-label={`Viewed ${file.path}`}
+										title={seen === 'changed' ? 'Changed since you marked it viewed (v)' : 'Mark as viewed (v)'}
+										onClick={() => markViewed(file, seen !== 'viewed')}
+										className={cn(
+											'flex h-6 shrink-0 items-center gap-1 rounded-control px-1.5 text-micro outline-none focus-visible:shadow-(--focus)',
+											seen === 'viewed' ? 'text-(--text-2)' : seen === 'changed' ? 'text-(--warn)' : 'text-(--text-3) hover:text-(--text-2)',
+										)}
+									>
+										<span
+											className={cn(
+												'flex size-3.5 items-center justify-center rounded-mark shadow-[inset_0_0_0_1px_var(--line-strong)]',
+												seen === 'viewed' && 'text-(--ok)',
+											)}
+										>
+											{seen === 'viewed' ? <Icon icon={Check} size={10} /> : null}
+										</span>
+										{seen === 'changed' ? 'Changed' : 'Viewed'}
+									</button>
+								) : null}
 								<FileMenu file={file} sessionId={sessionId} revertTo={revertTo} />
 							</div>
 							<Disclosure open={isOpen}>
@@ -998,6 +1048,8 @@ export function DiffList({
 	loadDiffFiles,
 	bounded = false,
 	review,
+	viewed,
+	fold = false,
 }: {
 	files: FileDiff[];
 	empty?: string;
@@ -1010,8 +1062,16 @@ export function DiffList({
 	bounded?: boolean;
 	/** Draft line comments: given, the lines take comments (a click in the gutter, or c on a focused line). */
 	review?: ReturnType<typeof useReviewComments>;
+	/** Viewed marks on each file (see `ChangeList`). */
+	viewed?: Viewed;
+	/** Generated files, tests and those marked viewed start folded. */
+	fold?: boolean;
 }) {
-	const open = useOpenFiles(files, { virtualized: bounded });
+	const open = useOpenFiles(files, {
+		virtualized: bounded,
+		closed: fold ? (file) => isGeneratedPath(file.path) || isTestPath(file.path) || viewed?.state(file.path, file.patch) === 'viewed' : undefined,
+	});
+	const read = viewed ? files.filter((file) => viewed.state(file.path, file.patch) === 'viewed').length : 0;
 	const [wellRef, wellSize] = useElementSize<HTMLDivElement>();
 	const narrow = isDiffPaneNarrow(wellSize.width);
 	const compact = isDiffToolbarCompact(wellSize.width);
@@ -1019,12 +1079,19 @@ export function DiffList({
 	if (files.length === 0) {
 		return <EmptyState art={<ChangesArt className="w-full max-w-[400px]" branch={branch} base={base} />} title="No changes yet" body={empty ?? 'Files the agent edits show up here as a diff.'} />;
 	}
-	const changes = <ChangeList files={files} open={open} sessionId={sessionId} narrow={narrow} foreign={foreign} selected={selected} loadDiffFiles={loadDiffFiles} review={review} />;
+	const changes = (
+		<ChangeList files={files} open={open} sessionId={sessionId} narrow={narrow} foreign={foreign} selected={selected} loadDiffFiles={loadDiffFiles} review={review} viewed={viewed} fold={fold} />
+	);
 	return (
 		<FileIcons>
 			<div ref={wellRef} className={cn('in-well', bounded && 'flex min-h-0 flex-1 flex-col')}>
 				<div className="flex h-8 shrink-0 items-center gap-2 border-b border-(--line) pr-1 pl-2.5">
 					{tight ? null : <FilesSummary files={files} className="min-w-0 shrink truncate" />}
+					{viewed ? (
+						<span className="in-num shrink-0 text-micro text-(--text-3)" aria-label={`${read} of ${files.length} files viewed`}>
+							{read}/{files.length} viewed
+						</span>
+					) : null}
 					<span className="flex-1" />
 					<DiffViewControls narrow={narrow} compact={compact} />
 					<ExpandAll open={open} />

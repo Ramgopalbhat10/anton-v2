@@ -218,6 +218,10 @@ export const migrations: string[][] = [
 	],
 	// 55: a finding handed to the agent's reply in flight, until it answers it or the reply ends.
 	[`ALTER TABLE review_findings ADD COLUMN claimed_at TEXT`],
+	// 56: the brief and walkthrough written for a pull request, one per head it was written at.
+	[
+		`CREATE TABLE IF NOT EXISTS review_briefs (url TEXT NOT NULL, head TEXT NOT NULL, json TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (url, head))`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

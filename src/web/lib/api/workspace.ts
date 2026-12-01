@@ -127,6 +127,27 @@ export type ReviewItem = {
 };
 export type ReviewQueue = { viewer: string | null; inboxError: string | null; reviews: ReviewItem[] };
 export type ReviewVerdict = 'comment' | 'approve' | 'request-changes';
+export type ClaimVerdict = 'done' | 'partly' | 'missing' | 'unclear';
+export type BriefChapter = { title: string; summary: string; hunks: string[] };
+/** Mirrors `ReviewBrief` in `src/services/git/review-brief.ts`. Hunks are named `path#index` (`src/core/patch-hunks.ts`). */
+export type ReviewBrief = {
+	url: string;
+	head: string;
+	model: string;
+	cost: number;
+	createdAt: string;
+	summary: string;
+	risk: 'low' | 'medium' | 'high';
+	riskWhy: string;
+	claims: Array<{ claim: string; verdict: ClaimVerdict; note: string }>;
+	untested: Array<{ path: string; what: string }>;
+	checks: string[];
+	chapters: BriefChapter[];
+	unread: number;
+};
+export type BriefView = { brief: ReviewBrief | null; current: boolean; available: boolean };
+export type AskTurn = { role: 'you' | 'anton'; text: string };
+export type AskAnswer = { answer: string; model: string; cost: number };
 export type ReviewSubmission = {
 	url: string;
 	verdict: ReviewVerdict;
@@ -192,6 +213,9 @@ export const workspaceApi = {
 	},
 	/** Your own review on GitHub: a verdict, a summary and line comments. */
 	submitReview: (review: ReviewSubmission) => post<PullRequestDetail>('/api/reviews/pull/review', review),
+	reviewBrief: (url: string, head?: string) => json<BriefView>(`/api/reviews/pull/brief?${new URLSearchParams(head ? { url, head } : { url })}`),
+	writeReviewBrief: (url: string, fresh = false) => post<ReviewBrief>('/api/reviews/pull/brief', { url, fresh }),
+	askPullRequest: (input: { url: string; question: string; quote?: string; history: AskTurn[] }) => post<AskAnswer>('/api/reviews/pull/ask', input),
 	/** `to: 'pushed'` keeps what was pushed and drops only the edits since. */
 	revertFile: async (id: string, path: string, to: 'base' | 'pushed' = 'base') => void (await post(`/api/sessions/${id}/revert`, { path, to })),
 	previews: (id: string) => json<PreviewsPayload>(`/api/sessions/${id}/previews`),
