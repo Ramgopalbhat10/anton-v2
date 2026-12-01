@@ -83,7 +83,12 @@ export const compactionCeilingFor = (model: string, settings: Pick<GeneralSettin
 /** A digest or a compaction cannot wait on the database. */
 let backgroundNow: Record<BackgroundTask, string | null> = NO_BACKGROUND_MODELS;
 let backgroundEffortNow: Record<BackgroundTask, Reasoning | null> = NO_BACKGROUND_REASONING;
-export const backgroundModel = (task: BackgroundTask): string | null => backgroundNow[task] ?? backgroundDefaults()[task];
+/**
+ * Each sends a model call of its own on every reply, pull request or review, so it runs only once turned on in Settings ›
+ * General; turned on with no model picked, it runs on its default.
+ */
+export const OPT_IN_BACKGROUND: readonly BackgroundTask[] = ['replyCheck', 'reviewBrief', 'secondOpinion'];
+export const backgroundModel = (task: BackgroundTask): string | null => backgroundNow[task] ?? (OPT_IN_BACKGROUND.includes(task) ? null : backgroundDefaults()[task]);
 /** Its nearest level for the two Anton has and OpenRouter does not. */
 export function textEffort(level: Reasoning | null): OpenRouterEffort | undefined {
 	if (!level) return undefined;

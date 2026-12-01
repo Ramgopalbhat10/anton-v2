@@ -102,7 +102,7 @@ function Waiting({ state, pull, what }: { state: BriefState; pull: PullRequestDe
 			</EmptyState>
 		);
 	}
-	if (!view.available) return <EmptyState title={`No ${what}`} body="Pull request briefs need a model: choose one in Settings › General › Background models." />;
+	if (!view.available) return <EmptyState title={`No ${what}`} body="Pull request briefs are off: turn them on in Settings › General › Background models." />;
 	return (
 		<EmptyState
 			title={`No ${what} yet`}

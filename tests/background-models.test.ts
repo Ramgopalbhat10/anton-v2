@@ -34,3 +34,11 @@ test('which gateways a background task may name', () => {
 	assert.ok(isAgentProgram('cursor/composer-2'));
 	assert.ok(!isAgentProgram('vercel/openai/gpt-5.5'));
 });
+
+test('reply check, briefs and second opinion stay off until a model is set for them', async () => {
+	const { backgroundModel } = await import('../src/services/models/general.ts');
+	assert.equal(backgroundModel('replyCheck'), null);
+	assert.equal(backgroundModel('reviewBrief'), null);
+	assert.equal(backgroundModel('secondOpinion'), null);
+	assert.ok(backgroundModel('webDigest'), 'web results keep their default');
+});

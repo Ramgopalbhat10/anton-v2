@@ -79,7 +79,7 @@ export async function secondOpinion(id: string, { automatic }: { automatic: bool
 	const model = secondOpinionModel();
 	if (!model) {
 		if (automatic) return 0;
-		throw new InvalidInputError('A second opinion needs an OpenRouter model: choose one in Settings › General › Background models.');
+		throw new InvalidInputError('Second opinion is off: turn it on in Settings › General › Background models.');
 	}
 	const open = (await listFindingRecords(id)).filter(
 		(record) => record.status === 'open' && !isFlag(record.kind) && (record.prUrl === session.prUrl || record.prUrl === null) && (!automatic || (SERIOUS.includes(record.severity) && !record.second)),

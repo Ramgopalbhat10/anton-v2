@@ -45,7 +45,7 @@ function page(settings: object = general, models: object[] = []) {
 			{ id: 'openrouter/google/gemini-3.1-flash-image', name: 'Gemini 3.1 Flash Image', vendor: 'Google', description: '', references: 14, aspectRatios: [], transparent: false },
 		],
 	});
-	api.backgroundModelDefaults.mockResolvedValue({ defaults: { webDigest: null, vision: null, compaction: null, replyCheck: 'openrouter/acme/model', reviewBrief: null, secondOpinion: null } });
+	api.backgroundModelDefaults.mockResolvedValue({ defaults: { webDigest: 'openrouter/acme/model', vision: null, compaction: null, replyCheck: 'openrouter/acme/model', reviewBrief: 'openrouter/acme/model', secondOpinion: 'openrouter/acme/model' } });
 	api.saveGeneralSettings.mockImplementation(async (settings: typeof general) => settings);
 	return renderWithQueries(<GeneralPage />);
 }
@@ -82,9 +82,19 @@ describe('General settings', () => {
 		page(general, [gatewayModel]);
 		const chip = await screen.findByRole('button', { name: 'Default · Gateway' });
 		fireEvent.click(chip);
-		fireEvent.click(await screen.findByRole('button', { name: 'Reply check: use the default' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Web results: use the default' }));
 		expect(await screen.findByRole('button', { name: 'Default · Gateway' })).toBeTruthy();
 		expect(api.saveGeneralSettings).not.toHaveBeenCalled();
+	});
+	it('keeps Reply check, Pull request briefs and Second opinion off until turned on', async () => {
+		const gatewayModel = { id: 'openrouter/acme/model', name: 'Gateway', vendor: 'Acme', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: [], defaultReasoning: null };
+		page(general, [gatewayModel]);
+		for (const title of ['Reply check', 'Pull request briefs', 'Second opinion']) expect((await screen.findByRole('switch', { name: title })).getAttribute('aria-checked')).toBe('false');
+		fireEvent.click(screen.getByRole('switch', { name: 'Reply check' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledTimes(1));
+		expect(api.saveGeneralSettings.mock.calls[0]![0].backgroundModels.replyCheck).toBe('openrouter/acme/model');
+		expect(api.saveGeneralSettings.mock.calls[0]![0].backgroundModels.secondOpinion).toBeNull();
 	});
 	it('retains helper effort when changing context and Fast variants', async () => {
 		const base = { ...gateway, id: 'openai/plan', name: 'Plan', subscription: 'ChatGPT' };

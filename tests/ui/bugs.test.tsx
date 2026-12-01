@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Finding } from '@/lib/api/findings';
 import { renderWithQueries, session } from './render';
 
-const api = vi.hoisted(() => ({ setFindingStatus: vi.fn(), postFinding: vi.fn(), claimFindings: vi.fn(), secondOpinion: vi.fn() }));
+const api = vi.hoisted(() => ({ setFindingStatus: vi.fn(), postFinding: vi.fn(), claimFindings: vi.fn(), secondOpinion: vi.fn(), generalSettings: vi.fn(async () => ({ backgroundModels: {} })) }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 
 const { BugsList, fixMessage, fixesMessage, quoteOf, ruleOf } = await import('@/components/workspace/bugs');
@@ -149,10 +149,15 @@ describe('Trusting the findings', () => {
 		expect(fixesMessage([proved, finding({ number: 8 })])).toMatch(/fixed only when it passes/);
 	});
 
-	it('asks for a second opinion on the open bugs', async () => {
+	it('asks for a second opinion on the open bugs, once it is turned on', async () => {
+		const off = renderWithQueries(<BugsList sessionId="s1" findings={[finding({ number: 2, severity: 'high' })]} canFix canPost />);
+		await waitFor(() => expect(api.generalSettings).toHaveBeenCalled());
+		expect(screen.queryByRole('button', { name: 'Second opinion' })).toBeNull();
+		off.unmount();
+		api.generalSettings.mockResolvedValue({ backgroundModels: { secondOpinion: 'openrouter/acme/model' } });
 		api.secondOpinion.mockResolvedValue({ findings: [finding({ number: 2, severity: 'high', second: { verdict: 'agree', note: 'Yes.', model: 'm' } })] });
 		renderWithQueries(<BugsList sessionId="s1" findings={[finding({ number: 2, severity: 'high' })]} canFix canPost />);
-		fireEvent.click(screen.getByRole('button', { name: 'Second opinion' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Second opinion' }));
 		await waitFor(() => expect(api.secondOpinion).toHaveBeenCalledWith('s1'));
 	});
 
