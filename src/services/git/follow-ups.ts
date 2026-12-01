@@ -6,7 +6,7 @@ import { isWorking } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { budget } from '../models/budget.ts';
 import { CLEAN_MARK, REVIEW_MARK } from './code-review.ts';
-import { FINDING_MARK, type Severity, severityOfComment } from '../../core/findings.ts';
+import { FINDING_MARK, isFlagComment, REPRO_RULE, type Severity, severityOfComment } from '../../core/findings.ts';
 import { claimCommentFindings, linkFindingComments } from './findings.ts';
 import { generalSettings } from '../models/general.ts';
 import { decide, yesOf } from '../models/decisions.ts';
@@ -117,6 +117,7 @@ function commentsMessage(url: string, comments: PullRequestComment[]): string {
 					'For the rest: find the cause, not only the line named, and fix it wherever the same mistake appears in your change. ' +
 					'Then ask what your fix could break (state it leaves behind, ordering and timing, error paths, what moved on screen) and check that too. ' +
 					'Cover each fix with a test that runs the real code path with data shaped as the system produces it, not a stand-in that skips it. ' +
+					`${REPRO_RULE} ` +
 					'Do not build a new feature, data model, approval flow, or authorization check or guard to answer a comment, whatever its severity: answer it as a question for the user.',
 				'Then call open_pull_request to update the pull request, and answer each comment with answer_review_comment by its id in brackets: fixed, declined with why it does not hold, or question for the user. ' +
 					'Anton posts your answers on the pull request, resolves the fixed and declined threads, and the next review reads them. read_review_comments shows earlier threads and their answers. ' +
@@ -129,13 +130,15 @@ function commentsMessage(url: string, comments: PullRequestComment[]): string {
 /**
  * Comments that never wake the agent: Anton's review summary, whose findings arrive as its line comments, the agent's own
  * answers (`answer_review_comment`), findings the user posted from the Bugs list or already settled there (`settled`),
- * and Anton's findings of a severity the user did not pick in Settings › General (by default low ones), which stay on the
+ * Anton's flags (Check this, FYI), and Anton's findings of a severity the user did not pick in Settings › General (by default low ones), which stay on the
  * pull request for a person to weigh. A fix round resumes the agent's whole conversation, about ten times a review's tokens.
  */
 export const heldBack = (comments: PullRequestComment[], fix: readonly Severity[], settled: readonly string[] = []): string[] =>
 	comments
 		.filter((comment) => {
 			if (comment.body.includes(REVIEW_MARK) || comment.body.includes(ANSWER_MARK) || comment.body.includes(FINDING_MARK) || settled.includes(comment.id)) return true;
+			// Flags (Check this, FYI) are for a person to weigh; one they want fixed they send with Fix.
+			if (isFlagComment(comment.body)) return true;
 			const severity = severityOfComment(comment.body);
 			return severity !== null && !fix.includes(severity);
 		})

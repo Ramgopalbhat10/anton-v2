@@ -1,5 +1,5 @@
 import type { InboxPullRequest, InboxReason, PullRequestActivity } from '../../core/ports.ts';
-import { SEVERITIES, type Severity } from '../../core/findings.ts';
+import { isFlag, SEVERITIES, type Severity } from '../../core/findings.ts';
 import type { SessionRecord } from '../../core/types.ts';
 import { logProblem } from '../../core/log.ts';
 import { listFindingRecords } from '../../db/review-findings.ts';
@@ -114,7 +114,8 @@ async function reviewStateOf(session: SessionRecord, url: string, activity: Pull
 	let fixing = 0;
 	// Those found before the pull request opened belong to the one the task works on.
 	for (const record of records) {
-		if (record.status !== 'open' || (record.prUrl !== url && record.prUrl !== null)) continue;
+		// Flags are for a person to weigh, not bugs to settle.
+		if (record.status !== 'open' || isFlag(record.kind) || (record.prUrl !== url && record.prUrl !== null)) continue;
 		open[record.severity] += 1;
 		if (record.claimedAt) fixing += 1;
 	}

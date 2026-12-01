@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, FileCode, Github, Shield, ShieldCheck, Undo2, Wrench, MessageSquareText } from '@/lib/icons';
+import { Copy, FileCode, Flag, FlaskConical, Github, Scale, Shield, ShieldCheck, Undo2, Wrench, MessageSquareText } from '@/lib/icons';
 import { type KeyboardEvent, useContext, useEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/content/markdown';
 import { Caption, Chip, Pips, Segmented, SegmentedItem, StatusDot, type Tone } from '@/components/kit/instrument';
@@ -13,6 +13,7 @@ import { taskQueries } from '@/lib/task-queries';
 import { sendToThread } from '@/lib/thread-send';
 import { cn } from '@/lib/utils';
 import { focusChange, ShowPanel } from '@/lib/workspace';
+import { REPRO_RULE } from '../../../core/findings';
 
 /** How bad a finding is: its colour, and how many of SeverityBars' four bars it lights, so it never rests on colour alone. */
 export const SEVERITY: Record<Severity, { label: string; tone: string; bars: number }> = {
@@ -44,18 +45,34 @@ export function SeverityBars({ severity, muted, size = 12, decorative }: { sever
 
 export const where = (finding: Pick<Finding, 'path' | 'line'>) => (finding.path ? `${finding.path}${finding.line ? `:${finding.line}` : ''}` : null);
 
+/** Check this and FYI: for a person to weigh, never fixed on their own. */
+export const isFlag = (finding: Pick<Finding, 'kind'>) => finding.kind === 'check' || finding.kind === 'fyi';
+const FLAG_LABEL = { check: 'Check this', fyi: 'FYI' } as const;
+const levelOf = (finding: Finding) => (isFlag(finding) ? FLAG_LABEL[finding.kind as 'check' | 'fyi'].toLowerCase() : finding.severity);
+
+const fence = (text: string) => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((match) => match[0].length + 1)));
+const reproOf = (finding: Finding) => (finding.repro ? [`Reproduction (a fix must turn it green):`, fence(finding.repro), finding.repro.trim(), fence(finding.repro)] : []);
+
+/** A REVIEW.md rule from a finding you marked invalid, and why: the review reads REVIEW.md, so it stops raising it. */
+export function ruleOf(finding: Pick<Finding, 'title' | 'path' | 'note'>): string {
+	const folder = finding.path?.includes('/') ? finding.path.slice(0, finding.path.lastIndexOf('/')) : null;
+	const reason = (finding.note ?? '').trim().replace(/\.$/, '');
+	return `- Do not report "${finding.title}"${folder ? ` in \`${folder}/\`` : ''}: ${reason || 'it does not hold here'}.`;
+}
+
 /** The id the agent answers it by: its pull request comment once it has one, so the answer lands on GitHub too. */
 const answerId = (finding: Finding) => finding.commentId ?? finding.ref;
 
 export function fixMessage(finding: Finding): string {
 	const place = where(finding);
 	return [
-		`Fix ${finding.ref}: ${finding.title} (${finding.severity}${place ? `, \`${place}\`` : ''}).`,
+		`Fix ${finding.ref}: ${finding.title} (${levelOf(finding)}${place ? `, \`${place}\`` : ''}).`,
 		'',
 		finding.body.trim(),
 		...(finding.exploit ? ['', `Exploit path: ${finding.exploit.trim()}`] : []),
+		...(finding.repro ? ['', ...reproOf(finding)] : []),
 		'',
-		`Check it against the code first. If it holds, fix it with a test that covers it; then answer ${answerId(finding)} with answer_review_comment.`,
+		`Check it against the code first. If it holds, fix it with a test that covers it; then answer ${answerId(finding)} with answer_review_comment.${finding.repro ? ` ${REPRO_RULE}` : ''}`,
 	].join('\n');
 }
 
@@ -64,13 +81,18 @@ export function fixesMessage(findings: Finding[]): string {
 	if (findings.length === 1) return fixMessage(findings[0]);
 	const entries = findings.map((finding) => {
 		const place = where(finding);
-		return [`${finding.ref}: ${finding.title} (${finding.severity}${place ? `, \`${place}\`` : ''}).`, finding.body.trim(), ...(finding.exploit ? [`Exploit path: ${finding.exploit.trim()}`] : [])].join('\n');
+		return [
+			`${finding.ref}: ${finding.title} (${levelOf(finding)}${place ? `, \`${place}\`` : ''}).`,
+			finding.body.trim(),
+			...(finding.exploit ? [`Exploit path: ${finding.exploit.trim()}`] : []),
+			...reproOf(finding),
+		].join('\n');
 	});
 	return [
 		`Fix these ${findings.length} findings.`,
 		...entries.flatMap((entry) => ['', entry]),
 		'',
-		`Check each against the code first. Fix each that holds with a test that covers it, and decline one that does not with why; then answer ${findings.map(answerId).join(', ')} with answer_review_comment.`,
+		`Check each against the code first. Fix each that holds with a test that covers it, and decline one that does not with why; then answer ${findings.map(answerId).join(', ')} with answer_review_comment.${findings.some((finding) => finding.repro) ? ` ${REPRO_RULE}` : ''}`,
 	].join('\n');
 }
 
@@ -125,7 +147,7 @@ const VERDICTS: Array<{ status: FindingStatus; label: string }> = [
 function useFindingActions(sessionId: string) {
 	const queryClient = useQueryClient();
 	const done = (data: { findings: Finding[] }) => queryClient.setQueryData(['findings', sessionId], data);
-	const status = useMutation({ mutationFn: ({ number, to }: { number: number; to: FindingStatus }) => api.setFindingStatus(sessionId, number, to), onSuccess: done });
+	const status = useMutation({ mutationFn: ({ number, to, note }: { number: number; to: FindingStatus; note?: string }) => (note === undefined ? api.setFindingStatus(sessionId, number, to) : api.setFindingStatus(sessionId, number, to, note)), onSuccess: done });
 	const post = useMutation({ mutationFn: (number: number) => api.postFinding(sessionId, number), onSuccess: done });
 	return { status, post };
 }
@@ -167,6 +189,73 @@ type RowProps = {
 	open: boolean;
 	onToggle: () => void;
 };
+
+const SECOND = { agree: 'agrees', disagree: 'disagrees', unsure: 'unsure' } as const;
+
+/**
+ * After you mark a finding invalid: why it does not hold, then that reason as a REVIEW.md rule, so the next review stops
+ * raising it. The rule goes to the task as a message you send; on someone else's pull request you copy it.
+ */
+function InvalidReason({ finding, canFix, onReason, saving, sessionId }: { finding: Finding; canFix: boolean; onReason: (note: string) => void; saving: boolean; sessionId: string }) {
+	const [reason, setReason] = useState('');
+	// Keyed by its note where it is drawn, so a new reason drafts a new rule.
+	const [rule, setRule] = useState(() => ruleOf(finding));
+	if (!finding.note) {
+		return (
+			<form
+				className="flex flex-col gap-1.5"
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (reason.trim()) onReason(reason.trim());
+				}}
+			>
+				<label className="text-micro text-(--text-3)" htmlFor={`reason-${finding.id}`}>
+					Why does it not hold? Anton can turn it into a REVIEW.md rule.
+				</label>
+				<div className="flex items-center gap-1.5">
+					<input
+						id={`reason-${finding.id}`}
+						value={reason}
+						onChange={(event) => setReason(event.target.value)}
+						placeholder="The cache is rebuilt on every deploy"
+						className="sg-field h-7 min-w-0 flex-1 px-2 text-small"
+					/>
+					<Btn type="submit" size="xs" disabled={!reason.trim() || saving}>
+						Save reason
+					</Btn>
+				</div>
+			</form>
+		);
+	}
+	return (
+		<div className="flex flex-col gap-1.5">
+			<label className="text-micro text-(--text-3)" htmlFor={`rule-${finding.id}`}>
+				Suggested REVIEW.md rule
+			</label>
+			<textarea id={`rule-${finding.id}`} value={rule} onChange={(event) => setRule(event.target.value)} rows={2} className="sg-field resize-y px-2 py-1.5 font-mono text-micro" />
+			<div className="flex items-center gap-1.5">
+				{canFix ? (
+					<Btn
+						size="xs"
+						variant="secondary"
+						disabled={!rule.trim()}
+						onClick={() =>
+							addToComposer(sessionId, {
+								kind: 'text',
+								text: `Add this rule to the repository's REVIEW.md (create it at the root if there is none), so reviews stop raising ${finding.ref}. Change nothing else:\n\n${rule.trim()}`,
+							})
+						}
+					>
+						Add to REVIEW.md
+					</Btn>
+				) : null}
+				<Btn size="xs" variant="ghost" icon={Copy} disabled={!rule.trim()} onClick={() => copy(rule.trim())}>
+					Copy rule
+				</Btn>
+			</div>
+		</div>
+	);
+}
 
 export function FindingRow({ sessionId, finding, canFix, canPost, working, onJump, open, onToggle }: RowProps) {
 	const { status, post } = useFindingActions(sessionId);
@@ -221,16 +310,38 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 				)}
 			>
 				<span className="mt-[3px]">
-					<SeverityBars severity={finding.severity} muted={settled && !queued} />
+					{isFlag(finding) ? (
+						<Icon icon={Flag} size={12} className={settled ? 'text-(--text-4)' : 'text-(--text-3)'} />
+					) : (
+						<SeverityBars severity={finding.severity} muted={settled && !queued} />
+					)}
 				</span>
 				<span className="flex min-w-0 flex-1 flex-col gap-1">
 					<span className={cn('min-w-0 text-body leading-[18px] font-medium text-pretty', settled ? 'text-(--text-3)' : 'text-(--text)')}>{finding.title}</span>
-					<span className="flex min-w-0 items-center gap-1.5 text-micro text-(--text-4)">
+					<span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-micro text-(--text-4)">
 						<span className="in-num shrink-0 text-(--text-3)">{finding.ref}</span>
 						{finding.kind === 'security' ? (
 							<Chip icon={Shield} tone={settled ? 'neutral' : 'danger'}>
 								Security
 							</Chip>
+						) : isFlag(finding) ? (
+							<Chip tone={finding.kind === 'check' && !settled ? 'attention' : 'neutral'}>{FLAG_LABEL[finding.kind as 'check' | 'fyi']}</Chip>
+						) : null}
+						{finding.evidence === 'reproduced' ? (
+							<span className="flex shrink-0 items-center gap-0.5 text-(--text-3)" title="The reviewer ran something that shows it">
+								<Icon icon={FlaskConical} size={11} />
+								Reproduced
+							</span>
+						) : null}
+						{finding.second ? (
+							<span
+								className={cn('flex shrink-0 items-center gap-0.5', finding.second.verdict === 'agree' ? 'text-(--ok)' : finding.second.verdict === 'disagree' ? 'text-(--warn)' : 'text-(--text-3)')}
+								title={`Second opinion ${SECOND[finding.second.verdict]}: ${finding.second.note}`}
+								aria-label={`Second opinion ${SECOND[finding.second.verdict]}`}
+							>
+								<Icon icon={Scale} size={11} />
+								{SECOND[finding.second.verdict]}
+							</span>
 						) : null}
 						{place ? (
 							<span className="min-w-0 truncate font-mono" title={place}>
@@ -259,13 +370,36 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 							</p>
 						</div>
 					) : null}
-					{finding.note ? (
+					{finding.repro ? (
+						<div className="flex flex-col gap-1">
+							<span className="flex items-center gap-1.5 text-micro text-(--text-3)">
+								<Icon icon={FlaskConical} size={12} />
+								Reproduction · a fix must turn it green
+							</span>
+							<pre className="in-well m-0 max-h-48 overflow-auto px-2.5 py-2 font-mono text-micro whitespace-pre-wrap text-(--text-2)">{finding.repro}</pre>
+						</div>
+					) : finding.evidence === 'traced' ? (
+						<p className="m-0 text-micro text-(--text-3)">The reviewer traced it through the code; it ran nothing that shows it.</p>
+					) : null}
+					{finding.second ? (
 						<div className="flex gap-2 text-small text-(--text-2)">
-							<Logo size={14} className="mt-0.5" />
+							<Icon icon={Scale} size={13} className="mt-0.5 shrink-0 text-(--text-3)" />
 							<p className="m-0">
-								<span className="font-medium text-(--text)">Anton</span> {finding.note}
+								<span className="font-medium text-(--text)">Second opinion {SECOND[finding.second.verdict]}.</span> {finding.second.note}
+								<span className="text-(--text-4)"> · {finding.second.model.slice(finding.second.model.lastIndexOf('/') + 1)}</span>
 							</p>
 						</div>
+					) : null}
+					{finding.note ? (
+						<div className="flex gap-2 text-small text-(--text-2)">
+							{finding.resolvedBy === 'user' ? null : <Logo size={14} className="mt-0.5" />}
+							<p className="m-0">
+								<span className="font-medium text-(--text)">{finding.resolvedBy === 'user' ? 'Your reason' : 'Anton'}</span> {finding.note}
+							</p>
+						</div>
+					) : null}
+					{finding.status === 'invalid' && finding.resolvedBy === 'user' ? (
+						<InvalidReason key={finding.note ?? ''} finding={finding} canFix={canFix} onReason={(note) => status.mutate({ number: finding.number, to: 'invalid', note })} saving={status.isPending} sessionId={sessionId} />
 					) : null}
 					{fixing ? (
 						<p className="m-0 flex items-center gap-2 text-small text-(--text-3)">
@@ -286,7 +420,7 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 							</Btn>
 						) : null}
 						{fixable && !queued ? (
-							<Btn size="xs" variant={stance === 'yours' ? 'primary' : 'secondary'} icon={Wrench} onClick={fix}>
+							<Btn size="xs" variant={stance === 'yours' && !isFlag(finding) ? 'primary' : 'secondary'} icon={Wrench} onClick={fix}>
 								{working ? 'Fix after this reply' : stance === 'invalid' ? 'Fix anyway' : 'Fix with Anton'}
 							</Btn>
 						) : null}
@@ -409,6 +543,8 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 	const [view, setView] = useState<View>(() => (left.length ? 'open' : 'all'));
 	const [only, setOnly] = useState<Severity | null>(null);
 	const [open, setOpen] = useState<string | null>(() => [...left].sort(bySeverity)[0]?.id ?? null);
+	const queryClient = useQueryClient();
+	const second = useMutation({ mutationFn: () => api.secondOpinion(sessionId), onSuccess: (data) => queryClient.setQueryData(['findings', sessionId], data) });
 	const views: Array<{ id: View; label: string; count: number }> = [
 		{ id: 'open', label: 'Open', count: left.length },
 		{ id: 'settled', label: 'Settled', count: findings.length - left.length },
@@ -416,11 +552,11 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 	];
 	const shown = findings
 		.filter((finding) => (view === 'all' ? true : view === 'open' ? finding.status === 'open' : finding.status !== 'open'))
-		.filter((finding) => !only || finding.severity === only)
+		.filter((finding) => !only || (finding.severity === only && !isFlag(finding)))
 		.sort((a, b) => (view === 'all' ? Number(a.status !== 'open') - Number(b.status !== 'open') : 0) || bySeverity(a, b));
 	return (
 		<div className="flex flex-col gap-2.5">
-			<Ladder findings={findings} only={only} onOnly={setOnly} />
+			<Ladder findings={findings.filter((finding) => !isFlag(finding))} only={only} onOnly={setOnly} />
 			<div className="flex items-center gap-2">
 				<Segmented label="Show findings" role="radiogroup">
 					{views.map((item) => (
@@ -436,8 +572,14 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 					</button>
 				) : null}
 				<span className="flex-1" />
+				{canPost && left.some((finding) => !isFlag(finding)) ? (
+					<Btn size="xs" variant="ghost" icon={Scale} disabled={second.isPending} onClick={() => second.mutate()} title="Another model reads the open findings against the diff and says whether it agrees">
+						{second.isPending ? 'Reading…' : 'Second opinion'}
+					</Btn>
+				) : null}
 				{shown.length ? <IconBtn icon={Copy} size="xs" label="Copy these findings" onClick={() => copy(asMarkdown(shown))} /> : null}
 			</div>
+			{second.isError ? <p className="m-0 text-small text-(--bad)">{second.error.message}</p> : null}
 			{fixingNow || queue.length ? (
 				<p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-(--text-3)">
 					{fixingNow ? (

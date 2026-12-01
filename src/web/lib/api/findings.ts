@@ -14,15 +14,22 @@ export type Finding = {
 	runId: string | null;
 	prUrl: string | null;
 	severity: Severity;
-	kind: 'bug' | 'security';
+	/** check and fyi are flags: for a person to weigh, never fixed on their own. */
+	kind: 'bug' | 'security' | 'check' | 'fyi';
 	title: string;
 	body: string;
 	exploit: string | null;
+	/** How far the reviewer proved it. */
+	evidence: 'traced' | 'reproduced' | null;
+	/** What a fix must turn green: a command and its output, or a failing test. */
+	repro: string | null;
+	/** Another model's reading of it. */
+	second: { verdict: 'agree' | 'disagree' | 'unsure'; note: string; model: string } | null;
 	path: string | null;
 	line: number | null;
 	status: FindingStatus;
 	resolvedBy: 'agent' | 'user' | null;
-	/** The agent's answer, when it gave one. */
+	/** The agent's answer, or the reason you gave marking it invalid (`resolvedBy` says whose). */
 	note: string | null;
 	/** The pull request comment it is, once known (`line-123`). */
 	commentId: string | null;
@@ -39,8 +46,9 @@ type Findings = { findings: Finding[] };
 
 export const findingsApi = {
 	findings: (id: string) => json<Findings>(`/api/sessions/${id}/findings`),
-	setFindingStatus: (id: string, number: number, status: FindingStatus) =>
-		json<Findings>(`/api/sessions/${id}/findings/${number}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+	setFindingStatus: (id: string, number: number, status: FindingStatus, note?: string) =>
+		json<Findings>(`/api/sessions/${id}/findings/${number}`, { method: 'PATCH', body: JSON.stringify(note === undefined ? { status } : { status, note }) }),
+	secondOpinion: (id: string) => post<Findings>(`/api/sessions/${id}/findings/second-opinion`),
 	postFinding: (id: string, number: number) => post<Findings>(`/api/sessions/${id}/findings/${number}/post`),
 	claimFindings: (id: string, numbers: number[]) => post<Findings>(`/api/sessions/${id}/findings/claim`, { numbers }),
 };

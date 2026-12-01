@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FindingKind, FindingResolver, FindingSource, FindingStatus, Severity } from '../core/findings.ts';
+import type { Evidence, FindingKind, FindingResolver, FindingSource, FindingStatus, SecondOpinion, Severity } from '../core/findings.ts';
 import { appDb } from './client.ts';
 
 export type FindingRecord = {
@@ -17,6 +17,11 @@ export type FindingRecord = {
 	title: string;
 	body: string;
 	exploit: string | null;
+	evidence: Evidence | null;
+	/** The command run and what it printed, or a failing test: what a fix must turn green. */
+	repro: string | null;
+	/** Another model's reading of it, when one was asked (`src/services/git/second-opinion.ts`). */
+	second: SecondOpinion | null;
 	path: string | null;
 	line: number | null;
 	status: FindingStatus;
@@ -31,10 +36,20 @@ export type FindingRecord = {
 	updatedAt: string;
 };
 
-export type NewFinding = Pick<FindingRecord, 'source' | 'runId' | 'prUrl' | 'head' | 'severity' | 'kind' | 'title' | 'body' | 'exploit' | 'path' | 'line'> & { claimedAt?: string | null };
+export type NewFinding = Pick<FindingRecord, 'source' | 'runId' | 'prUrl' | 'head' | 'severity' | 'kind' | 'title' | 'body' | 'exploit' | 'path' | 'line'> &
+	Partial<Pick<FindingRecord, 'evidence' | 'repro'>> & { claimedAt?: string | null };
 
 type Row = Record<string, unknown>;
 const text = (value: unknown) => (value == null ? null : String(value));
+
+function secondOf(value: unknown): SecondOpinion | null {
+	if (value == null) return null;
+	try {
+		return JSON.parse(String(value)) as SecondOpinion;
+	} catch {
+		return null;
+	}
+}
 
 function toRecord(row: Row): FindingRecord {
 	return {
@@ -50,6 +65,9 @@ function toRecord(row: Row): FindingRecord {
 		title: String(row.title),
 		body: String(row.body),
 		exploit: text(row.exploit),
+		evidence: text(row.evidence) as Evidence | null,
+		repro: text(row.repro),
+		second: secondOf(row.second_json),
 		path: text(row.path),
 		line: row.line == null ? null : Number(row.line),
 		status: String(row.status) as FindingStatus,
@@ -83,9 +101,29 @@ export async function insertFindingRecords(sessionId: string, findings: NewFindi
 	const ids = findings.map(() => randomUUID());
 	await db.batch(
 		findings.map((finding, index) => ({
-			sql: `INSERT INTO review_findings (id, session_id, number, source, run_id, pr_url, head, severity, kind, title, body, exploit, path, line, status, claimed_at, created_at, updated_at)
-				VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM review_findings WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
-			args: [ids[index], sessionId, sessionId, finding.source, finding.runId, finding.prUrl, finding.head, finding.severity, finding.kind, finding.title, finding.body, finding.exploit, finding.path, finding.line, finding.claimedAt ?? null, at, at],
+			sql: `INSERT INTO review_findings (id, session_id, number, source, run_id, pr_url, head, severity, kind, title, body, exploit, evidence, repro, path, line, status, claimed_at, created_at, updated_at)
+				VALUES (?, ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM review_findings WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+			args: [
+				ids[index],
+				sessionId,
+				sessionId,
+				finding.source,
+				finding.runId,
+				finding.prUrl,
+				finding.head,
+				finding.severity,
+				finding.kind,
+				finding.title,
+				finding.body,
+				finding.exploit,
+				finding.evidence ?? null,
+				finding.repro ?? null,
+				finding.path,
+				finding.line,
+				finding.claimedAt ?? null,
+				at,
+				at,
+			],
 		})),
 		'write',
 	);
@@ -93,13 +131,18 @@ export async function insertFindingRecords(sessionId: string, findings: NewFindi
 	return ids.map((id) => all.find((record) => record.id === id)!).filter(Boolean);
 }
 
-export type FindingChange = Partial<Pick<FindingRecord, 'severity' | 'title' | 'body' | 'exploit' | 'line' | 'head' | 'runId' | 'status' | 'resolvedBy' | 'note' | 'commentId' | 'postedAt' | 'claimedAt'>>;
+export type FindingChange = Partial<
+	Pick<FindingRecord, 'severity' | 'title' | 'body' | 'exploit' | 'evidence' | 'repro' | 'line' | 'head' | 'runId' | 'status' | 'resolvedBy' | 'note' | 'commentId' | 'postedAt' | 'claimedAt'>
+> & { second?: SecondOpinion | null };
 
 const COLUMN: Record<keyof FindingChange, string> = {
 	severity: 'severity',
 	title: 'title',
 	body: 'body',
 	exploit: 'exploit',
+	evidence: 'evidence',
+	repro: 'repro',
+	second: 'second_json',
 	line: 'line',
 	head: 'head',
 	runId: 'run_id',
@@ -117,7 +160,7 @@ export async function updateFindingRecord(id: string, change: FindingChange): Pr
 	const db = await appDb();
 	await db.execute({
 		sql: `UPDATE review_findings SET ${entries.map(([name]) => `${COLUMN[name]} = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
-		args: [...entries.map(([, value]) => value as string | number | null), new Date().toISOString(), id],
+		args: [...entries.map(([name, value]) => (name === 'second' ? (value === null ? null : JSON.stringify(value)) : (value as string | number | null))), new Date().toISOString(), id],
 	});
 }
 

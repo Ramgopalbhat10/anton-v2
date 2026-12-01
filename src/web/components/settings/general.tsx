@@ -18,7 +18,7 @@ import { Block, HelperModel, HELPERS, PageHeading, SaveState, SettingRow } from 
 const onOpenRouter = (model: ModelInfo) => model.id.startsWith('openrouter/');
 const seesOnOpenRouter = (model: ModelInfo) => onOpenRouter(model) && model.vision;
 
-const NO_BACKGROUND = { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null };
+const NO_BACKGROUND = { webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null };
 
 const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; info: string; only?: (model: ModelInfo) => boolean }> = [
 	{
@@ -53,6 +53,13 @@ const BACKGROUND: Array<{ task: BackgroundTask; title: string; help: string; inf
 		title: 'Pull request briefs',
 		help: "Writes a pull request's brief and walkthrough on the Reviews page.",
 		info: "One call reads the pull request's description and diff and writes what it does, how its claims hold up against the code, what changed without a test, what to check by hand, and its hunks grouped into chapters to read in order. It runs once for each commit you open, and answers questions you ask about the change. A fast OpenRouter model that reads long input fits.",
+		only: onOpenRouter,
+	},
+	{
+		task: 'secondOpinion',
+		title: 'Second opinion',
+		help: "Reads a review's critical and high findings again, with fresh eyes.",
+		info: "When a review of a pull request finds something critical or high, one call to this model reads the diff and those findings and says whether it agrees with each, and why. Bugs shows its answer beside the finding, so a fix round starts from findings two models agree on. You can also ask for one from the Bugs list. A model of another family than the reviewer's catches more of what it misses.",
 		only: onOpenRouter,
 	},
 ];
