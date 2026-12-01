@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronLeft, ChevronRight, Github, MessageSquare, RotateCw, ShieldCheck, Wrench, X } from '@/lib/icons';
-import { type ReactNode, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Markdown } from '@/components/content/markdown';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { ResizeHandle, useStoredState } from '@/components/kit/split-pane';
 import { BugsList, fixesMessage, isFlag, SEVERITY, SeverityBars, useFindings } from '@/components/workspace/bugs';
 import { DiffList } from '@/components/workspace/diff-list';
 import { Ask, Brief, useBrief, Walkthrough } from '@/components/review/review-brief';
@@ -49,6 +50,40 @@ function useWide(): boolean {
 	);
 }
 
+/** The reader's column at its widest, its padding included. */
+const READER = 960;
+const RAIL_MIN = 320;
+/** The least it starts at, so a tight row keeps the width it had before it could be dragged. */
+const RAIL_START = 360;
+const RAIL_MAX = 760;
+/** Room the reader keeps however wide the rail is dragged. */
+const READER_MIN = 560;
+
+/**
+ * The rail's width: what was dragged to, else the room the reader leaves, within its bounds. The bounds give way to the
+ * reader on a row too narrow for both.
+ */
+export function railWidth(row: number, chosen: number | null): { width: number; max: number } {
+	const max = Math.max(RAIL_MIN, Math.min(RAIL_MAX, row - READER_MIN));
+	const wanted = chosen !== null && Number.isFinite(chosen) ? chosen : Math.max(RAIL_START, row - READER);
+	return { width: Math.round(Math.min(max, Math.max(RAIL_MIN, wanted))), max };
+}
+
+function useRowWidth() {
+	const row = useRef<HTMLDivElement>(null);
+	const [width, setWidth] = useState(0);
+	useLayoutEffect(() => {
+		const element = row.current;
+		if (!element || typeof ResizeObserver !== 'function') return;
+		const measure = () => setWidth(Math.round(element.getBoundingClientRect().width));
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, []);
+	return [row, width] as const;
+}
+
 /** One pull request, read as a review: the change on the left, Anton's review, the bugs and your own verdict beside it. */
 export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; viewer: string | null; onBack: () => void }) {
 	const [section, setSection] = useState<Section>('brief');
@@ -61,6 +96,9 @@ export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; vi
 	const brief = useBrief(item.url, pull, section === 'brief' || section === 'walkthrough');
 	const loadDiffFiles = useDiffFiles(item.url);
 	const wide = useWide();
+	const [row, rowWidth] = useRowWidth();
+	const [chosen, setChosen] = useStoredState<number | null>('anton.review.rail-width', null);
+	const railSize = railWidth(rowWidth || 1440, chosen);
 	const showLine = (path: string, line?: number | null, side?: 'old' | 'new' | null) => {
 		setSection('changes');
 		focusChange(item.url, path, line ?? undefined, side ?? 'new');
@@ -101,10 +139,10 @@ export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; vi
 					<span className="max-sm:hidden">GitHub</span>
 				</a>
 			</header>
-			<div className="flex min-h-0 flex-1">
+			<div ref={row} className="flex min-h-0 flex-1">
 				<main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
 					<div className="flex w-full max-w-[960px] flex-col gap-4 px-5 py-6 md:px-8">
-						<Reader item={item} pull={pull} error={detail.error} section={section} onSection={setSection} onJump={showLine} drafts={drafts} chapters={brief.view?.brief?.chapters.length} rail={wide ? null : <div className="flex flex-col gap-3">{rail(true)}</div>}>
+						<Reader item={item} pull={pull} error={detail.error} section={section} onSection={setSection} onJump={showLine} drafts={drafts} chapters={brief.view?.brief?.chapters.length} rail={wide ? null : <div className="in-card divide-y divide-(--line)">{rail(true)}</div>}>
 							{pull ? (
 								<>
 									{section === 'brief' ? <Brief state={brief} pull={pull} onFile={(path) => showLine(path)} onWalkthrough={() => setSection('walkthrough')} /> : null}
@@ -129,9 +167,22 @@ export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; vi
 					</div>
 				</main>
 				{wide ? (
-					<aside aria-label="Review" className="flex w-[360px] shrink-0 flex-col gap-3 overflow-y-auto bg-(--bg-panel) p-4 shadow-[1px_0_0_var(--line)_inset]">
-						{rail(false)}
-					</aside>
+					<>
+						<ResizeHandle
+							label="Resize the review"
+							width={railSize.width}
+							min={RAIL_MIN}
+							max={railSize.max}
+							initial={railSize.width}
+							grows="left"
+							onResize={setChosen}
+							onReset={() => setChosen(null)}
+							className="z-[2] -mx-[5px]"
+						/>
+						<aside aria-label="Review" className="flex shrink-0 flex-col divide-y divide-(--line) overflow-y-auto bg-(--bg-panel)" style={{ width: railSize.width }}>
+							{rail(false)}
+						</aside>
+					</>
 				) : null}
 			</div>
 		</div>
@@ -140,7 +191,7 @@ export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; vi
 
 function RailCard({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
 	return (
-		<section aria-label={title} className="in-card flex flex-col gap-2.5 px-3.5 py-3">
+		<section aria-label={title} className="flex flex-col gap-2.5 px-4 py-3.5">
 			<div className="flex min-h-5 items-center gap-2">
 				<h3 className="m-0 text-small font-medium text-(--text-2)">{title}</h3>
 				<span className="flex-1" />
