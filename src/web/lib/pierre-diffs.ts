@@ -53,13 +53,6 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 ::-webkit-scrollbar-track {
 	background: transparent;
 }
-/* The code's sideways scrollbar is drawn by StickyScrollbar in diff-list.tsx, at the bottom of the view rather than the end of the file. */
-[data-code] {
-	scrollbar-width: none;
-}
-[data-code]::-webkit-scrollbar {
-	display: none;
-}
 [data-separator='line-info'] {
 	font-size: var(--fs-11);
 	color: var(--text-3);
@@ -94,6 +87,16 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 }
 [data-gutter-utility-slot] {
 	align-items: center;
+}
+`;
+
+/** DiffList draws the code's sideways scrollbar itself (StickyScrollbar), at the bottom of the view rather than the end of the file. */
+export const ANTON_DIFF_LIST_UNSAFE_CSS = `${ANTON_DIFF_UNSAFE_CSS}
+[data-code] {
+	scrollbar-width: none;
+}
+[data-code]::-webkit-scrollbar {
+	display: none;
 }
 `;
 

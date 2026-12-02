@@ -20,7 +20,7 @@ import { Btn, DiffStat, EmptyState, Icon, IconBtn, Menu, MenuContent, MenuItem, 
 import { api } from '@/lib/api';
 import type { FileDiff } from '@/lib/diff';
 import {
-	ANTON_DIFF_UNSAFE_CSS,
+	ANTON_DIFF_LIST_UNSAFE_CSS,
 	AURA_DIFF_THEMES,
 	type DiffCommentTarget,
 	DiffWorkerProvider,
@@ -174,7 +174,7 @@ const COMMENT_MARKDOWN = 'text-small leading-[18px] break-words text-(--text) [&
 /**
  * Pierre scrolls each code column sideways inside its shadow root, so a long file's own scrollbar sits at its very end.
  * This bar stands in for it: it sticks to the bottom of the scroller while any of the file is in view, and drives the
- * columns (Pierre keeps split columns in step itself). The columns' own bars are hidden in ANTON_DIFF_UNSAFE_CSS.
+ * columns (Pierre keeps split columns in step itself). The columns' own bars are hidden by ANTON_DIFF_LIST_UNSAFE_CSS.
  */
 function StickyScrollbar({ container, rendered }: { container: RefObject<HTMLDivElement | null>; rendered: RefObject<(() => void) | null> }) {
 	const bar = useRef<HTMLDivElement>(null);
@@ -189,8 +189,10 @@ function StickyScrollbar({ container, rendered }: { container: RefObject<HTMLDiv
 		const widest = () => columns.reduce<HTMLElement | null>((best, column) => (!best || column.scrollWidth - column.clientWidth > best.scrollWidth - best.clientWidth ? column : best), null);
 		// The bar's range stands for the column's: its thumb is as long, relative to the bar, as the column's view is to its lines.
 		const ranges = (column: HTMLElement) => ({ code: column.scrollWidth - column.clientWidth, bar: element.scrollWidth - element.clientWidth });
-		const onCodeScroll = (event: Event) => {
-			const column = event.currentTarget as HTMLElement;
+		// Always the widest column: a narrower one clamps the offset it is given, and read back as a share of its own range it would push the bar on.
+		const onCodeScroll = () => {
+			const column = widest();
+			if (!column) return;
 			const range = ranges(column);
 			if (range.code <= 0 || range.bar <= 0) return;
 			const left = (column.scrollLeft * range.bar) / range.code;
@@ -481,7 +483,7 @@ function DiffLines({
 			enableGutterUtility: hasCommenting,
 			loadDiffFiles: wrappedLoadDiffFiles,
 			tokenizeMaxLineLength: 4_000,
-			unsafeCSS: ANTON_DIFF_UNSAFE_CSS,
+			unsafeCSS: ANTON_DIFF_LIST_UNSAFE_CSS,
 			enableLineSelection: hasCommenting,
 			onLineSelectionEnd: hasCommenting
 				? (range: SelectedLineRange | null) => {

@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChangeList, DiffViewControls, useOpenFiles } from '@/components/workspace/diff-list';
 import { parsePatch } from '@/lib/diff';
 import {
+	ANTON_DIFF_LIST_UNSAFE_CSS,
+	ANTON_DIFF_UNSAFE_CSS,
 	createDiffFilesLoader,
 	DEFAULT_DIFF_PREFS,
 	filesMatchDiffMetadata,
@@ -37,6 +39,12 @@ const SAMPLE_PATCH = [
 ].join('\n');
 
 describe('pierre-diffs helpers & controls', () => {
+	it('hides the code columns\' own sideways scrollbar only where DiffList draws its sticky one', () => {
+		expect(ANTON_DIFF_UNSAFE_CSS).not.toMatch(/scrollbar-width:\s*none/);
+		expect(ANTON_DIFF_LIST_UNSAFE_CSS).toContain(ANTON_DIFF_UNSAFE_CSS);
+		expect(ANTON_DIFF_LIST_UNSAFE_CSS).toMatch(/\[data-code\] \{\s*scrollbar-width: none;/);
+	});
+
 	beforeEach(() => {
 		setDiffViewPrefs(DEFAULT_DIFF_PREFS);
 	});
