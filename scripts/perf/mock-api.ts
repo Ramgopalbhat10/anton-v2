@@ -76,6 +76,29 @@ const others = Array.from({ length: 30 }, (_, index) => ({
 
 /* Projects and their threads, so the Projects page and a project's Overview have something to show. */
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+/** An added line in the patch's first file, distinct there, seven lines below another line the diff shows, with its new line number. */
+function movedLine(patch: string): { line: number; code: string } | null {
+	const lines = (patch.split(/^diff --git /m)[1] ?? '').split('\n');
+	const shown = new Map<number, string>();
+	const added: number[] = [];
+	let number = 0;
+	for (const line of lines) {
+		const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line);
+		if (hunk) number = Number(hunk[1]);
+		else if (number && (line.startsWith('+') || line.startsWith(' '))) {
+			shown.set(number, line.slice(1));
+			if (line.startsWith('+')) added.push(number);
+			number++;
+		}
+	}
+	const texts = [...shown.values()].map((text) => text.trim());
+	for (const line of added) {
+		const code = shown.get(line)!;
+		if (shown.has(line - 7) && code.trim().length > 12 && texts.filter((text) => text === code.trim()).length === 1) return { line, code };
+	}
+	return null;
+}
 const thread = (id: string, spaceId: string, title: string, threadState: string, patch: Record<string, unknown> = {}) => ({
 	...session,
 	id,
@@ -418,6 +441,16 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			{ id: 'line-52', kind: 'line', author: 'reviewbot', body: 'Nit: this rename makes the call sites harder to grep.', path: anchorFile, line: line + 4, at: ago(25), verdict: null, side: 'new', resolved: true },
 			{ id: 'line-53', kind: 'line', author: 'anaisgit', body: 'This hunk was rewritten in the meantime — the original note no longer applies cleanly.', path: anchorFile, line: 99999, at: ago(20), verdict: null, side: 'new', outdated: true },
 		];
+		// As GitHub sends a thread after new commits: the line number of the commit it was left on, and that line's text, now further down.
+		const moved = movedLine(patch);
+		if (moved) {
+			pull.discussion = [
+				...pull.discussion,
+				{ id: 'line-54', kind: 'line', author: 'reviewbot', body: `**Bug · medium**\n\nThis line moved since the review.\n\n${Array.from({ length: 30 }, (_, at) => `Detail ${at + 1} of a long finding.`).join('\n\n')}\n<!-- anton-answer -->`, path: anchorFile, line: moved.line - 7, at: ago(15), verdict: null, side: 'new', outdated: true, code: moved.code },
+				// A current thread on the line number the outdated one above still carries.
+				{ id: 'line-55', kind: 'line', author: 'anaisgit', body: 'Current note on this very line.', path: anchorFile, line: moved.line - 7, at: ago(10), verdict: null, side: 'new' },
+			];
+		}
 	}
 	const changed = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => ({ path: match[1], status: 'M' }));
 	let startedAt = 0;

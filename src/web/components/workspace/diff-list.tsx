@@ -8,18 +8,19 @@ import type {
 import { type DiffLineAnnotation, FileDiff as PierreFileDiff, useVirtualizer } from '@pierre/diffs/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquare, MoreHorizontal, Plus, SlidersHorizontal, Undo2, X } from '@/lib/icons';
-import { Fragment, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure } from '@/components/kit/disclosure';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { FileIcon, FileIcons } from '@/components/marks/file-icons';
 import { DiffScrollContainer } from '@/components/content/diff-scroll-container';
+import { InlineMarkdown, Markdown } from '@/components/content/markdown';
 import { StatusChip } from '@/components/content/file-view';
 import { ChangesArt } from '@/components/marks/illustrations';
 import { Btn, DiffStat, EmptyState, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { FileDiff } from '@/lib/diff';
 import {
-	ANTON_DIFF_UNSAFE_CSS,
+	ANTON_DIFF_LIST_UNSAFE_CSS,
 	AURA_DIFF_THEMES,
 	type DiffCommentTarget,
 	DiffWorkerProvider,
@@ -28,6 +29,7 @@ import {
 	getLineTextFromDiff,
 	getRangeTextFromDiff,
 	normalizeDiffLine,
+	placeOutdatedComment,
 	resolveCommentTarget,
 	setDiffViewPrefs,
 	useDiffViewPrefs,
@@ -45,6 +47,15 @@ const SPLIT_MIN_WIDTH = 720;
 const TOOLBAR_COMPACT_WIDTH = 460;
 const TOOLBAR_TIGHT_WIDTH = 380;
 const STICKY_HEADER_HEIGHT = 32;
+
+/** The element that scrolls an element vertically: a bounded diff's own scroller, or the page's main view. */
+function scrollerOf(element: Element): Element {
+	for (let node = element.parentElement; node; node = node.parentElement) {
+		const overflow = getComputedStyle(node).overflowY;
+		if (overflow === 'auto' || overflow === 'scroll') return node;
+	}
+	return document.scrollingElement ?? document.documentElement;
+}
 
 export function isDiffPaneNarrow(width: number): boolean {
 	return width > 0 && width < SPLIT_MIN_WIDTH;
@@ -73,6 +84,8 @@ type DraftAnnotationGroup = {
 
 /** A read-only comment thread started on the git host (e.g. a GitHub review thread), shown inline but not editable or sendable. */
 export type ForeignDiffComment = {
+	/** The host's id for the comment that started the thread. */
+	id?: string;
 	path: string;
 	side: 'old' | 'new';
 	line: number;
@@ -81,6 +94,8 @@ export type ForeignDiffComment = {
 	at?: string;
 	outdated?: boolean;
 	resolved?: boolean;
+	/** The text of the line it was left on. */
+	code?: string;
 	replies?: Array<{ author: string; body: string; at: string }>;
 };
 
@@ -168,6 +183,124 @@ function CommentForm({
 	);
 }
 
+const COMMENT_MARKDOWN = 'text-small leading-[18px] break-words text-(--text) [&_.sg-markdown]:text-small [&_.sg-markdown]:leading-[18px] [&_.sg-markdown]:text-inherit';
+
+/**
+ * Pierre scrolls each code column sideways inside its shadow root, so a long file's own scrollbar sits at its very end.
+ * This bar stands in for it: it sticks to the bottom of the scroller while any of the file is in view, and drives the
+ * columns (Pierre keeps split columns in step itself). The columns' own bars are hidden by ANTON_DIFF_LIST_UNSAFE_CSS.
+ */
+function StickyScrollbar({ path, container, rendered }: { path: string; container: RefObject<HTMLDivElement | null>; rendered: RefObject<(() => void) | null> }) {
+	const bar = useRef<HTMLDivElement>(null);
+	const track = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const element = bar.current;
+		const inner = track.current;
+		if (!element || !inner) return;
+		let shadow: ShadowRoot | null = null;
+		let columns: HTMLElement[] = [];
+		let frame = 0;
+		// The widest column's offset the bar last set, and until when Pierre may still copy a narrower column over it.
+		let aimed = { left: 0, until: 0 };
+		const widest = () => columns.reduce<HTMLElement | null>((best, column) => (!best || column.scrollWidth - column.clientWidth > best.scrollWidth - best.clientWidth ? column : best), null);
+		// The bar's range stands for the column's: its thumb is as long, relative to the bar, as the column's view is to its lines.
+		const ranges = (column: HTMLElement) => ({ code: column.scrollWidth - column.clientWidth, bar: element.scrollWidth - element.clientWidth });
+		// Always the widest column: a narrower one clamps the offset it is given, and read back as a share of its own range it would push the bar on.
+		const onCodeScroll = () => {
+			const column = widest();
+			if (!column) return;
+			// Pierre follows whichever column scrolled last for 300 ms and ignores the other. If that was a narrower one, the offset the
+			// bar clamped it to is copied onto the widest: that copy leaves the two equal with the narrower at its end, so set it back.
+			if (performance.now() < aimed.until && aimed.left - column.scrollLeft > 1) {
+				const copied = columns.some((other) => other !== column && Math.abs(other.scrollLeft - column.scrollLeft) <= 1 && other.scrollWidth - other.clientWidth - other.scrollLeft <= 1);
+				if (copied) {
+					column.scrollLeft = aimed.left;
+					return;
+				}
+			}
+			const range = ranges(column);
+			if (range.code <= 0 || range.bar <= 0) return;
+			const left = (column.scrollLeft * range.bar) / range.code;
+			if (Math.abs(element.scrollLeft - left) > 1) element.scrollLeft = left;
+		};
+		const onBarScroll = () => {
+			const column = widest();
+			if (!column) return;
+			const range = ranges(column);
+			if (range.code <= 0 || range.bar <= 0) return;
+			const left = (element.scrollLeft * range.code) / range.bar;
+			aimed = { left, until: performance.now() + 400 };
+			// Every column, as Pierre may be ignoring the widest; the widest first, so its scroll event is the one Pierre follows when it is not.
+			for (const each of [column, ...columns.filter((other) => other !== column)]) {
+				const to = Math.min(left, each.scrollWidth - each.clientWidth);
+				if (Math.abs(each.scrollLeft - to) > 1) each.scrollLeft = to;
+			}
+		};
+		const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
+		const mutations = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
+		const bind = () => {
+			const root = container.current?.querySelector('diffs-container')?.shadowRoot ?? null;
+			if (root !== shadow) {
+				mutations?.disconnect();
+				shadow = root;
+				// Virtualized lines mount as the file scrolls by, and a longer one widens the columns without resizing them.
+				if (root) mutations?.observe(root, { childList: true, subtree: true });
+			}
+			const found = shadow ? [...shadow.querySelectorAll<HTMLElement>('[data-code]')] : [];
+			if (found.length === columns.length && found.every((column, at) => column === columns[at])) return;
+			for (const column of columns) {
+				column.removeEventListener('scroll', onCodeScroll);
+				sizes?.unobserve(column);
+			}
+			columns = found;
+			for (const column of columns) {
+				column.addEventListener('scroll', onCodeScroll, { passive: true });
+				sizes?.observe(column);
+			}
+		};
+		const measure = () => {
+			frame = 0;
+			bind();
+			const column = widest();
+			const overflowing = Boolean(column && column.clientWidth > 0 && column.scrollWidth - column.clientWidth > 1);
+			element.dataset.overflowing = String(overflowing);
+			if (!column || !overflowing) return;
+			const width = `${Math.round((element.clientWidth * column.scrollWidth) / column.clientWidth)}px`;
+			if (inner.style.width !== width) inner.style.width = width;
+			const range = ranges(column);
+			if (range.code > 0 && range.bar > 0) element.scrollLeft = (column.scrollLeft * range.bar) / range.code;
+		};
+		function schedule() {
+			if (!frame) frame = requestAnimationFrame(measure);
+		}
+		rendered.current = schedule;
+		element.addEventListener('scroll', onBarScroll, { passive: true });
+		sizes?.observe(element);
+		schedule();
+		return () => {
+			if (rendered.current === schedule) rendered.current = null;
+			cancelAnimationFrame(frame);
+			element.removeEventListener('scroll', onBarScroll);
+			for (const column of columns) column.removeEventListener('scroll', onCodeScroll);
+			sizes?.disconnect();
+			mutations?.disconnect();
+		};
+	}, [container, rendered]);
+	return (
+		// Chromium puts an overflowing scroller in the tab order on its own, so the bar is a named region Left and Right scroll.
+		<div
+			ref={bar}
+			role="region"
+			aria-label={`Scroll ${path} sideways`}
+			tabIndex={0}
+			data-overflowing="false"
+			className="sticky bottom-0 z-[2] min-h-2.5 overflow-x-auto [contain:inline-size] overflow-y-hidden bg-(--bg-surface) outline-none focus-visible:shadow-(--focus) data-[overflowing=false]:hidden"
+		>
+			<div ref={track} className="h-px" />
+		</div>
+	);
+}
+
 function diffText(file: FileDiff): string {
 	if (file.patch) return file.patch;
 	return file.lines
@@ -202,7 +335,7 @@ function DiffLines({
 	narrow: boolean;
 	loadDiffFiles?: FileDiffContentsLoader;
 	onJumpFile?: (direction: 1 | -1) => void;
-	scrollRequest?: { side: 'old' | 'new'; line: number; at: number } | null;
+	scrollRequest?: { side: 'old' | 'new'; line: number; at: number; thread?: string } | null;
 }) {
 	// The line being commented on and its unsaved text live here, so deleting another comment keeps the draft intact.
 	const [draft, setDraft] = useState<{ side: ReviewComment['side']; line: number; endLine?: number } | null>(null);
@@ -211,6 +344,7 @@ function DiffLines({
 	draftRef.current = draft;
 	const diffContainerRef = useRef<HTMLDivElement>(null);
 	const diffInstanceRef = useRef<PierreFileDiffClass<DraftAnnotationGroup> | null>(null);
+	const renderedRef = useRef<(() => void) | null>(null);
 	const pointerDownRef = useRef(false);
 	const restoringFocusRef = useRef(false);
 	const [focusedTargetIndex, setFocusedTargetIndex] = useState<number | null>(null);
@@ -277,6 +411,7 @@ function DiffLines({
 	const handlePostRender = useCallback(
 		(_node: HTMLElement, instance: PierreFileDiffClass<DraftAnnotationGroup>, phase: PostRenderPhase) => {
 			diffInstanceRef.current = phase === 'unmount' ? null : instance;
+			renderedRef.current?.();
 			if (phase === 'unmount') {
 				partialHydrationRef.current = undefined;
 				return;
@@ -305,7 +440,9 @@ function DiffLines({
 	}, []);
 
 	const scrollTargetIntoView = useCallback(
-		(target: DiffCommentTarget): (() => void) | undefined => {
+		(target: DiffCommentTarget, withThread = false): (() => void) | undefined => {
+			// The comment cards Pierre slots under a line, to bring into view with it.
+			const thread = () => (withThread ? diffContainerRef.current?.querySelector(`diffs-container > [slot="annotation-${target.side}-${target.lineNumber}"]`) : null);
 			if (virtualizer) {
 				const onDone = () => {};
 				virtualizer.scrollSpanIntoView({
@@ -332,6 +469,12 @@ function DiffLines({
 							}
 						}
 						if (rawTop === undefined || rawHeight === undefined) return undefined;
+						const cards = thread();
+						if (cards instanceof HTMLElement && cards.offsetHeight > 0) {
+							// A thread taller than the view would be bottom-aligned, pushing its own line out: fit only what the view holds.
+							const room = scrollerOf(host).clientHeight - 2 * STICKY_HEADER_HEIGHT;
+							rawHeight = Math.max(rawHeight, Math.min(virtualizer.getOffsetInScrollContainer(cards) + cards.offsetHeight - rawTop, room));
+						}
 						const top = Math.max(0, rawTop - STICKY_HEADER_HEIGHT);
 						return { top, height: rawHeight + (rawTop - top) };
 					},
@@ -340,7 +483,16 @@ function DiffLines({
 			}
 			const shadow = diffContainerRef.current?.querySelector('diffs-container')?.shadowRoot;
 			if (!shadow) return undefined;
-			findMountedLineElement(shadow, target, effectiveDiffStyle)?.scrollIntoView?.({ block: 'nearest' });
+			const line = findMountedLineElement(shadow, target, effectiveDiffStyle);
+			line?.scrollIntoView?.({ block: 'nearest' });
+			const cards = thread();
+			if (line && cards instanceof HTMLElement) {
+				// Scroll on until the thread's end shows, but never past its line's top under the sticky file header.
+				const scroller = scrollerOf(cards);
+				const view = scroller === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+				const by = Math.min(cards.getBoundingClientRect().bottom - view.bottom, line.getBoundingClientRect().top - view.top - STICKY_HEADER_HEIGHT);
+				if (by > 0) scroller.scrollTop += by;
+			}
 			return undefined;
 		},
 		[effectiveDiffStyle, virtualizer],
@@ -354,12 +506,16 @@ function DiffLines({
 	// A jump link from the host discussion scrolls to the comment's line once rendered; positions only exist after the diff mounts, so retry briefly.
 	useEffect(() => {
 		if (!scrollRequest) return;
-		const target: DiffCommentTarget = { side: scrollRequest.side === 'old' ? 'deletions' : 'additions', lineNumber: scrollRequest.line };
 		let cancel: (() => void) | undefined;
 		let attempts = 0;
 		const tryScroll = () => {
 			cancel?.();
-			cancel = scrollTargetIntoView(target);
+			// A thread's card may sit elsewhere than its line number says (an outdated one's is from the commit it was left on): go to the card.
+			const placed = scrollRequest.thread ? foreignPlacesRef.current.find((place) => place.note.id === scrollRequest.thread && place.line > 0) : undefined;
+			const target: DiffCommentTarget = placed
+				? { side: placed.side, lineNumber: placed.line }
+				: { side: scrollRequest.side === 'old' ? 'deletions' : 'additions', lineNumber: scrollRequest.line };
+			cancel = scrollTargetIntoView(target, true);
 			attempts += 1;
 			if (attempts < 6) timer = window.setTimeout(tryScroll, 250);
 		};
@@ -386,7 +542,7 @@ function DiffLines({
 			enableGutterUtility: hasCommenting,
 			loadDiffFiles: wrappedLoadDiffFiles,
 			tokenizeMaxLineLength: 4_000,
-			unsafeCSS: ANTON_DIFF_UNSAFE_CSS,
+			unsafeCSS: ANTON_DIFF_LIST_UNSAFE_CSS,
 			enableLineSelection: hasCommenting,
 			onLineSelectionEnd: hasCommenting
 				? (range: SelectedLineRange | null) => {
@@ -409,6 +565,23 @@ function DiffLines({
 		],
 	);
 
+	// Where each host thread shows. One GitHub calls outdated carries the line number of the commit it was left on, so it is
+	// found again by that line's text, and only lands at the top of the file when today's diff no longer shows anything like it.
+	const foreignPlaces = useMemo((): Array<{ note: ForeignDiffComment; side: 'deletions' | 'additions'; line: number }> => {
+		if (!fileDiff) return [];
+		const fileAnnotationSide = fileDiff.type === 'deleted' ? 'deletions' : 'additions';
+		return foreign.map((note) => {
+			const side = note.side === 'old' ? ('deletions' as const) : ('additions' as const);
+			if (!note.outdated) return { note, side, line: note.line };
+			const line = placeOutdatedComment(fileDiff, side, note.line, note.code);
+			return line === null ? { note, side: fileAnnotationSide, line: 0 } : { note, side, line };
+		});
+	}, [fileDiff, foreign, hydrationRevision]);
+	const foreignPlacesRef = useRef(foreignPlaces);
+	useEffect(() => {
+		foreignPlacesRef.current = foreignPlaces;
+	}, [foreignPlaces]);
+
 	const lineAnnotations = useMemo<DiffLineAnnotation<DraftAnnotationGroup>[]>(() => {
 		if (!fileDiff || (!commenting && foreign.length === 0)) return [];
 		if (!fileDiff) return [];
@@ -423,12 +596,8 @@ function DiffLines({
 			}
 			return entry;
 		};
-		for (const note of foreign) {
-			const side = note.side === 'old' ? 'deletions' : 'additions';
-			const targetSide = note.outdated ? fileAnnotationSide : side;
-			const targetLine = note.outdated ? 0 : note.line;
-			const key = `${targetSide}:${targetLine}`;
-			const entry = ensureGroup(targetSide, targetLine);
+		for (const { note, side, line } of foreignPlaces) {
+			const entry = ensureGroup(side, line);
 			entry.metadata.foreign = [...(entry.metadata.foreign ?? []), note];
 		}
 		for (const comment of commenting?.comments ?? []) {
@@ -444,7 +613,7 @@ function DiffLines({
 			ensureGroup(targetSide, draft.endLine ?? draft.line).metadata.composer = draft;
 		}
 		return [...grouped.values()];
-	}, [fileDiff, commenting, foreign, draft, hydrationRevision]);
+	}, [fileDiff, commenting, foreign, foreignPlaces, draft, hydrationRevision]);
 
 	const renderAnnotation = useCallback(
 		(annotation: DiffLineAnnotation<DraftAnnotationGroup>) => {
@@ -462,14 +631,18 @@ function DiffLines({
 									<span>· on GitHub</span>
 									{(note.replies?.length ?? 0) > 0 ? <span>· {note.replies!.length} {note.replies!.length === 1 ? 'reply' : 'replies'}</span> : null}
 								</span>
-								<span className="truncate group-open/details:hidden">{note.body.split('\n')[0]}</span>
+								<InlineMarkdown text={note.body.trim().split('\n')[0] ?? ''} links={false} className="truncate group-open/details:hidden" />
 							</summary>
 							<div className="mt-1 flex flex-col gap-2">
-								<span className="text-small leading-[18px] break-words whitespace-pre-wrap text-(--text)">{note.body}</span>
+								<div className={COMMENT_MARKDOWN}>
+									<Markdown text={note.body} />
+								</div>
 								{(note.replies ?? []).map((reply, at) => (
 									<div key={at} className="flex flex-col gap-0.5 border-l-2 border-l-(--line) pl-2">
 										<span className="text-micro font-medium text-(--text-2)">{reply.author}</span>
-										<span className="text-small leading-[18px] break-words whitespace-pre-wrap text-(--text)">{reply.body}</span>
+										<div className={COMMENT_MARKDOWN}>
+											<Markdown text={reply.body} />
+										</div>
 									</div>
 								))}
 							</div>
@@ -646,6 +819,7 @@ function DiffLines({
 				renderAnnotation={hasCommenting || foreign.length > 0 ? renderAnnotation : undefined}
 				renderGutterUtility={hasCommenting ? renderGutterUtility : undefined}
 			/>
+			<StickyScrollbar path={file.path} container={diffContainerRef} rendered={renderedRef} />
 		</div>
 	);
 }
@@ -885,7 +1059,7 @@ export function ChangeList({
 }: {
 	files: FileDiff[];
 	open: OpenFiles;
-	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; at: number } | null;
+	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; thread?: string; at: number } | null;
 	sessionId?: string;
 	revertTo?: 'base' | 'pushed';
 	review?: ReturnType<typeof useReviewComments>;
@@ -993,7 +1167,7 @@ export function ChangeList({
 									narrow={narrow}
 									loadDiffFiles={loadDiffFiles}
 									foreign={foreign?.filter((note) => note.path === file.path)}
-									scrollRequest={selected?.path === file.path && selected.line ? { side: selected.side ?? 'new', line: selected.line, at: selected.at } : null}
+									scrollRequest={selected?.path === file.path && selected.line ? { side: selected.side ?? 'new', line: selected.line, at: selected.at, thread: selected.thread } : null}
 									onJumpFile={(direction) => {
 										const at = files.findIndex((entry) => entry.path === file.path);
 										const next = files[at + direction];
@@ -1057,7 +1231,7 @@ export function DiffList({
 	branch?: string;
 	base?: string;
 	foreign?: ForeignDiffComment[];
-	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; at: number } | null;
+	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; thread?: string; at: number } | null;
 	loadDiffFiles?: FileDiffContentsLoader;
 	bounded?: boolean;
 	/** Draft line comments: given, the lines take comments (a click in the gutter, or c on a focused line). */

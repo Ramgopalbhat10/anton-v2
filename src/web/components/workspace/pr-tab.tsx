@@ -111,6 +111,7 @@ export function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
 		replies.set(entry.replyTo, list);
 	}
 	return starters.map((entry) => ({
+		id: entry.id,
 		path: entry.path!,
 		side: entry.side ?? 'new',
 		line: entry.line!,
@@ -119,6 +120,7 @@ export function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
 		at: entry.at,
 		outdated: entry.outdated,
 		resolved: entry.resolved,
+		code: entry.code,
 		replies: replies.get(entry.id),
 	}));
 }
@@ -201,7 +203,7 @@ export function Discussion({ pull, onJump }: { pull: PullRequestDetail; onJump?:
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
 				{header(entry, compact)}
 				{entry.body ? (
-					<div className="text-body break-words text-(--text-2)">
+					<div className="text-body break-words text-(--text-2) [&_.sg-markdown]:text-body [&_.sg-markdown]:leading-[20px] [&_.sg-markdown]:text-inherit">
 						<Markdown text={entry.body} />
 					</div>
 				) : null}
@@ -395,7 +397,7 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 			{section === 'description' ? (
 				<PullSection bounded={!page}>
 					{pull.body ? (
-						<div className="in-well px-3.5 py-3 text-body text-(--text-2)">
+						<div className="in-well px-3.5 py-3 text-body text-(--text-2) [&_.sg-markdown]:text-body [&_.sg-markdown]:leading-[20px] [&_.sg-markdown]:text-inherit">
 							<Markdown text={pull.body} />
 						</div>
 					) : (
@@ -423,7 +425,7 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 						pull={pull}
 						onJump={(entry) => {
 							setSection('changes');
-							focusChange(sessionId, entry.path!, entry.line ?? undefined, entry.side);
+							focusChange(sessionId, entry.path!, entry.line ?? undefined, entry.side, entry.id);
 						}}
 					/>
 				</PullSection>

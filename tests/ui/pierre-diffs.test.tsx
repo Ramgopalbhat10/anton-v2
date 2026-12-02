@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChangeList, DiffViewControls, useOpenFiles } from '@/components/workspace/diff-list';
 import { parsePatch } from '@/lib/diff';
 import {
+	ANTON_DIFF_LIST_UNSAFE_CSS,
+	ANTON_DIFF_UNSAFE_CSS,
 	createDiffFilesLoader,
 	DEFAULT_DIFF_PREFS,
 	filesMatchDiffMetadata,
@@ -37,6 +39,12 @@ const SAMPLE_PATCH = [
 ].join('\n');
 
 describe('pierre-diffs helpers & controls', () => {
+	it('hides the code columns\' own sideways scrollbar only where DiffList draws its sticky one', () => {
+		expect(ANTON_DIFF_UNSAFE_CSS).not.toMatch(/scrollbar-width:\s*none/);
+		expect(ANTON_DIFF_LIST_UNSAFE_CSS).toContain(ANTON_DIFF_UNSAFE_CSS);
+		expect(ANTON_DIFF_LIST_UNSAFE_CSS).toMatch(/\[data-code\] \{\s*scrollbar-width: none;/);
+	});
+
 	beforeEach(() => {
 		setDiffViewPrefs(DEFAULT_DIFF_PREFS);
 	});
@@ -726,14 +734,86 @@ describe('foreign GitHub review annotations', () => {
 		expect(screen.queryByLabelText('Comment')).toBeNull();
 	});
 
-	it('groups outdated host comments at the file top marked outdated', async () => {
+	it('renders a host comment and its replies as Markdown, with the first line as the folded preview', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		const body = '**Bug · low** in [the docs](https://example.org/docs)\n\nUse `CATALOG_VERSION` here.\n\n- one\n- two';
+		function Harness() {
+			const open = useOpenFiles(files);
+			return (
+				<ChangeList
+					files={files}
+					open={open}
+					foreign={[{ path: 'src/sample.ts', side: 'new', line: 3, author: 'octocat', body, resolved: true, replies: [{ author: 'hubot', body: 'Done in `abc1234`.', at: '2026-10-02T00:00:00Z' }] }]}
+				/>
+			);
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('octocat')).toBeTruthy();
+		const details = container.querySelector('details')!;
+		expect(details.open).toBe(false);
+		expect(details.querySelector('summary strong')?.textContent).toBe('Bug · low');
+		expect(details.textContent).not.toContain('**');
+		// The summary toggles the thread: a link in it would be a second control inside the first.
+		expect(details.querySelector('summary a')).toBeNull();
+		expect(details.querySelector('summary')?.textContent).toContain('in the docs');
+		const shown = details.querySelector('summary + div')!;
+		expect(shown.querySelector('code')?.textContent).toBe('CATALOG_VERSION');
+		expect(shown.querySelectorAll('li')).toHaveLength(2);
+		expect(shown.querySelector('a')?.getAttribute('href')).toBe('https://example.org/docs');
+		expect([...shown.querySelectorAll('code')].map((code) => code.textContent)).toContain('abc1234');
+	});
+
+	it('puts an outdated host comment at the file top only when the diff no longer shows its line', async () => {
 		const files = parsePatch(SAMPLE_PATCH);
 		function Harness() {
 			const open = useOpenFiles(files);
-			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 99, author: 'hubot', body: 'Stale note', outdated: true }]} />;
+			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 99, author: 'hubot', body: 'Stale note', outdated: true, code: 'nothing like it' }]} />;
 		}
-		renderWithQueries(<Harness />);
+		const { container } = renderWithQueries(<Harness />);
 		expect(await screen.findByText('hubot')).toBeTruthy();
 		expect(screen.getByText(/outdated/)).toBeTruthy();
+		expect(container.querySelector('details')?.closest('[slot]')?.getAttribute('slot')).toBe('annotation-additions-0');
+	});
+
+	it('finds an outdated host comment again by the text of the line it was left on', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		function Harness() {
+			const open = useOpenFiles(files);
+			// GitHub keeps the line number of the commit the comment was left on; the code has since moved to line 21.
+			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 3, author: 'hubot', body: 'Moved note', outdated: true, code: '  return newVal;' }]} />;
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('hubot')).toBeTruthy();
+		expect(container.querySelector('details')?.closest('[slot]')?.getAttribute('slot')).toBe('annotation-additions-21');
+	});
+
+	it('keeps an outdated host comment on its old line number while the diff still shows that line', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		function Harness() {
+			const open = useOpenFiles(files);
+			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 4, author: 'hubot', body: 'Edited note', outdated: true, code: 'const changedSince = 3;' }]} />;
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('hubot')).toBeTruthy();
+		expect(container.querySelector('details')?.closest('[slot]')?.getAttribute('slot')).toBe('annotation-additions-4');
+	});
+
+	it('hides the HTML comment Anton leaves on its answers', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		function Harness() {
+			const open = useOpenFiles(files);
+			return (
+				<ChangeList
+					files={files}
+					open={open}
+					foreign={[{ path: 'src/sample.ts', side: 'new', line: 3, author: 'octocat', body: 'Off by one.', replies: [{ author: 'hubot', body: '**Fixed:** It counts from zero now.\n<!-- anton-answer -->', at: '2026-10-02T00:00:00Z' }] }]}
+				/>
+			);
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('hubot')).toBeTruthy();
+		const details = container.querySelector('details')!;
+		expect(details.textContent).toContain('It counts from zero now.');
+		expect(details.textContent).not.toContain('anton-answer');
 	});
 });

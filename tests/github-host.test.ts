@@ -366,7 +366,7 @@ test('the PR detail merges GraphQL thread state into line comments', async () =>
 		[`${pull}/comments?per_page=100`]: [
 			{ id: 50, user: { login: 'ana' }, author_association: 'MEMBER', body: 'starter', path: 'src/a.ts', line: 12, original_line: 12, side: 'RIGHT', created_at: '2026-10-02T00:00:00Z' },
 			{ id: 51, user: { login: 'ben' }, author_association: 'MEMBER', body: 'reply', path: 'src/a.ts', line: 12, original_line: 12, side: 'RIGHT', in_reply_to_id: 50, created_at: '2026-10-02T01:00:00Z' },
-			{ id: 52, user: { login: 'ana' }, author_association: 'MEMBER', body: 'moved note', path: 'src/b.ts', line: null, original_line: 30, side: 'RIGHT', created_at: '2026-10-02T02:00:00Z' },
+			{ id: 52, user: { login: 'ana' }, author_association: 'MEMBER', body: 'moved note', path: 'src/b.ts', line: null, original_line: 30, side: 'RIGHT', diff_hunk: '@@ -28,2 +28,3 @@\n context();\n-gone();\n+  const moved = 1;', created_at: '2026-10-02T02:00:00Z' },
 		],
 		[`${pull}/reviews?per_page=100`]: [],
 		'/repos/acme/demo/commits/h9/check-runs?per_page=100': { check_runs: [] },
@@ -405,6 +405,8 @@ test('the PR detail merges GraphQL thread state into line comments', async () =>
 	assert.equal(reply?.resolved, true, 'replies inherit their thread state through in_reply_to_id');
 	assert.equal(reply?.replyTo, 'line-50');
 	assert.equal(moved?.outdated, true, 'GraphQL outdated wins over the REST line heuristic');
+	assert.equal(moved?.code, '  const moved = 1;', 'the last line of its diff hunk, without its +, finds it again');
+	assert.equal(starter?.code, undefined, 'no diff hunk, no code');
 	assert.equal(moved?.resolved, undefined, 'unresolved threads carry no resolved flag');
 });
 

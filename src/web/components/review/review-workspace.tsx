@@ -99,9 +99,9 @@ export function ReviewWorkspace({ item, viewer, onBack }: { item: ReviewItem; vi
 	const [row, rowWidth] = useRowWidth();
 	const [chosen, setChosen] = useStoredState<number | null>('anton.review.rail-width', null);
 	const railSize = railWidth(rowWidth || 1440, chosen);
-	const showLine = (path: string, line?: number | null, side?: 'old' | 'new' | null) => {
+	const showLine = (path: string, line?: number | null, side?: 'old' | 'new' | null, thread?: string) => {
 		setSection('changes');
-		focusChange(item.url, path, line ?? undefined, side ?? 'new');
+		focusChange(item.url, path, line ?? undefined, side ?? 'new', thread);
 	};
 	const rail = (narrow: boolean) => (
 		<>
@@ -219,7 +219,7 @@ function Reader({
 	error: Error | null;
 	section: Section;
 	onSection: (section: Section) => void;
-	onJump: (path: string, line?: number | null, side?: 'old' | 'new' | null) => void;
+	onJump: (path: string, line?: number | null, side?: 'old' | 'new' | null, thread?: string) => void;
 	drafts: Drafts;
 	chapters?: number;
 	/** The review, where it cannot sit beside the change: between the title and the tabs. */
@@ -284,14 +284,14 @@ function Reader({
 			{children}
 			{section === 'description' ? (
 				pull.body ? (
-					<div className="in-well px-3.5 py-3 text-body text-(--text-2)">
+					<div className="in-well px-3.5 py-3 text-body text-(--text-2) [&_.sg-markdown]:text-body [&_.sg-markdown]:leading-[20px] [&_.sg-markdown]:text-inherit">
 						<Markdown text={pull.body} />
 					</div>
 				) : (
 					<EmptyState title="No description" body="The pull request was opened without one." />
 				)
 			) : null}
-			{section === 'discussion' ? <Discussion pull={pull} onJump={(entry) => entry.path && onJump(entry.path, entry.line, entry.side)} /> : null}
+			{section === 'discussion' ? <Discussion pull={pull} onJump={(entry) => entry.path && onJump(entry.path, entry.line, entry.side, entry.id)} /> : null}
 			{section === 'commits' ? <Commits pull={pull} /> : null}
 			{section === 'checks' ? <Checks pull={pull} /> : null}
 		</>

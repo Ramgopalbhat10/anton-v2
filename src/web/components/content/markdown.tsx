@@ -189,7 +189,19 @@ export const components: Components = {
 	},
 };
 
-const plugins = [remarkGfm];
+type MdastNode = { type: string; value?: string; children?: MdastNode[] };
+const HTML_COMMENT = /^\s*<!--[\s\S]*?-->\s*$/;
+/** Without raw HTML, react-markdown prints an HTML comment as text; it is meant to be unseen, as GitHub hides the marker Anton leaves on its review answers. */
+function dropHtmlComments() {
+	const prune = (node: MdastNode) => {
+		if (!node.children) return;
+		node.children = node.children.filter((child) => !(child.type === 'html' && HTML_COMMENT.test(child.value ?? '')));
+		node.children.forEach(prune);
+	};
+	return (tree: MdastNode) => prune(tree);
+}
+
+export const markdownPlugins = [remarkGfm, dropHtmlComments];
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /** A line that can carry on the block before a blank line: an indented line, a list item, a quote or a table row. */
@@ -224,9 +236,27 @@ export function markdownBlocks(text: string): string[] {
 
 const Block = memo(function Block({ text }: { text: string }) {
 	return (
-		<ReactMarkdown remarkPlugins={plugins} components={components}>
+		<ReactMarkdown remarkPlugins={markdownPlugins} components={components}>
 			{text}
 		</ReactMarkdown>
+	);
+});
+
+const INLINE_ELEMENTS = ['p', 'strong', 'em', 'del', 'code', 'a', 'br'];
+const INLINE_TEXT_ELEMENTS = INLINE_ELEMENTS.filter((element) => element !== 'a');
+const inlineComponents: Components = { ...components, p: ({ children }) => <>{children}</> };
+
+/**
+ * A line of Markdown inside running text: its emphasis, code and links, in the text's own size, with no paragraph or block around it.
+ * Inside a button or summary pass links={false}: a link there would be a second control inside the first.
+ */
+export const InlineMarkdown = memo(function InlineMarkdown({ text, className, links = true }: { text: string; className?: string; links?: boolean }) {
+	return (
+		<span className={className ? `sg-markdown sg-markdown--inline ${className}` : 'sg-markdown sg-markdown--inline'}>
+			<ReactMarkdown remarkPlugins={markdownPlugins} components={inlineComponents} allowedElements={links ? INLINE_ELEMENTS : INLINE_TEXT_ELEMENTS} unwrapDisallowed>
+				{text}
+			</ReactMarkdown>
+		</span>
 	);
 });
 
@@ -260,7 +290,7 @@ export const Markdown = memo(function Markdown({ text, html = false, streaming =
 	const blocks = useMemo(() => html ? [visible] : markdownBlocks(visible), [visible, html]);
 	if (html) return (
 		<div className="sg-markdown">
-			<ReactMarkdown remarkPlugins={plugins} rehypePlugins={documentPlugins} components={components}>{visible}</ReactMarkdown>
+			<ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={documentPlugins} components={components}>{visible}</ReactMarkdown>
 		</div>
 	);
 	return (

@@ -60,6 +60,7 @@ export type DiscussionEntry = {
 	side?: 'old' | 'new' | null;
 	outdated?: boolean;
 	resolved?: boolean;
+	code?: string;
 };
 
 /** `mergeable` is null while GitHub works it out. */

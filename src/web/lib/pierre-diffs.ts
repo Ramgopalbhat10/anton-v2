@@ -90,6 +90,16 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 }
 `;
 
+/** DiffList draws the code's sideways scrollbar itself (StickyScrollbar), at the bottom of the view rather than the end of the file. */
+export const ANTON_DIFF_LIST_UNSAFE_CSS = `${ANTON_DIFF_UNSAFE_CSS}
+[data-code] {
+	scrollbar-width: none;
+}
+[data-code]::-webkit-scrollbar {
+	display: none;
+}
+`;
+
 export type DiffViewPrefs = {
 	diffStyle: 'split' | 'unified';
 	diffIndicators: 'bars' | 'classic' | 'none';
@@ -339,6 +349,45 @@ export function createDiffFilesLoader(
 			},
 		};
 	};
+}
+
+/** Each line the diff's hunks show on one side, with its text. */
+function shownLines(fileDiff: FileDiffMetadata, side: 'deletions' | 'additions'): Map<number, string> {
+	const shown = new Map<number, string>();
+	for (const hunk of fileDiff.hunks) {
+		let delLine = hunk.deletionStart;
+		let addLine = hunk.additionStart;
+		for (const content of hunk.hunkContent) {
+			const count = content.type === 'context' ? content.lines : side === 'deletions' ? content.deletions : content.additions;
+			const start = side === 'deletions' ? delLine : addLine;
+			const lines = side === 'deletions' ? fileDiff.deletionLines : fileDiff.additionLines;
+			const index = side === 'deletions' ? content.deletionLineIndex : content.additionLineIndex;
+			for (let at = 0; at < count; at++) {
+				const raw = lines[index + at];
+				if (raw !== undefined) shown.set(start + at, normalizeDiffLine(raw));
+			}
+			delLine += content.type === 'context' ? content.lines : content.deletions;
+			addLine += content.type === 'context' ? content.lines : content.additions;
+		}
+	}
+	return shown;
+}
+
+/**
+ * Where a host comment whose line has since changed sits in today's diff: the shown line nearest its old number that still reads
+ * `code` (the line it was left on), else its old number while the diff still shows it, else null for the top of the file.
+ */
+export function placeOutdatedComment(fileDiff: FileDiffMetadata, side: 'deletions' | 'additions', line: number, code?: string): number | null {
+	const shown = shownLines(fileDiff, side);
+	const wanted = code?.trim();
+	if (wanted) {
+		let best: number | null = null;
+		for (const [number, text] of shown) {
+			if (text.trim() === wanted && (best === null || Math.abs(number - line) < Math.abs(best - line))) best = number;
+		}
+		if (best !== null) return best;
+	}
+	return shown.has(line) ? line : null;
 }
 
 /** Maps a hovered diff line to a canonical review comment target (`old` only for removed lines or deleted files). */

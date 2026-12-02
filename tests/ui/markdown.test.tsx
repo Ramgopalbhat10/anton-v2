@@ -3,15 +3,14 @@ import { act, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { components, fileRef, Markdown, markdownBlocks, streamingParseIntervalMs } from '@/components/content/markdown';
+import { components, fileRef, Markdown, markdownBlocks, markdownPlugins, streamingParseIntervalMs } from '@/components/content/markdown';
 
 /** Code blocks highlight through a query, so the markup renders inside a client. */
 const html = (node: ReactNode) => renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>);
 
 /** The reply parsed in one piece, as before it was parsed a block at a time, with the same components. */
-const whole = (text: string) => html(<ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>);
+const whole = (text: string) => html(<ReactMarkdown remarkPlugins={markdownPlugins} components={components}>{text}</ReactMarkdown>);
 
 const inBlocks = (text: string) => html(<Markdown text={text} />).replace(/^<div class="sg-markdown">|<\/div>$/g, '');
 
@@ -39,6 +38,13 @@ describe('Markdown', () => {
 			expect(inBlocks(text)).toBe(whole(text));
 		});
 	}
+
+	it('hides HTML comments rather than printing them', () => {
+		expect(inBlocks('**Fixed:** It counts from zero now.\n<!-- anton-answer -->')).not.toContain('anton-answer');
+		expect(inBlocks('Before <!-- inline --> after.')).toContain('Before  after.');
+		expect(inBlocks('Text.\n\n<!-- a\n\nnote -->\n\nMore.')).not.toContain('note');
+		expect(inBlocks('Keep `<!-- code -->` as written.')).toContain('&lt;!-- code --&gt;');
+	});
 
 	it('splits only where a fresh block starts', () => {
 		// A list after a blank line could be carrying on one before it, so it stays with the block before.

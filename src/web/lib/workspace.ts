@@ -33,7 +33,8 @@ export function useFocusedPullSection(sessionId: string): PullSectionFocus | nul
 }
 
 /** A place in the task's files a reply points at: a repository file in Files, or a changed file in Changes. */
-export type FileFocus = { path: string; line?: number; side?: 'old' | 'new' | null; at: number };
+/** `thread`: the host thread a jump is for, whose card may sit elsewhere than `line`. */
+export type FileFocus = { path: string; line?: number; side?: 'old' | 'new' | null; thread?: string; at: number };
 
 const fileFocus = new Map<string, FileFocus>();
 const changeFocus = new Map<string, FileFocus>();
@@ -50,8 +51,8 @@ export function focusFile(sessionId: string, path: string, line?: number): void 
 	for (const listener of focusListeners) listener();
 }
 
-export function focusChange(sessionId: string, path: string, line?: number, side?: 'old' | 'new' | null): void {
-	changeFocus.set(sessionId, { path, line, side, at: Date.now() });
+export function focusChange(sessionId: string, path: string, line?: number, side?: 'old' | 'new' | null, thread?: string): void {
+	changeFocus.set(sessionId, { path, line, side, thread, at: Date.now() });
 	for (const listener of focusListeners) listener();
 }
 
