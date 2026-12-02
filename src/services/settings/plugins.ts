@@ -61,7 +61,9 @@ const idFor = (source: PluginSource, skills: string[] | null) =>
 
 export type CatalogItem = CatalogEntry & { id: string; installed: boolean };
 type CachedCatalog = { at: number; sha: string; entries: CatalogEntry[]; expanded: Set<string> };
-type StoredCatalog = { sha: string; entries: CatalogEntry[]; expanded: string[] };
+/** Raised when how skills are found changes, so catalogs kept at the same commit are built again. */
+const CATALOG_VERSION = 2;
+type StoredCatalog = { version?: number; sha: string; entries: CatalogEntry[]; expanded: string[] };
 const catalogs = new Map<string, CachedCatalog>();
 const refreshing = new Map<string, Promise<CachedCatalog>>();
 /** Only the repository name ignores case; paths and refs are Git's, which do not. */
@@ -71,11 +73,11 @@ const storedKey = (key: string) => `marketplace-catalog:${key}`;
 async function readStored(key: string): Promise<CachedCatalog | null> {
 	const stored = await getSetting<StoredCatalog | null>(storedKey(key), null).catch(() => null);
 	// Stored without its time, so it counts as stale and is checked against GitHub once read.
-	return stored?.sha && Array.isArray(stored.entries) ? { at: 0, sha: stored.sha, entries: stored.entries, expanded: new Set(stored.expanded) } : null;
+	return stored?.version === CATALOG_VERSION && stored.sha && Array.isArray(stored.entries) ? { at: 0, sha: stored.sha, entries: stored.entries, expanded: new Set(stored.expanded) } : null;
 }
 
 function store(key: string, cached: CachedCatalog): void {
-	const value: StoredCatalog = { sha: cached.sha, entries: cached.entries, expanded: [...cached.expanded] };
+	const value: StoredCatalog = { version: CATALOG_VERSION, sha: cached.sha, entries: cached.entries, expanded: [...cached.expanded] };
 	setSetting(storedKey(key), value).catch((error) => logProblem('warn', 'Could not keep a marketplace catalog', error));
 }
 

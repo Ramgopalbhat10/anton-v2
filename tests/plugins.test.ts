@@ -152,6 +152,38 @@ test('a repository of skills without a marketplace exposes children and skips ma
 	);
 });
 
+test('skills are found under any folder name and depth, not only skills/ or the root', async () => {
+	const files = repo({
+		'README.md': '# Agent Skills',
+		'agent-skills/3d/3d-cloth/SKILL.md': skill('3d-cloth'),
+		'agent-skills/3d/3d-cloth/agents/SKILL.md': skill('inner'),
+		'agent-skills/ui/polish/SKILL.md': skill('polish'),
+		'node_modules/dep/SKILL.md': skill('vendored'),
+	});
+	const plugin = await readPlugin(files, '');
+	assert.deepEqual(plugin.skills.map((item) => item.name).sort(), ['3d-cloth', 'polish']);
+	const entries = await readCatalog(files, home);
+	assert.deepEqual(
+		entries.map((entry) => entry.name),
+		['market', 'market/3d-cloth', 'market/polish'],
+	);
+});
+
+test('a conventional skills/ folder still wins over stray nested skills', async () => {
+	const files = repo({ 'skills/pdf/SKILL.md': skill('pdf'), 'examples/demo/SKILL.md': skill('demo') });
+	assert.deepEqual((await readPlugin(files, '')).skills.map((item) => item.name), ['pdf']);
+});
+
+test('a broken skill neither hides skills inside it nor the nested ones beside a broken skills/ folder', async () => {
+	const files = repo({
+		'agent-skills/3d/SKILL.md': 'No metadata',
+		'agent-skills/3d/cloth/SKILL.md': skill('cloth'),
+		'skills/placeholder/SKILL.md': 'No metadata',
+	});
+	assert.deepEqual((await readPlugin(files, '')).skills.map((item) => item.name), ['cloth']);
+	assert.deepEqual((await readCatalog(files, home)).map((entry) => entry.name), ['market', 'market/cloth']);
+});
+
 test('individual catalog skills deduplicate names just like bulk installation', async () => {
 	const files = repo({ 'skills/a/SKILL.md': skill('review', 'First review'), 'skills/b/SKILL.md': skill('review', 'Second review') });
 	const entries = await readCatalog(files, home);
