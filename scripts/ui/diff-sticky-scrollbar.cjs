@@ -19,6 +19,9 @@ async function check() {
 			for (const share of [0.25, 0.9]) await checkCase(browser, url, removed, added, share);
 		}
 		await checkKeyboard(browser, url);
+		for (const [removed, added] of [[600, 300], [300, 600]]) {
+			for (const share of [null, 0.9]) await checkHandoff(browser, url, removed, added, share);
+		}
 	} finally {
 		await browser.close();
 	}
@@ -111,6 +114,53 @@ async function checkKeyboard(browser, url) {
 		assert.notEqual(shadow, 'none', 'Expected a focus ring on the focused bar');
 		assert.deepEqual(errors, [], `Browser errors detected: ${errors.join('; ')}`);
 		console.log(`Keyboard: the named bar scrolls to ${left.bar}, columns ${left.columns.map(Math.round).join('/')}.`);
+	} finally {
+		await page.close();
+	}
+}
+
+// Pierre follows whichever column scrolled last for 300 ms and ignores the other: the bar, used straight after the
+// narrower column was scrolled, must still move both, and must not let that column's clamped offset pull the wider back.
+async function checkHandoff(browser, url, removed, added, share) {
+	const label = `handoff, removed ${removed}, added ${added}, ${share === null ? 'ArrowRight' : `target ${share * 100}%`}`;
+	const { page, bar, errors } = await openDiff(browser, url, widePatch(removed, added));
+	try {
+		const box = await bar.evaluate((element, at) => {
+			const narrow = element.parentElement.querySelector('diffs-container').shadowRoot.querySelectorAll('[data-code]')[at];
+			const rect = narrow.getBoundingClientRect();
+			return { x: rect.left + rect.width / 2, y: rect.top + 40 };
+		}, removed < added ? 0 : 1);
+		await page.mouse.move(box.x, box.y);
+		await page.mouse.wheel(300, 0);
+		await page.waitForTimeout(50);
+		let target = null;
+		if (share === null) {
+			await bar.focus();
+			await page.keyboard.press('ArrowRight');
+		} else {
+			target = await bar.evaluate((element, share) => (element.scrollLeft = Math.round((element.scrollWidth - element.clientWidth) * share)), share);
+		}
+		await page.waitForTimeout(600);
+		const after = await bar.evaluate((element) => {
+			const columns = [...element.parentElement.querySelector('diffs-container').shadowRoot.querySelectorAll('[data-code]')];
+			return {
+				bar: element.scrollLeft,
+				barRange: element.scrollWidth - element.clientWidth,
+				columns: columns.map((column) => column.scrollLeft),
+				ranges: columns.map((column) => column.scrollWidth - column.clientWidth),
+			};
+		});
+		const widest = Math.max(...after.ranges);
+		const aimed = (after.bar * widest) / after.barRange;
+		const expected = after.ranges.map((range) => Math.min(range, aimed));
+		if (target !== null) assert.ok(Math.abs(after.bar - target) <= 2, `${label}: expected the bar to stay at ${target}, got ${JSON.stringify(after)}`);
+		assert.ok(Math.max(...after.columns) > 300, `${label}: expected the bar to move the code on: ${JSON.stringify(after)}`);
+		assert.ok(
+			after.columns.every((left, at) => Math.abs(left - expected[at]) <= 2),
+			`${label}: expected the columns at ${expected.map(Math.round)}, got ${JSON.stringify(after)}`,
+		);
+		assert.deepEqual(errors, [], `Browser errors detected: ${errors.join('; ')}`);
+		console.log(`${label}: bar at ${Math.round(after.bar)} of ${after.barRange}, columns ${after.columns.map(Math.round).join('/')}.`);
 	} finally {
 		await page.close();
 	}

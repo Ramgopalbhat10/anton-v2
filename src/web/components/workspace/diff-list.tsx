@@ -186,6 +186,8 @@ function StickyScrollbar({ path, container, rendered }: { path: string; containe
 		let shadow: ShadowRoot | null = null;
 		let columns: HTMLElement[] = [];
 		let frame = 0;
+		// The widest column's offset the bar last set, and until when Pierre may still copy a narrower column over it.
+		let aimed = { left: 0, until: 0 };
 		const widest = () => columns.reduce<HTMLElement | null>((best, column) => (!best || column.scrollWidth - column.clientWidth > best.scrollWidth - best.clientWidth ? column : best), null);
 		// The bar's range stands for the column's: its thumb is as long, relative to the bar, as the column's view is to its lines.
 		const ranges = (column: HTMLElement) => ({ code: column.scrollWidth - column.clientWidth, bar: element.scrollWidth - element.clientWidth });
@@ -193,6 +195,15 @@ function StickyScrollbar({ path, container, rendered }: { path: string; containe
 		const onCodeScroll = () => {
 			const column = widest();
 			if (!column) return;
+			// Pierre follows whichever column scrolled last for 300 ms and ignores the other. If that was a narrower one, the offset the
+			// bar clamped it to is copied onto the widest: that copy leaves the two equal with the narrower at its end, so set it back.
+			if (performance.now() < aimed.until && aimed.left - column.scrollLeft > 1) {
+				const copied = columns.some((other) => other !== column && Math.abs(other.scrollLeft - column.scrollLeft) <= 1 && other.scrollWidth - other.clientWidth - other.scrollLeft <= 1);
+				if (copied) {
+					column.scrollLeft = aimed.left;
+					return;
+				}
+			}
 			const range = ranges(column);
 			if (range.code <= 0 || range.bar <= 0) return;
 			const left = (column.scrollLeft * range.bar) / range.code;
@@ -204,8 +215,12 @@ function StickyScrollbar({ path, container, rendered }: { path: string; containe
 			const range = ranges(column);
 			if (range.code <= 0 || range.bar <= 0) return;
 			const left = (element.scrollLeft * range.code) / range.bar;
-			// Only the widest: Pierre copies its offset to the other column, and a narrower one set directly clamps first and is copied back.
-			if (Math.abs(column.scrollLeft - left) > 1) column.scrollLeft = left;
+			aimed = { left, until: performance.now() + 400 };
+			// Every column, as Pierre may be ignoring the widest; the widest first, so its scroll event is the one Pierre follows when it is not.
+			for (const each of [column, ...columns.filter((other) => other !== column)]) {
+				const to = Math.min(left, each.scrollWidth - each.clientWidth);
+				if (Math.abs(each.scrollLeft - to) > 1) each.scrollLeft = to;
+			}
 		};
 		const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
 		const mutations = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
