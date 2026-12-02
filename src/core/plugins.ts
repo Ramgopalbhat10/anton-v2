@@ -158,6 +158,19 @@ function skillFolders(paths: Set<string>, dir: string): string[] {
 		.sort();
 }
 
+const VENDORED = /(^|\/)(node_modules|\.git)\//;
+
+/** Every skill under `dir` at any depth, for repositories that keep them in a folder of their own choosing. A skill's own folder is not searched further. */
+function nestedSkillFolders(paths: Set<string>, dir: string): string[] {
+	const folder = join(dir);
+	const prefix = folder ? `${folder}/` : '';
+	const found = [...paths]
+		.filter((path) => path.startsWith(prefix) && path.endsWith('/SKILL.md') && !VENDORED.test(path))
+		.map((path) => path.slice(0, -'/SKILL.md'.length))
+		.sort();
+	return found.filter((path, at) => !found.slice(0, at).some((outer) => path.startsWith(`${outer}/`)));
+}
+
 async function readJson(files: RepoFiles, path: string): Promise<Record<string, unknown> | null> {
 	const bytes = await files.read(path);
 	if (!bytes) return null;
@@ -198,6 +211,7 @@ export async function readPlugin(files: RepoFiles, dir: string, named: string[] 
 	const listed = named ?? (manifest && 'skills' in manifest ? asList(manifest.skills) : ['skills']);
 	const folders = [...new Set(listed.flatMap((path) => skillFolders(paths, join(dir, path))))];
 	if (folders.length === 0 && !named) folders.push(...skillFolders(paths, dir));
+	if (folders.length === 0 && !named) folders.push(...nestedSkillFolders(paths, dir));
 	const skills: ParsedSkill[] = [];
 	const skipped: string[] = [];
 	for (const folder of folders) {
@@ -224,6 +238,7 @@ async function withIndividualSkills(files: RepoFiles, marketplace: PluginSource,
 		const listed = entry.skills ?? (manifest && 'skills' in manifest ? asList(manifest.skills) : ['skills']);
 		let folders = [...new Set(listed.flatMap((path) => skillFolders(paths, join(entry.source.path, path))))];
 		if (!folders.length && !entry.skills) folders = skillFolders(paths, entry.source.path);
+		if (!folders.length && !entry.skills) folders = nestedSkillFolders(paths, entry.source.path);
 		const taken = new Set<string>();
 		const children: CatalogEntry[] = [];
 		for (const folder of folders) {
