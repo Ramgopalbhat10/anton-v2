@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleDashed, CircleX, FlaskConical, ListChecks, MessageCircleQuestion, RotateCw, Send, X } from '@/lib/icons';
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Markdown } from '@/components/content/markdown';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, FlaskConical, ListChecks, MessageCircleQuestion, RotateCw, Send, X } from '@/lib/icons';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { InlineMarkdown, Markdown } from '@/components/content/markdown';
+import { Disclosure } from '@/components/kit/disclosure';
 import { Btn, EmptyState, Icon, IconBtn } from '@/components/kit/signal';
 import { DiffList } from '@/components/workspace/diff-list';
 import { Loading } from '@/components/workspace/pr-tab';
@@ -123,9 +124,11 @@ export function Brief({ state, pull, onFile, onWalkthrough }: { state: BriefStat
 	return (
 		<div className="flex flex-col gap-5">
 			<section aria-label="Summary" className="in-well flex flex-col gap-2 px-3.5 py-3">
-				<p className="m-0 text-body text-(--text)">{brief.summary}</p>
+				<div className="text-body text-(--text) [&_.sg-markdown]:text-body [&_.sg-markdown]:leading-[20px] [&_.sg-markdown]:text-inherit">
+					<Markdown text={brief.summary} />
+				</div>
 				<p className="m-0 text-small text-(--text-3)">
-					<span className={cn('font-medium', RISK[brief.risk])}>{brief.risk[0]!.toUpperCase() + brief.risk.slice(1)} risk.</span> {brief.riskWhy}
+					<span className={cn('font-medium', RISK[brief.risk])}>{brief.risk[0]!.toUpperCase() + brief.risk.slice(1)} risk.</span> <InlineMarkdown text={brief.riskWhy} />
 				</p>
 			</section>
 			{brief.claims.length ? (
@@ -140,8 +143,8 @@ export function Brief({ state, pull, onFile, onWalkthrough }: { state: BriefStat
 										<span className="w-16">{mark.label}</span>
 									</span>
 									<span className="min-w-0 flex-1">
-										<span className="text-(--text)">{claim.claim}</span>
-										{claim.note ? <span className="block text-(--text-3)">{claim.note}</span> : null}
+										<InlineMarkdown text={claim.claim} className="text-(--text)" />
+										{claim.note ? <InlineMarkdown text={claim.note} className="block text-(--text-3)" /> : null}
 									</span>
 								</li>
 							);
@@ -157,7 +160,7 @@ export function Brief({ state, pull, onFile, onWalkthrough }: { state: BriefStat
 								<button type="button" onClick={() => onFile(item.path)} className="self-start truncate rounded-mark font-mono text-micro text-(--accent-text) outline-none hover:underline focus-visible:shadow-(--focus)">
 									{item.path}
 								</button>
-								<span className="text-(--text-2)">{item.what}</span>
+								<InlineMarkdown text={item.what} className="text-(--text-2)" />
 							</li>
 						))}
 					</ul>
@@ -167,7 +170,9 @@ export function Brief({ state, pull, onFile, onWalkthrough }: { state: BriefStat
 				<Part title="Check by hand" icon={Check}>
 					<ol className="m-0 flex flex-col gap-1 pl-5 text-small text-(--text-2)">
 						{brief.checks.map((check, at) => (
-							<li key={at}>{check}</li>
+							<li key={at}>
+								<InlineMarkdown text={check} />
+							</li>
 						))}
 					</ol>
 				</Part>
@@ -218,6 +223,8 @@ export function Walkthrough({
 	const diff = useQuery({ queryKey: ['review-pull', url, 'diff'], queryFn: () => api.reviewPullDiff(url), staleTime: 60_000 });
 	const read = useViewed(`chapters:${url}`);
 	const [at, setAt] = useState(0);
+	const [listed, setListed] = useState(false);
+	const listId = useId();
 	const brief = state.view?.brief;
 	const byId = useMemo(() => {
 		const map = new Map<string, { header: string; hunk: string; index: number }>();
@@ -236,6 +243,7 @@ export function Walkthrough({
 	const go = (next: number) => setAt(Math.max(0, Math.min(chapters.length - 1, next)));
 	const done = chapters.filter((_, n) => read.state(idOf(n), contentOf(n)) === 'viewed').length;
 	const quote = `${current.chapter.title}\n\n${contentOf(index)}`.slice(0, 20_000);
+	const currentSeen = read.state(idOf(index), contentOf(index)) === 'viewed';
 	return (
 		<div
 			className="flex flex-col gap-4"
@@ -247,46 +255,73 @@ export function Walkthrough({
 				event.preventDefault();
 			}}
 		>
-			<nav aria-label="Chapters" className="flex flex-col gap-1">
-				<p className="m-0 flex items-center gap-2 text-micro text-(--text-3)">
-					<span className="in-num">
-						{done} of {chapters.length} read
+			<nav aria-label="Chapters" className="in-well flex flex-col">
+				<div className="flex min-h-9 items-center gap-1 px-1">
+					<IconBtn icon={ChevronLeft} size="sm" label="Previous chapter" disabled={index === 0} onClick={() => go(index - 1)} />
+					<button
+						type="button"
+						aria-expanded={listed}
+						aria-controls={listId}
+						title={listed ? 'Hide the chapters' : 'Show all chapters'}
+						onClick={() => setListed(!listed)}
+						className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control px-1.5 text-left outline-none hover:bg-(--bg-active) focus-visible:shadow-(--focus)"
+					>
+						<span className={cn('in-num inline-flex shrink-0 items-center gap-1 text-small', currentSeen ? 'text-(--ok)' : 'text-(--text-3)')}>
+							{currentSeen ? <Icon icon={Check} size={12} /> : null}
+							{index + 1} of {chapters.length}
+						</span>
+						<InlineMarkdown text={current.chapter.title} className="min-w-0 truncate text-body font-medium text-(--text)" />
+						<Icon icon={ChevronDown} size={12} className={cn('shrink-0 text-(--text-3) transition-transform duration-(--t-fast)', listed && 'rotate-180')} />
+					</button>
+					<span className="in-num shrink-0 px-1 text-micro text-(--text-3) max-sm:hidden">
+						{done}/{chapters.length} read
 					</span>
-					{brief.unread ? <span>· {brief.unread} hunks were too many to explain and sit in the last chapter</span> : null}
-					{state.view!.current ? null : <span className="text-(--warn)">· Written for an earlier commit</span>}
-				</p>
-				<ol className="m-0 flex list-none flex-col gap-0.5 p-0">
-					{chapters.map(({ chapter, files }, n) => {
-						const seen = read.state(idOf(n), contentOf(n));
-						return (
-							<li key={n}>
-								<button
-									type="button"
-									aria-current={n === index ? 'step' : undefined}
-									onClick={() => go(n)}
-									className={cn(
-										'flex w-full items-center gap-2 rounded-control px-2 py-1 text-left text-small outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)',
-										n === index && 'in-chosen',
-									)}
-								>
-									<span className={cn('in-num w-4 shrink-0 text-micro', seen === 'viewed' ? 'text-(--ok)' : 'text-(--text-4)')}>{seen === 'viewed' ? <Icon icon={Check} size={12} /> : n + 1}</span>
-									<span className={cn('min-w-0 flex-1 truncate', n === index ? 'text-(--text)' : 'text-(--text-2)')}>{chapter.title}</span>
-									<span className="in-num shrink-0 text-micro text-(--text-4)">
-										{files.length} {files.length === 1 ? 'file' : 'files'}
-									</span>
-								</button>
-							</li>
-						);
-					})}
-				</ol>
+					<IconBtn icon={ChevronRight} size="sm" label="Next chapter" disabled={index === chapters.length - 1} onClick={() => go(index + 1)} />
+				</div>
+				<Disclosure open={listed} id={listId}>
+					<ol className="m-0 flex list-none flex-col gap-0.5 border-t border-(--line) p-1">
+						{chapters.map(({ chapter, files }, n) => {
+							const seen = read.state(idOf(n), contentOf(n));
+							return (
+								<li key={n}>
+									<button
+										type="button"
+										aria-current={n === index ? 'step' : undefined}
+										onClick={() => {
+											go(n);
+											setListed(false);
+										}}
+										className={cn(
+											'flex w-full items-center gap-2 rounded-control px-2 py-1 text-left text-small outline-none hover:bg-(--bg-active) focus-visible:shadow-(--focus)',
+											n === index && 'in-chosen',
+										)}
+									>
+										<span className={cn('in-num w-4 shrink-0 text-micro', seen === 'viewed' ? 'text-(--ok)' : 'text-(--text-4)')}>{seen === 'viewed' ? <Icon icon={Check} size={12} /> : n + 1}</span>
+										<InlineMarkdown text={chapter.title} className={cn('min-w-0 flex-1 truncate', n === index ? 'text-(--text)' : 'text-(--text-2)')} />
+										<span className="in-num shrink-0 text-micro text-(--text-4)">
+											{files.length} {files.length === 1 ? 'file' : 'files'}
+										</span>
+									</button>
+								</li>
+							);
+						})}
+					</ol>
+				</Disclosure>
 			</nav>
+			{brief.unread || !state.view!.current ? (
+				<p className="m-0 -mt-2 flex flex-wrap items-center gap-x-2 text-micro text-(--text-3)">
+					{brief.unread ? <span>{brief.unread} hunks were too many to explain and sit in the last chapter.</span> : null}
+					{state.view!.current ? null : <span className="text-(--warn)">Written for an earlier commit.</span>}
+				</p>
+			) : null}
 			<section aria-label={`Chapter ${index + 1}: ${current.chapter.title}`} className="flex flex-col gap-2.5">
 				<div className="flex flex-wrap items-start gap-2">
 					<div className="min-w-0 flex-1">
-						<h3 className="m-0 text-body font-semibold text-(--text)">
-							<span className="in-num text-(--text-3)">{index + 1}.</span> {current.chapter.title}
-						</h3>
-						{current.chapter.summary ? <p className="m-0 mt-0.5 text-small text-(--text-2)">{current.chapter.summary}</p> : null}
+						{current.chapter.summary ? (
+							<p className="m-0 text-small text-(--text-2)">
+								<InlineMarkdown text={current.chapter.summary} />
+							</p>
+						) : null}
 					</div>
 					<Btn size="sm" variant="ghost" icon={MessageCircleQuestion} onClick={() => onAsk(quote)}>
 						Ask about this

@@ -447,6 +447,8 @@
 .sg-markdown th{font-weight:500;color:var(--text-2);background:var(--bg-hover)}
 .sg-markdown input[type=checkbox]{margin-right:6px;vertical-align:-1px}
 .sg-markdown--sent{font-size:inherit;line-height:inherit;overflow-wrap:anywhere}
+.sg-markdown--inline{font-size:inherit;line-height:inherit;color:inherit}
+.sg-markdown--inline :not(pre)>code{font-size:.92em;padding:0 4px}
 .sg-markdown--sent p,.sg-markdown--sent ul,.sg-markdown--sent ol,.sg-markdown--sent pre,.sg-markdown--sent table,.sg-markdown--sent blockquote{margin:0 0 8px}
 .sg-markdown--sent h1,.sg-markdown--sent h2,.sg-markdown--sent h3,.sg-markdown--sent h4{margin:12px 0 4px}
 .sg-markdown--sent li>p+p,.sg-markdown--sent li>p+pre,.sg-markdown--sent li>p+.sg-code,.sg-markdown--sent li>p+.sg-mermaid,.sg-markdown--sent li>p+ul,.sg-markdown--sent li>p+ol,.sg-markdown--sent li>p+blockquote{margin-top:6px}

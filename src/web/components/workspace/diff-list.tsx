@@ -8,11 +8,12 @@ import type {
 import { type DiffLineAnnotation, FileDiff as PierreFileDiff, useVirtualizer } from '@pierre/diffs/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquare, MoreHorizontal, Plus, SlidersHorizontal, Undo2, X } from '@/lib/icons';
-import { Fragment, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure } from '@/components/kit/disclosure';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { FileIcon, FileIcons } from '@/components/marks/file-icons';
 import { DiffScrollContainer } from '@/components/content/diff-scroll-container';
+import { InlineMarkdown, Markdown } from '@/components/content/markdown';
 import { StatusChip } from '@/components/content/file-view';
 import { ChangesArt } from '@/components/marks/illustrations';
 import { Btn, DiffStat, EmptyState, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/kit/signal';
@@ -168,6 +169,98 @@ function CommentForm({
 	);
 }
 
+const COMMENT_MARKDOWN = 'text-small leading-[18px] break-words text-(--text) [&_.sg-markdown]:text-small [&_.sg-markdown]:leading-[18px] [&_.sg-markdown]:text-inherit';
+
+/**
+ * Pierre scrolls each code column sideways inside its shadow root, so a long file's own scrollbar sits at its very end.
+ * This bar stands in for it: it sticks to the bottom of the scroller while any of the file is in view, and drives the
+ * columns (Pierre keeps split columns in step itself). The columns' own bars are hidden in ANTON_DIFF_UNSAFE_CSS.
+ */
+function StickyScrollbar({ container, rendered }: { container: RefObject<HTMLDivElement | null>; rendered: RefObject<(() => void) | null> }) {
+	const bar = useRef<HTMLDivElement>(null);
+	const track = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const element = bar.current;
+		const inner = track.current;
+		if (!element || !inner) return;
+		let shadow: ShadowRoot | null = null;
+		let columns: HTMLElement[] = [];
+		let frame = 0;
+		const widest = () => columns.reduce<HTMLElement | null>((best, column) => (!best || column.scrollWidth - column.clientWidth > best.scrollWidth - best.clientWidth ? column : best), null);
+		// The bar's range stands for the column's: its thumb is as long, relative to the bar, as the column's view is to its lines.
+		const ranges = (column: HTMLElement) => ({ code: column.scrollWidth - column.clientWidth, bar: element.scrollWidth - element.clientWidth });
+		const onCodeScroll = (event: Event) => {
+			const column = event.currentTarget as HTMLElement;
+			const range = ranges(column);
+			if (range.code <= 0 || range.bar <= 0) return;
+			const left = (column.scrollLeft * range.bar) / range.code;
+			if (Math.abs(element.scrollLeft - left) > 1) element.scrollLeft = left;
+		};
+		const onBarScroll = () => {
+			const column = widest();
+			if (!column) return;
+			const range = ranges(column);
+			if (range.code <= 0 || range.bar <= 0) return;
+			const left = (element.scrollLeft * range.code) / range.bar;
+			for (const each of columns) if (Math.abs(each.scrollLeft - left) > 1) each.scrollLeft = left;
+		};
+		const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
+		const mutations = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
+		const bind = () => {
+			const root = container.current?.querySelector('diffs-container')?.shadowRoot ?? null;
+			if (root !== shadow) {
+				mutations?.disconnect();
+				shadow = root;
+				// Virtualized lines mount as the file scrolls by, and a longer one widens the columns without resizing them.
+				if (root) mutations?.observe(root, { childList: true, subtree: true });
+			}
+			const found = shadow ? [...shadow.querySelectorAll<HTMLElement>('[data-code]')] : [];
+			if (found.length === columns.length && found.every((column, at) => column === columns[at])) return;
+			for (const column of columns) {
+				column.removeEventListener('scroll', onCodeScroll);
+				sizes?.unobserve(column);
+			}
+			columns = found;
+			for (const column of columns) {
+				column.addEventListener('scroll', onCodeScroll, { passive: true });
+				sizes?.observe(column);
+			}
+		};
+		const measure = () => {
+			frame = 0;
+			bind();
+			const column = widest();
+			const overflowing = Boolean(column && column.clientWidth > 0 && column.scrollWidth - column.clientWidth > 1);
+			element.dataset.overflowing = String(overflowing);
+			if (!column || !overflowing) return;
+			const width = `${Math.round((element.clientWidth * column.scrollWidth) / column.clientWidth)}px`;
+			if (inner.style.width !== width) inner.style.width = width;
+			const range = ranges(column);
+			if (range.code > 0 && range.bar > 0) element.scrollLeft = (column.scrollLeft * range.bar) / range.code;
+		};
+		function schedule() {
+			if (!frame) frame = requestAnimationFrame(measure);
+		}
+		rendered.current = schedule;
+		element.addEventListener('scroll', onBarScroll, { passive: true });
+		sizes?.observe(element);
+		schedule();
+		return () => {
+			if (rendered.current === schedule) rendered.current = null;
+			cancelAnimationFrame(frame);
+			element.removeEventListener('scroll', onBarScroll);
+			for (const column of columns) column.removeEventListener('scroll', onCodeScroll);
+			sizes?.disconnect();
+			mutations?.disconnect();
+		};
+	}, [container, rendered]);
+	return (
+		<div ref={bar} aria-hidden data-overflowing="false" className="sticky bottom-0 z-[2] min-h-2.5 overflow-x-auto [contain:inline-size] overflow-y-hidden bg-(--bg-surface) data-[overflowing=false]:hidden">
+			<div ref={track} className="h-px" />
+		</div>
+	);
+}
+
 function diffText(file: FileDiff): string {
 	if (file.patch) return file.patch;
 	return file.lines
@@ -211,6 +304,7 @@ function DiffLines({
 	draftRef.current = draft;
 	const diffContainerRef = useRef<HTMLDivElement>(null);
 	const diffInstanceRef = useRef<PierreFileDiffClass<DraftAnnotationGroup> | null>(null);
+	const renderedRef = useRef<(() => void) | null>(null);
 	const pointerDownRef = useRef(false);
 	const restoringFocusRef = useRef(false);
 	const [focusedTargetIndex, setFocusedTargetIndex] = useState<number | null>(null);
@@ -277,6 +371,7 @@ function DiffLines({
 	const handlePostRender = useCallback(
 		(_node: HTMLElement, instance: PierreFileDiffClass<DraftAnnotationGroup>, phase: PostRenderPhase) => {
 			diffInstanceRef.current = phase === 'unmount' ? null : instance;
+			renderedRef.current?.();
 			if (phase === 'unmount') {
 				partialHydrationRef.current = undefined;
 				return;
@@ -462,14 +557,18 @@ function DiffLines({
 									<span>· on GitHub</span>
 									{(note.replies?.length ?? 0) > 0 ? <span>· {note.replies!.length} {note.replies!.length === 1 ? 'reply' : 'replies'}</span> : null}
 								</span>
-								<span className="truncate group-open/details:hidden">{note.body.split('\n')[0]}</span>
+								<InlineMarkdown text={note.body.trim().split('\n')[0] ?? ''} className="truncate group-open/details:hidden" />
 							</summary>
 							<div className="mt-1 flex flex-col gap-2">
-								<span className="text-small leading-[18px] break-words whitespace-pre-wrap text-(--text)">{note.body}</span>
+								<div className={COMMENT_MARKDOWN}>
+									<Markdown text={note.body} />
+								</div>
 								{(note.replies ?? []).map((reply, at) => (
 									<div key={at} className="flex flex-col gap-0.5 border-l-2 border-l-(--line) pl-2">
 										<span className="text-micro font-medium text-(--text-2)">{reply.author}</span>
-										<span className="text-small leading-[18px] break-words whitespace-pre-wrap text-(--text)">{reply.body}</span>
+										<div className={COMMENT_MARKDOWN}>
+											<Markdown text={reply.body} />
+										</div>
 									</div>
 								))}
 							</div>
@@ -646,6 +745,7 @@ function DiffLines({
 				renderAnnotation={hasCommenting || foreign.length > 0 ? renderAnnotation : undefined}
 				renderGutterUtility={hasCommenting ? renderGutterUtility : undefined}
 			/>
+			<StickyScrollbar container={diffContainerRef} rendered={renderedRef} />
 		</div>
 	);
 }

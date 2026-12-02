@@ -230,6 +230,20 @@ const Block = memo(function Block({ text }: { text: string }) {
 	);
 });
 
+const INLINE_ELEMENTS = ['p', 'strong', 'em', 'del', 'code', 'a', 'br'];
+const inlineComponents: Components = { ...components, p: ({ children }) => <>{children}</> };
+
+/** A line of Markdown inside running text: its emphasis, code and links, in the text's own size, with no paragraph or block around it. */
+export const InlineMarkdown = memo(function InlineMarkdown({ text, className }: { text: string; className?: string }) {
+	return (
+		<span className={className ? `sg-markdown sg-markdown--inline ${className}` : 'sg-markdown sg-markdown--inline'}>
+			<ReactMarkdown remarkPlugins={plugins} components={inlineComponents} allowedElements={INLINE_ELEMENTS} unwrapDisallowed>
+				{text}
+			</ReactMarkdown>
+		</span>
+	);
+});
+
 /** Below this trailing block size, rich Markdown reparsing fits well inside a 60 Hz frame. */
 const LARGE_BLOCK_CHARS = 2000;
 /** Coarser cadence ceiling for very large growing blocks (such as long GFM tables) so parsing never starves frames. */

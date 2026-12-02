@@ -284,7 +284,7 @@ function Reader({
 			{children}
 			{section === 'description' ? (
 				pull.body ? (
-					<div className="in-well px-3.5 py-3 text-body text-(--text-2)">
+					<div className="in-well px-3.5 py-3 text-body text-(--text-2) [&_.sg-markdown]:text-body [&_.sg-markdown]:leading-[20px] [&_.sg-markdown]:text-inherit">
 						<Markdown text={pull.body} />
 					</div>
 				) : (

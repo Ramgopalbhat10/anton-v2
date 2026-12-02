@@ -53,6 +53,13 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 ::-webkit-scrollbar-track {
 	background: transparent;
 }
+/* The code's sideways scrollbar is drawn by StickyScrollbar in diff-list.tsx, at the bottom of the view rather than the end of the file. */
+[data-code] {
+	scrollbar-width: none;
+}
+[data-code]::-webkit-scrollbar {
+	display: none;
+}
 [data-separator='line-info'] {
 	font-size: var(--fs-11);
 	color: var(--text-3);

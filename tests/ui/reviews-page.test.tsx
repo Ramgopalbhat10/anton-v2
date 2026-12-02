@@ -309,11 +309,50 @@ describe('Understanding the change', () => {
 		const first = await screen.findByRole('region', { name: 'Chapter 1: The rename' });
 		expect(within(first).getByRole('listitem', { name: 'src/a.ts' })).toBeTruthy();
 		expect(within(first).queryByRole('listitem', { name: 'tests/a.test.ts' })).toBeNull();
-		expect(screen.getByText('0 of 2 read')).toBeTruthy();
+		expect(screen.getByText('0/2 read')).toBeTruthy();
 		fireEvent.click(within(first).getByRole('button', { name: 'Mark read and next' }));
 		expect(await screen.findByRole('region', { name: 'Chapter 2: Its test' })).toBeTruthy();
-		expect(screen.getByText('1 of 2 read')).toBeTruthy();
+		expect(screen.getByText('1/2 read')).toBeTruthy();
 		expect(api.writeReviewBrief).not.toHaveBeenCalled();
+	});
+
+	it('names the chapter you are on between chevrons, with the rest folded away', async () => {
+		api.reviewBrief.mockResolvedValue({ brief: BRIEF, current: true, available: true });
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		fireEvent.click(await screen.findByRole('tab', { name: /Walkthrough/ }));
+		await screen.findByRole('region', { name: 'Chapter 1: The rename' });
+		const chapters = screen.getByRole('navigation', { name: 'Chapters' });
+		const toggle = within(chapters).getByRole('button', { name: /1 of 2\s*The rename/ });
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		expect(within(chapters).queryByRole('button', { name: /Its test/ })).toBeNull();
+		expect((within(chapters).getByRole('button', { name: 'Previous chapter' }) as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.click(within(chapters).getByRole('button', { name: 'Next chapter' }));
+		expect(await screen.findByRole('region', { name: 'Chapter 2: Its test' })).toBeTruthy();
+		expect((within(chapters).getByRole('button', { name: 'Next chapter' }) as HTMLButtonElement).disabled).toBe(true);
+		const shown = within(chapters).getByRole('button', { name: /2 of 2\s*Its test/ });
+		fireEvent.click(shown);
+		expect(shown.getAttribute('aria-expanded')).toBe('true');
+		fireEvent.click(within(chapters).getByRole('button', { name: /The rename/ }));
+		expect(await screen.findByRole('region', { name: 'Chapter 1: The rename' })).toBeTruthy();
+		expect(within(chapters).getByRole('button', { name: /1 of 2/ }).getAttribute('aria-expanded')).toBe('false');
+	});
+
+	it('draws the brief\'s Markdown rather than its marks', async () => {
+		api.reviewBrief.mockResolvedValue({
+			brief: { ...BRIEF, summary: 'Renames `old` to **new**.', claims: [{ claim: 'Renames `old`', verdict: 'done', note: 'In `a.ts`.' }], checks: ['Open **the page**'] },
+			current: true,
+			available: true,
+		});
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		const summary = await screen.findByRole('region', { name: 'Summary' });
+		expect(summary.querySelector('code')?.textContent).toBe('old');
+		expect(summary.querySelector('strong')?.textContent).toBe('new');
+		const claims = screen.getByRole('region', { name: 'What the description claims' });
+		expect([...claims.querySelectorAll('code')].map((code) => code.textContent)).toEqual(['old', 'a.ts']);
+		expect(screen.getByRole('region', { name: 'Check by hand' }).querySelector('strong')?.textContent).toBe('the page');
+		expect(document.body.textContent).not.toContain('`');
 	});
 
 	it('asks about a chapter with it quoted, and carries the conversation', async () => {

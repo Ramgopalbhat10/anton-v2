@@ -726,6 +726,31 @@ describe('foreign GitHub review annotations', () => {
 		expect(screen.queryByLabelText('Comment')).toBeNull();
 	});
 
+	it('renders a host comment and its replies as Markdown, with the first line as the folded preview', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		const body = '**Bug · low**\n\nUse `CATALOG_VERSION` here.\n\n- one\n- two';
+		function Harness() {
+			const open = useOpenFiles(files);
+			return (
+				<ChangeList
+					files={files}
+					open={open}
+					foreign={[{ path: 'src/sample.ts', side: 'new', line: 3, author: 'octocat', body, resolved: true, replies: [{ author: 'hubot', body: 'Done in `abc1234`.', at: '2026-10-02T00:00:00Z' }] }]}
+				/>
+			);
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('octocat')).toBeTruthy();
+		const details = container.querySelector('details')!;
+		expect(details.open).toBe(false);
+		expect(details.querySelector('summary strong')?.textContent).toBe('Bug · low');
+		expect(details.textContent).not.toContain('**');
+		const shown = details.querySelector('summary + div')!;
+		expect(shown.querySelector('code')?.textContent).toBe('CATALOG_VERSION');
+		expect(shown.querySelectorAll('li')).toHaveLength(2);
+		expect([...shown.querySelectorAll('code')].map((code) => code.textContent)).toContain('abc1234');
+	});
+
 	it('groups outdated host comments at the file top marked outdated', async () => {
 		const files = parsePatch(SAMPLE_PATCH);
 		function Harness() {
