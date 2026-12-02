@@ -736,7 +736,7 @@ describe('foreign GitHub review annotations', () => {
 
 	it('renders a host comment and its replies as Markdown, with the first line as the folded preview', async () => {
 		const files = parsePatch(SAMPLE_PATCH);
-		const body = '**Bug · low**\n\nUse `CATALOG_VERSION` here.\n\n- one\n- two';
+		const body = '**Bug · low** in [the docs](https://example.org/docs)\n\nUse `CATALOG_VERSION` here.\n\n- one\n- two';
 		function Harness() {
 			const open = useOpenFiles(files);
 			return (
@@ -753,9 +753,13 @@ describe('foreign GitHub review annotations', () => {
 		expect(details.open).toBe(false);
 		expect(details.querySelector('summary strong')?.textContent).toBe('Bug · low');
 		expect(details.textContent).not.toContain('**');
+		// The summary toggles the thread: a link in it would be a second control inside the first.
+		expect(details.querySelector('summary a')).toBeNull();
+		expect(details.querySelector('summary')?.textContent).toContain('in the docs');
 		const shown = details.querySelector('summary + div')!;
 		expect(shown.querySelector('code')?.textContent).toBe('CATALOG_VERSION');
 		expect(shown.querySelectorAll('li')).toHaveLength(2);
+		expect(shown.querySelector('a')?.getAttribute('href')).toBe('https://example.org/docs');
 		expect([...shown.querySelectorAll('code')].map((code) => code.textContent)).toContain('abc1234');
 	});
 

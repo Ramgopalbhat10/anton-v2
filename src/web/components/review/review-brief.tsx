@@ -225,6 +225,9 @@ export function Walkthrough({
 	const [at, setAt] = useState(0);
 	const [listed, setListed] = useState(false);
 	const listId = useId();
+	const toggleRef = useRef<HTMLButtonElement>(null);
+	const previousRef = useRef<HTMLButtonElement>(null);
+	const nextRef = useRef<HTMLButtonElement>(null);
 	const brief = state.view?.brief;
 	const byId = useMemo(() => {
 		const map = new Map<string, { header: string; hunk: string; index: number }>();
@@ -240,7 +243,13 @@ export function Walkthrough({
 	if (!current) return <EmptyState title="Nothing to walk through" body="The brief found no hunks in this pull request." />;
 	const idOf = (n: number) => `${n}:${chapters[n]!.chapter.title}`;
 	const contentOf = (n: number) => chapters[n]!.files.map((file) => file.patch).join('');
-	const go = (next: number) => setAt(Math.max(0, Math.min(chapters.length - 1, next)));
+	// A chevron that reaches an end turns disabled, which would drop its focus to the page: hand focus to the chapter toggle.
+	const go = (next: number) => {
+		const to = Math.max(0, Math.min(chapters.length - 1, next));
+		setAt(to);
+		const ending = to === 0 ? previousRef.current : to === chapters.length - 1 ? nextRef.current : null;
+		if (ending && ending === document.activeElement) toggleRef.current?.focus();
+	};
 	const done = chapters.filter((_, n) => read.state(idOf(n), contentOf(n)) === 'viewed').length;
 	const quote = `${current.chapter.title}\n\n${contentOf(index)}`.slice(0, 20_000);
 	const currentSeen = read.state(idOf(index), contentOf(index)) === 'viewed';
@@ -257,8 +266,9 @@ export function Walkthrough({
 		>
 			<nav aria-label="Chapters" className="in-well flex flex-col">
 				<div className="flex min-h-9 items-center gap-1 px-1">
-					<IconBtn icon={ChevronLeft} size="sm" label="Previous chapter" disabled={index === 0} onClick={() => go(index - 1)} />
+					<IconBtn ref={previousRef} icon={ChevronLeft} size="sm" label="Previous chapter" disabled={index === 0} onClick={() => go(index - 1)} />
 					<button
+						ref={toggleRef}
 						type="button"
 						aria-expanded={listed}
 						aria-controls={listId}
@@ -270,13 +280,13 @@ export function Walkthrough({
 							{currentSeen ? <Icon icon={Check} size={12} /> : null}
 							{index + 1} of {chapters.length}
 						</span>
-						<InlineMarkdown text={current.chapter.title} className="min-w-0 truncate text-body font-medium text-(--text)" />
+						<InlineMarkdown text={current.chapter.title} links={false} className="min-w-0 truncate text-body font-medium text-(--text)" />
 						<Icon icon={ChevronDown} size={12} className={cn('shrink-0 text-(--text-3) transition-transform duration-(--t-fast)', listed && 'rotate-180')} />
 					</button>
 					<span className="in-num shrink-0 px-1 text-micro text-(--text-3) max-sm:hidden">
 						{done}/{chapters.length} read
 					</span>
-					<IconBtn icon={ChevronRight} size="sm" label="Next chapter" disabled={index === chapters.length - 1} onClick={() => go(index + 1)} />
+					<IconBtn ref={nextRef} icon={ChevronRight} size="sm" label="Next chapter" disabled={index === chapters.length - 1} onClick={() => go(index + 1)} />
 				</div>
 				<Disclosure open={listed} id={listId}>
 					<ol className="m-0 flex list-none flex-col gap-0.5 border-t border-(--line) p-1">
@@ -290,6 +300,8 @@ export function Walkthrough({
 										onClick={() => {
 											go(n);
 											setListed(false);
+											// The list folds away under the chosen button.
+											toggleRef.current?.focus();
 										}}
 										className={cn(
 											'flex w-full items-center gap-2 rounded-control px-2 py-1 text-left text-small outline-none hover:bg-(--bg-active) focus-visible:shadow-(--focus)',
@@ -297,7 +309,7 @@ export function Walkthrough({
 										)}
 									>
 										<span className={cn('in-num w-4 shrink-0 text-micro', seen === 'viewed' ? 'text-(--ok)' : 'text-(--text-4)')}>{seen === 'viewed' ? <Icon icon={Check} size={12} /> : n + 1}</span>
-										<InlineMarkdown text={chapter.title} className={cn('min-w-0 flex-1 truncate', n === index ? 'text-(--text)' : 'text-(--text-2)')} />
+										<InlineMarkdown text={chapter.title} links={false} className={cn('min-w-0 flex-1 truncate', n === index ? 'text-(--text)' : 'text-(--text-2)')} />
 										<span className="in-num shrink-0 text-micro text-(--text-4)">
 											{files.length} {files.length === 1 ? 'file' : 'files'}
 										</span>

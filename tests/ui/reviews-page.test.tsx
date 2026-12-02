@@ -338,6 +338,41 @@ describe('Understanding the change', () => {
 		expect(within(chapters).getByRole('button', { name: /1 of 2/ }).getAttribute('aria-expanded')).toBe('false');
 	});
 
+	it('keeps your place on the chapter controls as chapters change', async () => {
+		api.reviewBrief.mockResolvedValue({ brief: BRIEF, current: true, available: true });
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		fireEvent.click(await screen.findByRole('tab', { name: /Walkthrough/ }));
+		await screen.findByRole('region', { name: 'Chapter 1: The rename' });
+		const chapters = screen.getByRole('navigation', { name: 'Chapters' });
+		const toggle = within(chapters).getByRole('button', { name: /1 of 2/ });
+		const next = within(chapters).getByRole('button', { name: 'Next chapter' });
+		next.focus();
+		fireEvent.click(next);
+		await screen.findByRole('region', { name: 'Chapter 2: Its test' });
+		expect(document.activeElement).toBe(toggle);
+		fireEvent.click(toggle);
+		const choice = within(chapters).getByRole('button', { name: /The rename/ });
+		choice.focus();
+		fireEvent.click(choice);
+		await screen.findByRole('region', { name: 'Chapter 1: The rename' });
+		expect(document.activeElement).toBe(toggle);
+	});
+
+	it('draws a chapter title\'s link as text inside the chapter buttons', async () => {
+		const chapters = [{ ...BRIEF.chapters[0]!, title: 'One `setup` [guide](https://example.org/guide)' }, BRIEF.chapters[1]!];
+		api.reviewBrief.mockResolvedValue({ brief: { ...BRIEF, chapters }, current: true, available: true });
+		api.reviewPullDiff.mockResolvedValue({ patch: PATCH });
+		setup();
+		fireEvent.click(await screen.findByRole('tab', { name: /Walkthrough/ }));
+		const nav = await screen.findByRole('navigation', { name: 'Chapters' });
+		const toggle = within(nav).getByRole('button', { name: /1 of 2\s*One setup guide/ });
+		expect(toggle.querySelector('code')?.textContent).toBe('setup');
+		fireEvent.click(toggle);
+		expect(within(nav).getAllByRole('button', { name: /One setup guide/ })).toHaveLength(2);
+		expect(nav.querySelector('a')).toBeNull();
+	});
+
 	it('draws the brief\'s Markdown rather than its marks', async () => {
 		api.reviewBrief.mockResolvedValue({
 			brief: { ...BRIEF, summary: 'Renames `old` to **new**.', claims: [{ claim: 'Renames `old`', verdict: 'done', note: 'In `a.ts`.' }], checks: ['Open **the page**'] },

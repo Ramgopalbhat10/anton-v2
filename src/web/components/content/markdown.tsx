@@ -231,13 +231,17 @@ const Block = memo(function Block({ text }: { text: string }) {
 });
 
 const INLINE_ELEMENTS = ['p', 'strong', 'em', 'del', 'code', 'a', 'br'];
+const INLINE_TEXT_ELEMENTS = INLINE_ELEMENTS.filter((element) => element !== 'a');
 const inlineComponents: Components = { ...components, p: ({ children }) => <>{children}</> };
 
-/** A line of Markdown inside running text: its emphasis, code and links, in the text's own size, with no paragraph or block around it. */
-export const InlineMarkdown = memo(function InlineMarkdown({ text, className }: { text: string; className?: string }) {
+/**
+ * A line of Markdown inside running text: its emphasis, code and links, in the text's own size, with no paragraph or block around it.
+ * Inside a button or summary pass links={false}: a link there would be a second control inside the first.
+ */
+export const InlineMarkdown = memo(function InlineMarkdown({ text, className, links = true }: { text: string; className?: string; links?: boolean }) {
 	return (
 		<span className={className ? `sg-markdown sg-markdown--inline ${className}` : 'sg-markdown sg-markdown--inline'}>
-			<ReactMarkdown remarkPlugins={plugins} components={inlineComponents} allowedElements={INLINE_ELEMENTS} unwrapDisallowed>
+			<ReactMarkdown remarkPlugins={plugins} components={inlineComponents} allowedElements={links ? INLINE_ELEMENTS : INLINE_TEXT_ELEMENTS} unwrapDisallowed>
 				{text}
 			</ReactMarkdown>
 		</span>

@@ -176,7 +176,7 @@ const COMMENT_MARKDOWN = 'text-small leading-[18px] break-words text-(--text) [&
  * This bar stands in for it: it sticks to the bottom of the scroller while any of the file is in view, and drives the
  * columns (Pierre keeps split columns in step itself). The columns' own bars are hidden by ANTON_DIFF_LIST_UNSAFE_CSS.
  */
-function StickyScrollbar({ container, rendered }: { container: RefObject<HTMLDivElement | null>; rendered: RefObject<(() => void) | null> }) {
+function StickyScrollbar({ path, container, rendered }: { path: string; container: RefObject<HTMLDivElement | null>; rendered: RefObject<(() => void) | null> }) {
 	const bar = useRef<HTMLDivElement>(null);
 	const track = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -204,7 +204,8 @@ function StickyScrollbar({ container, rendered }: { container: RefObject<HTMLDiv
 			const range = ranges(column);
 			if (range.code <= 0 || range.bar <= 0) return;
 			const left = (element.scrollLeft * range.code) / range.bar;
-			for (const each of columns) if (Math.abs(each.scrollLeft - left) > 1) each.scrollLeft = left;
+			// Only the widest: Pierre copies its offset to the other column, and a narrower one set directly clamps first and is copied back.
+			if (Math.abs(column.scrollLeft - left) > 1) column.scrollLeft = left;
 		};
 		const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
 		const mutations = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
@@ -257,7 +258,15 @@ function StickyScrollbar({ container, rendered }: { container: RefObject<HTMLDiv
 		};
 	}, [container, rendered]);
 	return (
-		<div ref={bar} aria-hidden data-overflowing="false" className="sticky bottom-0 z-[2] min-h-2.5 overflow-x-auto [contain:inline-size] overflow-y-hidden bg-(--bg-surface) data-[overflowing=false]:hidden">
+		// Chromium puts an overflowing scroller in the tab order on its own, so the bar is a named region Left and Right scroll.
+		<div
+			ref={bar}
+			role="region"
+			aria-label={`Scroll ${path} sideways`}
+			tabIndex={0}
+			data-overflowing="false"
+			className="sticky bottom-0 z-[2] min-h-2.5 overflow-x-auto [contain:inline-size] overflow-y-hidden bg-(--bg-surface) outline-none focus-visible:shadow-(--focus) data-[overflowing=false]:hidden"
+		>
 			<div ref={track} className="h-px" />
 		</div>
 	);
@@ -559,7 +568,7 @@ function DiffLines({
 									<span>· on GitHub</span>
 									{(note.replies?.length ?? 0) > 0 ? <span>· {note.replies!.length} {note.replies!.length === 1 ? 'reply' : 'replies'}</span> : null}
 								</span>
-								<InlineMarkdown text={note.body.trim().split('\n')[0] ?? ''} className="truncate group-open/details:hidden" />
+								<InlineMarkdown text={note.body.trim().split('\n')[0] ?? ''} links={false} className="truncate group-open/details:hidden" />
 							</summary>
 							<div className="mt-1 flex flex-col gap-2">
 								<div className={COMMENT_MARKDOWN}>
@@ -747,7 +756,7 @@ function DiffLines({
 				renderAnnotation={hasCommenting || foreign.length > 0 ? renderAnnotation : undefined}
 				renderGutterUtility={hasCommenting ? renderGutterUtility : undefined}
 			/>
-			<StickyScrollbar container={diffContainerRef} rendered={renderedRef} />
+			<StickyScrollbar path={file.path} container={diffContainerRef} rendered={renderedRef} />
 		</div>
 	);
 }
