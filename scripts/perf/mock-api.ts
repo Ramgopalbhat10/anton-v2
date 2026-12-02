@@ -77,20 +77,25 @@ const others = Array.from({ length: 30 }, (_, index) => ({
 /* Projects and their threads, so the Projects page and a project's Overview have something to show. */
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-/** An added line well into the patch's first hunk, distinct in the file's diff, with its new line number. */
+/** An added line in the patch's first file, distinct there, seven lines below another line the diff shows, with its new line number. */
 function movedLine(patch: string): { line: number; code: string } | null {
-	const file = patch.split(/^diff --git /m)[1] ?? '';
-	const lines = file.split('\n');
-	const header = lines.findIndex((line) => line.startsWith('@@'));
-	const start = /\+(\d+)/.exec(lines[header] ?? '');
-	if (header < 0 || !start) return null;
-	let number = Number(start[1]);
-	for (const line of lines.slice(header + 1)) {
-		if (line.startsWith('@@') || line.startsWith('\\')) break;
-		if (line.startsWith('-')) continue;
-		const code = line.slice(1);
-		if (line.startsWith('+') && number >= Number(start[1]) + 8 && code.trim().length > 12 && lines.filter((other) => other.slice(1).trim() === code.trim()).length === 1) return { line: number, code };
-		number++;
+	const lines = (patch.split(/^diff --git /m)[1] ?? '').split('\n');
+	const shown = new Map<number, string>();
+	const added: number[] = [];
+	let number = 0;
+	for (const line of lines) {
+		const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line);
+		if (hunk) number = Number(hunk[1]);
+		else if (number && (line.startsWith('+') || line.startsWith(' '))) {
+			shown.set(number, line.slice(1));
+			if (line.startsWith('+')) added.push(number);
+			number++;
+		}
+	}
+	const texts = [...shown.values()].map((text) => text.trim());
+	for (const line of added) {
+		const code = shown.get(line)!;
+		if (shown.has(line - 7) && code.trim().length > 12 && texts.filter((text) => text === code.trim()).length === 1) return { line, code };
 	}
 	return null;
 }
@@ -441,7 +446,9 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (moved) {
 			pull.discussion = [
 				...pull.discussion,
-				{ id: 'line-54', kind: 'line', author: 'reviewbot', body: '**Bug · medium**\n\nThis line moved since the review.\n<!-- anton-answer -->', path: anchorFile, line: moved.line - 7, at: ago(15), verdict: null, side: 'new', outdated: true, code: moved.code },
+				{ id: 'line-54', kind: 'line', author: 'reviewbot', body: `**Bug · medium**\n\nThis line moved since the review.\n\n${Array.from({ length: 30 }, (_, at) => `Detail ${at + 1} of a long finding.`).join('\n\n')}\n<!-- anton-answer -->`, path: anchorFile, line: moved.line - 7, at: ago(15), verdict: null, side: 'new', outdated: true, code: moved.code },
+				// A current thread on the line number the outdated one above still carries.
+				{ id: 'line-55', kind: 'line', author: 'anaisgit', body: 'Current note on this very line.', path: anchorFile, line: moved.line - 7, at: ago(10), verdict: null, side: 'new' },
 			];
 		}
 	}

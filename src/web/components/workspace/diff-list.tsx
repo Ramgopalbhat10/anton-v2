@@ -48,6 +48,15 @@ const TOOLBAR_COMPACT_WIDTH = 460;
 const TOOLBAR_TIGHT_WIDTH = 380;
 const STICKY_HEADER_HEIGHT = 32;
 
+/** The element that scrolls an element vertically: a bounded diff's own scroller, or the page's main view. */
+function scrollerOf(element: Element): Element {
+	for (let node = element.parentElement; node; node = node.parentElement) {
+		const overflow = getComputedStyle(node).overflowY;
+		if (overflow === 'auto' || overflow === 'scroll') return node;
+	}
+	return document.scrollingElement ?? document.documentElement;
+}
+
 export function isDiffPaneNarrow(width: number): boolean {
 	return width > 0 && width < SPLIT_MIN_WIDTH;
 }
@@ -75,6 +84,8 @@ type DraftAnnotationGroup = {
 
 /** A read-only comment thread started on the git host (e.g. a GitHub review thread), shown inline but not editable or sendable. */
 export type ForeignDiffComment = {
+	/** The host's id for the comment that started the thread. */
+	id?: string;
 	path: string;
 	side: 'old' | 'new';
 	line: number;
@@ -324,7 +335,7 @@ function DiffLines({
 	narrow: boolean;
 	loadDiffFiles?: FileDiffContentsLoader;
 	onJumpFile?: (direction: 1 | -1) => void;
-	scrollRequest?: { side: 'old' | 'new'; line: number; at: number } | null;
+	scrollRequest?: { side: 'old' | 'new'; line: number; at: number; thread?: string } | null;
 }) {
 	// The line being commented on and its unsaved text live here, so deleting another comment keeps the draft intact.
 	const [draft, setDraft] = useState<{ side: ReviewComment['side']; line: number; endLine?: number } | null>(null);
@@ -459,7 +470,11 @@ function DiffLines({
 						}
 						if (rawTop === undefined || rawHeight === undefined) return undefined;
 						const cards = thread();
-						if (cards instanceof HTMLElement && cards.offsetHeight > 0) rawHeight = Math.max(rawHeight, virtualizer.getOffsetInScrollContainer(cards) + cards.offsetHeight - rawTop);
+						if (cards instanceof HTMLElement && cards.offsetHeight > 0) {
+							// A thread taller than the view would be bottom-aligned, pushing its own line out: fit only what the view holds.
+							const room = scrollerOf(host).clientHeight - 2 * STICKY_HEADER_HEIGHT;
+							rawHeight = Math.max(rawHeight, Math.min(virtualizer.getOffsetInScrollContainer(cards) + cards.offsetHeight - rawTop, room));
+						}
 						const top = Math.max(0, rawTop - STICKY_HEADER_HEIGHT);
 						return { top, height: rawHeight + (rawTop - top) };
 					},
@@ -468,8 +483,16 @@ function DiffLines({
 			}
 			const shadow = diffContainerRef.current?.querySelector('diffs-container')?.shadowRoot;
 			if (!shadow) return undefined;
-			findMountedLineElement(shadow, target, effectiveDiffStyle)?.scrollIntoView?.({ block: 'nearest' });
-			thread()?.scrollIntoView?.({ block: 'nearest' });
+			const line = findMountedLineElement(shadow, target, effectiveDiffStyle);
+			line?.scrollIntoView?.({ block: 'nearest' });
+			const cards = thread();
+			if (line && cards instanceof HTMLElement) {
+				// Scroll on until the thread's end shows, but never past its line's top under the sticky file header.
+				const scroller = scrollerOf(cards);
+				const view = scroller === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+				const by = Math.min(cards.getBoundingClientRect().bottom - view.bottom, line.getBoundingClientRect().top - view.top - STICKY_HEADER_HEIGHT);
+				if (by > 0) scroller.scrollTop += by;
+			}
 			return undefined;
 		},
 		[effectiveDiffStyle, virtualizer],
@@ -487,10 +510,8 @@ function DiffLines({
 		let attempts = 0;
 		const tryScroll = () => {
 			cancel?.();
-			// An outdated thread's line number is from the commit it was left on: go where its card now sits.
-			const placed = foreignPlacesRef.current.find(
-				(place) => place.note.outdated && place.line > 0 && place.note.side === scrollRequest.side && place.note.line === scrollRequest.line,
-			);
+			// A thread's card may sit elsewhere than its line number says (an outdated one's is from the commit it was left on): go to the card.
+			const placed = scrollRequest.thread ? foreignPlacesRef.current.find((place) => place.note.id === scrollRequest.thread && place.line > 0) : undefined;
 			const target: DiffCommentTarget = placed
 				? { side: placed.side, lineNumber: placed.line }
 				: { side: scrollRequest.side === 'old' ? 'deletions' : 'additions', lineNumber: scrollRequest.line };
@@ -1038,7 +1059,7 @@ export function ChangeList({
 }: {
 	files: FileDiff[];
 	open: OpenFiles;
-	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; at: number } | null;
+	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; thread?: string; at: number } | null;
 	sessionId?: string;
 	revertTo?: 'base' | 'pushed';
 	review?: ReturnType<typeof useReviewComments>;
@@ -1146,7 +1167,7 @@ export function ChangeList({
 									narrow={narrow}
 									loadDiffFiles={loadDiffFiles}
 									foreign={foreign?.filter((note) => note.path === file.path)}
-									scrollRequest={selected?.path === file.path && selected.line ? { side: selected.side ?? 'new', line: selected.line, at: selected.at } : null}
+									scrollRequest={selected?.path === file.path && selected.line ? { side: selected.side ?? 'new', line: selected.line, at: selected.at, thread: selected.thread } : null}
 									onJumpFile={(direction) => {
 										const at = files.findIndex((entry) => entry.path === file.path);
 										const next = files[at + direction];
@@ -1210,7 +1231,7 @@ export function DiffList({
 	branch?: string;
 	base?: string;
 	foreign?: ForeignDiffComment[];
-	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; at: number } | null;
+	selected?: { path: string; line?: number; side?: 'old' | 'new' | null; thread?: string; at: number } | null;
 	loadDiffFiles?: FileDiffContentsLoader;
 	bounded?: boolean;
 	/** Draft line comments: given, the lines take comments (a click in the gutter, or c on a focused line). */

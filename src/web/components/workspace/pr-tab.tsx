@@ -111,6 +111,7 @@ export function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
 		replies.set(entry.replyTo, list);
 	}
 	return starters.map((entry) => ({
+		id: entry.id,
 		path: entry.path!,
 		side: entry.side ?? 'new',
 		line: entry.line!,
@@ -424,7 +425,7 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 						pull={pull}
 						onJump={(entry) => {
 							setSection('changes');
-							focusChange(sessionId, entry.path!, entry.line ?? undefined, entry.side);
+							focusChange(sessionId, entry.path!, entry.line ?? undefined, entry.side, entry.id);
 						}}
 					/>
 				</PullSection>
