@@ -763,14 +763,57 @@ describe('foreign GitHub review annotations', () => {
 		expect([...shown.querySelectorAll('code')].map((code) => code.textContent)).toContain('abc1234');
 	});
 
-	it('groups outdated host comments at the file top marked outdated', async () => {
+	it('puts an outdated host comment at the file top only when the diff no longer shows its line', async () => {
 		const files = parsePatch(SAMPLE_PATCH);
 		function Harness() {
 			const open = useOpenFiles(files);
-			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 99, author: 'hubot', body: 'Stale note', outdated: true }]} />;
+			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 99, author: 'hubot', body: 'Stale note', outdated: true, code: 'nothing like it' }]} />;
 		}
-		renderWithQueries(<Harness />);
+		const { container } = renderWithQueries(<Harness />);
 		expect(await screen.findByText('hubot')).toBeTruthy();
 		expect(screen.getByText(/outdated/)).toBeTruthy();
+		expect(container.querySelector('details')?.closest('[slot]')?.getAttribute('slot')).toBe('annotation-additions-0');
+	});
+
+	it('finds an outdated host comment again by the text of the line it was left on', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		function Harness() {
+			const open = useOpenFiles(files);
+			// GitHub keeps the line number of the commit the comment was left on; the code has since moved to line 21.
+			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 3, author: 'hubot', body: 'Moved note', outdated: true, code: '  return newVal;' }]} />;
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('hubot')).toBeTruthy();
+		expect(container.querySelector('details')?.closest('[slot]')?.getAttribute('slot')).toBe('annotation-additions-21');
+	});
+
+	it('keeps an outdated host comment on its old line number while the diff still shows that line', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		function Harness() {
+			const open = useOpenFiles(files);
+			return <ChangeList files={files} open={open} foreign={[{ path: 'src/sample.ts', side: 'new', line: 4, author: 'hubot', body: 'Edited note', outdated: true, code: 'const changedSince = 3;' }]} />;
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('hubot')).toBeTruthy();
+		expect(container.querySelector('details')?.closest('[slot]')?.getAttribute('slot')).toBe('annotation-additions-4');
+	});
+
+	it('hides the HTML comment Anton leaves on its answers', async () => {
+		const files = parsePatch(SAMPLE_PATCH);
+		function Harness() {
+			const open = useOpenFiles(files);
+			return (
+				<ChangeList
+					files={files}
+					open={open}
+					foreign={[{ path: 'src/sample.ts', side: 'new', line: 3, author: 'octocat', body: 'Off by one.', replies: [{ author: 'hubot', body: '**Fixed:** It counts from zero now.\n<!-- anton-answer -->', at: '2026-10-02T00:00:00Z' }] }]}
+				/>
+			);
+		}
+		const { container } = renderWithQueries(<Harness />);
+		expect(await screen.findByText('hubot')).toBeTruthy();
+		const details = container.querySelector('details')!;
+		expect(details.textContent).toContain('It counts from zero now.');
+		expect(details.textContent).not.toContain('anton-answer');
 	});
 });

@@ -76,6 +76,24 @@ const others = Array.from({ length: 30 }, (_, index) => ({
 
 /* Projects and their threads, so the Projects page and a project's Overview have something to show. */
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+/** An added line well into the patch's first hunk, distinct in the file's diff, with its new line number. */
+function movedLine(patch: string): { line: number; code: string } | null {
+	const file = patch.split(/^diff --git /m)[1] ?? '';
+	const lines = file.split('\n');
+	const header = lines.findIndex((line) => line.startsWith('@@'));
+	const start = /\+(\d+)/.exec(lines[header] ?? '');
+	if (header < 0 || !start) return null;
+	let number = Number(start[1]);
+	for (const line of lines.slice(header + 1)) {
+		if (line.startsWith('@@') || line.startsWith('\\')) break;
+		if (line.startsWith('-')) continue;
+		const code = line.slice(1);
+		if (line.startsWith('+') && number >= Number(start[1]) + 8 && code.trim().length > 12 && lines.filter((other) => other.slice(1).trim() === code.trim()).length === 1) return { line: number, code };
+		number++;
+	}
+	return null;
+}
 const thread = (id: string, spaceId: string, title: string, threadState: string, patch: Record<string, unknown> = {}) => ({
 	...session,
 	id,
@@ -418,6 +436,14 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			{ id: 'line-52', kind: 'line', author: 'reviewbot', body: 'Nit: this rename makes the call sites harder to grep.', path: anchorFile, line: line + 4, at: ago(25), verdict: null, side: 'new', resolved: true },
 			{ id: 'line-53', kind: 'line', author: 'anaisgit', body: 'This hunk was rewritten in the meantime — the original note no longer applies cleanly.', path: anchorFile, line: 99999, at: ago(20), verdict: null, side: 'new', outdated: true },
 		];
+		// As GitHub sends a thread after new commits: the line number of the commit it was left on, and that line's text, now further down.
+		const moved = movedLine(patch);
+		if (moved) {
+			pull.discussion = [
+				...pull.discussion,
+				{ id: 'line-54', kind: 'line', author: 'reviewbot', body: '**Bug · medium**\n\nThis line moved since the review.\n<!-- anton-answer -->', path: anchorFile, line: moved.line - 7, at: ago(15), verdict: null, side: 'new', outdated: true, code: moved.code },
+			];
+		}
 	}
 	const changed = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => ({ path: match[1], status: 'M' }));
 	let startedAt = 0;

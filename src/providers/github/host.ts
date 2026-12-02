@@ -58,7 +58,7 @@ type PullRequest = {
 };
 type CommitStatus = { context: string; state: 'error' | 'failure' | 'pending' | 'success'; description: string | null; target_url: string | null };
 type CheckRun = { name: string; status: string; conclusion: string | null; html_url: string; output?: { title?: string | null; summary?: string | null } };
-type Comment = { id: number; user: { login: string; type?: string } | null; author_association?: string; body: string | null; state?: string; created_at?: string; submitted_at?: string; path?: string; line?: number | null; original_line?: number | null; side?: string; in_reply_to_id?: number | null };
+type Comment = { id: number; user: { login: string; type?: string } | null; author_association?: string; body: string | null; state?: string; created_at?: string; submitted_at?: string; path?: string; line?: number | null; original_line?: number | null; side?: string; in_reply_to_id?: number | null; diff_hunk?: string };
 
 /** Each reviewer's latest verdict counts: approved when one approves and none still asks for changes. */
 function approvedBy(reviews: Comment[]): boolean {
@@ -112,6 +112,7 @@ function summaryOf(pull: PullRequest): PullRequestSummary {
 }
 
 function commentOf(kind: string, comment: Comment): PullRequestComment {
+	const code = codeOf(comment.diff_hunk);
 	return {
 		id: `${kind}-${comment.id}`,
 		author: comment.user?.login ?? 'someone',
@@ -122,7 +123,14 @@ function commentOf(kind: string, comment: Comment): PullRequestComment {
 		...(comment.side ? { side: comment.side === 'LEFT' ? ('old' as const) : ('new' as const) } : {}),
 		...(comment.original_line != null && comment.line == null ? { outdated: true } : {}),
 		...(comment.in_reply_to_id ? { replyTo: `${kind}-${comment.in_reply_to_id}` } : {}),
+		...(code !== null ? { code } : {}),
 	};
+}
+
+/** A line comment's `diff_hunk` ends on the line it was left on, prefixed with its `+`, `-` or space. */
+function codeOf(hunk: string | undefined): string | null {
+	const last = (hunk ?? '').split('\n').filter((line) => line && !line.startsWith('\\') && !line.startsWith('@@')).at(-1);
+	return last === undefined ? null : last.slice(1);
 }
 
 /** GitHub's GraphQL endpoint beside its REST one: api.github.com/graphql, or <host>/api/graphql on GitHub Enterprise. */

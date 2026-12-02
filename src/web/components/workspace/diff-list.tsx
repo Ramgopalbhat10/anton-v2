@@ -29,6 +29,7 @@ import {
 	getLineTextFromDiff,
 	getRangeTextFromDiff,
 	normalizeDiffLine,
+	placeOutdatedComment,
 	resolveCommentTarget,
 	setDiffViewPrefs,
 	useDiffViewPrefs,
@@ -82,6 +83,8 @@ export type ForeignDiffComment = {
 	at?: string;
 	outdated?: boolean;
 	resolved?: boolean;
+	/** The text of the line it was left on. */
+	code?: string;
 	replies?: Array<{ author: string; body: string; at: string }>;
 };
 
@@ -426,7 +429,9 @@ function DiffLines({
 	}, []);
 
 	const scrollTargetIntoView = useCallback(
-		(target: DiffCommentTarget): (() => void) | undefined => {
+		(target: DiffCommentTarget, withThread = false): (() => void) | undefined => {
+			// The comment cards Pierre slots under a line, to bring into view with it.
+			const thread = () => (withThread ? diffContainerRef.current?.querySelector(`diffs-container > [slot="annotation-${target.side}-${target.lineNumber}"]`) : null);
 			if (virtualizer) {
 				const onDone = () => {};
 				virtualizer.scrollSpanIntoView({
@@ -453,6 +458,8 @@ function DiffLines({
 							}
 						}
 						if (rawTop === undefined || rawHeight === undefined) return undefined;
+						const cards = thread();
+						if (cards instanceof HTMLElement && cards.offsetHeight > 0) rawHeight = Math.max(rawHeight, virtualizer.getOffsetInScrollContainer(cards) + cards.offsetHeight - rawTop);
 						const top = Math.max(0, rawTop - STICKY_HEADER_HEIGHT);
 						return { top, height: rawHeight + (rawTop - top) };
 					},
@@ -462,6 +469,7 @@ function DiffLines({
 			const shadow = diffContainerRef.current?.querySelector('diffs-container')?.shadowRoot;
 			if (!shadow) return undefined;
 			findMountedLineElement(shadow, target, effectiveDiffStyle)?.scrollIntoView?.({ block: 'nearest' });
+			thread()?.scrollIntoView?.({ block: 'nearest' });
 			return undefined;
 		},
 		[effectiveDiffStyle, virtualizer],
@@ -475,12 +483,18 @@ function DiffLines({
 	// A jump link from the host discussion scrolls to the comment's line once rendered; positions only exist after the diff mounts, so retry briefly.
 	useEffect(() => {
 		if (!scrollRequest) return;
-		const target: DiffCommentTarget = { side: scrollRequest.side === 'old' ? 'deletions' : 'additions', lineNumber: scrollRequest.line };
 		let cancel: (() => void) | undefined;
 		let attempts = 0;
 		const tryScroll = () => {
 			cancel?.();
-			cancel = scrollTargetIntoView(target);
+			// An outdated thread's line number is from the commit it was left on: go where its card now sits.
+			const placed = foreignPlacesRef.current.find(
+				(place) => place.note.outdated && place.line > 0 && place.note.side === scrollRequest.side && place.note.line === scrollRequest.line,
+			);
+			const target: DiffCommentTarget = placed
+				? { side: placed.side, lineNumber: placed.line }
+				: { side: scrollRequest.side === 'old' ? 'deletions' : 'additions', lineNumber: scrollRequest.line };
+			cancel = scrollTargetIntoView(target, true);
 			attempts += 1;
 			if (attempts < 6) timer = window.setTimeout(tryScroll, 250);
 		};
@@ -530,6 +544,23 @@ function DiffLines({
 		],
 	);
 
+	// Where each host thread shows. One GitHub calls outdated carries the line number of the commit it was left on, so it is
+	// found again by that line's text, and only lands at the top of the file when today's diff no longer shows anything like it.
+	const foreignPlaces = useMemo((): Array<{ note: ForeignDiffComment; side: 'deletions' | 'additions'; line: number }> => {
+		if (!fileDiff) return [];
+		const fileAnnotationSide = fileDiff.type === 'deleted' ? 'deletions' : 'additions';
+		return foreign.map((note) => {
+			const side = note.side === 'old' ? ('deletions' as const) : ('additions' as const);
+			if (!note.outdated) return { note, side, line: note.line };
+			const line = placeOutdatedComment(fileDiff, side, note.line, note.code);
+			return line === null ? { note, side: fileAnnotationSide, line: 0 } : { note, side, line };
+		});
+	}, [fileDiff, foreign, hydrationRevision]);
+	const foreignPlacesRef = useRef(foreignPlaces);
+	useEffect(() => {
+		foreignPlacesRef.current = foreignPlaces;
+	}, [foreignPlaces]);
+
 	const lineAnnotations = useMemo<DiffLineAnnotation<DraftAnnotationGroup>[]>(() => {
 		if (!fileDiff || (!commenting && foreign.length === 0)) return [];
 		if (!fileDiff) return [];
@@ -544,12 +575,8 @@ function DiffLines({
 			}
 			return entry;
 		};
-		for (const note of foreign) {
-			const side = note.side === 'old' ? 'deletions' : 'additions';
-			const targetSide = note.outdated ? fileAnnotationSide : side;
-			const targetLine = note.outdated ? 0 : note.line;
-			const key = `${targetSide}:${targetLine}`;
-			const entry = ensureGroup(targetSide, targetLine);
+		for (const { note, side, line } of foreignPlaces) {
+			const entry = ensureGroup(side, line);
 			entry.metadata.foreign = [...(entry.metadata.foreign ?? []), note];
 		}
 		for (const comment of commenting?.comments ?? []) {
@@ -565,7 +592,7 @@ function DiffLines({
 			ensureGroup(targetSide, draft.endLine ?? draft.line).metadata.composer = draft;
 		}
 		return [...grouped.values()];
-	}, [fileDiff, commenting, foreign, draft, hydrationRevision]);
+	}, [fileDiff, commenting, foreign, foreignPlaces, draft, hydrationRevision]);
 
 	const renderAnnotation = useCallback(
 		(annotation: DiffLineAnnotation<DraftAnnotationGroup>) => {

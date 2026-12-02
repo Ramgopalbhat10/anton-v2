@@ -119,6 +119,7 @@ export function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
 		at: entry.at,
 		outdated: entry.outdated,
 		resolved: entry.resolved,
+		code: entry.code,
 		replies: replies.get(entry.id),
 	}));
 }
