@@ -160,15 +160,20 @@ function skillFolders(paths: Set<string>, dir: string): string[] {
 
 const VENDORED = /(^|\/)(node_modules|\.git)\//;
 
-/** Every skill under `dir` at any depth, for repositories that keep them in a folder of their own choosing. A skill's own folder is not searched further. */
+/** Every SKILL.md folder under `dir` at any depth, parents before their descendants, for repositories that keep skills in a folder of their own choosing. */
 function nestedSkillFolders(paths: Set<string>, dir: string): string[] {
 	const folder = join(dir);
 	const prefix = folder ? `${folder}/` : '';
-	const found = [...paths]
+	return [...paths]
 		.filter((path) => path.startsWith(prefix) && path.endsWith('/SKILL.md') && !VENDORED.test(path))
 		.map((path) => path.slice(0, -'/SKILL.md'.length))
 		.sort();
-	return found.filter((path, at) => !found.slice(0, at).some((outer) => path.startsWith(`${outer}/`)));
+}
+
+/** A valid skill's own folder is not searched further; a broken one does not hide what is inside it. */
+function insideSkill(accepted: Set<string>, folder: string): boolean {
+	for (let at = folder.lastIndexOf('/'); at > 0; at = folder.lastIndexOf('/', at - 1)) if (accepted.has(folder.slice(0, at))) return true;
+	return false;
 }
 
 async function readJson(files: RepoFiles, path: string): Promise<Record<string, unknown> | null> {
@@ -211,14 +216,26 @@ export async function readPlugin(files: RepoFiles, dir: string, named: string[] 
 	const listed = named ?? (manifest && 'skills' in manifest ? asList(manifest.skills) : ['skills']);
 	const folders = [...new Set(listed.flatMap((path) => skillFolders(paths, join(dir, path))))];
 	if (folders.length === 0 && !named) folders.push(...skillFolders(paths, dir));
-	if (folders.length === 0 && !named) folders.push(...nestedSkillFolders(paths, dir));
 	const skills: ParsedSkill[] = [];
 	const skipped: string[] = [];
-	for (const folder of folders) {
-		const skill = await readSkill(files, folder);
-		if (typeof skill === 'string') skipped.push(skill);
-		else if (skills.some((existing) => existing.name === skill.name)) skipped.push(`${skill.name}: another skill has this name`);
-		else skills.push(skill);
+	const accepted = new Set<string>();
+	const readAll = async (list: string[], nested: boolean) => {
+		for (const folder of list) {
+			if (nested && insideSkill(accepted, folder)) continue;
+			const skill = await readSkill(files, folder);
+			if (typeof skill === 'string') skipped.push(skill);
+			else if (skills.some((existing) => existing.name === skill.name)) skipped.push(`${skill.name}: another skill has this name`);
+			else {
+				skills.push(skill);
+				accepted.add(folder);
+			}
+		}
+	};
+	await readAll(folders, false);
+	if (skills.length === 0 && !named) {
+		const nested = nestedSkillFolders(paths, dir).filter((folder) => !folders.includes(folder));
+		await readAll(nested, true);
+		if (nested.length) folders.push(...nested);
 	}
 	const name = str(manifest?.name) || fallbackName || (skills.length === 1 && folders[0] === join(dir) ? skills[0].name : baseName(dir));
 	const description = str(manifest?.description) || (skills.length === 1 ? skills[0].description : '');
@@ -238,21 +255,27 @@ async function withIndividualSkills(files: RepoFiles, marketplace: PluginSource,
 		const listed = entry.skills ?? (manifest && 'skills' in manifest ? asList(manifest.skills) : ['skills']);
 		let folders = [...new Set(listed.flatMap((path) => skillFolders(paths, join(entry.source.path, path))))];
 		if (!folders.length && !entry.skills) folders = skillFolders(paths, entry.source.path);
-		if (!folders.length && !entry.skills) folders = nestedSkillFolders(paths, entry.source.path);
 		const taken = new Set<string>();
+		const accepted = new Set<string>();
 		const children: CatalogEntry[] = [];
-		for (const folder of folders) {
-			if (folder === join(entry.source.path)) continue;
-			const bytes = await files.read(join(folder, 'SKILL.md'));
-			if (!bytes) continue;
-			const { data } = parseFrontMatter(text(bytes));
-			const name = str(data.name) || baseName(folder);
-			const description = str(data.description);
-			if (!SKILL_NAME.test(name) || name.length > 64 || !description || description.length > MAX_DESCRIPTION) continue;
-			if (taken.has(name)) continue;
-			taken.add(name);
-			children.push({ name: `${entry.name}/${name}`, description, source: { ...entry.source, path: folder }, skills: null, bundle: entry.name });
-		}
+		const collect = async (list: string[], nested: boolean) => {
+			for (const folder of list) {
+				if (folder === join(entry.source.path)) continue;
+				if (nested && insideSkill(accepted, folder)) continue;
+				const bytes = await files.read(join(folder, 'SKILL.md'));
+				if (!bytes) continue;
+				const { data } = parseFrontMatter(text(bytes));
+				const name = str(data.name) || baseName(folder);
+				const description = str(data.description);
+				if (!SKILL_NAME.test(name) || name.length > 64 || !description || description.length > MAX_DESCRIPTION) continue;
+				if (taken.has(name)) continue;
+				taken.add(name);
+				accepted.add(folder);
+				children.push({ name: `${entry.name}/${name}`, description, source: { ...entry.source, path: folder }, skills: null, bundle: entry.name });
+			}
+		};
+		await collect(folders, false);
+		if (!children.length && !entry.skills) await collect(nestedSkillFolders(paths, entry.source.path), true);
 		result.push(...children.sort((a, b) => a.name.localeCompare(b.name)));
 	}
 	return result;

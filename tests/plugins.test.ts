@@ -174,6 +174,16 @@ test('a conventional skills/ folder still wins over stray nested skills', async 
 	assert.deepEqual((await readPlugin(files, '')).skills.map((item) => item.name), ['pdf']);
 });
 
+test('a broken skill neither hides skills inside it nor the nested ones beside a broken skills/ folder', async () => {
+	const files = repo({
+		'agent-skills/3d/SKILL.md': 'No metadata',
+		'agent-skills/3d/cloth/SKILL.md': skill('cloth'),
+		'skills/placeholder/SKILL.md': 'No metadata',
+	});
+	assert.deepEqual((await readPlugin(files, '')).skills.map((item) => item.name), ['cloth']);
+	assert.deepEqual((await readCatalog(files, home)).map((entry) => entry.name), ['market', 'market/cloth']);
+});
+
 test('individual catalog skills deduplicate names just like bulk installation', async () => {
 	const files = repo({ 'skills/a/SKILL.md': skill('review', 'First review'), 'skills/b/SKILL.md': skill('review', 'Second review') });
 	const entries = await readCatalog(files, home);
