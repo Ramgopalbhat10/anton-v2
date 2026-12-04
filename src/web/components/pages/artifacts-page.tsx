@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { ArrowUpRight, Check, CheckSquare, ChevronDown, ChevronLeft, Download, ExternalLink, FolderUp, Link2, Maximize2, MoreVertical, Sparkles, Trash2, Upload, X } from '@/lib/icons';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyButton } from '@/components/content/code-block';
 import { frameUrl } from '@/components/content/html-frame';
 import { LibraryArt } from '@/components/marks/illustrations';
@@ -53,14 +53,36 @@ function useDeleteArtifact(artifact: Artifact, onDeleted?: () => void) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: () => api.deleteOutput(artifact.sessionId, artifact.path),
-		onSuccess: () => {
+		onMutate: async () => {
+			await Promise.all([
+				queryClient.cancelQueries({ queryKey: ['artifacts'] }),
+				queryClient.cancelQueries({ queryKey: ['outputs', artifact.sessionId] }),
+				queryClient.cancelQueries({ queryKey: ['stored-outputs', artifact.sessionId] }),
+			]);
+			const prevArtifacts = queryClient.getQueryData<{ artifacts: Artifact[] }>(['artifacts']);
+			const prevOutputs = queryClient.getQueryData<{ outputs: Array<{ path: string }> }>(['outputs', artifact.sessionId]);
+			const prevStored = queryClient.getQueryData<{ outputs: Array<{ path: string }> }>(['stored-outputs', artifact.sessionId]);
 			queryClient.setQueryData<{ artifacts: Artifact[] }>(['artifacts'], (current) =>
 				current ? { artifacts: current.artifacts.filter((other) => !(other.sessionId === artifact.sessionId && other.path === artifact.path)) } : current,
 			);
-			void queryClient.invalidateQueries({ queryKey: ['artifacts'] });
+			queryClient.setQueryData<{ outputs: Array<{ path: string }> }>(['outputs', artifact.sessionId], (current) =>
+				current ? { outputs: current.outputs.filter((item) => item.path !== artifact.path) } : current,
+			);
+			queryClient.setQueryData<{ outputs: Array<{ path: string }> }>(['stored-outputs', artifact.sessionId], (current) =>
+				current ? { outputs: current.outputs.filter((item) => item.path !== artifact.path) } : current,
+			);
+			onDeleted?.();
+			return { prevArtifacts, prevOutputs, prevStored };
+		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevArtifacts !== undefined) queryClient.setQueryData(['artifacts'], context.prevArtifacts);
+			if (context.prevOutputs !== undefined) queryClient.setQueryData(['outputs', artifact.sessionId], context.prevOutputs);
+			if (context.prevStored !== undefined) queryClient.setQueryData(['stored-outputs', artifact.sessionId], context.prevStored);
+		},
+		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: ['outputs', artifact.sessionId] });
 			void queryClient.invalidateQueries({ queryKey: ['stored-outputs', artifact.sessionId] });
-			onDeleted?.();
 		},
 	});
 }
@@ -84,7 +106,7 @@ function Snippet({ artifact }: { artifact: Artifact }) {
 		queryKey: ['artifact-snippet', artifact.sessionId, artifact.path],
 		queryFn: async () => (await api.outputText(artifact.sessionId, artifact.path)).slice(0, 1200),
 		staleTime: 60_000,
-		gcTime: 0,
+		gcTime: 5 * 60_000,
 	});
 	return (
 		<pre className="m-0 h-full overflow-hidden px-3.5 pt-3 font-mono text-nano leading-[14px] whitespace-pre-wrap wrap-anywhere text-(--text-3) [mask-image:linear-gradient(180deg,#000_55%,transparent)]">
@@ -249,14 +271,14 @@ type Selection = { keys: Set<string>; toggle: (artifact: Artifact) => void; disa
 /** The card the sheet shows, and how a card asks to be it; absent where a card opens the artifact straight away. */
 type Picking = { key: string | null; pick: (artifact: Artifact) => void };
 
-function ArtifactCard({ artifact, selection, picking }: { artifact: Artifact; selection?: Selection; picking?: Picking }) {
+const ArtifactCard = memo(function ArtifactCard({ artifact, selection, picking }: { artifact: Artifact; selection?: Selection; picking?: Picking }) {
 	const info = categoryInfo(categoryOf(artifact.path));
 	const picked = picking?.key === artifactKey(artifact);
 	return (
 		<div
 			data-picked={picked || undefined}
 			className={cn(
-				'in-card group overflow-hidden transition-shadow duration-(--t-fast) has-[:focus-visible]:shadow-(--focus)',
+				'in-card cv-card group overflow-hidden transition-shadow duration-(--t-fast) has-[:focus-visible]:shadow-(--focus)',
 				picked ? 'shadow-[inset_0_0_0_1px_var(--accent-line),0_0_0_3px_var(--accent-soft)]' : 'hover:shadow-[inset_0_0_0_1px_var(--line-strong)]',
 			)}
 		>
@@ -303,7 +325,7 @@ function ArtifactCard({ artifact, selection, picking }: { artifact: Artifact; se
 			)}
 		</div>
 	);
-}
+});
 
 function Grid({ items, selection, picking }: { items: Artifact[]; selection?: Selection; picking?: Picking }) {
 	return (

@@ -17,6 +17,15 @@ export function GuardrailsPage() {
 	const settings = useQuery({ queryKey: ['guardrails'], queryFn: api.guardrails });
 	const save = useMutation({
 		mutationFn: api.saveGuardrails,
+		onMutate: async (patch) => {
+			await queryClient.cancelQueries({ queryKey: ['guardrails'] });
+			const prev = queryClient.getQueryData<typeof settings.data>(['guardrails']);
+			if (prev) queryClient.setQueryData(['guardrails'], { ...prev, ...patch });
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['guardrails'], prev);
+		},
 		onSuccess: (saved) => queryClient.setQueryData(['guardrails'], saved),
 	});
 	return (

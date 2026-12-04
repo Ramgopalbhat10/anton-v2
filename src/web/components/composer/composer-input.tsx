@@ -55,7 +55,7 @@ export function ComposerInput({
 					style={fold.style}
 					onChange={(next, caret) => {
 						onChange(next);
-						suggestions.track(caret);
+						suggestions.track(caret, next);
 					}}
 					onSelect={suggestions.track}
 					onPaste={onPaste}

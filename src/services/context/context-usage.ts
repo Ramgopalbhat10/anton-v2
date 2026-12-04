@@ -56,18 +56,24 @@ function splitSkills(prompt: string): { skills: string; rest: string } {
 	return { skills: prompt.slice(start, end), rest: prompt.slice(0, start) + prompt.slice(end) };
 }
 
+const measuredRequests = new WeakMap<ModelRequestInput, Record<ContextPart, number>>();
+
 export function measureRequest(input: ModelRequestInput): Record<ContextPart, number> {
+	const cached = measuredRequests.get(input);
+	if (cached) return { ...cached };
 	const { skills, rest } = splitSkills(input.systemPrompt ?? '');
 	const tools = input.tools ?? [];
 	const mcp = tools.filter((tool) => tool.name?.startsWith('mcp__'));
 	const own = tools.filter((tool) => !tool.name?.startsWith('mcp__'));
-	return {
+	const result = {
 		systemPrompt: estimate(rest),
 		skills: estimate(skills),
 		tools: estimate(JSON.stringify(own)),
 		mcpTools: estimate(JSON.stringify(mcp)),
 		messages: estimate(JSON.stringify(input.messages ?? [])),
 	};
+	measuredRequests.set(input, result);
+	return { ...result };
 }
 
 /** The runtime's name for an agent's main conversation; a subagent's task gets a session of its own. */

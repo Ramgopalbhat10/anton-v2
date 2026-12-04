@@ -56,7 +56,20 @@ export function useStopRun(sessionId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: (runId: string) => api.stopSubagent(sessionId, runId),
-		onSettled: () => queryClient.invalidateQueries({ queryKey: ['subagents', sessionId] }),
+		onMutate: async (runId) => {
+			await queryClient.cancelQueries({ queryKey: ['subagents', sessionId] });
+			const prev = queryClient.getQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId]);
+			if (prev) {
+				queryClient.setQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId], {
+					runs: prev.runs.map((run) => (run.id === runId ? { ...run, status: 'stopped' } : run)),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['subagents', sessionId], prev);
+		},
+		onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['subagents', sessionId] }),
 	});
 }
 

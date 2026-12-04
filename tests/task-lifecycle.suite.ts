@@ -2586,7 +2586,7 @@ test('open pages hear about task changes as they happen', async () => {
 	recordAgentEvent({ type: 'submission_settled', instanceId: session.id, submissionId: 'live' });
 	await sessions.deleteSession(session.id);
 	stop();
-	assert.deepEqual(heard.slice(0, 5), ['sessions', `state ${session.id}`, `state ${session.id}`, `files ${session.id}`, `state ${session.id}`]);
+	assert.deepEqual(heard.slice(0, 5), ['sessions', `meta ${session.id}`, `state ${session.id}`, `files ${session.id}`, `state ${session.id}`]);
 	assert.equal(heard.at(-1), 'sessions', 'deleting a task changes the list');
 });
 

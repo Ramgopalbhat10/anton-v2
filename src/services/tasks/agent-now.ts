@@ -60,9 +60,16 @@ export function agentNow(id: string): AgentNow | null {
 	return reviewer ? { ...reviewer, by: 'reviewer' } : null;
 }
 
+const fieldRegexes = new Map<string, RegExp>();
+
 function inputField(input: unknown, head: string, key: string): string | null {
 	if (input && typeof input === 'object' && typeof (input as Record<string, unknown>)[key] === 'string') return (input as Record<string, string>)[key];
-	const match = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(head);
+	let regex = fieldRegexes.get(key);
+	if (!regex) {
+		regex = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`);
+		fieldRegexes.set(key, regex);
+	}
+	const match = regex.exec(head);
 	if (!match) return null;
 	try {
 		return JSON.parse(`"${match[1].replace(/\\$/, '')}"`) as string;
@@ -174,19 +181,24 @@ export function recordAgentNow(event: NowEvent): void {
 			break;
 		case 'thinking_start':
 		case 'thinking_delta':
-			if (live.now?.what !== 'thinking') set(live, { what: 'thinking', tool: null, detail: null, chars: 0 }, at);
+			if (live.now?.what === 'thinking') return;
+			set(live, { what: 'thinking', tool: null, detail: null, chars: 0 }, at);
 			break;
 		case 'text_delta':
-			if (live.now?.what !== 'replying') set(live, { what: 'replying', tool: null, detail: null, chars: 0 }, at);
+			if (live.now?.what === 'replying') return;
+			set(live, { what: 'replying', tool: null, detail: null, chars: 0 }, at);
 			break;
 		case 'toolcall_delta': {
 			if (!event.toolCallId || !event.toolName) return;
-			const call = live.writing.get(event.toolCallId) ?? { tool: event.toolName, head: '', chars: 0 };
+			let call = live.writing.get(event.toolCallId) as ({ tool: string; head: string; chars: number; detail?: string | null }) | undefined;
+			if (!call) call = { tool: event.toolName, head: '', chars: 0, detail: undefined };
 			const delta = event.argumentTextDelta ?? '';
-			if (call.head.length < HEAD_CHARS) call.head += delta.slice(0, HEAD_CHARS - call.head.length);
+			const grew = call.head.length < HEAD_CHARS && delta.length > 0;
+			if (grew) call.head += delta.slice(0, HEAD_CHARS - call.head.length);
 			call.chars += delta.length;
+			if (grew || call.detail === undefined) call.detail = detailOf(call.tool, undefined, call.head);
 			live.writing.set(event.toolCallId, call);
-			set(live, { what: 'writing', tool: call.tool, detail: detailOf(call.tool, undefined, call.head), chars: call.chars }, at);
+			set(live, { what: 'writing', tool: call.tool, detail: call.detail, chars: call.chars }, at);
 			break;
 		}
 		case 'tool_start':

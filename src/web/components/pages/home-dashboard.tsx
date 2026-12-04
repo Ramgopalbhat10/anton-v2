@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight } from '@/lib/icons';
-import { type ReactNode, useMemo } from 'react';
+import { memo, type ReactNode, useMemo } from 'react';
 import { PrStatus } from '@/components/marks/pr-status';
 import { Badge, Icon } from '@/components/kit/signal';
 import { StatusDot } from '@/components/kit/instrument';
@@ -94,7 +94,7 @@ function CardRow({ session, note, children }: { session: Session; note?: string 
 
 const AGE = 'in-num w-7 shrink-0 text-right text-small text-(--text-3)';
 
-function NeedsYou({ sessions }: { sessions: Session[] }) {
+const NeedsYou = memo(function NeedsYou({ sessions }: { sessions: Session[] }) {
 	const shown = sessions.slice(0, SHOWN);
 	return (
 		<section aria-label="Needs you">
@@ -120,9 +120,9 @@ function NeedsYou({ sessions }: { sessions: Session[] }) {
 				</div>
 			</section>
 		);
-	}
+	});
 
-function Running({ sessions }: { sessions: Session[] }) {
+const Running = memo(function Running({ sessions }: { sessions: Session[] }) {
 	const shown = sessions.slice(0, SHOWN);
 	return (
 		<section aria-label="Running">
@@ -145,9 +145,9 @@ function Running({ sessions }: { sessions: Session[] }) {
 			</div>
 		</section>
 	);
-}
+});
 
-function Recent({ sessions }: { sessions: Session[] }) {
+const Recent = memo(function Recent({ sessions }: { sessions: Session[] }) {
 	return (
 		<section aria-label="Recent">
 			<Heading title="Recent">
@@ -173,7 +173,7 @@ function Recent({ sessions }: { sessions: Session[] }) {
 			</div>
 		</section>
 	);
-}
+});
 
 function Stat({ label, children }: { label: string; children: ReactNode }) {
 	return (
@@ -184,7 +184,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 	);
 }
 
-function Strip({ sessions }: { sessions: Session[] }) {
+const Strip = memo(function Strip({ sessions }: { sessions: Session[] }) {
 	const usage = useQuery({ queryKey: ['usage'], queryFn: api.usage, staleTime: 60_000 });
 	const { perDay, week, merged } = useMemo(() => {
 		const today = localDay(new Date());
@@ -226,7 +226,7 @@ function Strip({ sessions }: { sessions: Session[] }) {
 			</div>
 		</section>
 	);
-}
+});
 
 
 function FirstRun() {
@@ -270,7 +270,11 @@ export function HomeDashboard() {
 	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: SAFETY_NET_MS });
 	const { needs, running, recent, all } = useMemo(() => {
 		const all = sessions.data?.sessions ?? [];
-		const byActive = [...all].sort((a, b) => activeAt(b).localeCompare(activeAt(a)));
+		const byActive = [...all].sort((a, b) => {
+			const ta = activeAt(a);
+			const tb = activeAt(b);
+			return ta < tb ? 1 : ta > tb ? -1 : 0;
+		});
 		const needs = byActive.filter(needsYou);
 		const running = byActive.filter((session) => isRunning(session) && !needsYou(session));
 		const listed = new Set([...needs, ...running].map((session) => session.id));

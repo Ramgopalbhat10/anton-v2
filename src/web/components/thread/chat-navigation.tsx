@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { splitAttachments } from '../../../core/attachments';
 import { messageText, type ThreadRow } from '@/lib/joined';
 
@@ -23,7 +23,7 @@ function sameInputs(before: ThreadRow[], after: ThreadRow[]): boolean {
 	const inputs = (rows: ThreadRow[]) => rows.filter((row) => row.message.role === 'user' && !row.message.settlement).map((row) => row.message);
 	const a = inputs(before);
 	const b = inputs(after);
-	return a.length === b.length && a.every((message, index) => message === b[index]);
+	return a.length === b.length && a.every((message, index) => message.id === b[index].id && message.parts === b[index].parts);
 }
 
 /** Drawn again only when your messages change, not on each chunk of a reply. */
@@ -35,7 +35,7 @@ export const ChatNavigation = memo(function ChatNavigation({ rows, onNavigate }:
 	const rail = useRef<HTMLElement>(null);
 	const list = useRef<HTMLDivElement>(null);
 	const card = useRef<HTMLDivElement>(null);
-	const turns = chatTurns(rows);
+	const turns = useMemo(() => chatTurns(rows), [rows]);
 	const selectedIndex = turns.findIndex((turn) => turn.id === active?.id);
 	const selected = turns[selectedIndex];
 

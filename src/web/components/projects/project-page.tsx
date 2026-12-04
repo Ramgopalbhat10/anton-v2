@@ -360,31 +360,41 @@ export function ProjectPage() {
 	const openCoordinator = useCallback(() => changeDock({ open: true }), [changeDock]);
 	const focusCoordinator = useCallback(() => heading.current?.focus({ preventScroll: true }), []);
 	const refreshCoordinator = agent.refresh;
-	const eligibleTodo = (id: string) => {
-		const todo = todoSaves.todos.find((item) => item.id === id);
-		return todo && !handingOff.has(id) && !todoSaves.isStartingThread(id) && canStartTodo(todo, todoSaves.stateOf(todo)) ? todo : undefined;
-	};
-	const handTodo = (id: string, focus = false) => {
-		const todo = eligibleTodo(id);
-		// The board's mutation enters the cache before observers redraw with its pending state.
-		if (!todo || queryClient.isMutating({ mutationKey: [...todoThreadStartKey(spaceId), id], exact: true })) return;
-		if (focus) focusCoordinator();
-		openCoordinator();
-		const update = (next: TodoHandoff | null) => setHandoffs((all) => {
-			const others = all.filter((entry) => entry.todo.id !== todo.id);
-			return next ? [...others, next] : others;
-		});
-		update({ todo, state: 'sending' });
-		const key = ['space-todos', spaceId];
-		void api.startSpaceTodo(spaceId, id, 'coordinator').then(({ todo: savedTodo, submissionId }) => {
-			cacheStartedTodo(queryClient, spaceId, savedTodo);
-			update(submissionId ? { todo, state: 'accepted', submissionId } : null);
-			// The SDK stops observing a conversation that doesn't exist yet. Admission creates it.
-			if (!hasConversation.current) refreshCoordinator();
-		}, (error: unknown) => {
-			update({ todo, state: 'failed', error: error instanceof Error ? error.message : String(error) });
-		}).finally(() => void queryClient.invalidateQueries({ queryKey: key }));
-	};
+	const todoSavesRef = useRef(todoSaves);
+	todoSavesRef.current = todoSaves;
+	const handingOffRef = useRef(handingOff);
+	handingOffRef.current = handingOff;
+	const eligibleTodo = useCallback((id: string) => {
+		const saves = todoSavesRef.current;
+		const todo = saves.todos.find((item) => item.id === id);
+		return todo && !handingOffRef.current.has(id) && !saves.isStartingThread(id) && canStartTodo(todo, saves.stateOf(todo)) ? todo : undefined;
+	}, []);
+	const canRetryHandoff = useCallback((id: string) => Boolean(eligibleTodo(id)), [eligibleTodo]);
+	const handTodo = useCallback(
+		(id: string, focus = false) => {
+			const todo = eligibleTodo(id);
+			// The board's mutation enters the cache before observers redraw with its pending state.
+			if (!todo || queryClient.isMutating({ mutationKey: [...todoThreadStartKey(spaceId), id], exact: true })) return;
+			if (focus) focusCoordinator();
+			openCoordinator();
+			const update = (next: TodoHandoff | null) => setHandoffs((all) => {
+				const others = all.filter((entry) => entry.todo.id !== todo.id);
+				return next ? [...others, next] : others;
+			});
+			update({ todo, state: 'sending' });
+			const key = ['space-todos', spaceId];
+			void api.startSpaceTodo(spaceId, id, 'coordinator').then(({ todo: savedTodo, submissionId }) => {
+				cacheStartedTodo(queryClient, spaceId, savedTodo);
+				update(submissionId ? { todo, state: 'accepted', submissionId } : null);
+				// The SDK stops observing a conversation that doesn't exist yet. Admission creates it.
+				if (!hasConversation.current) refreshCoordinator();
+			}, (error: unknown) => {
+				update({ todo, state: 'failed', error: error instanceof Error ? error.message : String(error) });
+			}).finally(() => void queryClient.invalidateQueries({ queryKey: key }));
+		},
+		[eligibleTodo, spaceId, queryClient, focusCoordinator, openCoordinator, refreshCoordinator],
+	);
+	const retryHandoff = useCallback((id: string) => handTodo(id, true), [handTodo]);
 
 	const settlements = agent.settlements;
 	useEffect(() => {
@@ -566,7 +576,7 @@ export function ProjectPage() {
 					/>
 					<IconBtn icon={PanelRight} size="sm" label="Hide the coordinator" onClick={() => changeDock({ open: false })} />
 				</div>
-				<ProjectFeed space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={handoffs} canRetryHandoff={(id) => Boolean(eligibleTodo(id))} onRetryHandoff={(id) => handTodo(id, true)} />
+				<ProjectFeed space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={handoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
 				</div>
 			</aside>
 			) : null}

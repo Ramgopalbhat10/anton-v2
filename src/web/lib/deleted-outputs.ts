@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { taskQueries } from '@/lib/task-queries';
 import { categoryOf } from '@/lib/artifacts';
 import { isImagePath } from '../../core/outputs';
 
@@ -8,8 +8,7 @@ import { isImagePath } from '../../core/outputs';
 /** Whether the task's file was deleted; false while unknown, or with no task. */
 export function useDeletedOutput(sessionId: string | null | undefined, path: string | null | undefined): boolean {
 	const deleted = useQuery({
-		queryKey: ['outputs', sessionId],
-		queryFn: () => api.outputs(sessionId!),
+		...taskQueries.outputs(sessionId ?? ''),
 		staleTime: 30_000,
 		enabled: Boolean(sessionId && path),
 		select: (data) => Boolean(path && data.deleted?.includes(path)),

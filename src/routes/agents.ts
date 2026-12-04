@@ -31,13 +31,13 @@ app.route('/', conversationWindow((kind) => (kind === 'coordinator' ? coordinato
 // The task counts as working from the moment the message arrives; a refused message undoes that.
 app.post('/api/agents/coder/:id', async (c, next) => {
 	const id = c.req.param('id');
-	if (!(await getSessionRecord(id))) throw new NotFoundError('Session not found');
+	const session = await getSessionRecord(id);
+	if (!session) throw new NotFoundError('Session not found');
 	const turnedAway = noteSending(id);
 	try {
 		if (isRestoring(id)) throw new ConflictError('Files are being restored; send the message once that finishes');
-		await assertWithinBudget(id);
-		await resetFollowUps(id);
-		await primeAgent(id);
+		await assertWithinBudget(id, session);
+		await Promise.all([resetFollowUps(id, session), primeAgent(id, { session })]);
 		await next();
 	} catch (error) {
 		turnedAway();

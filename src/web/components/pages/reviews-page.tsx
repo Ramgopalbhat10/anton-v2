@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChartColumn, FolderGit2, GitPullRequest, Link2, MessageSquare, RefreshCw, ShieldCheck, SlidersHorizontal } from '@/lib/icons';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { BranchArt } from '@/components/marks/illustrations';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
@@ -102,16 +102,16 @@ function ReviewMark({ item }: { item: ReviewItem }) {
 	return null;
 }
 
-function ReviewRow({ item, selected, onSelect }: { item: ReviewItem; selected: boolean; onSelect: () => void }) {
+const ReviewRow = memo(function ReviewRow({ item, selected, onSelect }: { item: ReviewItem; selected: boolean; onSelect: (url: string) => void }) {
 	const state = rowState(item);
 	const open = !isDone(item);
 	return (
 		<button
 			type="button"
 			aria-current={selected || undefined}
-			onClick={onSelect}
+			onClick={() => onSelect(item.url)}
 			className={cn(
-				'flex min-h-[56px] w-full items-start gap-2.5 px-3.5 py-2.5 text-left outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)',
+				'cv-row-tall flex min-h-[56px] w-full items-start gap-2.5 px-3.5 py-2.5 text-left outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)',
 				selected && 'bg-(--bg-active)',
 			)}
 		>
@@ -147,7 +147,7 @@ function ReviewRow({ item, selected, onSelect }: { item: ReviewItem; selected: b
 			</span>
 		</button>
 	);
-}
+});
 
 const PULL_LINK = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/;
 
@@ -235,10 +235,10 @@ export function ReviewsPage() {
 	const [linking, setLinking] = useState(false);
 	const [linked, setLinked] = useState<ReviewItem | null>(null);
 	const [view, setView] = useState<View | null>(viewFromAddress);
-	const pick = (url: string) => {
+	const pick = useCallback((url: string) => {
 		setView(null);
 		setSelected(url);
-	};
+	}, []);
 	const items = useMemo(() => reviews.data?.reviews ?? [], [reviews.data]);
 	const viewer = reviews.data?.viewer ?? null;
 
@@ -360,7 +360,7 @@ export function ReviewsPage() {
 								<div className="flex flex-col">
 									{rows.map((item, index) => (
 										<div key={item.url} className={cn(index > 0 && 'border-t border-(--line)')}>
-											<ReviewRow item={item} selected={!view && item.url === selected} onSelect={() => pick(item.url)} />
+											<ReviewRow item={item} selected={!view && item.url === selected} onSelect={pick} />
 										</div>
 									))}
 								</div>

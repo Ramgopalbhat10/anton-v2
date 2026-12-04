@@ -35,14 +35,17 @@ export async function backfillLatestInputs(file = path.join(config.dataDir, 'flu
 	if (!missing.size) return 0;
 	const flue = createClient({ url: `file:${file}` });
 	try {
-		const rows = (await flue.execute('SELECT session_key, payload, accepted_at FROM flue_agent_submissions ORDER BY sequence')).rows;
+		const keys = [...missing].map((id) => `agent-session:${JSON.stringify(['Coder', id, 'default', 'default'])}`);
 		const latest = new Map<string, { text: string; at: Date }>();
-		for (const row of rows) {
-			// `agent-session:["Coder","<task id>","default","default"]`: the coding agent's main conversation.
-			const [agent, id, session] = JSON.parse(String(row.session_key).replace(/^agent-session:/, '')) as string[];
-			if (agent !== 'Coder' || session !== 'default' || !missing.has(id)) continue;
-			const text = bodyOf(String(row.payload));
-			if (text?.trim()) latest.set(id, { text, at: new Date(Number(row.accepted_at)) });
+		for (let at = 0; at < keys.length; at += 400) {
+			const slice = keys.slice(at, at + 400);
+			const marks = slice.map(() => '?').join(', ');
+			const rows = (await flue.execute({ sql: `SELECT session_key, payload, accepted_at FROM flue_agent_submissions WHERE session_key IN (${marks}) ORDER BY sequence`, args: slice })).rows;
+			for (const row of rows) {
+				const [, id] = JSON.parse(String(row.session_key).replace(/^agent-session:/, '')) as string[];
+				const text = bodyOf(String(row.payload));
+				if (text?.trim()) latest.set(id, { text, at: new Date(Number(row.accepted_at)) });
+			}
 		}
 		for (const [id, entry] of latest) await recordLatestInput(id, entry.text, entry.at, false);
 		return latest.size;

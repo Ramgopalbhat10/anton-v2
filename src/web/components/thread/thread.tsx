@@ -3,7 +3,7 @@ import type { WindowedAgent } from '@/lib/conversation-window';
 import { OlderTurnsRow } from '@/components/thread/older-turns';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock } from '@/lib/icons';
-import { memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { field } from '@/components/thread/tool-describe';
 import { Composer } from '@/components/composer/composer';
 import { ErrorBoundary } from '@/components/kit/error-boundary';
@@ -78,6 +78,10 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
 	);
 });
 
+type OutputsState = { kept: Set<string> | null; deleted: Set<string> };
+const DEFAULT_OUTPUTS: OutputsState = { kept: null, deleted: new Set() };
+const TaskOutputs = createContext<OutputsState>(DEFAULT_OUTPUTS);
+
 function Reply({ message, live, working, last, answer, segment, enter, unfinished }: AssistantMessageProps) {
 	const blocks = useMemo(() => toBlocks(segment?.parts ?? message.parts), [segment?.parts, message.parts]);
 	const head = !segment || segment.first;
@@ -85,10 +89,7 @@ function Reply({ message, live, working, last, answer, segment, enter, unfinishe
 	const place = useMemo<ReplyPlace>(() => ({ latest: last, answer }), [last, answer]);
 	const pull = useMemo(() => (live ? null : openedPullRequest(message.parts, message.metadata)), [live, message.parts, message.metadata]);
 	const sessionId = useContext(SessionId);
-	// The files it made show as cards once it is whole, so a half-written link never loads.
-	const library = useQuery({ ...taskQueries.outputs(sessionId), staleTime: 30_000, enabled: !live });
-	const kept = useMemo(() => (library.data ? new Set(library.data.outputs.map((output) => output.path)) : null), [library.data]);
-	const deleted = useMemo(() => new Set(library.data?.deleted ?? []), [library.data]);
+	const { kept, deleted } = useContext(TaskOutputs);
 	const made = useMemo<ViewerItem[]>(
 		() => (live ? [] : replyOutputs(message.parts, kept, deleted).map((path) => ({ sessionId, path }))),
 		[live, message.parts, sessionId, kept, deleted],
@@ -108,7 +109,7 @@ function Reply({ message, live, working, last, answer, segment, enter, unfinishe
 		enabled: Boolean(unfinished && foot && !live && message.submissionId && !message.metadata?.traceId),
 	}).data?.metadata;
 	const metadata = useMemo(() => (settled ? { ...settled, ...message.metadata } : message.metadata), [settled, message.metadata]);
-	const usage = usageOf({ ...message, metadata });
+	const usage = useMemo(() => (!foot || live ? null : usageOf(metadata === message.metadata ? message : { ...message, metadata })), [foot, live, message, metadata]);
 	const traceId = typeof metadata?.traceId === 'string' ? metadata.traceId : null;
 	const [tracing, setTracing] = useState(false);
 	const openTrace = useCallback(() => setTracing(true), []);
@@ -116,8 +117,11 @@ function Reply({ message, live, working, last, answer, segment, enter, unfinishe
 	// This is the whole response's wall time, including model thinking, not tool execution time.
 	const duration = typeof metadata?.durationMs === 'number' ? metadata.durationMs : undefined;
 	const firstTrace = blocks.findIndex((block) => block.kind === 'steps');
-	const whole = useMemo(() => (segment ? toBlocks(message.parts) : blocks), [segment, message.parts, blocks]);
-	const copyText = whole.flatMap((block) => (block.kind === 'text' ? [block.text] : block.kind === 'plan' ? [field(block.part.input, 'plan')] : copiedText(block))).join('\n\n');
+	const copyText = useMemo(() => {
+		if (!foot || live) return '';
+		const whole = segment ? toBlocks(message.parts) : blocks;
+		return whole.flatMap((block) => (block.kind === 'text' ? [block.text] : block.kind === 'plan' ? [field(block.part.input, 'plan')] : copiedText(block))).join('\n\n');
+	}, [foot, live, segment, message.parts, blocks]);
 	if (blocks.length === 0 && !(live && foot) && !(working && head)) return null;
 	return (
 		<OutputLinks.Provider value={outputLinks}>
@@ -311,15 +315,28 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	const lastAssistant = messages.findLast((message) => message.role === 'assistant');
 	// A finished reply carries its usage; the latest one without it is the one being written.
 	const liveReply = busy && lastAssistant && !lastAssistant.metadata?.usage ? lastAssistant : undefined;
+	const liveParts = liveReply?.parts;
+	const liveBlocks = useMemo(() => (liveParts ? toBlocks(liveParts) : null), [liveParts]);
 	// What the reply being written ends on: a steps card's header says what the agent is doing, and streaming text shows itself.
-	const tail = useMemo(() => (liveReply ? (toBlocks(liveReply.parts).at(-1)?.kind ?? null) : null), [liveReply?.parts]);
+	const tail = liveBlocks ? (liveBlocks.at(-1)?.kind ?? null) : null;
+	const hasSettledAssistant = messages.some((message) => message.role === 'assistant' && message !== liveReply);
+	const outputsQuery = useQuery({ ...taskQueries.outputs(sessionId), staleTime: 30_000, enabled: hasSettledAssistant });
+	const outputsState = useMemo<OutputsState>(
+		() => ({
+			kept: outputsQuery.data ? new Set(outputsQuery.data.outputs.map((output) => output.path)) : null,
+			deleted: new Set(outputsQuery.data?.deleted ?? []),
+		}),
+		[outputsQuery.data],
+	);
 	const settlements = agent.settlements;
 	const joins = useQuery(taskQueries.joins(sessionId)).data?.joins ?? NO_JOINS;
 	const answeredBy = useMemo(() => new Map(settlements.map((settlement) => [settlement.submissionId, settlement.answeredBySubmissionId])), [settlements]);
 	const unfinished = useMemo(() => new Set(settlements.flatMap((settlement) => (settlement.outcome === 'completed' ? [] : [settlement.submissionId]))), [settlements]);
 	const rows = useMemo(() => placeJoined(messages, joins, answeredBy, workingReply), [messages, joins, answeredBy, workingReply]);
 	const notes = useMemo(() => {
-		const live = liveReply ? messages.indexOf(liveReply) : -1;
+		const indexOf = new Map<FlueConversationMessage, number>();
+		for (let i = 0; i < messages.length; i++) indexOf.set(messages[i], i);
+		const live = liveReply ? (indexOf.get(liveReply) ?? -1) : -1;
 		const map = new Map<string, string>();
 		for (const row of rows) {
 			const message = row.message;
@@ -332,7 +349,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 				map.set(message.id, JOINED_HERE);
 				continue;
 			}
-			const index = messages.indexOf(message);
+			const index = indexOf.get(message) ?? -1;
 			const by = message.submissionId ? answeredBy.get(message.submissionId) : undefined;
 			if (by && by !== message.submissionId) map.set(message.id, JOINED);
 			else if (live !== -1 && index > live && !(message.submissionId && answeredBy.has(message.submissionId))) map.set(message.id, JOINING);
@@ -389,7 +406,8 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	const planned = Boolean(session.data?.planMode) && !busy && proposesPlan(messages[messages.length - 1]);
 	// A reply that ended on a question or a plan waits for you; queued fixes never answer it for you.
 	const last = messages[messages.length - 1];
-	const asking = planned || (last?.role === 'assistant' && toBlocks(last.parts).some((block) => block.kind === 'ask'));
+	const lastBlocks = useMemo(() => (last?.role === 'assistant' && last !== liveReply ? toBlocks(last.parts) : null), [last, liveReply]);
+	const asking = planned || (last?.role === 'assistant' && ((last === liveReply ? liveBlocks : lastBlocks)?.some((block) => block.kind === 'ask') ?? false));
 
 	const { pending, onPending, rises } = useSends();
 	// A task this page just made has no history to wait for: its first message goes at once, as its history loads.
@@ -456,6 +474,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 
 	return (
 		<SessionId.Provider value={sessionId}>
+			<TaskOutputs.Provider value={outputsState}>
 			<ReplyActions.Provider value={actions}>
 			<FileLinks.Provider value={fileLinks}>
 			<div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -546,16 +565,28 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 						}}
 					/>
 				) : null}
-				<ErrorBoundary label="The message box" className="mx-4 mb-3">
-					{composer === undefined ? (
-						<Composer busy={busy} idle={!busy && agent.historyReady && !session.data?.working} asking={asking} onSend={onSend} onStop={onStop} onPending={showPending} sessionId={sessionId} />
-					) : (
-						composer
-					)}
-				</ErrorBoundary>
+				<ComposerSlot
+					composer={composer}
+					busy={busy}
+					idle={!busy && agent.historyReady && !session.data?.working}
+					asking={asking}
+					onSend={onSend}
+					onStop={onStop}
+					onPending={showPending}
+					sessionId={sessionId}
+				/>
 			</div>
 			</FileLinks.Provider>
 			</ReplyActions.Provider>
+			</TaskOutputs.Provider>
 		</SessionId.Provider>
 	);
 }
+
+const ComposerSlot = memo(function ComposerSlot({ composer, ...props }: { composer?: ReactNode } & ComponentProps<typeof Composer>) {
+	return (
+		<ErrorBoundary label="The message box" className="mx-4 mb-3">
+			{composer === undefined ? <Composer {...props} /> : composer}
+		</ErrorBoundary>
+	);
+});

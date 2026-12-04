@@ -5,7 +5,10 @@ import { valid, body, bytes } from './shared.ts';
 
 const app = new Hono();
 
-app.get('/api/plugins', async (c) => c.json({ plugins: await pluginsView(), marketplaces: await marketplaces() }));
+app.get('/api/plugins', async (c) => {
+	const [plugins, list] = await Promise.all([pluginsView(), marketplaces()]);
+	return c.json({ plugins, marketplaces: list });
+});
 app.put('/api/settings/marketplaces', async (c) => {
 	const input = await body(c, v.object({ marketplaces: v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1))), v.maxLength(20)) }));
 	return c.json({ marketplaces: await setMarketplaces(input.marketplaces) });

@@ -38,28 +38,38 @@ export function connectorItems(view: ConnectorsView | undefined): ConnectorItem[
 	return [...mailboxes, ...servers, ...composio];
 }
 
+const connectorSeq = new Map<string, number>();
+
 /** Turns a connector on or off for every task, shown at once and replaced by the server's answer. */
 export async function setConnectorOn(queryClient: QueryClient, item: ConnectorItem, on: boolean): Promise<void> {
-	const patch = (view: ConnectorsView): ConnectorsView =>
+	const seq = (connectorSeq.get(item.key) ?? 0) + 1;
+	connectorSeq.set(item.key, seq);
+	void queryClient.cancelQueries({ queryKey: ['connectors'] });
+	const patch = (view: ConnectorsView, enabled: boolean): ConnectorsView =>
 		item.kind === 'mailbox'
-			? { ...view, mailboxes: view.mailboxes.map((mailbox) => (mailbox.id === item.mailbox.id ? { ...mailbox, options: { ...mailbox.options, enabled: on } } : mailbox)) }
+			? { ...view, mailboxes: view.mailboxes.map((mailbox) => (mailbox.id === item.mailbox.id ? { ...mailbox, options: { ...mailbox.options, enabled } } : mailbox)) }
 			: item.kind === 'composio'
-				? { ...view, composio: { ...view.composio, accounts: view.composio.accounts.map((account) => (account.toolkit === item.account.toolkit ? { ...account, enabled: on } : account)) } }
-				: { ...view, mcpServers: view.mcpServers.map((server) => (server.name === item.server.name ? { ...server, enabled: on } : server)) };
-	queryClient.setQueryData<ConnectorsView>(['connectors'], (current) => (current ? patch(current) : current));
+				? { ...view, composio: { ...view.composio, accounts: view.composio.accounts.map((account) => (account.toolkit === item.account.toolkit ? { ...account, enabled } : account)) } }
+				: { ...view, mcpServers: view.mcpServers.map((server) => (server.name === item.server.name ? { ...server, enabled } : server)) };
+	queryClient.setQueryData<ConnectorsView>(['connectors'], (current) => (current ? patch(current, on) : current));
 	try {
 		if (item.kind === 'mailbox') {
 			const next = await api.setMailboxOptions(item.mailbox.id, { ...item.mailbox.options, enabled: on });
+			if (connectorSeq.get(item.key) !== seq) return;
 			queryClient.setQueryData<ConnectorsView>(['connectors'], (current) => (current ? { ...current, ...next } : current));
 		} else if (item.kind === 'composio') {
 			const composio = await api.setComposioEnabled(item.account.toolkit, on);
+			if (connectorSeq.get(item.key) !== seq) return;
 			queryClient.setQueryData<ConnectorsView>(['connectors'], (current) => (current ? { ...current, composio } : current));
 		} else {
 			const next = await api.setMcpServerEnabled(item.server.name, on);
+			if (connectorSeq.get(item.key) !== seq) return;
 			queryClient.setQueryData<ConnectorsView>(['connectors'], (current) => (current ? { ...current, ...next } : current));
 		}
 	} catch (error) {
-		await queryClient.invalidateQueries({ queryKey: ['connectors'] });
+		if (connectorSeq.get(item.key) === seq) {
+			queryClient.setQueryData<ConnectorsView>(['connectors'], (current) => (current ? patch(current, !on) : current));
+		}
 		throw error;
 	}
 }

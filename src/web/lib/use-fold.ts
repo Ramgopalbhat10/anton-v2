@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 const EASE_MS = 220;
 
@@ -7,28 +7,39 @@ export function useFold(box: () => HTMLElement | null, content: unknown, { lines
 	const [open, setOpen] = useState(false);
 	const [heights, setHeights] = useState<{ folded: number; whole: number; long: boolean } | null>(null);
 	const [easing, setEasing] = useState(false);
-	const measure = useCallback(() => {
-		const element = box();
-		if (!element) return;
-		const style = getComputedStyle(element);
-		const px = (value: string) => Number.parseFloat(value) || 0;
-		const folded = Math.round((px(style.lineHeight) || 22) * lines + px(style.paddingTop) + px(style.paddingBottom));
-		const whole = cap ? Math.min(element.scrollHeight, Math.round(window.innerHeight * cap)) : element.scrollHeight;
-		const long = element.scrollHeight > folded + 1;
-		setHeights((current) => (current?.folded === folded && current.whole === whole && current.long === long ? current : { folded, whole, long }));
-	}, [box, lines, cap]);
-	useLayoutEffect(measure, [measure, content, open]);
+	const foldedRef = useRef<number | null>(null);
+	const measure = useCallback(
+		(recomputeFolded = false) => {
+			const element = box();
+			if (!element) return;
+			if (recomputeFolded || foldedRef.current === null) {
+				const style = getComputedStyle(element);
+				const px = (value: string) => Number.parseFloat(value) || 0;
+				foldedRef.current = Math.round((px(style.lineHeight) || 22) * lines + px(style.paddingTop) + px(style.paddingBottom));
+			}
+			const folded = foldedRef.current;
+			const scrollHeight = element.scrollHeight;
+			const whole = cap ? Math.min(scrollHeight, Math.round(window.innerHeight * cap)) : scrollHeight;
+			const long = scrollHeight > folded + 1;
+			setHeights((current) => (current?.folded === folded && current.whole === whole && current.long === long ? current : { folded, whole, long }));
+		},
+		[box, lines, cap],
+	);
+	useLayoutEffect(() => {
+		measure(false);
+	}, [measure, content, open]);
 	useEffect(() => {
 		const element = box();
 		if (!element) return;
 		const innerElement = inner?.();
-		const observer = new ResizeObserver(measure);
+		const onResize = () => measure(true);
+		const observer = new ResizeObserver(onResize);
 		observer.observe(element);
 		if (innerElement && innerElement !== element) observer.observe(innerElement);
-		window.addEventListener('resize', measure);
+		window.addEventListener('resize', onResize);
 		return () => {
 			observer.disconnect();
-			window.removeEventListener('resize', measure);
+			window.removeEventListener('resize', onResize);
 		};
 	}, [box, inner, measure]);
 	useEffect(() => {
@@ -41,7 +52,7 @@ export function useFold(box: () => HTMLElement | null, content: unknown, { lines
 	useEffect(() => {
 		if (!long) setOpen(false);
 	}, [long]);
-	const reduced = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+	const reduced = easing && typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 	const style: CSSProperties | undefined = heights
 		? { maxHeight: open ? heights.whole : heights.folded, transition: easing && !reduced ? `max-height ${EASE_MS}ms var(--ease)` : undefined }
 		: undefined;

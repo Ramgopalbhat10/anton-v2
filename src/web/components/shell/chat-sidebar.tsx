@@ -34,7 +34,7 @@ import { Logo } from '@/components/marks/illustrations';
 import { prTone } from '@/components/marks/pr-status';
 import { loudUnread, useNotifications } from '@/components/shell/notifications';
 import { GroupHeading, ProjectSidebarBody, ProjectSwitcher, ProjectsSection } from '@/components/projects/project-sidebar';
-import { TaskMenu, TitleInput, useFork, usePin } from '@/components/shell/task-actions';
+import { optimisticStopSandboxes, TaskMenu, TitleInput, useFork, usePin } from '@/components/shell/task-actions';
 import { TaskCues } from '@/components/shell/task-cues';
 import { TaskPeek } from '@/components/shell/task-peek';
 import { CompactViewItem, FacetSubmenus, FilterChips } from '@/components/shell/task-filters';
@@ -105,7 +105,12 @@ function ViewMenu({ view, onChange, tasks }: { view: TaskView; onChange: (next: 
 	const active = filterCount(view.filters);
 	const running = tasks.filter(isLive).length;
 	const [confirming, setConfirming] = useState(false);
-	const stopAll = useMutation({ mutationFn: api.stopAllSandboxes, onSettled: () => void queryClient.invalidateQueries({ queryKey: ['sessions'] }) });
+	const stopAll = useMutation({
+		mutationFn: api.stopAllSandboxes,
+		onMutate: () => optimisticStopSandboxes(queryClient, 'all'),
+		onError: (_, __, rollback) => rollback?.(),
+		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['sessions'] }),
+	});
 	const stay = (change: () => void) => (event: Event) => {
 		event.preventDefault();
 		change();
@@ -317,7 +322,9 @@ function HoverActions({ session, place }: { session: Session; place: Place }) {
 	const queryClient = useQueryClient();
 	const stop = useMutation({
 		mutationFn: () => api.stopSession(session.id),
-		onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['sessions'] }),
+		onMutate: () => optimisticStopSandboxes(queryClient, [session.id]),
+		onError: (_, __, rollback) => rollback?.(),
+		onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['compute'] }),
 	});
 	const fork = useFork(session);
 	const pin = usePin(session);
@@ -443,11 +450,27 @@ const TaskRow = memo(function TaskRow({ session, place, view, active, onNavigate
 }, sameRow);
 
 /** The list's tasks are new objects whenever one is added above them (the cache shares values by position), so a task is compared field by field. */
+function sameValue(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+	if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+	const ka = Object.keys(a as Record<string, unknown>);
+	const kb = Object.keys(b as Record<string, unknown>);
+	return ka.length === kb.length && ka.every((k) => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
 function sameRow(before: TaskRowProps, after: TaskRowProps): boolean {
 	if (before.place !== after.place || before.view !== after.view || before.active !== after.active || before.onNavigate !== after.onNavigate) return false;
 	if (before.session === after.session) return true;
 	const keys = Object.keys(after.session) as Array<keyof Session>;
-	return keys.length === Object.keys(before.session).length && keys.every((key) => Object.is(before.session[key], after.session[key]));
+	if (keys.length !== Object.keys(before.session).length) return false;
+	return keys.every((key) => {
+		const a = before.session[key];
+		const b = after.session[key];
+		if (Object.is(a, b)) return true;
+		if (key === 'usage' || key === 'pullRequest' || key === 'review' || key === 'route' || key === 'cut') return sameValue(a, b);
+		return false;
+	});
 }
 
 function Rows({ tasks, place, view, activeId, onNavigate }: { tasks: Session[]; place: Place; view: TaskView; activeId?: string; onNavigate: () => void }) {
@@ -500,8 +523,8 @@ export function ChatSidebar({
 	};
 	const sessions = sessionsQuery.data?.sessions ?? [];
 	const unread = loudUnread(useNotifications().data?.unread);
-	const openPulls = useMemo(() => sessions.filter((session) => session.pullRequest?.state === 'open' || session.pullRequest?.state === 'draft').length, [sessions]);
-	const { pinned, running, recent } = useMemo(() => sections(sessions, view, query), [sessions, view, query]);
+	const openPulls = useMemo(() => (inProject ? 0 : sessions.filter((session) => session.pullRequest?.state === 'open' || session.pullRequest?.state === 'draft').length), [inProject, sessions]);
+	const { pinned, running, recent } = useMemo(() => (inProject ? { pinned: [], running: [], recent: [] } : sections(sessions, view, query)), [inProject, sessions, view, query]);
 	// Recent draws a page of rows at a time, so a long history costs what it shows; the Tasks page lists them all.
 	const [recentShown, setRecentShown] = useState(RECENT_PAGE);
 	const narrowed = filterCount(view.filters) > 0 || query.trim() !== '';

@@ -228,8 +228,8 @@ async function followUpNow(session: SessionRecord, read?: PullRequestActivity): 
 	return next.message !== null;
 }
 
-export async function resetFollowUps(id: string): Promise<void> {
-	const session = await getSessionRecord(id);
+export async function resetFollowUps(id: string, preloaded?: SessionRecord | null): Promise<void> {
+	const session = preloaded !== undefined ? preloaded : await getSessionRecord(id);
 	if (!session?.followState) return;
 	const state = stateFor(session);
 	if (state.sent > 0) await updateSession(id, { followState: JSON.stringify({ ...state, sent: 0 }) });

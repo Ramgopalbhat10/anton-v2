@@ -74,10 +74,30 @@ export const stateOf = (thread: Session): ThreadState =>
 	});
 
 export function groupByState(threads: Session[]): Array<{ state: ThreadState; threads: Session[] }> {
-	return THREAD_STATES.map((state) => ({ state, threads: threads.filter((thread) => stateOf(thread) === state) })).filter((group) => group.threads.length > 0);
+	const buckets = new Map<ThreadState, Session[]>();
+	for (const thread of threads) {
+		const state = stateOf(thread);
+		let list = buckets.get(state);
+		if (!list) {
+			list = [];
+			buckets.set(state, list);
+		}
+		list.push(thread);
+	}
+	const result: Array<{ state: ThreadState; threads: Session[] }> = [];
+	for (const state of THREAD_STATES) {
+		const list = buckets.get(state);
+		if (list?.length) result.push({ state, threads: list });
+	}
+	return result;
 }
 
-export const threadActiveAt = (thread: Session) => [thread.checkpointAt, thread.lastInputAt, thread.createdAt].filter((at): at is string => Boolean(at)).sort().pop() ?? thread.createdAt;
+export function threadActiveAt(thread: Session): string {
+	let best = thread.createdAt;
+	if (thread.checkpointAt && thread.checkpointAt > best) best = thread.checkpointAt;
+	if (thread.lastInputAt && thread.lastInputAt > best) best = thread.lastInputAt;
+	return best;
+}
 
 export const STOPPED_LINE = 'You stopped it before it finished.';
 

@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ChevronRight, ChevronsUpDown, LayoutGrid, ListFilter, Plus, Search, Settings, Waypoints, X } from '@/lib/icons';
-import { type ReactNode, useEffect, useState } from 'react';
+import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { PrStatus, prTone } from '@/components/marks/pr-status';
 import { ProjectIcon } from '@/components/marks/project-icon';
 import { Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField, SectionLabel } from '@/components/kit/signal';
@@ -125,7 +125,7 @@ export function ProjectsSection({ onNavigate }: { onNavigate: () => void }) {
 	);
 }
 
-function ThreadRow({ thread, active, repos, compact, onNavigate }: { thread: Session; active: boolean; repos: number; compact: boolean; onNavigate: () => void }) {
+const ThreadRow = memo(function ThreadRow({ thread, active, repos, compact, onNavigate }: { thread: Session; active: boolean; repos: number; compact: boolean; onNavigate: () => void }) {
 	const state = thread.threadState ?? 'idle';
 	const note = taskNote(thread);
 	return (
@@ -177,7 +177,7 @@ function ThreadRow({ thread, active, repos, compact, onNavigate }: { thread: Ses
 			</Link>
 		</TaskPeek>
 	);
-}
+});
 
 /** Threads narrow by these; their state is what the sections already group by. */
 const THREAD_FACETS = FACET_KEYS.filter((key) => key !== 'status');
@@ -365,9 +365,12 @@ export function ProjectSidebarBody({
 	const filters = filtersBy[spaceId] ?? DEFAULT_VIEW.filters;
 	const setFilters = (next: TaskView['filters']) => setFiltersBy((current) => ({ ...current, [spaceId]: next }));
 	const words = query.trim().toLowerCase();
-	const shown = threads.filter((thread) => matches(thread, filters) && (!words || thread.title.toLowerCase().includes(words)));
+	const shown = useMemo(
+		() => threads.filter((thread) => matches(thread, filters) && (!words || thread.title.toLowerCase().includes(words))),
+		[threads, filters, words],
+	);
 	const narrowed = shown.length !== threads.length;
-	const groups = groupByState(shown);
+	const groups = useMemo(() => groupByState(shown), [shown]);
 	const coordinatorActive = !threadId;
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">

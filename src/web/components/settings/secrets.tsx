@@ -148,7 +148,19 @@ function SealedForm({ editing, onDone }: { editing: SealedSecret | null; onDone:
 
 function SealedRow({ secret, onEdit }: { secret: SealedSecret; onEdit: () => void }) {
 	const queryClient = useQueryClient();
-	const remove = useMutation({ mutationFn: () => api.deleteSealedSecret(secret.name), onSuccess: (saved) => queryClient.setQueryData(['sealed-secrets'], saved) });
+	const remove = useMutation({
+		mutationFn: () => api.deleteSealedSecret(secret.name),
+		onMutate: async () => {
+			await queryClient.cancelQueries({ queryKey: ['sealed-secrets'] });
+			const prev = queryClient.getQueryData<{ secrets: SealedSecret[] }>(['sealed-secrets']);
+			if (prev) queryClient.setQueryData(['sealed-secrets'], { secrets: prev.secrets.filter((item) => item.name !== secret.name) });
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['sealed-secrets'], prev);
+		},
+		onSuccess: (saved) => queryClient.setQueryData(['sealed-secrets'], saved),
+	});
 	const from = secret.source.by === 'task' ? 'Kept by a task from an answer' : 'Set by you';
 	return (
 		<div className="flex min-h-12 items-center gap-3 rounded-card px-2.5 py-1.5">

@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { Btn, Spinner } from '@/components/kit/signal';
 import type { OlderTurns } from '@/lib/conversation-window';
 
@@ -10,7 +10,7 @@ const READ_AHEAD_PX = 600;
  * moving what you are reading. While the view follows the latest message it reads nothing on its own, unless the
  * conversation is too short to scroll; the button reads the next page either way.
  */
-export function OlderTurnsRow({ older, scroller, following, first }: { older?: OlderTurns; scroller: RefObject<HTMLElement | null>; following: boolean; first: string | null }) {
+export const OlderTurnsRow = memo(function OlderTurnsRow({ older, scroller, following, first }: { older?: OlderTurns; scroller: RefObject<HTMLElement | null>; following: boolean; first: string | null }) {
 	const sentinel = useRef<HTMLDivElement>(null);
 	useKeepPlace(scroller, sentinel, first);
 	const more = Boolean(older?.more);
@@ -63,7 +63,7 @@ export function OlderTurnsRow({ older, scroller, following, first }: { older?: O
 			)}
 		</div>
 	);
-}
+});
 
 /**
  * Keeps the row after `mark` where it was on screen when rows go in before it: its place is read before React changes

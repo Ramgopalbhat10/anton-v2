@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
-import { InvalidInputError } from '../core/errors.ts';
+import { InvalidInputError, NotFoundError } from '../core/errors.ts';
+import { getSpace } from '../db/spaces.ts';
 import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
 import { listThreads } from '../services/tasks/sessions.ts';
 import { createSpace, editSpace, MAX_INSTRUCTIONS, MAX_SPACE_MEMORY, nudgeThread, removeSpace, spaceUsage, spacesView, spaceView, startThread } from '../services/projects/spaces.ts';
@@ -52,8 +53,10 @@ app.delete('/api/spaces/:id', async (c) => {
 	return c.json({ ok: true });
 });
 app.get('/api/spaces/:id/threads', async (c) => {
-	const space = await spaceView(c.req.param('id'));
-	return c.json({ threads: await listThreads(space.id) });
+	const id = c.req.param('id');
+	const [space, threads] = await Promise.all([getSpace(id), listThreads(id)]);
+	if (!space) throw new NotFoundError('Project not found');
+	return c.json({ threads });
 });
 app.post('/api/spaces/:id/threads', async (c) => {
 	const input = await body(

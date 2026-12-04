@@ -147,7 +147,10 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
 	const create = useMutation({
 		mutationFn: () => api.createSpace({ name: name.trim(), icon: mark, goal: goal.trim(), repoIds }),
 		onSuccess: (space) => {
-			void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+			queryClient.setQueryData(['space', space.id], space);
+			queryClient.setQueryData<{ spaces: Space[] }>(['spaces'], (current) =>
+				current ? { ...current, spaces: [space, ...current.spaces.filter((item) => item.id !== space.id)] } : { spaces: [space] },
+			);
 			onClose();
 			void navigate({ to: '/projects/$spaceId', params: { spaceId: space.id }, search: ask.trim() ? { ask: ask.trim() } : {} });
 		},

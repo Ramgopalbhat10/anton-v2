@@ -1,10 +1,32 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell } from '@/lib/icons';
 import { memo, useEffect } from 'react';
 import { IconBtn } from '@/components/kit/signal';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import type { NotificationCategory, NotificationsView } from '@/lib/api/notify';
 import { cn } from '@/lib/utils';
+
+export function optimisticReadNotifications(
+	queryClient: QueryClient,
+	which: { all?: boolean; ids?: string[]; sessionId?: string },
+): NotificationsView | undefined {
+	void queryClient.cancelQueries({ queryKey: ['notifications'] });
+	const prev = queryClient.getQueryData<NotificationsView>(['notifications']);
+	if (!prev) return prev;
+	const ids = which.ids ? new Set(which.ids) : null;
+	const matches = (item: NotificationsView['notifications'][number]) =>
+		Boolean(which.all || (ids && ids.has(item.id)) || (which.sessionId && item.sessionId === which.sessionId));
+	const unread = { ...prev.unread };
+	let changed = false;
+	const notifications = prev.notifications.map((item) => {
+		if (item.read || !matches(item)) return item;
+		changed = true;
+		unread[item.category] = Math.max(0, (unread[item.category] ?? 0) - 1);
+		return { ...item, read: true };
+	});
+	if (changed) queryClient.setQueryData<NotificationsView>(['notifications'], { ...prev, notifications, unread });
+	return prev;
+}
 
 export const CATEGORIES: Array<{ id: NotificationCategory; label: string }> = [
 	{ id: 'needs-you', label: 'Needs you' },
@@ -54,13 +76,26 @@ export const ReadNotificationsOf = memo(function ReadNotificationsOf({ sessionId
 	const unread = data?.notifications.some((notification) => notification.sessionId === sessionId && !notification.read) ?? false;
 	useEffect(() => {
 		if (!unread || document.hidden) return;
-		void api.readNotifications({ sessionId }).then((view) => queryClient.setQueryData(['notifications'], view)).catch(() => undefined);
+		const prev = optimisticReadNotifications(queryClient, { sessionId });
+		void api
+			.readNotifications({ sessionId })
+			.then((view) => queryClient.setQueryData(['notifications'], view))
+			.catch(() => {
+				if (prev !== undefined) queryClient.setQueryData(['notifications'], prev);
+			});
 	}, [unread, sessionId, queryClient]);
 	// A row that came while the tab was in the background is read once you come back to it.
 	useEffect(() => {
 		if (!unread) return;
 		const onVisible = () => {
-			if (!document.hidden) void api.readNotifications({ sessionId }).then((view) => queryClient.setQueryData(['notifications'], view)).catch(() => undefined);
+			if (document.hidden) return;
+			const prev = optimisticReadNotifications(queryClient, { sessionId });
+			void api
+				.readNotifications({ sessionId })
+				.then((view) => queryClient.setQueryData(['notifications'], view))
+				.catch(() => {
+					if (prev !== undefined) queryClient.setQueryData(['notifications'], prev);
+				});
 		};
 		document.addEventListener('visibilitychange', onVisible);
 		return () => document.removeEventListener('visibilitychange', onVisible);

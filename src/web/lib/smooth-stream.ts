@@ -36,7 +36,6 @@ export type IntervalForCursor = number | ((target: string, shownLength: number) 
  * immediately without replay.
  */
 export function useSmoothText(text: string, streaming: boolean, minIntervalMs: IntervalForCursor = 0): string {
-	const reduced = reducedMotion();
 	const [shown, setShown] = useState(() => ({ text, length: text.length }));
 	const targetRef = useRef(text);
 	const streamingRef = useRef(streaming);
@@ -55,8 +54,13 @@ export function useSmoothText(text: string, streaming: boolean, minIntervalMs: I
 	streamingRef.current = streaming;
 	minIntervalRef.current = minIntervalMs;
 
-	const pacing = !reduced && (streaming || (hadStreamingRef.current && shown.length < text.length));
-	const isExtension = pacing && text.startsWith(shown.text.slice(0, shown.length));
+	const needsMotionCheck = streaming || (hadStreamingRef.current && shown.length < text.length);
+	const reduced = needsMotionCheck ? reducedMotion() : false;
+	const pacing = !reduced && needsMotionCheck;
+	const isExtension =
+		pacing &&
+		(shown.text === text ||
+			(shown.length === shown.text.length ? text.startsWith(shown.text) : text.startsWith(shown.text.slice(0, shown.length))));
 	const displayLength = !pacing ? text.length : isExtension ? Math.min(shown.length, text.length) : text.length;
 
 	useEffect(() => {
@@ -75,7 +79,12 @@ export function useSmoothText(text: string, streaming: boolean, minIntervalMs: I
 			return;
 		}
 
-		if (shownLengthRef.current > text.length || !text.startsWith(shownTextRef.current.slice(0, shownLengthRef.current))) {
+		const samePrefix =
+			shownTextRef.current === text ||
+			(shownLengthRef.current === shownTextRef.current.length
+				? text.startsWith(shownTextRef.current)
+				: text.startsWith(shownTextRef.current.slice(0, shownLengthRef.current)));
+		if (shownLengthRef.current > text.length || !samePrefix) {
 			if (frameRef.current !== null) {
 				cancelAnimationFrame(frameRef.current);
 				frameRef.current = null;

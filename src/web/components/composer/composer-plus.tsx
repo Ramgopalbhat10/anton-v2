@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Cloud, FileStack, Paperclip, Plug, Plus, Search, Server, Settings2, TriangleAlert } from '@/lib/icons';
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import type { Attachments } from '@/components/composer/attachments';
 import { GMAIL, MarkTile, useComposioMark } from '@/components/marks/brand-marks';
 import { Icon, IconBtn, Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from '@/components/kit/signal';
@@ -207,7 +207,7 @@ function ArtifactsMenu({ attachments }: { attachments: Attachments }) {
 }
 
 /** A connector's switch is one state for every task; its tools load only when a task uses them, so flipping one never changes the cached prompt. */
-export function ComposerPlus({ attachments, label = 'Attach files', side = 'top', run }: { attachments: Attachments; label?: string; side?: 'top' | 'bottom'; run?: RunChoice }) {
+export const ComposerPlus = memo(function ComposerPlus({ attachments, label = 'Attach files', side = 'top', run }: { attachments: Attachments; label?: string; side?: 'top' | 'bottom'; run?: RunChoice }) {
 	const picker = useRef<HTMLInputElement>(null);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -298,4 +298,4 @@ export function ComposerPlus({ attachments, label = 'Attach files', side = 'top'
 			</Menu>
 		</>
 	);
-}
+});

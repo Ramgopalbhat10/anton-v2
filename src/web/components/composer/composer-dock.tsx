@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, FileDiff, Wrench, X } from '@/lib/icons';
-import { type KeyboardEvent, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, memo, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
 import { DiffBars, PathName } from '@/components/kit/instrument';
 import { Btn, DiffStat, Icon, IconBtn } from '@/components/kit/signal';
 import { FileIcon, FileIcons } from '@/components/marks/file-icons';
@@ -116,7 +116,7 @@ function ChangedFiles({ sessionId }: { sessionId: string }) {
 	);
 }
 
-export function ComposerDock({ sessionId, busy, idle, asking, children }: { sessionId: string; busy: boolean; idle: boolean; asking: boolean; children: ReactNode }) {
+export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, asking, children }: { sessionId: string; busy: boolean; idle: boolean; asking: boolean; children: ReactNode }) {
 	const showPanel = useContext(ShowPanel);
 	const drawerId = useId();
 	const root = useRef<HTMLDivElement>(null);
@@ -327,4 +327,4 @@ export function ComposerDock({ sessionId, busy, idle, asking, children }: { sess
 			{children}
 		</div>
 	);
-}
+});

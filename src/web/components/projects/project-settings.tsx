@@ -33,9 +33,26 @@ function useSave(space: Space) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: (change: SpaceChange) => api.editSpace(space.id, change),
+		onMutate: async (change) => {
+			await Promise.all([queryClient.cancelQueries({ queryKey: ['space', space.id] }), queryClient.cancelQueries({ queryKey: ['spaces'] })]);
+			const prevSpace = queryClient.getQueryData<Space>(['space', space.id]);
+			const prevSpaces = queryClient.getQueryData<{ spaces: Space[] }>(['spaces']);
+			queryClient.setQueryData<Space>(['space', space.id], (current) => (current ? { ...current, ...change } : current));
+			queryClient.setQueryData<{ spaces: Space[] }>(['spaces'], (current) =>
+				current && { ...current, spaces: current.spaces.map((item) => (item.id === space.id ? { ...item, ...change } : item)) },
+			);
+			return { prevSpace, prevSpaces };
+		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSpace !== undefined) queryClient.setQueryData(['space', space.id], context.prevSpace);
+			if (context.prevSpaces !== undefined) queryClient.setQueryData(['spaces'], context.prevSpaces);
+		},
 		onSuccess: (saved) => {
 			queryClient.setQueryData(['space', space.id], saved);
-			void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+			queryClient.setQueryData<{ spaces: Space[] }>(['spaces'], (current) =>
+				current && { ...current, spaces: current.spaces.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)) },
+			);
 		},
 	});
 }
@@ -290,11 +307,25 @@ function Lifecycle({ space }: { space: Space }) {
 	const [confirming, setConfirming] = useState(false);
 	const remove = useMutation({
 		mutationFn: () => api.deleteSpace(space.id),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: ['spaces'] });
-			void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+		onMutate: async () => {
+			await Promise.all([queryClient.cancelQueries({ queryKey: ['spaces'] }), queryClient.cancelQueries({ queryKey: ['sessions'] })]);
+			const prevSpaces = queryClient.getQueryData<{ spaces: Space[] }>(['spaces']);
+			const prevSpace = queryClient.getQueryData<Space>(['space', space.id]);
+			queryClient.setQueryData<{ spaces: Space[] }>(['spaces'], (current) =>
+				current ? { ...current, spaces: current.spaces.filter((item) => item.id !== space.id) } : current,
+			);
 			closeProjectSettings();
 			void navigate({ to: '/projects' });
+			return { prevSpaces, prevSpace };
+		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSpaces !== undefined) queryClient.setQueryData(['spaces'], context.prevSpaces);
+			if (context.prevSpace !== undefined) queryClient.setQueryData(['space', space.id], context.prevSpace);
+		},
+		onSuccess: () => {
+			queryClient.removeQueries({ queryKey: ['space', space.id] });
+			void queryClient.invalidateQueries({ queryKey: ['sessions'] });
 		},
 	});
 	return (

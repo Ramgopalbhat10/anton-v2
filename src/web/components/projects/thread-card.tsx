@@ -21,6 +21,7 @@ import { age, elapsed } from '@/lib/format';
 import { failed, STATE_LOOK, stateOf, threadActiveAt, threadLine } from '@/lib/spaces';
 import { useThreadOutputs } from '@/lib/thread-outputs';
 import { nowText } from '@/lib/now-text';
+import { showStopped, showWorking } from '@/lib/working';
 import { cn } from '@/lib/utils';
 import { openViewer, type ViewerItem } from '@/lib/viewer';
 import { isImagePath } from '../../../core/outputs';
@@ -57,10 +58,29 @@ export function NextSteps({ thread, size = 'sm' }: { thread: Session; size?: 'sm
 	const open = useOpenThread();
 	const send = useMutation({
 		mutationFn: async (step: Step) => {
-			if ('send' in step && thread.spaceId) await api.nudgeThread(thread.spaceId, thread.id, step.send);
+			if ('send' in step && thread.spaceId) return api.nudgeThread(thread.spaceId, thread.id, step.send);
 			if ('stop' in step) await api.stopAgent(thread.id);
+			return null;
 		},
-		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['sessions'] }),
+		onMutate: async (step) => {
+			const prevSession = queryClient.getQueryData<Session>(['session', thread.id]);
+			const prevList = queryClient.getQueryData<{ sessions: Session[] }>(['sessions']);
+			if ('send' in step) await showWorking(queryClient, thread.id);
+			else if ('stop' in step) await showStopped(queryClient, thread.id);
+			return { prevSession, prevList };
+		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSession !== undefined) queryClient.setQueryData(['session', thread.id], context.prevSession);
+			if (context.prevList !== undefined) queryClient.setQueryData(['sessions'], context.prevList);
+		},
+		onSuccess: (updated) => {
+			if (!updated) return;
+			queryClient.setQueryData<Session>(['session', updated.id], (current) => (current ? { ...current, ...updated } : updated));
+			queryClient.setQueryData<{ sessions: Session[] }>(['sessions'], (current) =>
+				current && { ...current, sessions: current.sessions.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)) },
+			);
+		},
 	});
 	const steps = nextSteps(thread);
 	return (

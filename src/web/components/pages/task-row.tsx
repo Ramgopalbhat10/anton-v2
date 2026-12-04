@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { memo } from 'react';
 import { Github, MessageSquare } from '@/lib/icons';
 import { Icon } from '@/components/kit/signal';
 import { TaskStatusIcon } from '@/components/marks/task-status';
@@ -9,7 +10,7 @@ import { dollars, when } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /** The right-hand facts are fixed-width and tabular so the columns line up; `active` is the list's keyboard cursor, not a task state. */
-export function TaskRow({ session, modelName, active = false }: { session: Session; modelName: (model: string) => string; active?: boolean }) {
+export const TaskRow = memo(function TaskRow({ session, modelName, active = false }: { session: Session; modelName: (model: string) => string; active?: boolean }) {
 	const chat = isChat(session);
 	return (
 		<Link
@@ -50,4 +51,4 @@ export function TaskRow({ session, modelName, active = false }: { session: Sessi
 			</span>
 		</Link>
 	);
-}
+});

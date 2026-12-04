@@ -157,16 +157,16 @@ async function writeCheckpoint(id: string, machine: Machine): Promise<Checkpoint
 		return previous;
 	}
 	const manifest = JSON.stringify(checkpoint);
-	await store.put(keys.patch(id), whole.patch, 'text/x-diff');
-	if (since) await store.put(keys.unpushedPatch(id), since.patch, 'text/x-diff');
+	const writes: Promise<unknown>[] = [store.put(keys.patch(id), whole.patch, 'text/x-diff')];
+	if (since) writes.push(store.put(keys.unpushedPatch(id), since.patch, 'text/x-diff'));
 	// The timeline keeps one entry per distinct state, not one per response.
 	if (!previous || stateOf(previous) !== stateOf(checkpoint)) {
-		await store.put(keys.historyPatch(id, checkpoint.at), whole.patch, 'text/x-diff');
-		await store.put(keys.history(id, checkpoint.at), manifest, 'application/json');
+		writes.push(store.put(keys.historyPatch(id, checkpoint.at), whole.patch, 'text/x-diff'));
+		writes.push(store.put(keys.history(id, checkpoint.at), manifest, 'application/json'));
 	}
+	await Promise.all(writes);
 	await store.put(keys.latest(id), manifest, 'application/json');
-	await updateSession(id, { checkpointAt: checkpoint.at });
-	await forgetOutputIndex(id);
+	await Promise.all([updateSession(id, { checkpointAt: checkpoint.at }), forgetOutputIndex(id)]);
 	return checkpoint;
 }
 
@@ -184,9 +184,11 @@ async function writeCopy(from: string, to: string): Promise<Checkpoint | null> {
 	const unpushed = { pushedSha: null, files: source.files.map(({ path, status }) => ({ path, status })), stats: source.stats ?? statsOf(patch) };
 	const copy: Checkpoint = { ...source, at: new Date().toISOString(), branch: target.branch, log: [], outputs: [], unpushed };
 	const manifest = JSON.stringify(copy);
-	await store.put(keys.patch(to), patch, 'text/x-diff');
-	await store.put(keys.historyPatch(to, copy.at), patch, 'text/x-diff');
-	await store.put(keys.history(to, copy.at), manifest, 'application/json');
+	await Promise.all([
+		store.put(keys.patch(to), patch, 'text/x-diff'),
+		store.put(keys.historyPatch(to, copy.at), patch, 'text/x-diff'),
+		store.put(keys.history(to, copy.at), manifest, 'application/json'),
+	]);
 	await store.put(keys.latest(to), manifest, 'application/json');
 	await updateSession(to, { checkpointAt: copy.at });
 	return copy;
@@ -211,18 +213,28 @@ async function writeFile(machine: Machine, path: string, file: SavedFile, bytes:
 	if (file.mode === '100755') await run(machine, `chmod +x ${quote(path)}`);
 }
 
+const APPLY_CONCURRENCY = 8;
+
 export async function applyFiles(machine: Machine, files: SavedFile[]): Promise<string[]> {
 	const root = repoDir(machine);
 	await eachBatch(machine, 'rm -f', files.filter((file) => file.status === 'D').map((file) => file.path));
+	const toWrite = files.filter((item) => item.status !== 'D');
 	const skipped: string[] = [];
-	for (const file of files.filter((item) => item.status !== 'D')) {
-		const bytes = file.blob ? await readBlob(file.blob) : null;
-		if (!bytes) {
-			skipped.push(file.path);
-			continue;
-		}
-		await writeFile(machine, `${root}/${file.path}`, file, bytes);
-	}
+	let nextIndex = 0;
+	const workerCount = Math.min(APPLY_CONCURRENCY, toWrite.length);
+	await Promise.all(
+		Array.from({ length: workerCount }, async () => {
+			while (nextIndex < toWrite.length) {
+				const file = toWrite[nextIndex++]!;
+				const bytes = file.blob ? await readBlob(file.blob) : null;
+				if (!bytes) {
+					skipped.push(file.path);
+					continue;
+				}
+				await writeFile(machine, `${root}/${file.path}`, file, bytes);
+			}
+		}),
+	);
 	return skipped;
 }
 
@@ -265,6 +277,9 @@ export function saveOutput(id: string, path: string, bytes: Uint8Array, contentT
 	};
 	const next = (saving.get(id) ?? Promise.resolve()).catch(() => undefined).then(run);
 	saving.set(id, next);
+	void next.finally(() => {
+		if (saving.get(id) === next) saving.delete(id);
+	});
 	return next;
 }
 
@@ -286,6 +301,9 @@ export function deleteOutput(id: string, path: string): Promise<void> {
 	};
 	const next = (saving.get(id) ?? Promise.resolve()).catch(() => undefined).then(run);
 	saving.set(id, next);
+	void next.finally(() => {
+		if (saving.get(id) === next) saving.delete(id);
+	});
 	return next;
 }
 
@@ -304,8 +322,13 @@ export async function readBlob(key: string): Promise<Uint8Array | null> {
 	return getProviders().store.get(key);
 }
 
+const CHECKPOINT_HISTORY_CACHE_LIMIT = 200;
+const checkpointHistoryCache = new Map<string, Checkpoint>();
+
 /** Blobs are shared between tasks, so they stay. */
 export async function deleteCheckpoints(id: string): Promise<void> {
+	const prefix = `${id}\0`;
+	for (const key of checkpointHistoryCache.keys()) if (key.startsWith(prefix)) checkpointHistoryCache.delete(key);
 	const { store } = getProviders();
 	const objects = await store.list(`sessions/${id}/`);
 	await Promise.all(objects.map((object) => store.remove(object.key)));
@@ -339,8 +362,22 @@ export async function listCheckpoints(id: string, limit = 50): Promise<Checkpoin
 
 export async function readCheckpointAt(id: string, at: string): Promise<Checkpoint | null> {
 	if (!CHECKPOINT_AT.test(at)) return null;
+	const cacheKey = `${id}\0${at}`;
+	const hit = checkpointHistoryCache.get(cacheKey);
+	if (hit) {
+		checkpointHistoryCache.delete(cacheKey);
+		checkpointHistoryCache.set(cacheKey, hit);
+		return hit;
+	}
 	const bytes = await getProviders().store.get(keys.history(id, at));
-	return bytes ? (JSON.parse(text(bytes)) as Checkpoint) : null;
+	if (!bytes) return null;
+	const parsed = JSON.parse(text(bytes)) as Checkpoint;
+	if (checkpointHistoryCache.size >= CHECKPOINT_HISTORY_CACHE_LIMIT) {
+		const oldest = checkpointHistoryCache.keys().next().value;
+		if (oldest !== undefined) checkpointHistoryCache.delete(oldest);
+	}
+	checkpointHistoryCache.set(cacheKey, parsed);
+	return parsed;
 }
 
 export async function readCheckpointPatchAt(id: string, at: string): Promise<string | null> {

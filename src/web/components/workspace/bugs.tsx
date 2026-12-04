@@ -147,8 +147,40 @@ const VERDICTS: Array<{ status: FindingStatus; label: string }> = [
 
 function useFindingActions(sessionId: string) {
 	const queryClient = useQueryClient();
+	const seqRef = useRef(new Map<number, number>());
 	const done = (data: { findings: Finding[] }) => queryClient.setQueryData(['findings', sessionId], data);
-	const status = useMutation({ mutationFn: ({ number, to, note }: { number: number; to: FindingStatus; note?: string }) => (note === undefined ? api.setFindingStatus(sessionId, number, to) : api.setFindingStatus(sessionId, number, to, note)), onSuccess: done });
+	const status = useMutation({
+		mutationFn: ({ number, to, note }: { number: number; to: FindingStatus; note?: string }) =>
+			note === undefined ? api.setFindingStatus(sessionId, number, to) : api.setFindingStatus(sessionId, number, to, note),
+		onMutate: async ({ number, to, note }) => {
+			const seq = (seqRef.current.get(number) ?? 0) + 1;
+			seqRef.current.set(number, seq);
+			await queryClient.cancelQueries({ queryKey: ['findings', sessionId] });
+			const prev = queryClient.getQueryData<{ findings: Finding[] }>(['findings', sessionId]);
+			if (prev) {
+				queryClient.setQueryData<{ findings: Finding[] }>(['findings', sessionId], {
+					findings: prev.findings.map((finding) =>
+						finding.number === number
+							? {
+									...finding,
+									status: to,
+									resolvedBy: to === 'open' ? null : 'user',
+									claimedAt: null,
+									...(note !== undefined ? { note: note.trim() || null } : {}),
+								}
+							: finding,
+					),
+				});
+			}
+			return { prev, seq, number };
+		},
+		onError: (_, __, context) => {
+			if (context?.prev && seqRef.current.get(context.number) === context.seq) queryClient.setQueryData(['findings', sessionId], context.prev);
+		},
+		onSuccess: (data, { number }, context) => {
+			if (!context || seqRef.current.get(number) === context.seq) done(data);
+		},
+	});
 	const post = useMutation({ mutationFn: (number: number) => api.postFinding(sessionId, number), onSuccess: done });
 	return { status, post };
 }
@@ -160,11 +192,24 @@ function useSendFixes(sessionId: string) {
 		const text = fixesMessage(findings);
 		// The thread is not open here: the message waits in the composer for you to send, and nothing is claimed.
 		if (!sendToThread(sessionId, text)) return addToComposer(sessionId, { kind: 'text', text });
-		const claimed = await api.claimFindings(
-			sessionId,
-			findings.map((finding) => finding.number),
-		).catch(() => null);
-		if (claimed) queryClient.setQueryData(['findings', sessionId], claimed);
+		const numbers = new Set(findings.map((finding) => finding.number));
+		void queryClient.cancelQueries({ queryKey: ['findings', sessionId] });
+		const prev = queryClient.getQueryData<{ findings: Finding[] }>(['findings', sessionId]);
+		if (prev) {
+			const claimedAt = new Date().toISOString();
+			queryClient.setQueryData<{ findings: Finding[] }>(['findings', sessionId], {
+				findings: prev.findings.map((finding) => (numbers.has(finding.number) ? { ...finding, claimedAt } : finding)),
+			});
+		}
+		try {
+			const claimed = await api.claimFindings(
+				sessionId,
+				findings.map((finding) => finding.number),
+			);
+			queryClient.setQueryData(['findings', sessionId], claimed);
+		} catch {
+			if (prev) queryClient.setQueryData(['findings', sessionId], prev);
+		}
 	};
 }
 
@@ -707,11 +752,13 @@ export function useFixQueueSender(sessionId: string, idle: boolean, asking: bool
 			sending.current = false;
 		});
 	};
+	const sendRef = useRef(send);
+	sendRef.current = send;
 	const ready = Boolean(findings) && queue.length > 0;
 	const empty = ready && items.length === 0;
 	useEffect(() => {
 		if (empty) clearQueuedFixes(sessionId);
-		else if (ready && idle && !asking) send();
-	});
+		else if (ready && idle && !asking) sendRef.current();
+	}, [empty, ready, idle, asking, sessionId]);
 	return { queue, items, ready, send, waiting: idle && asking };
 }

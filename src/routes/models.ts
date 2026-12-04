@@ -23,9 +23,10 @@ import { body } from './shared.ts';
 
 const app = new Hono();
 
-app.get('/api/models', async (c) =>
-	c.json({ models: await listModels(), default: await defaultModel(), pinned: await pinnedModels(), enabled: await enabledPickerModels() }),
-);
+app.get('/api/models', async (c) => {
+	const [models, def, pinned, enabled] = await Promise.all([listModels(), defaultModel(), pinnedModels(), enabledPickerModels()]);
+	return c.json({ models, default: def, pinned, enabled });
+});
 app.get('/api/models/endpoints', async (c) => {
 	const model = c.req.query('model') ?? '';
 	if (!model) throw new InvalidInputError('Name a model.');

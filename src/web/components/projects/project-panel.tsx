@@ -81,7 +81,7 @@ export function ProjectActivity({ space, threads }: { space: Space; threads: Ses
 const FROM_THREADS = 'From threads';
 const LISTED_THREADS = 24;
 
-type Entry = { place: Place; agentPath: string; remove: () => Promise<unknown> };
+type Entry = { place: Place; agentPath: string; threadId?: string; remove: () => Promise<unknown> };
 
 export function ProjectFiles({ space, threads }: { space: Space; threads: Session[] }) {
 	const queryClient = useQueryClient();
@@ -106,7 +106,7 @@ export function ProjectFiles({ space, threads }: { space: Space; threads: Sessio
 		for (const output of saved) {
 			const path = `${FROM_THREADS}/${folders.get(thread.id)}/${shown.get(output.path) ?? output.path}`;
 			listed.push({ ...output, path });
-			entries.set(path, { place: taskPlace(thread.id, output.path), agentPath: `outputs/${output.path}`, remove: () => api.deleteOutput(thread.id, output.path) });
+			entries.set(path, { place: taskPlace(thread.id, output.path), agentPath: `outputs/${output.path}`, threadId: thread.id, remove: () => api.deleteOutput(thread.id, output.path) });
 		}
 	});
 	const library: LibrarySource = {
@@ -115,13 +115,39 @@ export function ProjectFiles({ space, threads }: { space: Space; threads: Sessio
 		place: (path) => entries.get(path)?.place ?? spacePlace(space.id, path),
 		agentPath: (path) => entries.get(path)?.agentPath ?? `../project-files/${path}`,
 		upload: (file) => api.uploadSpaceFile(space.id, file),
-		remove: (path) => entries.get(path)?.remove() ?? Promise.resolve(),
+		remove: async (path) => {
+			const entry = entries.get(path);
+			if (!entry) return;
+			if (entry.threadId) {
+				await queryClient.cancelQueries({ queryKey: ['stored-outputs', entry.threadId] });
+				const prev = queryClient.getQueryData<{ outputs: Output[] }>(['stored-outputs', entry.threadId]);
+				if (prev) {
+					queryClient.setQueryData<{ outputs: Output[] }>(['stored-outputs', entry.threadId], {
+						outputs: prev.outputs.filter((item) => `outputs/${item.path}` !== entry.agentPath),
+					});
+				}
+				try {
+					await entry.remove();
+				} catch (error) {
+					if (prev) queryClient.setQueryData(['stored-outputs', entry.threadId], prev);
+					throw error;
+				}
+				return;
+			}
+			await queryClient.cancelQueries({ queryKey: ['space-files', space.id] });
+			const prev = queryClient.getQueryData<{ files: Array<{ path: string; size: number; modifiedAt: string }> }>(['space-files', space.id]);
+			if (prev) {
+				queryClient.setQueryData(['space-files', space.id], { files: prev.files.filter((file) => file.path !== path) });
+			}
+			try {
+				await entry.remove();
+			} catch (error) {
+				if (prev) queryClient.setQueryData(['space-files', space.id], prev);
+				throw error;
+			}
+		},
 		refresh: () => {
 			void queryClient.invalidateQueries({ queryKey: ['space-files', space.id] });
-			for (const thread of recent) {
-				void queryClient.invalidateQueries({ queryKey: ['outputs', thread.id] });
-				void queryClient.invalidateQueries({ queryKey: ['stored-outputs', thread.id] });
-			}
 		},
 		addedTo: 'the project files',
 		empty: `Files you add here are for every thread, which finds them in ../project-files. What the threads save shows under ${FROM_THREADS}.`,
@@ -213,10 +239,43 @@ function RoutineRow({ automation, space, runs }: { automation: Automation; space
 	const queryClient = useQueryClient();
 	const modelName = useModelName();
 	const models = useModels();
-	const refresh = () => void queryClient.invalidateQueries({ queryKey: ['space-automations', space.id] });
-	const toggle = useMutation({ mutationFn: (enabled: boolean) => api.setAutomationEnabled(automation.id, enabled), onSettled: refresh });
+	const automationsKey = ['space-automations', space.id];
+	const refresh = () => void queryClient.invalidateQueries({ queryKey: automationsKey });
+	const toggle = useMutation({
+		mutationFn: (enabled: boolean) => api.setAutomationEnabled(automation.id, enabled),
+		onMutate: async (enabled) => {
+			await queryClient.cancelQueries({ queryKey: automationsKey });
+			const prev = queryClient.getQueryData<{ automations: Automation[] }>(automationsKey);
+			if (prev) {
+				queryClient.setQueryData<{ automations: Automation[] }>(automationsKey, {
+					automations: prev.automations.map((item) => (item.id === automation.id ? { ...item, enabled } : item)),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(automationsKey, prev);
+		},
+		onSuccess: refresh,
+	});
 	const run = useMutation({ mutationFn: () => api.runAutomation(automation.id), onSettled: refresh });
-	const remove = useMutation({ mutationFn: () => api.deleteAutomation(automation.id), onSettled: refresh });
+	const remove = useMutation({
+		mutationFn: () => api.deleteAutomation(automation.id),
+		onMutate: async () => {
+			await queryClient.cancelQueries({ queryKey: automationsKey });
+			const prev = queryClient.getQueryData<{ automations: Automation[] }>(automationsKey);
+			if (prev) {
+				queryClient.setQueryData<{ automations: Automation[] }>(automationsKey, {
+					automations: prev.automations.filter((item) => item.id !== automation.id),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(automationsKey, prev);
+		},
+		onSuccess: refresh,
+	});
 	const [editing, setEditing] = useState(false);
 	const [open, setOpen] = useState(false);
 	const repo = space.repos.find((item) => item.id === automation.projectId);

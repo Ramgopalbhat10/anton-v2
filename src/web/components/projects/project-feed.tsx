@@ -233,8 +233,15 @@ function chipReports(blocks: Block[], reported: Named[]): { blocks: Block[]; lea
 	let lead: Named[] = [];
 	for (const thread of reported) {
 		if (linked.some((id) => sameThread(id, thread.id))) continue;
-		const named = texts.find((block) => linkTitle(edited.get(block.key)!, thread) !== null);
-		if (named) edited.set(named.key, linkTitle(edited.get(named.key)!, thread)!);
+		let matched: { key: string; text: string } | null = null;
+		for (const block of texts) {
+			const updated = linkTitle(edited.get(block.key)!, thread);
+			if (updated !== null) {
+				matched = { key: block.key, text: updated };
+				break;
+			}
+		}
+		if (matched) edited.set(matched.key, matched.text);
 		else lead.push(thread);
 	}
 	if (lead.length) {
@@ -821,7 +828,31 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 				...(change.model !== undefined ? { coordinatorModel: change.model } : {}),
 				...(change.reasoning !== undefined ? { coordinatorReasoning: change.reasoning } : {}),
 			}),
-		onSuccess: (updated) => queryClient.setQueryData(['space', space.id], updated),
+		onMutate: async (change) => {
+			await Promise.all([queryClient.cancelQueries({ queryKey: ['space', space.id] }), queryClient.cancelQueries({ queryKey: ['spaces'] })]);
+			const prevSpace = queryClient.getQueryData<Space>(['space', space.id]);
+			const prevSpaces = queryClient.getQueryData<{ spaces: Space[] }>(['spaces']);
+			const patch = {
+				...(change.model !== undefined ? { coordinatorModel: change.model } : {}),
+				...(change.reasoning !== undefined ? { coordinatorReasoning: change.reasoning } : {}),
+			};
+			queryClient.setQueryData<Space>(['space', space.id], (current) => (current ? { ...current, ...patch } : current));
+			queryClient.setQueryData<{ spaces: Space[] }>(['spaces'], (current) =>
+				current && { ...current, spaces: current.spaces.map((item) => (item.id === space.id ? { ...item, ...patch } : item)) },
+			);
+			return { prevSpace, prevSpaces };
+		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSpace !== undefined) queryClient.setQueryData(['space', space.id], context.prevSpace);
+			if (context.prevSpaces !== undefined) queryClient.setQueryData(['spaces'], context.prevSpaces);
+		},
+		onSuccess: (updated) => {
+			queryClient.setQueryData(['space', space.id], updated);
+			queryClient.setQueryData<{ spaces: Space[] }>(['spaces'], (current) =>
+				current && { ...current, spaces: current.spaces.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)) },
+			);
+		},
 	});
 	const paused = space.state !== 'active';
 	const mood = useMascotMood({ busy, waiting: false, stir: draft });

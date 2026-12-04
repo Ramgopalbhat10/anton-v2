@@ -317,6 +317,19 @@ export function PlanSettings({ subscription, error, pricedAs }: { subscription: 
 	const queryClient = useQueryClient();
 	const options = useMutation({
 		mutationFn: (patch: Partial<SubscriptionOptions>) => api.setSubscriptionOptions(subscription.id, { ...subscription.options, ...patch }),
+		onMutate: async (patch) => {
+			await queryClient.cancelQueries({ queryKey: ['subscriptions'] });
+			const prev = queryClient.getQueryData<{ subscriptions: Subscription[] }>(['subscriptions']);
+			if (prev) {
+				queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], {
+					subscriptions: prev.subscriptions.map((sub) => (sub.id === subscription.id ? { ...sub, options: { ...sub.options, ...patch } } : sub)),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['subscriptions'], prev);
+		},
 		onSuccess: saved,
 	});
 	const isolation = useMutation({

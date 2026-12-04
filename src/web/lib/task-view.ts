@@ -69,9 +69,11 @@ export const activeAt = (session: Session) => session.checkpointAt ?? session.cr
 export const repoName = (repo: string) => (repo ? (repo.split('/').pop() ?? repo) : 'Chats');
 export const modelName = (model: string) => model.split('/').pop() ?? model;
 
+const compareIsoDesc = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+
 export const SORTS = {
-	active: { label: 'Recently active', compare: (a: Session, b: Session) => activeAt(b).localeCompare(activeAt(a)) },
-	newest: { label: 'Newest first', compare: (a: Session, b: Session) => b.createdAt.localeCompare(a.createdAt) },
+	active: { label: 'Recently active', compare: (a: Session, b: Session) => compareIsoDesc(activeAt(a), activeAt(b)) },
+	newest: { label: 'Newest first', compare: (a: Session, b: Session) => compareIsoDesc(a.createdAt, b.createdAt) },
 	spend: { label: 'Highest spend', compare: (a: Session, b: Session) => b.usage.cost - a.usage.cost },
 	title: { label: 'Title, A to Z', compare: (a: Session, b: Session) => a.title.localeCompare(b.title) },
 } satisfies Record<string, { label: string; compare: (a: Session, b: Session) => number }>;
@@ -79,7 +81,7 @@ export type SortKey = keyof typeof SORTS;
 
 type Option = { value: string; label: string };
 const DAY_MS = 24 * 60 * 60_000;
-const within = (days: number) => (session: Session) => Date.now() - new Date(session.createdAt).getTime() < days * DAY_MS;
+const within = (days: number) => (session: Session) => Date.now() - Date.parse(session.createdAt) < days * DAY_MS;
 const distinct = (values: string[], label: (value: string) => string): Option[] =>
 	[...new Set(values)].sort((a, b) => label(a).localeCompare(label(b))).map((value) => ({ value, label: label(value) }));
 
@@ -163,22 +165,36 @@ export type Sections = { pinned: Session[]; running: Session[]; recent: Session[
 /** Pinned tasks, then running ones, then the rest; each filtered, searched and sorted the same way. */
 export function sections(tasks: Session[], view: TaskView, search: string): Sections {
 	const needle = search.trim().toLowerCase();
-	const shown = tasks
-		.filter((task) => matches(task, view.filters))
-		.filter((task) => !needle || `${task.title} ${task.repo ? `${task.repo} ${task.branch}` : 'chat'}`.toLowerCase().includes(needle))
-		.sort(SORTS[view.sort].compare);
-	return {
-		pinned: shown.filter((task) => task.pinnedAt),
-		running: shown.filter((task) => !task.pinnedAt && isLive(task)),
-		recent: shown.filter((task) => !task.pinnedAt && !isLive(task)),
-	};
+	const shown: Session[] = [];
+	for (const task of tasks) {
+		if (!matches(task, view.filters)) continue;
+		if (needle && !`${task.title} ${task.repo ? `${task.repo} ${task.branch}` : 'chat'}`.toLowerCase().includes(needle)) continue;
+		shown.push(task);
+	}
+	shown.sort(SORTS[view.sort].compare);
+	const pinned: Session[] = [];
+	const running: Session[] = [];
+	const recent: Session[] = [];
+	for (const task of shown) {
+		if (task.pinnedAt) pinned.push(task);
+		else if (isLive(task)) running.push(task);
+		else recent.push(task);
+	}
+	return { pinned, running, recent };
 }
 
 /** Tasks under a heading per repository, in the order they first appear; one unnamed group when not grouping. */
 export function groups(tasks: Session[], by: TaskView['group']): Array<{ key: string; label: string | null; tasks: Session[] }> {
 	if (by === 'none') return [{ key: 'all', label: null, tasks }];
 	const byRepo = new Map<string, Session[]>();
-	for (const task of tasks) byRepo.set(task.repo, [...(byRepo.get(task.repo) ?? []), task]);
+	for (const task of tasks) {
+		let list = byRepo.get(task.repo);
+		if (!list) {
+			list = [];
+			byRepo.set(task.repo, list);
+		}
+		list.push(task);
+	}
 	return [...byRepo].map(([repo, list]) => ({ key: repo, label: repoName(repo), tasks: list }));
 }
 

@@ -499,7 +499,42 @@ export function LibraryTab({ sessionId }: { sessionId: string }) {
 		place: (path) => (inProject(path) ? spacePlace(spaceId!, projectPath(path)) : taskPlace(sessionId, path)),
 		agentPath: (path) => (inProject(path) ? `../project-files/${projectPath(path)}` : `outputs/${path}`),
 		upload: (file) => api.uploadOutput(sessionId, file),
-		remove: (path) => (inProject(path) ? api.deleteSpaceFile(spaceId!, projectPath(path)) : api.deleteOutput(sessionId, path)),
+		remove: async (path) => {
+			if (inProject(path)) {
+				const target = projectPath(path);
+				await queryClient.cancelQueries({ queryKey: ['space-files', spaceId] });
+				const prev = queryClient.getQueryData<{ files: Array<{ path: string; size: number; modifiedAt: string }> }>(['space-files', spaceId]);
+				if (prev) {
+					queryClient.setQueryData(['space-files', spaceId], { files: prev.files.filter((file) => file.path !== target) });
+				}
+				try {
+					await api.deleteSpaceFile(spaceId!, target);
+				} catch (error) {
+					if (prev) queryClient.setQueryData(['space-files', spaceId], prev);
+					throw error;
+				}
+				return;
+			}
+			await Promise.all([
+				queryClient.cancelQueries({ queryKey: ['outputs', sessionId] }),
+				queryClient.cancelQueries({ queryKey: ['stored-outputs', sessionId] }),
+			]);
+			const prevOutputs = queryClient.getQueryData<{ outputs: Output[]; source?: unknown }>(['outputs', sessionId]);
+			const prevStored = queryClient.getQueryData<{ outputs: Output[] }>(['stored-outputs', sessionId]);
+			if (prevOutputs) {
+				queryClient.setQueryData(['outputs', sessionId], { ...prevOutputs, outputs: prevOutputs.outputs.filter((item) => item.path !== path) });
+			}
+			if (prevStored) {
+				queryClient.setQueryData(['stored-outputs', sessionId], { ...prevStored, outputs: prevStored.outputs.filter((item) => item.path !== path) });
+			}
+			try {
+				await api.deleteOutput(sessionId, path);
+			} catch (error) {
+				if (prevOutputs) queryClient.setQueryData(['outputs', sessionId], prevOutputs);
+				if (prevStored) queryClient.setQueryData(['stored-outputs', sessionId], prevStored);
+				throw error;
+			}
+		},
 		refresh,
 		addedTo: 'uploads',
 		empty: 'Reports, screenshots and exports the agent saves show up here, and so do files you add.',

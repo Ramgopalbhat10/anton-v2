@@ -52,7 +52,7 @@ export async function checkoutTaskBranch(machine: Machine, branch: string, sha: 
 }
 
 /** With `since` (the last commit pushed) the diff starts there, so it holds only work the host lacks. */
-export async function changes(machine: Machine, baseSha: string, since: string | null = null): Promise<Changes> {
+export async function changes(machine: Machine, baseSha: string, since: string | null = null, markSince: string | null = since): Promise<Changes> {
 	const cwd = repoDir(machine);
 	if (baseSha === SCRATCH_BASE) await run(machine, IGNORE_IN_SCRATCH, { cwd });
 	const from = since ?? baseSha;
@@ -60,7 +60,7 @@ export async function changes(machine: Machine, baseSha: string, since: string |
 		run(machine, withScratchIndex(`git diff --cached --no-renames --raw -z ${from}`), { cwd }),
 		run(machine, withScratchIndex(`${PATCH} ${from}`), { cwd }),
 		run(machine, `git log --format='%H%x09%s%x09%cI' ${baseSha}..HEAD`, { cwd }),
-		since ? run(machine, `git rev-list ${baseSha}..${since}`, { cwd }) : null,
+		markSince ? run(machine, `git rev-list ${baseSha}..${markSince}`, { cwd }) : null,
 	]);
 	const host = pushed === null ? null : new Set(pushed.split('\n').filter(Boolean));
 	return { patch, files: parseRaw(names), log: parseLog(log).map((entry) => (host ? { ...entry, pushed: host.has(entry.sha) } : entry)) };

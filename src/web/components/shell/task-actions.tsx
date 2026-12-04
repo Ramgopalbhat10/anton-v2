@@ -22,21 +22,60 @@ export function PullRequestChip({ session }: { session: Session }) {
 	return <PrStatus thread={{ prUrl: session.prUrl, pullRequest }} link showConflicts={false} showFailing={false} />;
 }
 
+function mergeSession(queryClient: ReturnType<typeof useQueryClient>, id: string, patch: Partial<Session>) {
+	queryClient.setQueryData<Session>(['session', id], (current) => (current ? { ...current, ...patch } : current));
+	queryClient.setQueryData<{ sessions: Session[] }>(['sessions'], (current) =>
+		current && { ...current, sessions: current.sessions.map((task) => (task.id === id ? { ...task, ...patch } : task)) },
+	);
+}
+
+export function optimisticStopSandboxes(queryClient: ReturnType<typeof useQueryClient>, ids: string[] | 'all') {
+	void queryClient.cancelQueries({ queryKey: ['sessions'] });
+	void queryClient.cancelQueries({ queryKey: ['compute'] });
+	if (Array.isArray(ids)) for (const id of ids) void queryClient.cancelQueries({ queryKey: ['session', id] });
+	const prevList = queryClient.getQueryData<{ sessions: Session[] }>(['sessions']);
+	const prevCompute = queryClient.getQueryData<{ running?: Array<{ id: string }> }>(['compute']);
+	const targetIds = Array.isArray(ids) ? ids : (prevList?.sessions.filter(isLive).map((task) => task.id) ?? []);
+	const idSet = new Set(targetIds);
+	const prevSessions = new Map<string, Session | undefined>(targetIds.map((id) => [id, queryClient.getQueryData<Session>(['session', id])]));
+	for (const id of targetIds) {
+		queryClient.setQueryData<Session>(['session', id], (current) => (current ? { ...current, status: 'stopped', working: false } : current));
+	}
+	queryClient.setQueryData<{ sessions: Session[] }>(['sessions'], (current) =>
+		current && {
+			...current,
+			sessions: current.sessions.map((task) => (ids === 'all' ? isLive(task) : idSet.has(task.id)) ? { ...task, status: 'stopped', working: false } : task),
+		},
+	);
+	queryClient.setQueryData<{ running?: Array<{ id: string }> }>(['compute'], (current) =>
+		current?.running ? { ...current, running: ids === 'all' ? [] : current.running.filter((task) => !idSet.has(task.id)) } : current,
+	);
+	return () => {
+		if (prevList !== undefined) queryClient.setQueryData(['sessions'], prevList);
+		if (prevCompute !== undefined) queryClient.setQueryData(['compute'], prevCompute);
+		for (const [id, snapshot] of prevSessions) {
+			if (snapshot !== undefined) queryClient.setQueryData(['session', id], snapshot);
+		}
+	};
+}
+
 function useRename(session: Session) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: (title: string) => api.editSession(session.id, { title }),
-		onMutate: (title) => {
-			queryClient.setQueryData<Session>(['session', session.id], (current) => current && { ...current, title });
-			queryClient.setQueryData<{ sessions: Session[] }>(['sessions'], (current) =>
-				current && { sessions: current.sessions.map((task) => (task.id === session.id ? { ...task, title } : task)) },
-			);
+		onMutate: async (title) => {
+			await Promise.all([queryClient.cancelQueries({ queryKey: ['session', session.id] }), queryClient.cancelQueries({ queryKey: ['sessions'] })]);
+			const prevSession = queryClient.getQueryData<Session>(['session', session.id]);
+			const prevList = queryClient.getQueryData<{ sessions: Session[] }>(['sessions']);
+			mergeSession(queryClient, session.id, { title });
+			return { prevSession, prevList };
 		},
-		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['session', session.id] }),
-		onSuccess: (updated) => {
-			queryClient.setQueryData(['session', updated.id], updated);
-			void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSession !== undefined) queryClient.setQueryData(['session', session.id], context.prevSession);
+			if (context.prevList !== undefined) queryClient.setQueryData(['sessions'], context.prevList);
 		},
+		onSuccess: (updated) => mergeSession(queryClient, updated.id, updated),
 	});
 }
 
@@ -81,10 +120,19 @@ export function usePin(session: Session) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: () => api.editSession(session.id, { pinned: !session.pinnedAt }),
-		onSuccess: (updated) => {
-			queryClient.setQueryData(['session', updated.id], updated);
-			void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+		onMutate: async () => {
+			await Promise.all([queryClient.cancelQueries({ queryKey: ['session', session.id] }), queryClient.cancelQueries({ queryKey: ['sessions'] })]);
+			const prevSession = queryClient.getQueryData<Session>(['session', session.id]);
+			const prevList = queryClient.getQueryData<{ sessions: Session[] }>(['sessions']);
+			mergeSession(queryClient, session.id, { pinnedAt: session.pinnedAt ? null : new Date().toISOString() });
+			return { prevSession, prevList };
 		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSession !== undefined) queryClient.setQueryData(['session', session.id], context.prevSession);
+			if (context.prevList !== undefined) queryClient.setQueryData(['sessions'], context.prevList);
+		},
+		onSuccess: (updated) => mergeSession(queryClient, updated.id, updated),
 	});
 }
 
@@ -112,21 +160,51 @@ function ProjectItems({ session }: { session: Session }) {
 	const navigate = useNavigate();
 	const params = useParams({ strict: false }) as { sessionId?: string; threadId?: string };
 	const spaces = useSpaces();
-	const refresh = () => {
-		void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-		void queryClient.invalidateQueries({ queryKey: ['spaces'] });
-	};
 	const move = useMutation({
 		mutationFn: (spaceId: string | null) => api.editSession(session.id, { spaceId }),
-		onSuccess: (_, spaceId) => {
-			refresh();
+		onMutate: async (spaceId) => {
+			await Promise.all([queryClient.cancelQueries({ queryKey: ['session', session.id] }), queryClient.cancelQueries({ queryKey: ['sessions'] })]);
+			const prevSession = queryClient.getQueryData<Session>(['session', session.id]);
+			const prevList = queryClient.getQueryData<{ sessions: Session[] }>(['sessions']);
+			mergeSession(queryClient, session.id, { spaceId });
+			return { prevSession, prevList };
+		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSession !== undefined) queryClient.setQueryData(['session', session.id], context.prevSession);
+			if (context.prevList !== undefined) queryClient.setQueryData(['sessions'], context.prevList);
+		},
+		onSuccess: (updated, spaceId) => {
+			mergeSession(queryClient, updated.id, updated);
+			void queryClient.invalidateQueries({ queryKey: ['spaces'] });
 			const here = params.sessionId === session.id || params.threadId === session.id;
 			if (!here) return;
 			if (spaceId) void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId, threadId: session.id } });
 			else void navigate({ to: '/agents/$sessionId', params: { sessionId: session.id }, search: { app: 'code' } });
 		},
 	});
-	const resolve = useMutation({ mutationFn: (resolved: boolean) => api.editSession(session.id, { resolved }), onSuccess: refresh });
+	const resolve = useMutation({
+		mutationFn: (resolved: boolean) => api.editSession(session.id, { resolved }),
+		onMutate: async (resolved) => {
+			await Promise.all([queryClient.cancelQueries({ queryKey: ['session', session.id] }), queryClient.cancelQueries({ queryKey: ['sessions'] })]);
+			const prevSession = queryClient.getQueryData<Session>(['session', session.id]);
+			const prevList = queryClient.getQueryData<{ sessions: Session[] }>(['sessions']);
+			mergeSession(queryClient, session.id, {
+				resolvedAt: resolved ? new Date().toISOString() : null,
+				...(session.threadState ? { threadState: resolved ? 'resolved' : session.working ? 'working' : 'waiting' } : {}),
+			});
+			return { prevSession, prevList };
+		},
+		onError: (_, __, context) => {
+			if (!context) return;
+			if (context.prevSession !== undefined) queryClient.setQueryData(['session', session.id], context.prevSession);
+			if (context.prevList !== undefined) queryClient.setQueryData(['sessions'], context.prevList);
+		},
+		onSuccess: (updated) => {
+			mergeSession(queryClient, updated.id, updated);
+			void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+		},
+	});
 	const others = (spaces.data?.spaces ?? []).filter((space) => space.id !== session.spaceId && space.state !== 'archived');
 	return (
 		<>
@@ -204,7 +282,12 @@ export function TaskMenu({
 	const [copied, setCopied] = useState(false);
 	const repoId = session.projectId;
 	const refresh = () => void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-	const stop = useMutation({ mutationFn: () => api.stopSession(session.id), onSuccess: refresh });
+	const stop = useMutation({
+		mutationFn: () => api.stopSession(session.id),
+		onMutate: () => optimisticStopSandboxes(queryClient, [session.id]),
+		onError: (_, __, rollback) => rollback?.(),
+		onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['compute'] }),
+	});
 	const review = useMutation({ mutationFn: () => api.reviewPullRequest(session.id), onSuccess: refresh });
 	const pin = usePin(session);
 	const fork = useFork(session);

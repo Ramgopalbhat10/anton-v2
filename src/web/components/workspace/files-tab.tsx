@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { FileDiff, Folder, Search } from '@/lib/icons';
-import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EditorBar, EditorPane } from '@/components/content/editor-pane';
 import { FileIcon, FileIcons } from '@/components/marks/file-icons';
 import { PanelTab, PanelTabs } from '@/components/kit/instrument';
 import { Branch, buildTree, FileView, isMarkdown, MarkdownToggle, StatusChip } from '@/components/content/file-view';
 import { EmptyLine, EmptyState, Icon, SearchField, Spinner } from '@/components/kit/signal';
-import { api } from '@/lib/api';
 import { isChat } from '@/lib/api/sessions';
 import { matchPaths } from '@/lib/completion';
 import { cn } from '@/lib/utils';
@@ -92,23 +91,28 @@ function StartPage({ changed, onOpen, onFind }: { changed: Array<[string, string
 export function FilesTab({ sessionId }: { sessionId: string }) {
 	const [selected, setSelected] = useState<string | null>(null);
 	const [opened, setOpened] = useState<string[]>([]);
+	const openedRef = useRef(opened);
+	openedRef.current = opened;
+	const selectedRef = useRef(selected);
+	selectedRef.current = selected;
 	const viewerId = useId();
-	const open = (path: string) => {
+	const open = useCallback((path: string) => {
 		setOpened((current) => (current.includes(path) ? current : [...current, path]));
 		setSelected(path);
-	};
-	const close = (path: string) => {
-		const next = opened.filter((item) => item !== path);
+	}, []);
+	const close = useCallback((path: string) => {
+		const current = openedRef.current;
+		const next = current.filter((item) => item !== path);
 		setOpened(next);
-		if (selected === path) setSelected(next[Math.min(opened.indexOf(path), next.length - 1)] ?? null);
-	};
+		if (selectedRef.current === path) setSelected(next[Math.min(current.indexOf(path), next.length - 1)] ?? null);
+	}, []);
 	// A file a reply points at, such as src/app.ts:42, opens at its line.
 	const focus = useFocusedFile(sessionId);
 	useEffect(() => {
 		if (!focus) return;
 		open(focus.path);
 		if (focus.line && isMarkdown(focus.path)) setSourceShown((current) => new Set(current).add(focus.path));
-	}, [focus?.at]);
+	}, [focus?.at, open]);
 	const [query, setQuery] = useState('');
 	const search = useRef<HTMLInputElement>(null);
 	// How each open Markdown file shows, chosen in the tab bar; rendered until you pick its source.
@@ -118,13 +122,33 @@ export function FilesTab({ sessionId }: { sessionId: string }) {
 	const chat = session.data ? isChat(session.data) : false;
 	const listing = useQuery({ ...taskQueries.files(sessionId), refetchInterval: refreshBySource });
 	const tree = useMemo(() => buildTree(listing.data?.paths ?? []), [listing.data?.paths]);
-	const changes = useMemo(() => new Map((listing.data?.changes ?? []).map((change) => [change.path, change.status])), [listing.data?.changes]);
+	const { changes, dirtyDirs } = useMemo(() => {
+		const map = new Map<string, string>();
+		const dirs = new Set<string>();
+		for (const change of listing.data?.changes ?? []) {
+			map.set(change.path, change.status);
+			for (let slash = change.path.indexOf('/'); slash !== -1; slash = change.path.indexOf('/', slash + 1)) {
+				dirs.add(change.path.slice(0, slash));
+			}
+		}
+		return { changes: map, dirtyDirs: dirs };
+	}, [listing.data?.changes]);
 
-	function statusOf(path: string, folder: boolean) {
-		if (!folder) return changes.get(path);
-		for (const changed of changes.keys()) if (changed.startsWith(`${path}/`)) return 'M';
-		return undefined;
-	}
+	const statusOf = useCallback(
+		(path: string, folder: boolean) => (folder ? (dirtyDirs.has(path) ? 'M' : undefined) : changes.get(path)),
+		[changes, dirtyDirs],
+	);
+	const matchStatusOf = useCallback((path: string) => changes.get(path), [changes]);
+	const toggleExpanded = useCallback(
+		(path: string) =>
+			setExpanded((current) => {
+				const next = new Set(current);
+				if (next.has(path)) next.delete(path);
+				else next.add(path);
+				return next;
+			}),
+		[],
+	);
 
 
 	return (
@@ -150,7 +174,7 @@ export function FilesTab({ sessionId }: { sessionId: string }) {
 							selected={selected}
 							paths={matchPaths(listing.data.paths, query.trim(), MATCHES_SHOWN)}
 							onOpen={open}
-							statusOf={(path) => changes.get(path)}
+							statusOf={matchStatusOf}
 						/>
 					) : tree.children.size === 0 ? (
 						<EmptyState
@@ -164,14 +188,7 @@ export function FilesTab({ sessionId }: { sessionId: string }) {
 							node={tree}
 							depth={0}
 							expanded={expanded}
-							onToggle={(path) =>
-								setExpanded((current) => {
-									const next = new Set(current);
-									if (next.has(path)) next.delete(path);
-									else next.add(path);
-									return next;
-								})
-							}
+							onToggle={toggleExpanded}
 							onOpen={open}
 							statusOf={statusOf}
 						/>
@@ -216,17 +233,22 @@ export function FilesTab({ sessionId }: { sessionId: string }) {
 						</EditorBar>
 					) : null}
 					{selected ? (
-						<div role="tabpanel" id={viewerId} aria-labelledby={`${viewerId}-${encodeURIComponent(selected)}`} className="flex min-h-0 flex-1 flex-col">
-							<FileView
-									key={selected}
-									path={selected}
-									queryKey={['file', sessionId, selected]}
-									read={() => api.file(sessionId, selected)}
-									preview={!sourceShown.has(selected)}
-									line={focus?.path === selected ? focus.line : undefined}
-									className="bg-transparent"
-								/>
-						</div>
+						(() => {
+							const fileQuery = taskQueries.file(sessionId, selected);
+							return (
+								<div role="tabpanel" id={viewerId} aria-labelledby={`${viewerId}-${encodeURIComponent(selected)}`} className="flex min-h-0 flex-1 flex-col">
+									<FileView
+											key={selected}
+											path={selected}
+											queryKey={fileQuery.queryKey}
+											read={fileQuery.queryFn}
+											preview={!sourceShown.has(selected)}
+											line={focus?.path === selected ? focus.line : undefined}
+											className="bg-transparent"
+										/>
+								</div>
+							);
+						})()
 					) : (
 						<StartPage changed={[...changes.entries()]} onOpen={open} onFind={() => search.current?.focus()} />
 					)}

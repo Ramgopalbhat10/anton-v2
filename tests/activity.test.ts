@@ -105,3 +105,14 @@ test("a stop's answer waits for the reply to settle, and no longer than it is al
 	assert.equal(await untilIdle('u', 30), false, 'a reply still running past the wait');
 	recordAgentEvent({ type: 'submission_settled', instanceId: 'u', submissionId: 's2' });
 });
+
+test('read-only tool events do not emit file-refresh announcements while mutating tools do', () => {
+	const { changes, stop } = listen();
+	recordAgentEvent({ type: 'tool', instanceId: 'ro-1', toolName: 'read_file' });
+	recordAgentEvent({ type: 'tool', instanceId: 'ro-1', toolName: 'list_files' });
+	recordAgentEvent({ type: 'tool', instanceId: 'ro-1', toolName: 'grep' });
+	assert.deepEqual(changes, []);
+	recordAgentEvent({ type: 'tool', instanceId: 'ro-1', toolName: 'write' });
+	assert.deepEqual(changes, [{ kind: 'task', id: 'ro-1', what: 'files' }]);
+	stop();
+});

@@ -1,5 +1,5 @@
 import { listPages, outputIndexGeneration, readOutputIndex, writeOutputIndex, type IndexedOutput } from '../../db/pages.ts';
-import { listSessionRecords } from '../../db/sessions.ts';
+import { listSessionSummaries } from '../../db/sessions.ts';
 import { storedOutputs } from './files.ts';
 import { ADDED_FILES, addedFiles } from './added-files.ts';
 import { isRenderPath, pageTitle } from './renders.ts';
@@ -28,7 +28,7 @@ async function eachLimited<T>(items: T[], limit: number, work: (item: T) => Prom
 }
 
 export async function listArtifacts(): Promise<Artifact[]> {
-	const [sessions, index, pages, added] = await Promise.all([listSessionRecords(), readOutputIndex(), listPages(), addedFiles().catch(() => [])]);
+	const [sessions, index, pages, added] = await Promise.all([listSessionSummaries(), readOutputIndex(), listPages(), addedFiles().catch(() => [])]);
 	await eachLimited(
 		sessions.filter((session) => !index.has(session.id)),
 		READS_AT_ONCE,

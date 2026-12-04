@@ -209,9 +209,54 @@ const CONTINUES = /^(\s|[*+-](\s|$)|\d{1,9}[.)](\s|$)|>|\|)/;
 /** What can tie blocks together across a blank line: link references, footnotes, and HTML comments or raw blocks. */
 const SPANNING = /^ {0,3}\[[^\]]+\]:|\[\^|<(!--|!\[CDATA\[|\?|pre|script|style|textarea)/im;
 
+type BlockIndex = { starts: number[]; spanningAt: number };
+const blockIndexCache = new Map<string, BlockIndex>();
+const MAX_BLOCK_INDEX_CACHE = 4;
+
+function scanBlockIndex(text: string): BlockIndex {
+	const cached = blockIndexCache.get(text);
+	if (cached) {
+		blockIndexCache.delete(text);
+		blockIndexCache.set(text, cached);
+		return cached;
+	}
+	const starts = [0];
+	let spanningAt = Number.POSITIVE_INFINITY;
+	const lines = text.split('\n');
+	let fence: string | null = null;
+	let startLine = 0;
+	let offset = 0;
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index];
+		const marker = FENCE.exec(line)?.[1];
+		if (fence) {
+			if (marker && marker[0] === fence[0] && marker.length >= fence.length && !line.slice(line.indexOf(marker) + marker.length).trim()) fence = null;
+		} else if (marker) {
+			fence = marker;
+		} else {
+			const match = SPANNING.exec(line);
+			if (match) {
+				spanningAt = offset + match.index + match[0].length;
+				break;
+			}
+			if (index > startLine && line.trim() && !lines[index - 1].trim() && !CONTINUES.test(line)) {
+				starts.push(offset);
+				startLine = index;
+			}
+		}
+		offset += line.length + 1;
+	}
+	const entry = { starts, spanningAt };
+	if (blockIndexCache.size >= MAX_BLOCK_INDEX_CACHE) {
+		const oldest = blockIndexCache.keys().next().value;
+		if (oldest !== undefined) blockIndexCache.delete(oldest);
+	}
+	blockIndexCache.set(text, entry);
+	return entry;
+}
+
 /** Splits Markdown into top-level blocks that parse the same apart as together; text that ties blocks together (references, footnotes, raw HTML) stays whole. */
 export function markdownBlocks(text: string): string[] {
-	if (SPANNING.test(text)) return [text];
 	const lines = text.split('\n');
 	const blocks: string[] = [];
 	let start = 0;
@@ -225,9 +270,12 @@ export function markdownBlocks(text: string): string[] {
 		}
 		if (marker) {
 			fence = marker;
-		} else if (index > start && line.trim() && !lines[index - 1].trim() && !CONTINUES.test(line)) {
-			blocks.push(lines.slice(start, index).join('\n'));
-			start = index;
+		} else {
+			if (SPANNING.test(line)) return [text];
+			if (index > start && line.trim() && !lines[index - 1].trim() && !CONTINUES.test(line)) {
+				blocks.push(lines.slice(start, index).join('\n'));
+				start = index;
+			}
 		}
 	}
 	blocks.push(lines.slice(start).join('\n'));
@@ -272,8 +320,16 @@ export function streamingParseIntervalMs(blockChars: number): number {
 
 function revealedBlockParseIntervalMs(target: string, shownLength: number): number {
 	if (shownLength <= LARGE_BLOCK_CHARS) return 0;
-	const trailing = markdownBlocks(target.slice(0, shownLength)).at(-1)?.length ?? shownLength;
-	return streamingParseIntervalMs(trailing);
+	const { starts, spanningAt } = scanBlockIndex(target);
+	if (shownLength >= spanningAt) return streamingParseIntervalMs(shownLength);
+	let lo = 0;
+	let hi = starts.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if (starts[mid] < shownLength) lo = mid;
+		else hi = mid - 1;
+	}
+	return streamingParseIntervalMs(shownLength - starts[lo]);
 }
 
 /** Parsing is the expensive part, so a reply is parsed a block at a time and an unchanged block is not parsed again: while a reply streams, only its last block is. */

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, Popover } from 'radix-ui';
 import { CircleCheck, Cloud, FolderGit2, ListTodo, MessageSquare, MoreHorizontal, Paperclip, Pencil, Play, Plus, RotateCcw, Server, Trash2, Waypoints, X } from '@/lib/icons';
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FormEvent, memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { PrStatus } from '@/components/marks/pr-status';
 import { AttachButton, AttachmentTray, FileChip, fileSize, ImageThumb, useAttachments } from '@/components/composer/attachments';
 import { RUN_ON_NOTE, RUN_ON_PROVIDERS } from '@/components/composer/composer-plus';
@@ -38,10 +38,18 @@ const KIND_ORDER = COLUMNS.flatMap((column) => column.kinds);
 
 function columnThreads(threads: Session[], kinds: GlyphKind[]): Session[] {
 	const rank = (thread: Session) => KIND_ORDER.indexOf(glyphKind(thread));
-	return threads.filter((thread) => kinds.includes(glyphKind(thread))).sort((a, b) => rank(a) - rank(b) || threadActiveAt(b).localeCompare(threadActiveAt(a)));
+	return threads
+		.filter((thread) => kinds.includes(glyphKind(thread)))
+		.sort((a, b) => {
+			const r = rank(a) - rank(b);
+			if (r !== 0) return r;
+			const ta = threadActiveAt(a);
+			const tb = threadActiveAt(b);
+			return ta < tb ? 1 : ta > tb ? -1 : 0;
+		});
 }
 
-function BoardCard({ thread }: { thread: Session }) {
+const BoardCard = memo(function BoardCard({ thread }: { thread: Session }) {
 	const open = useOpenThread();
 	const kind = glyphKind(thread);
 	const line = threadLine(thread);
@@ -68,7 +76,7 @@ function BoardCard({ thread }: { thread: Session }) {
 			{line ? <span className="line-clamp-2 border-t border-(--line) pt-1.5 text-small leading-[16px] text-(--text-3)">{line}</span> : null}
 		</button>
 	);
-}
+});
 
 /** Open ones, and those handed to the coordinator that it has not started a thread for; the rest show as their threads. */
 const waiting = (todo: SpaceTodo) => todo.status === 'open' || (todo.status === 'in_progress' && todo.threads === 0);
@@ -440,7 +448,7 @@ type TodoActions = {
 	onHandoffFocus?: () => void;
 };
 
-function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHandTodo, onHandoffFocus, handingOff }: TodoActions & { spaceId: string; repos: Repos; todo: SpaceTodo; saves: TodoSaves; onEdit: () => void; handingOff: boolean }) {
+const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHandTodo, onHandoffFocus, handingOff }: TodoActions & { spaceId: string; repos: Repos; todo: SpaceTodo; saves: TodoSaves; onEdit: (todo: SpaceTodo) => void; handingOff: boolean }) {
 	const queryClient = useQueryClient();
 	const openThread = useOpenThread();
 	const focusAfterHandoff = useRef(false);
@@ -466,7 +474,7 @@ function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHa
 		<article aria-label={todo.title} aria-busy={save?.saving || undefined} className={`flex min-w-0 flex-col gap-1.5 p-2.5 ${CARD}`}>
 			<div className="flex min-w-0 items-start gap-1">
 				<div className="flex min-w-0 flex-1 flex-col gap-1">
-					<button type="button" onClick={onEdit} disabled={unsaved} className="flex min-w-0 flex-col gap-1 text-left outline-none focus-visible:shadow-(--focus)">
+					<button type="button" onClick={() => onEdit(todo)} disabled={unsaved} className="flex min-w-0 flex-col gap-1 text-left outline-none focus-visible:shadow-(--focus)">
 						<span className="line-clamp-2 text-body leading-[18px] font-medium text-(--text)">{todo.title}</span>
 						{todo.description ? <span className="line-clamp-2 text-small leading-[16px] text-(--text-3)">{todo.description}</span> : null}
 					</button>
@@ -525,7 +533,7 @@ function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHa
 								</MenuItem>
 							</>
 						)}
-						<MenuItem icon={Pencil} disabled={unsaved} onSelect={onEdit}>
+						<MenuItem icon={Pencil} disabled={unsaved} onSelect={() => onEdit(todo)}>
 							Edit
 						</MenuItem>
 						<MenuItem icon={CircleCheck} onSelect={() => saves.setStatus(todo, 'done')}>
@@ -562,7 +570,7 @@ function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHa
 			{start.error ? <span className="text-small text-(--bad)">{start.error.message}</span> : null}
 		</article>
 	);
-}
+});
 
 function TodoColumn({ spaceId, repos, saves, handingOff, ...actions }: TodoActions & { spaceId: string; repos: Repos; saves: TodoSaves; handingOff?: ReadonlySet<string> }) {
 	const todos = saves.todos;
@@ -580,7 +588,7 @@ function TodoColumn({ spaceId, repos, saves, handingOff, ...actions }: TodoActio
 			</header>
 			<div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pb-2">
 				{shown.map((todo) => (
-					<TodoCard key={todo.id} spaceId={spaceId} repos={repos} todo={todo} saves={saves} onEdit={() => setEditing(todo)} handingOff={handingOff?.has(todo.id) ?? false} {...actions} />
+					<TodoCard key={todo.id} spaceId={spaceId} repos={repos} todo={todo} saves={saves} onEdit={setEditing} handingOff={handingOff?.has(todo.id) ?? false} {...actions} />
 				))}
 				{shown.length === 0 ? (
 					<button type="button" onClick={() => setEditing('new')} className="rounded-card px-2.5 py-2 text-left text-small text-(--text-3) shadow-[inset_0_0_0_1px_var(--line)] outline-none hover:text-(--text) focus-visible:shadow-(--focus)">
@@ -602,7 +610,7 @@ function TodoColumn({ spaceId, repos, saves, handingOff, ...actions }: TodoActio
 	);
 }
 
-export function ProjectBoard({
+export const ProjectBoard = memo(function ProjectBoard({
 	space,
 	threads,
 	saves,
@@ -617,6 +625,7 @@ export function ProjectBoard({
 	handingOff?: ReadonlySet<string>;
 }) {
 	const [adding, setAdding] = useState(false);
+	const columns = useMemo(() => COLUMNS.map((column) => ({ ...column, items: columnThreads(threads, column.kinds) })), [threads]);
 	if (threads.length === 0 && saves.todos.length === 0) {
 		return (
 			<div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 p-6 text-center">
@@ -637,24 +646,21 @@ export function ProjectBoard({
 		<div className="h-full overflow-auto p-4">
 			<div className="grid h-full grid-flow-col auto-cols-[minmax(184px,1fr)] gap-3">
 				<TodoColumn spaceId={space.id} repos={space.repos} saves={saves} handingOff={handingOff} {...actions} />
-				{COLUMNS.map((column) => {
-					const items = columnThreads(threads, column.kinds);
-					return (
-						<section key={column.id} aria-label={column.label} className="flex min-h-0 min-w-0 flex-col gap-1.5">
-							<header className="flex h-7 shrink-0 items-center gap-1.5 px-1">
-								<Glyph kind={column.glyph} size={12} />
-								<span className="truncate text-body font-medium text-(--text)">{column.label}</span>
-								<span className="in-num text-small text-(--text-3)">{items.length}</span>
-							</header>
-							<div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pb-2">
-								{items.map((thread) => (
-									<BoardCard key={thread.id} thread={thread} />
-								))}
-							</div>
-						</section>
-					);
-				})}
+				{columns.map((column) => (
+					<section key={column.id} aria-label={column.label} className="flex min-h-0 min-w-0 flex-col gap-1.5">
+						<header className="flex h-7 shrink-0 items-center gap-1.5 px-1">
+							<Glyph kind={column.glyph} size={12} />
+							<span className="truncate text-body font-medium text-(--text)">{column.label}</span>
+							<span className="in-num text-small text-(--text-3)">{column.items.length}</span>
+						</header>
+						<div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pb-2">
+							{column.items.map((thread) => (
+								<BoardCard key={thread.id} thread={thread} />
+							))}
+						</div>
+					</section>
+				))}
 			</div>
 		</div>
 	);
-}
+});

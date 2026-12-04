@@ -26,10 +26,21 @@ function Caps({ limits }: { limits: Limits }) {
 	const [task, setTask] = useState(toInput(limits.taskUsd));
 	const save = useMutation({
 		mutationFn: () => api.setLimits({ dailyUsd: fromInput(daily), taskUsd: fromInput(task) }),
-		onSuccess: (budget) => {
-			queryClient.setQueryData(['budget'], budget);
-			void queryClient.invalidateQueries({ queryKey: ['budget'] });
+		onMutate: async () => {
+			await queryClient.cancelQueries({ queryKey: ['budget'] });
+			const prev = queryClient.getQueryData<Budget>(['budget']);
+			if (prev) {
+				queryClient.setQueryData<Budget>(['budget'], {
+					...prev,
+					limits: { dailyUsd: fromInput(daily), taskUsd: fromInput(task) },
+				});
+			}
+			return prev;
 		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['budget'], prev);
+		},
+		onSuccess: (budget) => queryClient.setQueryData(['budget'], budget),
 	});
 	const invalid = [daily, task].some((value) => value.trim() !== '' && !(Number(value) >= 0));
 	return (

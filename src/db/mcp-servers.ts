@@ -105,6 +105,16 @@ export async function getMcpSignIn(name: string): Promise<unknown> {
 	return row?.oauth_json == null ? null : JSON.parse(String(row.oauth_json));
 }
 
+export async function listMcpSignIns(): Promise<Map<string, unknown>> {
+	const db = await appDb();
+	const result = await db.execute('SELECT name, oauth_json FROM mcp_servers WHERE oauth_json IS NOT NULL');
+	const byName = new Map<string, unknown>();
+	for (const row of result.rows) {
+		if (row.oauth_json != null) byName.set(String(row.name), JSON.parse(String(row.oauth_json)));
+	}
+	return byName;
+}
+
 export async function setMcpSignIn(name: string, signIn: unknown): Promise<void> {
 	const db = await appDb();
 	await db.execute({ sql: 'UPDATE mcp_servers SET oauth_json = ? WHERE name = ?', args: [signIn == null ? null : JSON.stringify(signIn), name] });

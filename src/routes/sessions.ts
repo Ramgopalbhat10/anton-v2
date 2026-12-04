@@ -7,7 +7,7 @@ import { PAGE_CSP, pageFrame, pageState, renderPage, savePageState } from '../se
 import { changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
 import { wakeMachine } from '../services/sandbox/workspace.ts';
 import { sessionSkills } from '../services/settings/plugins.ts';
-import { createSession, getSession, listSessions, editSession, fallbackModel, switchToFallbackModel, forkSession, resumeSession, stopSession } from '../services/tasks/sessions.ts';
+import { createSession, getSession, listSessions, editSession, fallbackModel, switchToFallbackModel, forkSession, requireSession, resumeSession, stopSession } from '../services/tasks/sessions.ts';
 import { listCheckpoints, readCheckpointPatchAt } from '../services/git/checkpoints.ts';
 import { previewsView } from '../services/browser/previews.ts';
 import { computerScreenshot, computerView, connectBrowser, connectComputer, setComputerControl, startComputer, stopComputer } from '../services/browser/computer.ts';
@@ -118,11 +118,11 @@ app.post('/api/sessions/:id/stop', async (c) => {
 app.post('/api/sessions/:id/wake', async (c) => c.json(await wakeMachine(c.req.param('id'))));
 app.post('/api/sessions/:id/resume', async (c) => c.json(await resumeSession(c.req.param('id'))));
 app.get('/api/sessions/:id/checkpoints', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ checkpoints: await listCheckpoints(id) });
 });
 app.get('/api/sessions/:id/checkpoints/:at', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	const patch = await readCheckpointPatchAt(id, c.req.param('at'));
 	return c.json({ at: c.req.param('at'), patch });
 });
@@ -132,8 +132,7 @@ const requiredPath = (c: { req: { query: (name: string) => string | undefined } 
 	return { path, prevPath: c.req.query('prevPath') || undefined };
 };
 app.get('/api/sessions/:id/checkpoints/:at/diff-files', async (c) => {
-	const id = c.req.param('id');
-	await getSession(id);
+	const id = await requireSession(c.req.param('id'));
 	return c.json(await checkpointDiffFilesView(id, c.req.param('at'), requiredPath(c)));
 });
 app.post('/api/sessions/:id/checkpoints/:at/restore', async (c) => c.json(await restoreCheckpoint(c.req.param('id'), c.req.param('at'))));
@@ -179,27 +178,27 @@ app.post('/api/sessions/:id/computer/control', async (c) => {
 app.post('/api/sessions/:id/computer/screenshot', async (c) => c.json(await computerScreenshot(c.req.param('id'))));
 // What a failed or stopped reply's finish hook would have put on its message.
 app.get('/api/sessions/:id/settled/:submission', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	const trace = await getSettledTrace(id, c.req.param('submission'));
 	return c.json({ metadata: trace?.settled?.metadata ?? null });
 });
 app.get('/api/sessions/:id/traces/:trace', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	const trace = await getTrace(id, c.req.param('trace'));
 	if (!trace) throw new NotFoundError('That reply has no trace kept');
 	return c.json(trace);
 });
 app.get('/api/sessions/:id/subagents', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ runs: await subagentRuns(id) });
 });
 app.post('/api/sessions/:id/subagents/:run/stop', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	if (!(await stopSubagent(id, c.req.param('run')))) throw new ConflictError('That agent is not running, or cannot be stopped on its own; use Stop to stop the whole reply');
 	return c.json({ ok: true });
 });
 app.get('/api/sessions/:id/findings', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ findings: await findingsView(id) });
 });
 const findingNumber = (c: { req: { param: (name: 'number') => string } }) => {
@@ -208,7 +207,7 @@ const findingNumber = (c: { req: { param: (name: 'number') => string } }) => {
 	return number;
 };
 app.patch('/api/sessions/:id/findings/:number', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	// A reason given with Invalid is kept as the user's note; the Bugs list offers it as a REVIEW.md rule.
 	const { status, note } = await body(c, v.object({ status: v.picklist(FINDING_STATUSES), note: v.optional(v.pipe(v.string(), v.maxLength(2_000))) }));
 	await setFindingStatus(id, findingNumber(c), status, 'user', note === undefined ? undefined : note.trim() || null);
@@ -216,63 +215,63 @@ app.patch('/api/sessions/:id/findings/:number', async (c) => {
 });
 // Before the page sends Fix as the user's message, so the list shows those findings as being fixed by that reply.
 app.post('/api/sessions/:id/findings/claim', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	const { numbers } = await body(c, v.object({ numbers: v.pipe(v.array(v.pipe(v.number(), v.integer(), v.minValue(1))), v.minLength(1), v.maxLength(50)) }));
 	await claimFindings(id, numbers);
 	return c.json({ findings: await findingsView(id) });
 });
 app.post('/api/sessions/:id/findings/second-opinion', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	await secondOpinion(id, { automatic: false });
 	return c.json({ findings: await findingsView(id) });
 });
 app.post('/api/sessions/:id/findings/:number/post', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	await postFinding(id, findingNumber(c));
 	return c.json({ findings: await findingsView(id) });
 });
 app.get('/api/sessions/:id/scripts', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ scripts: await scriptCalls(id) });
 });
 // Only your Send here sends one.
 app.get('/api/sessions/:id/mail', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ approvals: await mailApprovals(id) });
 });
 app.post('/api/sessions/:id/mail/:approval', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	const { send } = await body(c, v.object({ send: v.boolean() }));
 	return c.json(await decideSend(id, c.req.param('approval'), send));
 });
 // Only your Run here runs one.
 app.get('/api/sessions/:id/tool-approvals', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ approvals: await toolApprovals(id) });
 });
 app.post('/api/sessions/:id/tool-approvals/:approval', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	const { run } = await body(c, v.object({ run: v.boolean() }));
 	return c.json(await decideToolApproval(id, c.req.param('approval'), run));
 });
 app.get('/api/sessions/:id/todos', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ list: await todosFor(id) });
 });
 app.get('/api/sessions/:id/joins', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ joins: await joinsFor(id) });
 });
 app.get('/api/sessions/:id/waiting', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ messages: await waitingMessages(id) });
 });
 app.get('/api/sessions/:id/now', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json({ now: agentNow(id) });
 });
 app.get('/api/sessions/:id/context', async (c) => {
-	const { id } = await getSession(c.req.param('id'));
+	const id = await requireSession(c.req.param('id'));
 	return c.json(await contextView(id));
 });
 app.get('/api/sessions/:id/pull-request', async (c) => c.json(await pullRequestView(c.req.param('id'))));

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createClient } from '@libsql/client';
 import { config } from '../../config.ts';
 import { ConflictError } from '../../core/errors.ts';
-import type { McpServer } from '../../core/types.ts';
+import type { McpServer, SessionRecord } from '../../core/types.ts';
 import { getProject } from '../../db/projects.ts';
 import { getSessionRecord, listSessionRecords } from '../../db/sessions.ts';
 import { assertWithinBudget } from '../models/budget.ts';
@@ -137,14 +137,14 @@ async function helperModelsOf(space: Space): Promise<Record<HelperAgent, ModelCh
 }
 
 /** The parts that do not need each other are read at once, as a message waits for all of them before the agent starts. */
-export async function primeAgent(id: string, { warm = true }: { warm?: boolean } = {}): Promise<void> {
-	const [session, setUp, sealed] = await Promise.all([
-		getSessionRecord(id),
+export async function primeAgent(id: string, { warm = true, session: preloaded }: { warm?: boolean; session?: SessionRecord | null } = {}): Promise<void> {
+	const session = preloaded !== undefined ? preloaded : await getSessionRecord(id);
+	const [setUp, sealed] = await Promise.all([
 		setUpConnectors(),
 		sealedSecretBriefs().catch(() => []),
-		primeModel(id),
+		primeModel(id, session),
 		primeAgentSettings(),
-		primeSkills(id),
+		primeSkills(id, session),
 	]);
 	const [project, space] = await Promise.all([session && getProject(session.projectId), session?.spaceId ? getSpace(session.spaceId) : null]);
 	connectors.set(id, setUp);

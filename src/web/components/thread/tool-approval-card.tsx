@@ -55,12 +55,24 @@ export const ToolApprovalCard = memo(function ToolApprovalCard({ sessionId, appr
 	const mark = useComposioMark(null, entry?.url ?? '', name);
 	const decide = useMutation({
 		mutationFn: (run: boolean) => api.decideToolApproval(sessionId, approvalId, run),
+		onMutate: async (run) => {
+			await queryClient.cancelQueries({ queryKey: ['tool-approvals', sessionId] });
+			const prev = queryClient.getQueryData<{ approvals: ToolApproval[] }>(['tool-approvals', sessionId]);
+			if (!run && prev) {
+				queryClient.setQueryData<{ approvals: ToolApproval[] }>(['tool-approvals', sessionId], {
+					approvals: prev.approvals.map((item) => (item.id === approvalId ? { ...item, state: 'declined' } : item)),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['tool-approvals', sessionId], prev);
+		},
 		onSuccess: (next) => {
 			queryClient.setQueryData<{ approvals: ToolApproval[] }>(['tool-approvals', sessionId], (current) =>
 				current ? { approvals: current.approvals.map((item) => (item.id === next.id ? next : item)) } : current,
 			);
 		},
-		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['tool-approvals', sessionId] }),
 	});
 	if (!approval) {
 		return approvals.isPending ? (

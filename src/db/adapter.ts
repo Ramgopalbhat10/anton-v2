@@ -32,6 +32,10 @@ type Side = 'durable' | 'ephemeral';
 
 function routeSubmissions(disk: AgentSubmissionStore, mem: AgentSubmissionStore): AgentSubmissionStore {
 	const known = new Map<string, Side>();
+	const remember = (id: string, side: Side) => {
+		if (!known.has(id) && known.size >= 2000) known.delete(known.keys().next().value!);
+		known.set(id, side);
+	};
 	const sideOf = (submission: AgentSubmission | null): Side => {
 		if (!submission) return 'durable';
 		const instance = parseSessionStorageKey(submission.sessionKey)?.instanceId;
@@ -42,7 +46,7 @@ function routeSubmissions(disk: AgentSubmissionStore, mem: AgentSubmissionStore)
 		if (hit) return hit === 'ephemeral' ? mem : disk;
 		const found = await mem.getSubmission(submissionId);
 		const side = sideOf(found);
-		if (found) known.set(submissionId, side);
+		remember(submissionId, side);
 		return side === 'ephemeral' ? mem : disk;
 	};
 	const bySessionKey = (sessionKey: string): AgentSubmissionStore => {
@@ -55,24 +59,32 @@ function routeSubmissions(disk: AgentSubmissionStore, mem: AgentSubmissionStore)
 	const byInput = (input: { id: string }): AgentSubmissionStore => (ephemeralKey(input.id) ? mem : disk);
 	return {
 		async getSubmission(submissionId) {
-			const found = (await mem.getSubmission(submissionId)) ?? (await disk.getSubmission(submissionId));
-			if (found) known.set(submissionId, sideOf(found));
+			const hit = known.get(submissionId);
+			if (hit) return hit === 'ephemeral' ? mem.getSubmission(submissionId) : disk.getSubmission(submissionId);
+			const [ephemeralFound, durableFound] = await Promise.all([mem.getSubmission(submissionId), disk.getSubmission(submissionId)]);
+			const found = ephemeralFound ?? durableFound;
+			if (found) remember(submissionId, sideOf(found));
 			return found;
 		},
 		async hasUnsettledSubmissions() {
-			return (await mem.hasUnsettledSubmissions()) || (await disk.hasUnsettledSubmissions());
+			const [hasMem, hasDisk] = await Promise.all([mem.hasUnsettledSubmissions(), disk.hasUnsettledSubmissions()]);
+			return hasMem || hasDisk;
 		},
 		async listRunnableSubmissions() {
-			return merged(await mem.listRunnableSubmissions(), await disk.listRunnableSubmissions());
+			const [left, right] = await Promise.all([mem.listRunnableSubmissions(), disk.listRunnableSubmissions()]);
+			return merged(left, right);
 		},
 		async listUnreadySubmissions() {
-			return merged(await mem.listUnreadySubmissions(), await disk.listUnreadySubmissions());
+			const [left, right] = await Promise.all([mem.listUnreadySubmissions(), disk.listUnreadySubmissions()]);
+			return merged(left, right);
 		},
 		async listRunningSubmissions() {
-			return merged(await mem.listRunningSubmissions(), await disk.listRunningSubmissions());
+			const [left, right] = await Promise.all([mem.listRunningSubmissions(), disk.listRunningSubmissions()]);
+			return merged(left, right);
 		},
 		async listPendingSubmissionSettlements() {
-			return [...(await mem.listPendingSubmissionSettlements()), ...(await disk.listPendingSubmissionSettlements())];
+			const [left, right] = await Promise.all([mem.listPendingSubmissionSettlements(), disk.listPendingSubmissionSettlements()]);
+			return [...left, ...right];
 		},
 		async replaceSubmissionAttempt(attempt, nextAttemptId, lease) {
 			return (await pick(attempt.submissionId)).replaceSubmissionAttempt(attempt, nextAttemptId, lease);
@@ -80,13 +92,13 @@ function routeSubmissions(disk: AgentSubmissionStore, mem: AgentSubmissionStore)
 		async admitDispatch(input) {
 			const store = byInput(input);
 			const admission = await store.admitDispatch(input);
-			if (admission.kind === 'submission') known.set(admission.submission.submissionId, store === mem ? 'ephemeral' : 'durable');
+			if (admission.kind === 'submission') remember(admission.submission.submissionId, store === mem ? 'ephemeral' : 'durable');
 			return admission;
 		},
 		async admitDirect(input) {
 			const store = byInput(input);
 			const submission = await store.admitDirect(input);
-			known.set(submission.submissionId, store === mem ? 'ephemeral' : 'durable');
+			remember(submission.submissionId, store === mem ? 'ephemeral' : 'durable');
 			return submission;
 		},
 		async markSubmissionCanonicalReady(submissionId) {
@@ -133,14 +145,18 @@ function routeSubmissions(disk: AgentSubmissionStore, mem: AgentSubmissionStore)
 		},
 		async renewLeases(ownerId, submissionIds) {
 			const groups = new Map<AgentSubmissionStore, string[]>();
-			for (const id of submissionIds) {
-				const store = await pick(id);
-				groups.set(store, [...(groups.get(store) ?? []), id]);
-			}
+			const stores = await Promise.all(submissionIds.map((id) => pick(id)));
+			submissionIds.forEach((id, index) => {
+				const store = stores[index]!;
+				const list = groups.get(store);
+				if (list) list.push(id);
+				else groups.set(store, [id]);
+			});
 			await Promise.all([...groups].map(([store, ids]) => store.renewLeases(ownerId, ids)));
 		},
 		async listExpiredSubmissions() {
-			return merged(await mem.listExpiredSubmissions(), await disk.listExpiredSubmissions());
+			const [left, right] = await Promise.all([mem.listExpiredSubmissions(), disk.listExpiredSubmissions()]);
+			return merged(left, right);
 		},
 	};
 }

@@ -98,6 +98,23 @@ export async function latestPostedRun(prUrl: string): Promise<ReviewRun | null> 
 	return result.rows[0] ? toRun(result.rows[0] as Row) : null;
 }
 
+export async function latestPostedRuns(prUrls: string[]): Promise<Map<string, ReviewRun>> {
+	const byUrl = new Map<string, ReviewRun>();
+	if (prUrls.length === 0) return byUrl;
+	const db = await appDb();
+	const unique = [...new Set(prUrls)];
+	for (let at = 0; at < unique.length; at += 400) {
+		const slice = unique.slice(at, at + 400);
+		const marks = slice.map(() => '?').join(', ');
+		const result = await db.execute({ sql: `SELECT * FROM review_runs WHERE pr_url IN (${marks}) AND posted_at IS NOT NULL ORDER BY posted_at DESC`, args: slice });
+		for (const row of result.rows) {
+			const run = toRun(row as Row);
+			if (!byUrl.has(run.prUrl)) byUrl.set(run.prUrl, run);
+		}
+	}
+	return byUrl;
+}
+
 export async function listReviewRuns(since: Date): Promise<ReviewRun[]> {
 	const db = await appDb();
 	const result = await db.execute({ sql: 'SELECT * FROM review_runs WHERE started_at >= ? ORDER BY started_at DESC', args: [since.toISOString()] });

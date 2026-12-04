@@ -230,6 +230,22 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS review_runs_pr ON review_runs (pr_url, started_at)`,
 		`CREATE INDEX IF NOT EXISTS review_runs_started ON review_runs (started_at)`,
 	],
+	// 59: indexes covering hot usage, session, automation, and review queries.
+	[
+		`CREATE INDEX IF NOT EXISTS usage_log_session_at ON usage_log (session_id, at)`,
+		`CREATE INDEX IF NOT EXISTS usage_log_space_at ON usage_log (space_id, at)`,
+		`CREATE INDEX IF NOT EXISTS issue_tasks_automation ON issue_tasks (automation_id, issue_number)`,
+		`CREATE INDEX IF NOT EXISTS review_findings_source_created ON review_findings (source, created_at)`,
+		`CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS sessions_space_created ON sessions (space_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS sessions_project ON sessions (project_id)`,
+		`CREATE INDEX IF NOT EXISTS sessions_pr ON sessions (pr_url) WHERE pr_url IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS review_runs_session_started ON review_runs (session_id, started_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS automations_project ON automations (project_id)`,
+		`CREATE INDEX IF NOT EXISTS automations_space ON automations (space_id)`,
+		`CREATE INDEX IF NOT EXISTS space_todo_handoffs_todo ON space_todo_handoffs (todo_id)`,
+		`CREATE INDEX IF NOT EXISTS space_repos_project ON space_repos (project_id)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

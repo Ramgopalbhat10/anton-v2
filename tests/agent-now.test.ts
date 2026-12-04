@@ -164,3 +164,23 @@ test('a reply starting after a stop that never settled is said from its own even
 	assert.equal(agentNow('task-restart')?.what, 'thinking');
 	recordAgentNow({ type: 'submission_settled', instanceId: 'task-restart' });
 });
+
+test('repeated thinking_delta and text_delta bursts do not emit redundant announcements once active', async () => {
+	const told: Array<{ now: { what: string } | null }> = [];
+	const stop = onChange((change) => change.kind === 'now' && change.id === 'task-deltas' && told.push(change as never));
+	recordAgentNow({ type: 'thinking_delta', instanceId: 'task-deltas' });
+	await wait(300);
+	assert.equal(told.length, 1);
+	for (let i = 0; i < 20; i++) recordAgentNow({ type: 'thinking_delta', instanceId: 'task-deltas' });
+	await wait(300);
+	assert.equal(told.length, 1);
+	recordAgentNow({ type: 'text_delta', instanceId: 'task-deltas' });
+	await wait(300);
+	assert.equal(told.length, 2);
+	for (let i = 0; i < 20; i++) recordAgentNow({ type: 'text_delta', instanceId: 'task-deltas' });
+	await wait(300);
+	assert.equal(told.length, 2);
+	recordAgentNow({ type: 'submission_settled', instanceId: 'task-deltas' });
+	await wait(300);
+	stop();
+});

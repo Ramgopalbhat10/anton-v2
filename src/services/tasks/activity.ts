@@ -39,11 +39,38 @@ export function noteSending(id: string): () => void {
 	};
 }
 
-export type AgentEvent = { type: string; instanceId?: string; submissionId?: string };
+const READ_ONLY_TOOLS = new Set([
+	'read',
+	'grep',
+	'glob',
+	'find',
+	'ls',
+	'list_files',
+	'read_file',
+	'search_code',
+	'read_project_file',
+	'read_attachment',
+	'read_review_comments',
+	'read_tool_output',
+	'connector_tools',
+	'agent_runs',
+	'update_todos',
+	'propose_plan',
+	'ask',
+	'remember',
+	'web_search',
+	'web_fetch',
+	'check_job',
+	'check_preview',
+	'search_skills',
+	'load_skill',
+]);
 
-export function recordAgentEvent({ type, instanceId, submissionId }: AgentEvent): void {
-	// A finished tool call may have changed the task's files; open pages refetch them.
-	if (type === 'tool' && instanceId) announce({ kind: 'task', id: instanceId, what: 'files' });
+export type AgentEvent = { type: string; instanceId?: string; submissionId?: string; toolName?: string };
+
+export function recordAgentEvent({ type, instanceId, submissionId, toolName }: AgentEvent): void {
+	// A finished tool call may have changed the task's files; read-only tools never do.
+	if (type === 'tool' && instanceId && !(toolName && READ_ONLY_TOOLS.has(toolName))) announce({ kind: 'task', id: instanceId, what: 'files' });
 	if (!instanceId || !submissionId) return;
 	if (type === 'submission_running' || type === 'submission_settled') stopSending(instanceId);
 	if (type === 'submission_running') {

@@ -59,6 +59,7 @@ export function TasksPage() {
 
 	const all = useMemo(() => sessions.data?.sessions ?? [], [sessions.data]);
 	const searched = useMemo(() => all.filter((session) => matches(session, query)), [all, query]);
+	const kindCounts = useMemo(() => KINDS.map((entry) => searched.filter(entry.test).length), [searched]);
 	const kinded = useMemo(() => searched.filter(KINDS.find((entry) => entry.id === kind)!.test), [searched, kind]);
 	const filtered = useMemo(
 		() =>
@@ -76,7 +77,11 @@ export function TasksPage() {
 		for (const group of GROUPS) {
 			const rows = filtered
 				.filter((session) => group.kinds.includes(glyphKind(session)))
-				.sort((a, b) => threadActiveAt(b).localeCompare(threadActiveAt(a)));
+				.sort((a, b) => {
+					const ta = threadActiveAt(a);
+					const tb = threadActiveAt(b);
+					return ta < tb ? 1 : ta > tb ? -1 : 0;
+				});
 			if (rows.length) laidOut.push({ ...group, rows, start: at });
 			at += rows.length;
 		}
@@ -144,8 +149,8 @@ export function TasksPage() {
 					<span className="font-medium text-(--text)">Tasks</span>
 				</nav>
 				<div role="tablist" aria-label="Kind of tasks" className="sg-fade-x ml-2 flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
-					{KINDS.map((entry) => {
-						const count = searched.filter(entry.test).length;
+					{KINDS.map((entry, index) => {
+						const count = kindCounts[index] ?? 0;
 						const on = kind === entry.id;
 						return (
 							<button
@@ -236,7 +241,7 @@ export function TasksPage() {
 								{shut ? null : (
 									<div>
 										{group.rows.map((session, index) => (
-											<div key={session.id} id={`task-row-${session.id}`} className={cn(index > 0 && 'border-t border-(--line)')}>
+											<div key={session.id} id={`task-row-${session.id}`} className={cn('cv-row', index > 0 && 'border-t border-(--line)')}>
 												<TaskRow session={session} modelName={modelName} active={cursor === group.start + index} />
 											</div>
 										))}

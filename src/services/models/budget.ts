@@ -1,3 +1,4 @@
+import type { SessionRecord } from '../../core/types.ts';
 import { getSessionRecord, spentSince } from '../../db/sessions.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { isWorking, stopAgent } from '../tasks/activity.ts';
@@ -34,14 +35,18 @@ function reason(caps: Limits, today: number, task: number | null): string | null
 	return null;
 }
 
-export async function budget(sessionId?: string, now = new Date()): Promise<Budget> {
-	const [caps, today, record] = await Promise.all([limits(), spentSince(startOfToday(now)), sessionId ? getSessionRecord(sessionId) : null]);
+export async function budget(sessionId?: string, now = new Date(), preloaded?: SessionRecord | null): Promise<Budget> {
+	const [caps, today, record] = await Promise.all([
+		limits(),
+		spentSince(startOfToday(now)),
+		preloaded !== undefined ? Promise.resolve(preloaded) : sessionId ? getSessionRecord(sessionId) : null,
+	]);
 	const task = record?.usage.cost ?? null;
 	return { limits: caps, today, task, blocked: reason(caps, today, task) };
 }
 
-export async function assertWithinBudget(sessionId: string): Promise<void> {
-	const { blocked } = await budget(sessionId);
+export async function assertWithinBudget(sessionId: string, preloaded?: SessionRecord | null): Promise<void> {
+	const { blocked } = await budget(sessionId, new Date(), preloaded);
 	if (blocked) throw new BudgetError(blocked);
 }
 

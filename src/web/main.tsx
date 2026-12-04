@@ -19,9 +19,11 @@ import { AppShell, HomePage } from '@/components/shell/shell';
 import { TitleTips } from '@/components/shell/title-tips';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { type PanelName, panels } from '@/components/workspace/panels';
+import { api } from '@/lib/api';
 import { CATEGORIES } from '@/lib/artifacts';
 import { installReturnRefetch } from '@/lib/live-updates';
 import { persistQueries } from '@/lib/persist';
+import { taskQueries } from '@/lib/task-queries';
 import { appQueryClient } from '@/lib/task-sync';
 import './styles.css';
 
@@ -83,6 +85,9 @@ const sessionRoute = createRoute({
 		app: search.app === 'closed' ? 'closed' : 'code',
 		panel: panels.find((panel) => panel.name === search.panel)?.name,
 	}),
+	loader: ({ params }) => {
+		void queryClient.prefetchQuery({ ...taskQueries.session(params.sessionId), staleTime: 15_000 });
+	},
 	component: SessionPage,
 });
 
@@ -91,6 +96,9 @@ const projectsRoute = createRoute({
 	path: '/projects',
 	// `create` opens the New project dialog, as the sidebar's + does.
 	validateSearch: (search: Record<string, unknown>): { create?: boolean } => ({ create: search.create === true || search.create === 'true' ? true : undefined }),
+	loader: () => {
+		void queryClient.prefetchQuery({ queryKey: ['spaces'], queryFn: api.spaces, staleTime: 15_000 });
+	},
 	component: ProjectsPage,
 });
 
@@ -103,6 +111,10 @@ const projectRoute = createRoute({
 		ask: typeof search.ask === 'string' && search.ask ? search.ask : undefined,
 		new: search.new === true || search.new === 'true' ? true : undefined,
 	}),
+	loader: ({ params }) => {
+		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
+		void queryClient.prefetchQuery({ queryKey: ['space-todos', params.spaceId], queryFn: () => api.spaceTodos(params.spaceId), staleTime: 15_000 });
+	},
 	component: ProjectPage,
 });
 
@@ -112,6 +124,10 @@ const threadRoute = createRoute({
 	// A fresh page per thread, so each keeps its own draft and panels.
 	remountDeps: ({ params }) => params.threadId,
 	validateSearch: (search: Record<string, unknown>): { panel?: PanelName } => ({ panel: panels.find((panel) => panel.name === search.panel)?.name }),
+	loader: ({ params }) => {
+		void queryClient.prefetchQuery({ ...taskQueries.session(params.threadId), staleTime: 15_000 });
+		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
+	},
 	component: ThreadPage,
 });
 
@@ -129,6 +145,9 @@ const projectSettingsRoute = createRoute({
 const tasksRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: '/tasks',
+	loader: () => {
+		void queryClient.prefetchQuery({ queryKey: ['sessions'], queryFn: api.sessions, staleTime: 15_000 });
+	},
 	component: TasksPage,
 });
 
@@ -140,6 +159,9 @@ const artifactsRoute = createRoute({
 		type: CATEGORIES.find((category) => category.key === search.type)?.key,
 		q: typeof search.q === 'string' && search.q ? search.q : undefined,
 	}),
+	loader: () => {
+		void queryClient.prefetchQuery({ queryKey: ['artifacts'], queryFn: api.artifacts, staleTime: 15_000 });
+	},
 	component: ArtifactsPage,
 });
 
@@ -159,6 +181,9 @@ const reviewsRoute = createRoute({
 const inboxRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: '/inbox',
+	loader: () => {
+		void queryClient.prefetchQuery({ queryKey: ['notifications'], queryFn: api.notifications, staleTime: 15_000 });
+	},
 	component: InboxPage,
 });
 
@@ -233,7 +258,7 @@ const routeTree = rootRoute.addChildren([
 	oldRepoSettingsRoute,
 	settingsRoute.addChildren([settingsIndexRoute, settingsSectionRoute, skillRoute, connectorRoute, repoSettingsRoute]),
 ]);
-const router = createRouter({ routeTree, defaultErrorComponent: RouteError });
+const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent', defaultPreloadDelay: 50 });
 
 declare module '@tanstack/react-router' {
 	interface Register {

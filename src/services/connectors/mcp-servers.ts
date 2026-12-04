@@ -1,9 +1,9 @@
 import { announce } from '../../core/changes.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { InstalledMcpServer, McpServer } from '../../core/types.ts';
-import { deleteMcpServer, getMcpServer, insertMcpServer, listMcpServers, setMcpServerEnabled, updateMcpServerRow } from '../../db/mcp-servers.ts';
+import { deleteMcpServer, getMcpServer, insertMcpServer, listMcpServers, listMcpSignIns, setMcpServerEnabled, updateMcpServerRow } from '../../db/mcp-servers.ts';
 import { logProblem } from '../../core/log.ts';
-import { forgetMcpSignIn, mcpAccessToken, McpSignInNeeded, type McpSignInView, signInView } from './mcp-sign-in.ts';
+import { forgetMcpSignIn, mcpAccessToken, McpSignInNeeded, type McpSignInView, signInViewFrom } from './mcp-sign-in.ts';
 import { type McpTool, serverTools } from './mcp-tools.ts';
 
 // A server's token and custom header values stay here and in the agent's connections, never in a view.
@@ -13,18 +13,19 @@ const MAX_SERVERS = 30;
 /** Never a token or custom header values. */
 export type McpServerView = Omit<InstalledMcpServer, 'auth' | 'headers'> & { hasAuth: boolean; headerNames: string[]; signIn: McpSignInView };
 
-const present = async ({ auth, headers, ...server }: InstalledMcpServer): Promise<McpServerView> => ({
+const present = ({ auth, headers, ...server }: InstalledMcpServer, signInRaw: unknown): McpServerView => ({
 	...server,
 	hasAuth: Boolean(auth),
 	headerNames: Object.keys(headers ?? {}).sort((a, b) => a.localeCompare(b)),
-	signIn: await signInView(server.name),
+	signIn: signInViewFrom(signInRaw),
 });
 
 /** A token left out (or null) keeps the stored one, and an empty one removes it. In `headers`, null keeps a stored value and omitting a key removes it. */
 export type McpServerInput = Omit<McpServer, 'auth' | 'headers'> & { auth?: string | null; headers?: Record<string, string | null> };
 
 export async function mcpServersView(): Promise<McpServerView[]> {
-	return Promise.all((await listMcpServers()).map(present));
+	const [servers, signIns] = await Promise.all([listMcpServers(), listMcpSignIns()]);
+	return servers.map((server) => present(server, signIns.get(server.name) ?? null));
 }
 
 const hasCustomAuthHeader = (headers?: Record<string, string>) =>

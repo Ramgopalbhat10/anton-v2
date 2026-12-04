@@ -140,6 +140,8 @@ async function save(id: string) {
 const delegating = new Map<string, { toolCallId: string; description: string | null }>();
 const delegation = (instanceId: string, prompt: string) => `${instanceId}\n${prompt}`;
 
+const HANDLED_EVENTS = new Set(['task_start', 'turn_request', 'turn', 'tool_start', 'tool', 'message_end', 'task']);
+
 /** Runs in the event observer; never throws. */
 export function recordSubagentEvent(event: Event): void {
 	if (!event.instanceId) return;
@@ -153,7 +155,7 @@ export function recordSubagentEvent(event: Event): void {
 		}
 		return;
 	}
-	if (!event.taskId) return;
+	if (!event.taskId || !HANDLED_EVENTS.has(event.type)) return;
 	const id = event.instanceId;
 	void runsOf(id)
 		.then((list) => apply(id, list, event))
