@@ -53,27 +53,43 @@ export function currentBuild(): string {
 	}
 }
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function open(): Promise<IDBDatabase> {
-	return new Promise((resolve, reject) => {
+	if (dbPromise) return dbPromise;
+	dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
 		const request = indexedDB.open(DB, 1);
 		request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-		request.onsuccess = () => resolve(request.result);
-		request.onerror = () => reject(request.error);
-		request.onblocked = () => reject(new Error('cache blocked'));
+		request.onsuccess = () => {
+			const db = request.result;
+			db.onclose = () => {
+				dbPromise = null;
+			};
+			db.onversionchange = () => {
+				db.close();
+				dbPromise = null;
+			};
+			resolve(db);
+		};
+		request.onerror = () => {
+			dbPromise = null;
+			reject(request.error);
+		};
+		request.onblocked = () => {
+			dbPromise = null;
+			reject(new Error('cache blocked'));
+		};
 	});
+	return dbPromise;
 }
 
 async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
 	const db = await open();
-	try {
-		return await new Promise<T>((resolve, reject) => {
-			const request = work(db.transaction(STORE, mode).objectStore(STORE));
-			request.onsuccess = () => resolve(request.result);
-			request.onerror = () => reject(request.error);
-		});
-	} finally {
-		db.close();
-	}
+	return new Promise<T>((resolve, reject) => {
+		const request = work(db.transaction(STORE, mode).objectStore(STORE));
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => reject(request.error);
+	});
 }
 
 /** The queries worth keeping now: the allowed ones that hold data, and only the newest `KEEP_TASKS` tasks. */

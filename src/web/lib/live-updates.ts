@@ -5,7 +5,7 @@ import { taskQueries } from '@/lib/task-queries';
 
 type Change =
 	| { kind: 'sessions' }
-	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' }
+	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' }
 	| { kind: 'subscriptions' }
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
@@ -64,6 +64,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 	if (change.kind === 'task' && change.what === 'settled') return [['settled', change.id]];
 	// Reviews counts each pull request's open findings.
 	if (change.kind === 'task' && change.what === 'findings') return [['findings', change.id], ['reviews']];
+	if (change.kind === 'task' && change.what === 'meta') return [['session', change.id]];
 	// A model turn ended: the context meter, and what the task and the day have spent, moved. Its tool calls send their own `files`.
 	// The task's row in the list is read again on its own (`rowsFor`): a reply makes a model turn every few seconds.
 	if (change.kind === 'task' && change.what === 'usage') return [['context', change.id], ['session', change.id], ['budget'], ['usage'], ['space-usage']];
@@ -95,7 +96,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 
 /** Tasks whose row in the list a change moves, read alone and written into the list rather than reading the whole list again. */
 export function rowsFor(change: Exclude<Change, { kind: 'now' }>): string[] {
-	return change.kind === 'task' && change.what === 'usage' ? [change.id] : [];
+	return change.kind === 'task' && (change.what === 'usage' || change.what === 'meta') ? [change.id] : [];
 }
 
 /** Changes that land together refetch once. */
@@ -138,6 +139,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'space',
 	'space-todos',
 	'space-usage',
+	'space-files',
 	'budget',
 	'usage',
 	'notifications',
@@ -161,6 +163,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'mail',
 	'tool-approvals',
 	'settled',
+	'findings',
 	// What a task saved (its checkpoint and kept files) changes only by its own writes, each sending `files` or `state`.
 	'stored-outputs',
 ]);

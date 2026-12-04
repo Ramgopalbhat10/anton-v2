@@ -343,8 +343,33 @@ function AntonReview({ item, pull, onJump }: { item: ReviewItem; pull: PullReque
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const refresh = () => void queryClient.invalidateQueries({ queryKey: ['reviews'] });
-	const start = useMutation({ mutationFn: () => api.reviewAnyPullRequest(item.url), onSuccess: refresh });
-	const again = useMutation({ mutationFn: () => api.reviewPullRequest(item.sessionId!), onSuccess: refresh });
+	const markRunning = async () => {
+		await queryClient.cancelQueries({ queryKey: ['reviews'] });
+		const prev = queryClient.getQueryData<{ reviews: ReviewItem[] }>(['reviews']);
+		if (prev?.reviews) {
+			queryClient.setQueryData<{ reviews: ReviewItem[] }>(['reviews'], {
+				...prev,
+				reviews: prev.reviews.map((entry) => (entry.url === item.url ? { ...entry, review: { ...entry.review, state: 'running' } } : entry)),
+			});
+		}
+		return prev;
+	};
+	const start = useMutation({
+		mutationFn: () => api.reviewAnyPullRequest(item.url),
+		onMutate: markRunning,
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['reviews'], prev);
+		},
+		onSuccess: refresh,
+	});
+	const again = useMutation({
+		mutationFn: () => api.reviewPullRequest(item.sessionId!),
+		onMutate: markRunning,
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['reviews'], prev);
+		},
+		onSuccess: refresh,
+	});
 	const state = item.review.state;
 	const finished = pull?.state === 'merged' || pull?.state === 'closed';
 	const head = item.review.head ? item.review.head.slice(0, 7) : null;

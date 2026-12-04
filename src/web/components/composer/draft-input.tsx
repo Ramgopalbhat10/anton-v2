@@ -1,34 +1,46 @@
 import { RICH_CLASS, richRanges, splitRich } from '@/lib/rich-text';
 import { cn } from '@/lib/utils';
-import { type ClipboardEvent, type CSSProperties, type KeyboardEvent, type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { type ClipboardEvent, type CSSProperties, type KeyboardEvent, type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 export type DraftToken = { value: string; label: string; title: string; kind: 'file' | 'command' };
 export type DraftHandle = { focus(): void; setSelectionRange(start: number, end: number): void; readonly selectionStart: number };
 
 type Segment = { text: string; token?: DraftToken; start: number; end: number };
-function segments(text: string, tokens: DraftToken[]): Segment[] {
+function segments(text: string, tokenMap: ReadonlyMap<string, DraftToken>): Segment[] {
+	if (!text) return [];
+	if (tokenMap.size === 0 || (!text.includes('@') && !text.includes('/'))) return [{ text, start: 0, end: text.length }];
 	const out: Segment[] = [];
 	let start = 0;
 	for (let index = 0; index < text.length; ) {
-		const token =
-			(text[index] === '@' || text[index] === '/') &&
-			tokens.find(
-				(item) =>
-					(item.kind === 'command' ? index === 0 : index === 0 || /\s/.test(text[index - 1])) &&
-					text.startsWith(item.value, index) &&
-					(index + item.value.length === text.length || /\s/.test(text[index + item.value.length])),
-			);
-		if (!token) {
-			index++;
+		const ch = text[index];
+		if ((ch === '@' || ch === '/') && (index === 0 || /\s/.test(text[index - 1]))) {
+			let end = index + 1;
+			while (end < text.length && !/\s/.test(text[end])) end++;
+			const candidate = text.slice(index, end);
+			const token = tokenMap.get(candidate);
+			if (token && (token.kind !== 'command' || index === 0)) {
+				if (index > start) out.push({ text: text.slice(start, index), start, end: index });
+				out.push({ text: token.value, token, start: index, end });
+				index = end;
+				start = index;
+				continue;
+			}
+			index = end;
 			continue;
 		}
-		if (index > start) out.push({ text: text.slice(start, index), start, end: index });
-		out.push({ text: token.value, token, start: index, end: index + token.value.length });
-		index += token.value.length;
-		start = index;
+		index++;
 	}
 	if (start < text.length) out.push({ text: text.slice(start), start, end: text.length });
 	return out;
+}
+
+function isPlainDom(root: HTMLElement, value: string): boolean {
+	let text = '';
+	for (let node = root.firstChild; node; node = node.nextSibling) {
+		if (node.nodeType !== Node.TEXT_NODE) return false;
+		text += node.nodeValue ?? '';
+	}
+	return text === value;
 }
 
 /** The DOM shows short labels; the draft keeps the original references. */
@@ -123,6 +135,7 @@ export function DraftInput({
 	const history = useRef([{ value, selection: { start: value.length, end: value.length } }]);
 	const historyIndex = useRef(0);
 	const pending = useRef<{ start: number; end: number } | null>(null);
+	const tokenMap = useMemo(() => new Map(tokens.map((token) => [token.value, token])), [tokens]);
 	useImperativeHandle(ref, () => ({
 		focus: () => root.current?.focus(),
 		setSelectionRange: (start, end) => {
@@ -135,8 +148,9 @@ export function DraftInput({
 	useLayoutEffect(() => {
 		const element = root.current;
 		if (!element || composing.current) return;
-		const selection = pending.current ?? selectionOf(element);
+		const wantedSelection = pending.current;
 		pending.current = null;
+		const selection = wantedSelection ?? selectionOf(element);
 		if (history.current[historyIndex.current].value !== value) {
 			history.current = history.current.slice(0, historyIndex.current + 1);
 			history.current.push({ value, selection: selection ?? { start: value.length, end: value.length } });
@@ -144,7 +158,15 @@ export function DraftInput({
 			historyIndex.current = history.current.length - 1;
 		}
 		const ranges = richRanges(value);
-		const children = segments(value, tokens).flatMap((segment): Node[] => {
+		const segs = segments(value, tokenMap);
+		// Skip DOM rebuild + selection reset when the browser already inserted plain text directly into Text nodes.
+		if (ranges.length === 0 && !segs.some((segment) => segment.token) && !value.endsWith('\n') && isPlainDom(element, value)) {
+			if (wantedSelection && document.activeElement === element) {
+				select(element, Math.min(wantedSelection.start, value.length), Math.min(wantedSelection.end, value.length));
+			}
+			return;
+		}
+		const children = segs.flatMap((segment): Node[] => {
 			if (!segment.token)
 				// Links, commands and references not known as chips still read as what they are, and stay plain text to edit.
 				return splitRich(value, segment.start, segment.end, ranges).map((piece) => {
@@ -173,7 +195,7 @@ export function DraftInput({
 			element.append(end);
 		}
 		if (selection && document.activeElement === element) select(element, Math.min(selection.start, value.length), Math.min(selection.end, value.length));
-	}, [value, tokens, compositionVersion]);
+	}, [value, tokenMap, compositionVersion]);
 	const update = () => {
 		const element = root.current;
 		if (!element) return;
@@ -237,7 +259,7 @@ export function DraftInput({
 				}
 				const selection = root.current && selectionOf(root.current);
 				if (selection && selection.start === selection.end && (event.key === 'Backspace' || event.key === 'Delete')) {
-					const chip = segments(value, tokens).find(
+					const chip = segments(value, tokenMap).find(
 						(segment) => segment.token && (event.key === 'Backspace' ? segment.end === selection.start : segment.start === selection.start),
 					);
 					if (chip) {

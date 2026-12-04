@@ -27,16 +27,19 @@ function cutAt(parts: FlueConversationPart[], join: Join): number | null {
 	return at;
 }
 
-/** Slices kept per reply, so a reply that did not change keeps its rows and its memoized render. */
-const slices = new WeakMap<FlueConversationPart[], Map<string, FlueConversationPart[]>>();
+/** Segments kept per reply, so a reply that did not change keeps its rows and its memoized render. */
+const segmentsCache = new WeakMap<FlueConversationPart[], Map<string, NonNullable<ThreadRow['segment']>>>();
 
-function slice(parts: FlueConversationPart[], from: number, to: number): FlueConversationPart[] {
-	let kept = slices.get(parts);
-	if (!kept) slices.set(parts, (kept = new Map()));
-	const key = `${from}:${to}`;
-	let cut = kept.get(key);
-	if (!cut) kept.set(key, (cut = parts.slice(from, to)));
-	return cut;
+function cachedSegment(parts: FlueConversationPart[], from: number, to: number, key: string, first: boolean, last: boolean): NonNullable<ThreadRow['segment']> {
+	let kept = segmentsCache.get(parts);
+	if (!kept) segmentsCache.set(parts, (kept = new Map()));
+	const cacheKey = `${key}:${from}:${to}:${first}:${last}`;
+	let segment = kept.get(cacheKey);
+	if (!segment) {
+		segment = { key, parts: parts.slice(from, to), first, last };
+		kept.set(cacheKey, segment);
+	}
+	return segment;
 }
 
 /** Each message sent while the agent worked moved into the reply it joined; `answeredBy` is the reply that answered each message. */
@@ -77,11 +80,11 @@ export function placeJoined(messages: FlueConversationMessage[], joins: Join[], 
 		const points = [...at].sort((a, b) => a.at - b.at);
 		let from = 0;
 		points.forEach((point, index) => {
-			rows.push({ message, segment: { key: `${message.id}~${index}`, parts: slice(message.parts, from, point.at), first: index === 0, last: false } });
+			rows.push({ message, segment: cachedSegment(message.parts, from, point.at, `${message.id}~${index}`, index === 0, false) });
 			rows.push({ message: point.message, joined: true });
 			from = point.at;
 		});
-		rows.push({ message, segment: { key: message.id, parts: slice(message.parts, from, message.parts.length), first: false, last: true } });
+		rows.push({ message, segment: cachedSegment(message.parts, from, message.parts.length, message.id, false, true) });
 	}
 	return rows;
 }

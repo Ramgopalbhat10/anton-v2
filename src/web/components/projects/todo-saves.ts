@@ -1,5 +1,5 @@
 import { type QueryClient, useMutationState, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import type { RunOn } from '@/lib/api/sessions';
 import type { SpaceTodo, TodoAttachment } from '@/lib/api/spaces';
@@ -68,90 +68,111 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 	const [failed, setFailed] = useState<Record<string, Failed>>({});
 	const seq = useRef(0);
 
-	const settle = (update: (todos: SpaceTodo[]) => SpaceTodo[]) =>
-		queryClient.setQueryData<{ todos: SpaceTodo[] }>(['space-todos', spaceId], (old) => (old ? { ...old, todos: update(old.todos) } : old));
+	const settle = useCallback(
+		(update: (todos: SpaceTodo[]) => SpaceTodo[]) =>
+			queryClient.setQueryData<{ todos: SpaceTodo[] }>(['space-todos', spaceId], (old) => (old ? { ...old, todos: update(old.todos) } : old)),
+		[queryClient, spaceId],
+	);
 
-	const runCreate = (key: string, draft: TodoDraft) => {
-		setCreated((list) => list.map((item) => (item.key === key ? { ...item, error: null } : item)));
-		void (async () => {
-			try {
-				const attachments = await uploadDraft(spaceId, draft);
-				const todo = await api.createSpaceTodo(spaceId, { title: draft.title, description: draft.description, attachments, threadModel: draft.threadModel, repos: draft.repos, runOn: draft.runOn });
-				settle((todos) => (todos.some((other) => other.id === todo.id) ? todos : [...todos, todo]));
-				setCreated((list) => list.map((item) => (item.key === key ? { ...item, saved: todo } : item)));
-			} catch (error) {
-				setCreated((list) => list.map((item) => (item.key === key ? { ...item, error: messageOf(error) } : item)));
-			}
-		})();
-	};
+	const runCreate = useCallback(
+		(key: string, draft: TodoDraft) => {
+			setCreated((list) => list.map((item) => (item.key === key ? { ...item, error: null } : item)));
+			void (async () => {
+				try {
+					const attachments = await uploadDraft(spaceId, draft);
+					const todo = await api.createSpaceTodo(spaceId, { title: draft.title, description: draft.description, attachments, threadModel: draft.threadModel, repos: draft.repos, runOn: draft.runOn });
+					settle((todos) => (todos.some((other) => other.id === todo.id) ? todos : [...todos, todo]));
+					setCreated((list) => list.map((item) => (item.key === key ? { ...item, saved: todo } : item)));
+				} catch (error) {
+					setCreated((list) => list.map((item) => (item.key === key ? { ...item, error: messageOf(error) } : item)));
+				}
+			})();
+		},
+		[settle, spaceId],
+	);
 
-	const create = (draft: TodoDraft) => {
-		const key = `pending_${++seq.current}`;
-		const now = new Date().toISOString();
-		const todo: SpaceTodo = {
-			id: key,
-			spaceId,
-			title: draft.title.trim(),
-			description: draft.description.trim(),
-			attachments: shownFiles(draft),
-			threadModel: draft.threadModel,
-			repos: draft.repos,
-			runOn: draft.runOn,
-			status: 'open',
-			assignee: null,
-			createdBy: 'user',
-			threads: 0,
-			createdAt: now,
-			updatedAt: now,
-			completedAt: null,
-		};
-		setCreated((list) => [...list, { key, todo, draft, error: null, saved: null }]);
-		runCreate(key, draft);
-	};
+	const create = useCallback(
+		(draft: TodoDraft) => {
+			const key = `pending_${++seq.current}`;
+			const now = new Date().toISOString();
+			const todo: SpaceTodo = {
+				id: key,
+				spaceId,
+				title: draft.title.trim(),
+				description: draft.description.trim(),
+				attachments: shownFiles(draft),
+				threadModel: draft.threadModel,
+				repos: draft.repos,
+				runOn: draft.runOn,
+				status: 'open',
+				assignee: null,
+				createdBy: 'user',
+				threads: 0,
+				createdAt: now,
+				updatedAt: now,
+				completedAt: null,
+			};
+			setCreated((list) => [...list, { key, todo, draft, error: null, saved: null }]);
+			runCreate(key, draft);
+		},
+		[runCreate, spaceId],
+	);
 
 	/** Lays `change` over the card now and sends `send` for it; a failure puts the card back and offers to try again. */
-	const run = (todo: SpaceTodo, change: Change, send: () => Promise<SpaceTodo | null>, hidden = false) => {
-		const n = ++seq.current;
-		setFailed((all) => without(all, todo.id));
-		setEdited((all) => ({ ...all, [todo.id]: { seq: n, change: { ...all[todo.id]?.change, ...change }, hidden: hidden || Boolean(all[todo.id]?.hidden), savedAt: null } }));
-		void send().then(
-			(saved) => {
-				settle((todos) => (saved ? todos.map((other) => (other.id === saved.id ? saved : other)) : todos.filter((other) => other.id !== todo.id)));
-				setEdited((all) => (all[todo.id]?.seq === n ? { ...all, [todo.id]: { ...all[todo.id]!, savedAt: saved?.updatedAt ?? '' } } : all));
-			},
-			(error: unknown) => {
-				setEdited((all) => (all[todo.id]?.seq === n ? without(all, todo.id) : all));
-				setFailed((all) => ({ ...all, [todo.id]: { message: messageOf(error), retry: () => run(todo, change, send, hidden) } }));
-			},
-		);
-	};
+	const run = useCallback(
+		(todo: SpaceTodo, change: Change, send: () => Promise<SpaceTodo | null>, hidden = false) => {
+			const n = ++seq.current;
+			setFailed((all) => without(all, todo.id));
+			setEdited((all) => ({ ...all, [todo.id]: { seq: n, change: { ...all[todo.id]?.change, ...change }, hidden: hidden || Boolean(all[todo.id]?.hidden), savedAt: null } }));
+			void send().then(
+				(saved) => {
+					settle((todos) => (saved ? todos.map((other) => (other.id === saved.id ? saved : other)) : todos.filter((other) => other.id !== todo.id)));
+					setEdited((all) => (all[todo.id]?.seq === n ? { ...all, [todo.id]: { ...all[todo.id]!, savedAt: saved?.updatedAt ?? '' } } : all));
+				},
+				(error: unknown) => {
+					setEdited((all) => (all[todo.id]?.seq === n ? without(all, todo.id) : all));
+					setFailed((all) => ({ ...all, [todo.id]: { message: messageOf(error), retry: () => run(todo, change, send, hidden) } }));
+				},
+			);
+		},
+		[settle],
+	);
 
-	const edit = (todo: SpaceTodo, draft: TodoDraft) => {
-		const before = todo.threadModel;
-		const after = draft.threadModel;
-		const modelChange = before?.model === after?.model && before?.reasoning === after?.reasoning ? {} : { threadModel: after };
-		const repoChange = todo.repos.join() === draft.repos.join() ? {} : { repos: draft.repos };
-		const runOnChange = todo.runOn === draft.runOn ? {} : { runOn: draft.runOn };
-		run(todo, { title: draft.title.trim(), description: draft.description.trim(), attachments: shownFiles(draft), ...modelChange, ...repoChange, ...runOnChange }, async () => {
-			const attachments = await uploadDraft(spaceId, draft);
-			return api.editSpaceTodo(spaceId, todo.id, { title: draft.title, description: draft.description, attachments, ...modelChange, ...repoChange, ...runOnChange });
-		});
-	};
+	const edit = useCallback(
+		(todo: SpaceTodo, draft: TodoDraft) => {
+			const before = todo.threadModel;
+			const after = draft.threadModel;
+			const modelChange = before?.model === after?.model && before?.reasoning === after?.reasoning ? {} : { threadModel: after };
+			const repoChange = todo.repos.join() === draft.repos.join() ? {} : { repos: draft.repos };
+			const runOnChange = todo.runOn === draft.runOn ? {} : { runOn: draft.runOn };
+			run(todo, { title: draft.title.trim(), description: draft.description.trim(), attachments: shownFiles(draft), ...modelChange, ...repoChange, ...runOnChange }, async () => {
+				const attachments = await uploadDraft(spaceId, draft);
+				return api.editSpaceTodo(spaceId, todo.id, { title: draft.title, description: draft.description, attachments, ...modelChange, ...repoChange, ...runOnChange });
+			});
+		},
+		[run, spaceId],
+	);
 
 	/** Set back to open, a to-do leaves whoever had it, as the server does. */
-	const setStatus = (todo: SpaceTodo, status: 'open' | 'done') =>
-		run(todo, status === 'open' ? { status, assignee: null, completedAt: null } : { status, completedAt: new Date().toISOString() }, () => api.editSpaceTodo(spaceId, todo.id, { status }));
+	const setStatus = useCallback(
+		(todo: SpaceTodo, status: 'open' | 'done') =>
+			run(todo, status === 'open' ? { status, assignee: null, completedAt: null } : { status, completedAt: new Date().toISOString() }, () => api.editSpaceTodo(spaceId, todo.id, { status })),
+		[run, spaceId],
+	);
 
-	const remove = (todo: SpaceTodo) =>
-		run(
-			todo,
-			{},
-			async () => {
-				await api.deleteSpaceTodo(spaceId, todo.id);
-				return null;
-			},
-			true,
-		);
+	const remove = useCallback(
+		(todo: SpaceTodo) =>
+			run(
+				todo,
+				{},
+				async () => {
+					await api.deleteSpaceTodo(spaceId, todo.id);
+					return null;
+				},
+				true,
+			),
+		[run, spaceId],
+	);
 
 	const todos = useMemo(() => {
 		const shown: SpaceTodo[] = [];
@@ -179,25 +200,33 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 		});
 	}, [serverTodos]);
 
-	const stateOf = (todo: SpaceTodo): TodoSave | undefined => {
-		const item = created.find((other) => other.key === todo.id || other.saved?.id === todo.id);
-		if (item && !item.saved) {
-			return {
-				pending: true,
-				saving: item.error === null,
-				error: item.error,
-				retry: () => runCreate(item.key, item.draft),
-				dismiss: () => setCreated((list) => list.filter((other) => other.key !== item.key)),
-			};
-		}
-		const failure = failed[todo.id];
-		if (failure) return { pending: false, saving: false, error: failure.message, retry: failure.retry, dismiss: () => setFailed((all) => without(all, todo.id)) };
-		const over = edited[todo.id];
-		if (over && over.savedAt === null) return { pending: false, saving: true, error: null };
-		return undefined;
-	};
+	const stateOf = useCallback(
+		(todo: SpaceTodo): TodoSave | undefined => {
+			const item = created.find((other) => other.key === todo.id || other.saved?.id === todo.id);
+			if (item && !item.saved) {
+				return {
+					pending: true,
+					saving: item.error === null,
+					error: item.error,
+					retry: () => runCreate(item.key, item.draft),
+					dismiss: () => setCreated((list) => list.filter((other) => other.key !== item.key)),
+				};
+			}
+			const failure = failed[todo.id];
+			if (failure) return { pending: false, saving: false, error: failure.message, retry: failure.retry, dismiss: () => setFailed((all) => without(all, todo.id)) };
+			const over = edited[todo.id];
+			if (over && over.savedAt === null) return { pending: false, saving: true, error: null };
+			return undefined;
+		},
+		[created, failed, edited, runCreate],
+	);
 
-	return { todos, create, edit, setStatus, remove, stateOf, isStartingThread: (id: string) => threadStarts.includes(id) };
+	const isStartingThread = useCallback((id: string) => threadStarts.includes(id), [threadStarts]);
+
+	return useMemo(
+		() => ({ todos, create, edit, setStatus, remove, stateOf, isStartingThread }),
+		[todos, create, edit, setStatus, remove, stateOf, isStartingThread],
+	);
 }
 
 export type TodoSaves = ReturnType<typeof useTodoSaves>;

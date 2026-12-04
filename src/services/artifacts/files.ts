@@ -70,9 +70,13 @@ async function pushedHead(session: SessionRecord, repo: string): Promise<string 
 
 async function context(id: string): Promise<Context> {
 	const session = await getSessionRecord(id);
-	const project = session && (await getProject(session.projectId));
-	if (!session || (session.projectId && !project)) throw new NotFoundError('Session not found');
-	const [machine, checkpoint] = await Promise.all([liveMachine(id), readCheckpoint(id)]);
+	if (!session) throw new NotFoundError('Session not found');
+	const [project, machine, checkpoint] = await Promise.all([
+		getProject(session.projectId),
+		liveMachine(id),
+		session.checkpointAt ? readCheckpoint(id) : Promise.resolve(null),
+	]);
+	if (session.projectId && !project) throw new NotFoundError('Session not found');
 	const source: Source = machine ? 'live' : checkpoint ? 'saved' : 'base';
 	return {
 		id,
@@ -87,15 +91,36 @@ async function context(id: string): Promise<Context> {
 	};
 }
 
+const BASE_TREE_CACHE_LIMIT = 64;
+const baseTreeCache = new Map<string, Promise<string[]>>();
+
 async function baseTree(repo: string, sha: string): Promise<string[]> {
 	if (!repo) return [];
-	const { store, git } = getProviders();
-	const key = `trees/${repo}/${sha}.json`;
-	const cached = await store.get(key);
-	if (cached) return JSON.parse(text(cached)) as string[];
-	const paths = await git.tree(repo, sha);
-	await store.put(key, JSON.stringify(paths), 'application/json');
-	return paths;
+	const cacheKey = `${repo}:${sha}`;
+	const hit = baseTreeCache.get(cacheKey);
+	if (hit) {
+		baseTreeCache.delete(cacheKey);
+		baseTreeCache.set(cacheKey, hit);
+		return [...(await hit)];
+	}
+	const pending = (async () => {
+		const { store, git } = getProviders();
+		const key = `trees/${repo}/${sha}.json`;
+		const cached = await store.get(key);
+		if (cached) return JSON.parse(text(cached)) as string[];
+		const paths = await git.tree(repo, sha);
+		await store.put(key, JSON.stringify(paths), 'application/json');
+		return paths;
+	})().catch((err) => {
+		if (baseTreeCache.get(cacheKey) === pending) baseTreeCache.delete(cacheKey);
+		throw err;
+	});
+	if (baseTreeCache.size >= BASE_TREE_CACHE_LIMIT) {
+		const oldest = baseTreeCache.keys().next().value;
+		if (oldest !== undefined) baseTreeCache.delete(oldest);
+	}
+	baseTreeCache.set(cacheKey, pending);
+	return [...(await pending)];
 }
 
 function overlay(paths: string[], files: FileChange[]): string[] {
@@ -140,9 +165,30 @@ async function savedOrBase(ctx: Context, path: string): Promise<Uint8Array> {
 
 export async function readFile(id: string, rawPath: string): Promise<Uint8Array> {
 	const path = safeRelativePath(rawPath);
-	const ctx = await context(id);
-	if (!ctx.machine) return savedOrBase(ctx, path);
-	return readMachineFile(ctx.machine, `${repoDir(ctx.machine)}/${path}`);
+	const session = await getSessionRecord(id);
+	if (!session) throw new NotFoundError('Session not found');
+	const [project, machine] = await Promise.all([getProject(session.projectId), liveMachine(id)]);
+	if (session.projectId && !project) throw new NotFoundError('Session not found');
+	if (machine) return readMachineFile(machine, `${repoDir(machine)}/${path}`);
+	const repo = project?.repoFullName ?? '';
+	const [checkpoint, pushedSha] = await Promise.all([
+		session.checkpointAt ? readCheckpoint(id) : Promise.resolve(null),
+		session.pushedSha ? Promise.resolve(session.pushedSha) : pushedHead(session, repo),
+	]);
+	return savedOrBase(
+		{
+			id,
+			repo,
+			baseSha: session.baseSha,
+			pushedSha,
+			branch: session.branch,
+			baseBranch: session.baseBranch,
+			checkpoint,
+			machine: null,
+			source: checkpoint ? 'saved' : 'base',
+		},
+		path,
+	);
 }
 
 function markPushed(log: LogEntry[], pushedSha: string | null): LogEntry[] {
@@ -246,9 +292,8 @@ export async function changesView(id: string, scope: ChangesScope = 'unpushed'):
 	const header = { source: ctx.source, at: ctx.checkpoint?.at ?? null, branch: ctx.branch, baseBranch: ctx.baseBranch, scope };
 	if (ctx.machine) {
 		const pushedSha = ctx.pushedSha && (await hasCommit(ctx.machine, ctx.pushedSha)) ? ctx.pushedSha : null;
-		const diff = await changes(ctx.machine, ctx.baseSha, scope === 'unpushed' ? pushedSha : null);
-		const log = scope === 'unpushed' ? diff.log : (await changes(ctx.machine, ctx.baseSha, pushedSha)).log;
-		return { ...header, pushedSha, patch: diff.patch, log };
+		const diff = await changes(ctx.machine, ctx.baseSha, scope === 'unpushed' ? pushedSha : null, pushedSha);
+		return { ...header, pushedSha, patch: diff.patch, log: diff.log };
 	}
 	const patch = scope === 'unpushed' ? await savedUnpushed(ctx) : await readCheckpointPatch(id);
 	return { ...header, pushedSha: ctx.pushedSha, patch, log: markPushed(ctx.checkpoint?.log ?? [], ctx.pushedSha) };

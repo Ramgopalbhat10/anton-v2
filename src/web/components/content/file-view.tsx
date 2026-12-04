@@ -2,7 +2,7 @@ import type { File as PierreFileClass, FileContents, PostRenderPhase, SelectedLi
 import { File as PierreFile } from '@pierre/diffs/react';
 import { useQuery } from '@tanstack/react-query';
 import { Code, Eye, Folder, FolderOpen } from '@/lib/icons';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DocumentMarkdown } from '@/components/content/document-markdown';
 import { DiffScrollContainer } from '@/components/content/diff-scroll-container';
 import { FileIcon } from '@/components/marks/file-icons';
@@ -14,10 +14,20 @@ import { ANTON_DIFF_UNSAFE_CSS, AURA_DIFF_THEMES, DiffWorkerProvider } from '@/l
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
-type TreeNode = { name: string; path: string; children: Map<string, TreeNode>; file: boolean };
+type TreeNode = { name: string; path: string; children: Map<string, TreeNode>; sorted: TreeNode[]; file: boolean };
+
+function sortNodeChildren(children: Map<string, TreeNode>): TreeNode[] {
+	return [...children.values()].sort((a, b) => Number(a.file) - Number(b.file) || a.name.localeCompare(b.name));
+}
+
+function sortTree(node: TreeNode) {
+	if (node.file || node.children.size === 0) return;
+	node.sorted = sortNodeChildren(node.children);
+	for (const child of node.sorted) sortTree(child);
+}
 
 export function buildTree(paths: string[]): TreeNode {
-	const root: TreeNode = { name: '', path: '', children: new Map(), file: false };
+	const root: TreeNode = { name: '', path: '', children: new Map(), sorted: [], file: false };
 	for (const path of paths) {
 		let node = root;
 		const parts = path.split('/').filter(Boolean);
@@ -25,12 +35,13 @@ export function buildTree(paths: string[]): TreeNode {
 			const isFile = index === parts.length - 1;
 			let child = node.children.get(part);
 			if (!child) {
-				child = { name: part, path: parts.slice(0, index + 1).join('/'), children: new Map(), file: isFile };
+				child = { name: part, path: parts.slice(0, index + 1).join('/'), children: new Map(), sorted: [], file: isFile };
 				node.children.set(part, child);
 			}
 			node = child;
 		});
 	}
+	sortTree(root);
 	return root;
 }
 
@@ -46,11 +57,7 @@ export function compactTree(node: TreeNode): TreeNode {
 		}
 		children.set(key, folded.file ? folded : compactTree(folded));
 	}
-	return { ...node, children };
-}
-
-function sorted(node: TreeNode) {
-	return [...node.children.values()].sort((a, b) => Number(a.file) - Number(b.file) || a.name.localeCompare(b.name));
+	return { ...node, children, sorted: sortNodeChildren(children) };
 }
 
 export const STATUS_TONE: Record<string, string> = {
@@ -73,7 +80,7 @@ export function StatusChip({ status }: { status: string }) {
 	);
 }
 
-export function Branch({
+export const Branch = memo(function Branch({
 	node,
 	selected,
 	depth,
@@ -95,7 +102,7 @@ export function Branch({
 }) {
 	return (
 		<div className={cn('flex flex-col gap-px', depth > 0 && 'ml-[13px] border-l border-(--line) pl-1')}>
-			{sorted(node).map((child) => {
+			{node.sorted.map((child) => {
 				const status = statusOf?.(child.path, !child.file);
 				if (child.file) {
 					return (
@@ -141,7 +148,7 @@ export function Branch({
 			})}
 		</div>
 	);
-}
+});
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 	if (a.length !== b.length) return false;

@@ -11,6 +11,7 @@ export const taskQueries = {
 	waiting: (id: string) => queryOptions({ queryKey: ['waiting', id], queryFn: () => api.waiting(id) }),
 	joins: (id: string) => queryOptions({ queryKey: ['joins', id], queryFn: () => api.joins(id) }),
 	files: (id: string) => queryOptions({ queryKey: ['files', id], queryFn: () => api.files(id) }),
+	file: (id: string, path: string) => ({ queryKey: ['file', id, path], queryFn: () => api.file(id, path) }),
 	outputs: (id: string) => queryOptions({ queryKey: ['outputs', id], queryFn: () => api.outputs(id) }),
 	now: (id: string) => queryOptions({ queryKey: ['now', id], queryFn: () => api.now(id) }),
 	fallback: (id: string) => queryOptions({ queryKey: ['fallback', id], queryFn: () => api.fallbackModel(id) }),

@@ -25,10 +25,20 @@ export function usePlugins() {
 	return useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
 }
 
-export function usePluginMutation<T>(run: (input: T) => Promise<{ plugins: Plugin[] }>) {
+export function usePluginMutation<T>(run: (input: T) => Promise<{ plugins: Plugin[] }>, optimistic?: (plugins: Plugin[], input: T) => Plugin[]) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: run,
+		onMutate: async (input) => {
+			if (!optimistic) return undefined;
+			await queryClient.cancelQueries({ queryKey: ['plugins'] });
+			const prev = queryClient.getQueryData<PluginsView>(['plugins']);
+			if (prev) queryClient.setQueryData<PluginsView>(['plugins'], { ...prev, plugins: optimistic(prev.plugins, input) });
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['plugins'], prev);
+		},
 		onSuccess: (result) => {
 			queryClient.setQueryData<PluginsView>(['plugins'], (current) => current && { ...current, plugins: result.plugins });
 			void queryClient.invalidateQueries({ queryKey: ['catalog'] });
@@ -127,8 +137,14 @@ function SkillChips({ plugin }: { plugin: Plugin }) {
 }
 
 function InstalledCard({ plugin }: { plugin: Plugin }) {
-	const toggle = usePluginMutation((enabled: boolean) => api.setPluginEnabled(plugin.id, enabled));
-	const remove = usePluginMutation(() => api.removePlugin(plugin.id));
+	const toggle = usePluginMutation(
+		(enabled: boolean) => api.setPluginEnabled(plugin.id, enabled),
+		(plugins, enabled) => plugins.map((item) => (item.id === plugin.id ? { ...item, enabled } : item)),
+	);
+	const remove = usePluginMutation(
+		() => api.removePlugin(plugin.id),
+		(plugins) => plugins.filter((item) => item.id !== plugin.id),
+	);
 	// Installed from a file on the Artifacts page: it opens as installed (its SKILL.md and scripts), and is removed here (the file stays).
 	const added = plugin.source.repo === ADDED_FILES;
 	return (

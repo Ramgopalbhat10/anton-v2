@@ -217,4 +217,15 @@ describe('Markdown', () => {
 		const trailingParagraph = markdownBlocks(afterTable).at(-1)!;
 		expect(streamingParseIntervalMs(trailingParagraph.length)).toBe(0);
 	});
+
+	it('splits around fenced <script>, HTML comments, and link definitions while keeping unfenced spanning blocks whole', () => {
+		const fenced = 'Intro paragraph.\n\n```html\n<script>alert(1)</script>\n<!-- hidden inside code -->\n```\n\n~~~\n[ref]: https://example.com\n~~~\n\nClosing paragraph.';
+		const blocks = markdownBlocks(fenced);
+		expect(blocks.length).toBeGreaterThan(1);
+		expect(inBlocks(fenced)).toBe(whole(fenced));
+		// An HTML comment after a closing fence still keeps the document whole.
+		const afterFence = 'Before.\n\n```js\nconst x = 1;\n```\n\n<!-- trailing note -->\n\nAfter.';
+		expect(markdownBlocks(afterFence)).toEqual([afterFence]);
+		expect(inBlocks(afterFence)).toBe(whole(afterFence));
+	});
 });

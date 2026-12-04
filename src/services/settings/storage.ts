@@ -31,21 +31,42 @@ function surplusHistory(objects: StoredObject[]): StoredObject[] {
 	return entries.filter((object) => dropped.has(object.key.replace(/\.(json|patch)$/, '')));
 }
 
+const STORAGE_CONCURRENCY = 16;
+
+async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+	let index = 0;
+	const workers = Math.min(limit, items.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (index < items.length) await fn(items[index++]!);
+		}),
+	);
+}
+
 /** A manifest that cannot be read keeps everything, as nothing is known to be unused. */
 async function referencedBlobs(store: ObjectStore, manifests: StoredObject[]): Promise<Set<string> | null> {
 	const used = new Set<string>();
-	for (const manifest of manifests) {
-		const bytes = await store.get(manifest.key);
-		if (!bytes) continue;
-		let checkpoint: Checkpoint;
-		try {
-			checkpoint = JSON.parse(text(bytes)) as Checkpoint;
-		} catch {
-			return null;
-		}
-		for (const file of checkpoint.files ?? []) if (file.blob) used.add(file.blob);
-	}
-	return used;
+	let corrupt = false;
+	let index = 0;
+	const workers = Math.min(STORAGE_CONCURRENCY, manifests.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (!corrupt && index < manifests.length) {
+				const manifest = manifests[index++]!;
+				const bytes = await store.get(manifest.key);
+				if (!bytes || corrupt) continue;
+				let checkpoint: Checkpoint;
+				try {
+					checkpoint = JSON.parse(text(bytes)) as Checkpoint;
+				} catch {
+					corrupt = true;
+					return;
+				}
+				for (const file of checkpoint.files ?? []) if (file.blob) used.add(file.blob);
+			}
+		}),
+	);
+	return corrupt ? null : used;
 }
 
 /** Read while no checkpoint is being written, so none is in use unseen. */
@@ -69,10 +90,10 @@ export async function cleanUpStorage(now = Date.now()): Promise<CleanupResult> {
 	);
 	const surplus = [...bySession.values()].flatMap(surplusHistory);
 	const dropped = new Set([...orphaned, ...surplus].map((object) => object.key));
-	for (const object of [...orphaned, ...surplus]) await store.remove(object.key);
+	await mapLimit([...orphaned, ...surplus], STORAGE_CONCURRENCY, (object) => store.remove(object.key));
 	const unused = await whileNoCheckpointIsWritten(async () => {
 		const found = await unusedBlobs(store, dropped, now);
-		for (const blob of found) await store.remove(blob.key);
+		await mapLimit(found, STORAGE_CONCURRENCY, (blob) => store.remove(blob.key));
 		return found;
 	});
 	const removing = [...orphaned, ...surplus, ...unused];

@@ -2,7 +2,7 @@ import { type UseFlueAgentResult, useFlueAgent } from '@flue/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Check, ChevronRight, FileDiff, GitBranch, PanelRight } from '@/lib/icons';
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ReadNotificationsOf } from '@/components/shell/notifications';
 import { MenuButton } from '@/components/kit/nav';
 import { Badge, DiffStat, Icon, IconBtn } from '@/components/kit/signal';
@@ -189,6 +189,63 @@ function useTaskAgent(sessionId: string): WindowedAgent {
 	return useMemo(() => ({ ...agent, status, sendMessage }), [agent, status, sendMessage]);
 }
 
+const TaskConversation = memo(function TaskConversation({
+	sessionId,
+	centerVisible,
+	open,
+	leading,
+	renaming,
+	onRenamingChange,
+	onShowPanel,
+	onOpenWorkspace,
+	sendRef,
+}: {
+	sessionId: string;
+	centerVisible: boolean;
+	open: boolean;
+	leading?: ReactNode;
+	renaming: boolean;
+	onRenamingChange: (renaming: boolean) => void;
+	onShowPanel: (name: PanelName, quietly?: boolean) => void;
+	onOpenWorkspace: () => void;
+	sendRef: React.MutableRefObject<(text: string) => Promise<void>>;
+}) {
+	const session = useQuery(taskQueries.session(sessionId));
+	const agent = useTaskAgent(sessionId);
+	const status = statusFor(agent);
+	sendRef.current = agent.sendMessage;
+
+	// When the agent hands work to its browser or computer subagent, show that panel so its work can be watched.
+	// On a phone it is only picked, so the conversation you are reading stays in view.
+	const watching = handingTo(agent.messages[agent.messages.length - 1]);
+	useEffect(() => {
+		if (watching) onShowPanel(watching, true);
+	}, [watching, onShowPanel]);
+
+	const sessionData = session.data;
+	const askForPullRequest = useCallback(() => {
+		if (sessionData) void agent.sendMessage(pullRequestAsk(sessionData));
+	}, [agent.sendMessage, sessionData]);
+
+	return (
+		/* Hidden rather than unmounted while the workspace is expanded, so the conversation keeps its draft, scroll and stream. */
+		<div className={cn('min-h-0 min-w-0 flex-1 flex-col', !centerVisible ? 'hidden @min-[700px]/workspace:invisible @min-[700px]/workspace:flex' : open ? 'hidden @min-[700px]/workspace:flex' : 'flex')}>
+			<TaskHeader
+				session={sessionData}
+				status={status}
+				leading={leading}
+				workspaceOpen={open}
+				renaming={renaming}
+				onRenamingChange={onRenamingChange}
+				onShowPanel={onShowPanel}
+				onOpenWorkspace={onOpenWorkspace}
+				onAskForPullRequest={askForPullRequest}
+			/>
+			<Thread sessionId={sessionId} agent={agent} />
+		</div>
+	);
+});
+
 export function TaskWorkspace({
 	sessionId,
 	panels,
@@ -206,9 +263,6 @@ export function TaskWorkspace({
 	const [expanded, setExpanded] = useState(false);
 	const [closingExpanded, setClosingExpanded] = useState(false);
 	const [renaming, setRenaming] = useState(false);
-	const session = useQuery(taskQueries.session(sessionId));
-	const agent = useTaskAgent(sessionId);
-	const status = statusFor(agent);
 	const { tabs, active } = panels;
 	const change = usePanelChange(panels, onPanelsChange);
 	// On a phone the workspace covers the conversation, so it shows only once you open it here; the saved choice is the wide screen's.
@@ -245,14 +299,7 @@ export function TaskWorkspace({
 
 	useEffect(() => {
 		if (panelRequest) showPanel(panelRequest);
-	}, [panelRequest]);
-
-	// When the agent hands work to its browser or computer subagent, show that panel so its work can be watched.
-	// On a phone it is only picked, so the conversation you are reading stays in view.
-	const watching = handingTo(agent.messages[agent.messages.length - 1]);
-	useEffect(() => {
-		if (watching) showPanel(watching, true);
-	}, [watching]);
+	}, [panelRequest, showPanel]);
 
 	const [covered, setCovered] = useState(expanded);
 	useEffect(() => {
@@ -265,11 +312,8 @@ export function TaskWorkspace({
 	}, [expanded]);
 	const centerVisible = !(open && covered);
 	const slide = usePaneSlide(open);
-	const send = useCallback((text: string) => agent.sendMessage(text), [agent.sendMessage]);
-	const sessionData = session.data;
-	const askForPullRequest = useCallback(() => {
-		if (sessionData) void agent.sendMessage(pullRequestAsk(sessionData));
-	}, [agent.sendMessage, sessionData]);
+	const sendRef = useRef<(text: string) => Promise<void>>(async () => undefined);
+	const send = useCallback((text: string) => sendRef.current(text), []);
 
 	return (
 		<SendToAgent.Provider value={send}>
@@ -278,21 +322,17 @@ export function TaskWorkspace({
 				{/* One worker pool for the thread's diff cards and every workspace tab, so switching panels keeps warm highlight caches instead of booting a pool per tab. Nested providers share this singleton. */}
 				<DiffWorkerProvider>
 					<div className="@container/workspace relative flex min-h-0 min-w-0 flex-1">
-						{/* Hidden rather than unmounted while the workspace is expanded, so the conversation keeps its draft, scroll and stream. */}
-						<div className={cn('min-h-0 min-w-0 flex-1 flex-col', !centerVisible ? 'hidden @min-[700px]/workspace:invisible @min-[700px]/workspace:flex' : open ? 'hidden @min-[700px]/workspace:flex' : 'flex')}>
-							<TaskHeader
-								session={sessionData}
-								status={status}
-								leading={leading}
-								workspaceOpen={open}
-								renaming={renaming}
-								onRenamingChange={setRenaming}
-								onShowPanel={showPanel}
-								onOpenWorkspace={openWorkspace}
-								onAskForPullRequest={askForPullRequest}
-							/>
-							<Thread sessionId={sessionId} agent={agent} />
-						</div>
+						<TaskConversation
+							sessionId={sessionId}
+							centerVisible={centerVisible}
+							open={open}
+							leading={leading}
+							renaming={renaming}
+							onRenamingChange={setRenaming}
+							onShowPanel={showPanel}
+							onOpenWorkspace={openWorkspace}
+							sendRef={sendRef}
+						/>
 						{slide ? (
 							<PaneSlideContext.Provider value={slide}>
 								<VmPanel

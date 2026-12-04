@@ -56,3 +56,19 @@ test('a quiet stream gets a comment line, and stops when the page goes', async (
 	await new Promise((resolve) => setTimeout(resolve, 10));
 	assert.equal(written.length, count, 'nothing is written once the page has gone');
 });
+
+test('a burst of changes for the same task while a write is in flight coalesces to the newest update', async () => {
+	const { stream, written } = slowStream(40);
+	const done = streamChanges(stream, 5_000);
+	// Start a slow write so subsequent queued updates buffer in the pending map.
+	announce({ kind: 'now', id: 'burst', now: { what: 'thinking', tool: null, detail: null, chars: 0, since: '2026-10-15T07:00:00.000Z' } });
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	announce({ kind: 'now', id: 'burst', now: { what: 'writing', tool: 'write', detail: 'a.ts', chars: 10, since: '2026-10-15T07:00:01.000Z' } });
+	announce({ kind: 'now', id: 'burst', now: { what: 'writing', tool: 'write', detail: 'a.ts', chars: 99, since: '2026-10-15T07:00:02.000Z' } });
+	await new Promise((resolve) => setTimeout(resolve, 140));
+	const events = written.map((entry) => JSON.parse(entry.text) as { kind: string; id: string; now: { chars: number } | null });
+	assert.equal(events.length, 2);
+	assert.equal(events[1].now?.chars, 99);
+	stream.abort();
+	await done;
+});

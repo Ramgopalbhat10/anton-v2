@@ -20,6 +20,7 @@ import { getProject } from '../../db/projects.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import type { FileHit } from '../../core/ports.ts';
+import type { SessionRecord } from '../../core/types.ts';
 import { getProviders } from '../../providers/index.ts';
 import { ADDED_FILES } from '../artifacts/added-files.ts';
 import { readOutput } from '../git/checkpoints.ts';
@@ -521,8 +522,8 @@ function repoContext(repo: string, sha: string): Promise<RepoContext> {
 /** The agent renders synchronously; filled before every message. */
 const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[] }>();
 
-export async function primeSkills(id: string): Promise<void> {
-	const session = await getSessionRecord(id);
+export async function primeSkills(id: string, preloaded?: SessionRecord | null): Promise<void> {
+	const session = preloaded !== undefined ? preloaded : await getSessionRecord(id);
 	const project = session && (await getProject(session.projectId));
 	if (!session || (session.projectId && !project)) return;
 	// A chat has no repository, so only the installed plugins' skills.

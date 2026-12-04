@@ -4,7 +4,7 @@ import { announce } from '../../core/changes.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { THREAD_STATES, type ThreadState } from '../../core/thread-state.ts';
 import { getProject, listProjects } from '../../db/projects.ts';
-import { appendBrief, getSessionRecord, requeueHandedBriefs, settleBrief, takeBrief, updateSession } from '../../db/sessions.ts';
+import { appendBrief, getSessionRecord, listSpaceThreadRecords, requeueHandedBriefs, settleBrief, takeBrief, updateSession } from '../../db/sessions.ts';
 import { type Autonomy, deleteSpaceRecord, getSpace, insertSpace, listSpaces, type Space, type SpaceState, setSpaceRepos, spaceSpend, touchSpace, updateSpace } from '../../db/spaces.ts';
 import { noteSending, stopAgent } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
@@ -13,7 +13,7 @@ import { startOfToday } from '../models/budget.ts';
 import { logProblem } from '../../core/log.ts';
 import { findModel } from '../models/models.ts';
 import { readOutputFile, storedOutputs } from '../artifacts/files.ts';
-import { createSession, deleteSession, getSession, listThreads, stopSession } from '../tasks/sessions.ts';
+import { createSession, deleteSession, getSession, listThreads, present as presentSession, runningKeys, stopSession } from '../tasks/sessions.ts';
 import { keepThreadFiles } from './space-files.ts';
 import { deletedThreads, noteDeleted } from './deleted-threads.ts';
 
@@ -31,23 +31,43 @@ export type SpaceView = Space & {
 
 const emptyCounts = () => Object.fromEntries(THREAD_STATES.map((state) => [state, 0])) as Record<ThreadState, number>;
 
-async function present(space: Space, threads?: Session[]): Promise<SpaceView> {
-	const [list, repos] = await Promise.all([threads ?? listThreads(space.id), Promise.all(space.repoIds.map((id) => getProject(id)))]);
+async function present(space: Space, threads?: Session[], projectMap?: Map<string, Project>): Promise<SpaceView> {
+	const [list, repos] = await Promise.all([
+		threads ?? listThreads(space.id),
+		projectMap
+			? Promise.resolve(space.repoIds.map((id) => projectMap.get(id) ?? null))
+			: Promise.all(space.repoIds.map((id) => getProject(id))),
+	]);
 	const counts = emptyCounts();
-	for (const thread of list) if (thread.threadState) counts[thread.threadState] += 1;
-	const times = list.map((thread) => thread.checkpointAt ?? thread.createdAt);
+	let latest = space.updatedAt;
+	for (const thread of list) {
+		if (thread.threadState) counts[thread.threadState] += 1;
+		const at = thread.checkpointAt ?? thread.createdAt;
+		if (at > latest) latest = at;
+	}
 	return {
 		...space,
 		repos: repos.flatMap((repo) => (repo ? [{ id: repo.id, repoFullName: repo.repoFullName, defaultBranch: repo.defaultBranch }] : [])),
 		counts,
 		threads: list.length,
-		activeAt: [space.updatedAt, ...times].sort().pop() ?? space.createdAt,
+		activeAt: latest || space.createdAt,
 	};
 }
 
 export async function spacesView(): Promise<SpaceView[]> {
-	const spaces = await listSpaces();
-	return (await Promise.all(spaces.map((space) => present(space)))).sort((a, b) => b.activeAt.localeCompare(a.activeAt));
+	const [spaces, projects, records, running] = await Promise.all([listSpaces(), listProjects(), listSpaceThreadRecords(), runningKeys()]);
+	const projectMap = new Map(projects.map((project) => [project.id, project]));
+	const threadsBySpace = new Map<string, Session[]>();
+	for (const record of records) {
+		if (!record.spaceId) continue;
+		const presented = presentSession(record, running);
+		const list = threadsBySpace.get(record.spaceId);
+		if (list) list.push(presented);
+		else threadsBySpace.set(record.spaceId, [presented]);
+	}
+	return (await Promise.all(spaces.map((space) => present(space, threadsBySpace.get(space.id) ?? [], projectMap)))).sort((a, b) =>
+		a.activeAt < b.activeAt ? 1 : a.activeAt > b.activeAt ? -1 : 0,
+	);
 }
 
 async function existing(id: string): Promise<Space> {
@@ -57,7 +77,8 @@ async function existing(id: string): Promise<Space> {
 }
 
 export async function spaceView(id: string): Promise<SpaceView> {
-	return present(await existing(id));
+	const [space, threads, projects] = await Promise.all([existing(id), listThreads(id), listProjects()]);
+	return present(space, threads, new Map(projects.map((project) => [project.id, project])));
 }
 
 /** Only repositories Anton already knows, so every thread can start on one. */

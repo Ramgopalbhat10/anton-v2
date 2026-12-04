@@ -150,8 +150,10 @@ export async function spendByMinute(since: Date): Promise<Array<{ minute: string
 export type NewSession = Pick<SessionRecord, 'id' | 'projectId' | 'title' | 'model' | 'reasoning' | 'branch' | 'baseBranch' | 'baseSha' | 'planMode'> &
 	Partial<Pick<SessionRecord, 'spaceId' | 'brief' | 'review' | 'automationId' | 'route' | 'runOn'>> & { prUrl?: string };
 
-/** A chat has no repository, and a task whose repository is gone is left out. */
-const SELECT = "SELECT s.*, p.repo_full_name AS repo FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE (s.project_id = '' OR p.id IS NOT NULL)";
+/** A chat has no repository, and a task whose repository is gone is left out; todos_json and joins_json are kept apart and read on demand. */
+const SESSION_COLUMNS =
+	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input, s.last_input_at, s.asking, s.plan, s.space_id, s.resolved_at, s.stopped_at, s.brief, s.handing_brief, s.last_reply, s.reported_state, s.review_json, s.automation_id, s.run_on';
+const SELECT = `SELECT ${SESSION_COLUMNS}, p.repo_full_name AS repo FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE (s.project_id = '' OR p.id IS NOT NULL)`;
 
 export async function insertSession(session: NewSession): Promise<void> {
 	const db = await appDb();
@@ -189,6 +191,32 @@ export async function listThreadRecords(spaceId: string): Promise<SessionRecord[
 	return result.rows.map((row) => toRecord(row as Row));
 }
 
+export async function listSpaceThreadRecords(): Promise<SessionRecord[]> {
+	const db = await appDb();
+	const result = await db.execute(`${SELECT} AND s.space_id IS NOT NULL AND s.base_sha IS NOT NULL ORDER BY s.created_at DESC`);
+	return result.rows.map((row) => toRecord(row as Row));
+}
+
+export async function listSessionsWithPr(): Promise<SessionRecord[]> {
+	const db = await appDb();
+	const result = await db.execute(`${SELECT} AND s.base_sha IS NOT NULL AND s.pr_url IS NOT NULL ORDER BY s.created_at DESC`);
+	return result.rows.map((row) => toRecord(row as Row));
+}
+
+export async function listSessionSummaries(): Promise<Array<{ id: string; title: string; spaceId: string | null; projectId: string; repo: string }>> {
+	const db = await appDb();
+	const result = await db.execute(
+		"SELECT s.id, s.title, s.space_id, s.project_id, p.repo_full_name AS repo FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.base_sha IS NOT NULL ORDER BY s.created_at DESC",
+	);
+	return result.rows.map((row) => ({
+		id: String(row.id),
+		title: String(row.title),
+		spaceId: optional(row.space_id),
+		projectId: row.project_id ? String(row.project_id) : '',
+		repo: String(row.repo ?? ''),
+	}));
+}
+
 export async function listSessionRecords(): Promise<SessionRecord[]> {
 	const db = await appDb();
 	const result = await db.execute(`${SELECT} AND s.base_sha IS NOT NULL ORDER BY s.created_at DESC`);
@@ -199,6 +227,15 @@ export async function getSessionRecord(id: string): Promise<SessionRecord | null
 	const db = await appDb();
 	const result = await db.execute({ sql: `${SELECT} AND s.id = ?`, args: [id] });
 	return result.rows[0] ? toRecord(result.rows[0] as Row) : null;
+}
+
+export async function sessionExists(id: string): Promise<boolean> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: "SELECT 1 FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.id = ? LIMIT 1",
+		args: [id],
+	});
+	return result.rows.length > 0;
 }
 
 const columns = {
@@ -232,6 +269,8 @@ const columns = {
 	runOn: 'run_on',
 } as const;
 
+const META_ONLY = new Set(['title', 'pinnedAt', 'model', 'reasoning', 'routeJson', 'planMode']);
+
 /** `failed: false` clears either failure; `failure` sets one. */
 export type SessionUpdate = Partial<{ [K in keyof typeof columns]: string | null }> & { failed?: false; failure?: Failure; planMode?: boolean };
 
@@ -252,7 +291,11 @@ export async function updateSession(id: string, update: SessionUpdate): Promise<
 	if (sets.length === 0) return;
 	const db = await appDb();
 	await db.execute({ sql: `UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`, args: [...args, id] });
-	announce({ kind: 'task', id, what: 'state' });
+	const metaOnly =
+		update.failure === undefined &&
+		update.failed === undefined &&
+		entries.every(([key]) => META_ONLY.has(key));
+	announce({ kind: 'task', id, what: metaOnly ? 'meta' : 'state' });
 }
 
 /*
@@ -333,7 +376,7 @@ export async function deleteSessionRecord(id: string): Promise<void> {
 	const db = await appDb();
 	await db.batch(
 		[
-			...['DELETE FROM sessions WHERE id = ?', 'DELETE FROM pages WHERE session_id = ?', 'DELETE FROM output_index WHERE session_id = ?', 'DELETE FROM deleted_outputs WHERE session_id = ?', 'DELETE FROM mail_approvals WHERE session_id = ?', 'DELETE FROM response_traces WHERE session_id = ?', 'DELETE FROM pull_requests WHERE session_id = ?', 'DELETE FROM task_gate_state WHERE session_id = ?', 'DELETE FROM review_findings WHERE session_id = ?'].map((sql) => ({ sql, args: [id] })),
+			...['DELETE FROM sessions WHERE id = ?', 'DELETE FROM pages WHERE session_id = ?', 'DELETE FROM output_index WHERE session_id = ?', 'DELETE FROM deleted_outputs WHERE session_id = ?', 'DELETE FROM mail_approvals WHERE session_id = ?', 'DELETE FROM response_traces WHERE session_id = ?', 'DELETE FROM pull_requests WHERE session_id = ?', 'DELETE FROM task_gate_state WHERE session_id = ?', 'DELETE FROM review_findings WHERE session_id = ?', 'DELETE FROM review_runs WHERE session_id = ?', 'DELETE FROM tool_approvals WHERE session_id = ?'].map((sql) => ({ sql, args: [id] })),
 			{ sql: 'INSERT OR REPLACE INTO deleted_sessions (session_id, deleted_at) VALUES (?, ?)', args: [id, new Date().toISOString()] },
 		],
 		'write',

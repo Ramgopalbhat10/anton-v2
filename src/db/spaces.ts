@@ -74,7 +74,13 @@ async function reposBySpace(): Promise<Map<string, string[]>> {
 	const db = await appDb();
 	const result = await db.execute('SELECT space_id, project_id FROM space_repos ORDER BY position');
 	const repos = new Map<string, string[]>();
-	for (const row of result.rows) repos.set(String(row.space_id), [...(repos.get(String(row.space_id)) ?? []), String(row.project_id)]);
+	for (const row of result.rows) {
+		const spaceId = String(row.space_id);
+		const projectId = String(row.project_id);
+		const list = repos.get(spaceId);
+		if (list) list.push(projectId);
+		else repos.set(spaceId, [projectId]);
+	}
 	return repos;
 }
 

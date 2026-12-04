@@ -24,8 +24,8 @@ import {
 	Wallet,
 	X,
 } from '@/lib/icons';
-import { useEffect, useMemo, useState } from 'react';
-import { CATEGORIES, useNotifications } from '@/components/shell/notifications';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CATEGORIES, optimisticReadNotifications, useNotifications } from '@/components/shell/notifications';
 import { Markdown } from '@/components/content/markdown';
 import { StatusDot } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
@@ -122,6 +122,10 @@ export function InboxPage() {
 
 	const read = useMutation({
 		mutationFn: (which: Parameters<typeof api.readNotifications>[0]) => api.readNotifications(which),
+		onMutate: (which) => optimisticReadNotifications(queryClient, which),
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['notifications'], prev);
+		},
 		onSuccess: (view) => queryClient.setQueryData(['notifications'], view),
 	});
 
@@ -162,16 +166,33 @@ export function InboxPage() {
 		return task ? repoShort(task) : 'Task';
 	};
 
-	const openRow = (notification: AppNotification) => {
-		if (!notification.read) read.mutate({ ids: [notification.id] });
-		void navigate({ to: notification.url });
-	};
+	const markRead = read.mutate;
+	const openRow = useCallback(
+		(notification: AppNotification) => {
+			if (!notification.read) markRead({ ids: [notification.id] });
+			void navigate({ to: notification.url });
+		},
+		[markRead, navigate],
+	);
 
-	const pick = (notification: AppNotification) => {
-		setSelectedId(notification.id);
-		setCursor(shown.findIndex((row) => row.id === notification.id));
-		if (onePane) openRow(notification);
-	};
+	const shownRef = useRef(shown);
+	shownRef.current = shown;
+	const pickedRef = useRef(picked);
+	pickedRef.current = picked;
+
+	const pick = useCallback(
+		(notification: AppNotification) => {
+			setSelectedId(notification.id);
+			setCursor(shownRef.current.findIndex((row) => row.id === notification.id));
+			if (onePane) openRow(notification);
+		},
+		[onePane, openRow],
+	);
+
+	const toggleRowRead = useCallback(
+		(notification: AppNotification) => markRead({ ids: [notification.id], read: !notification.read }),
+		[markRead],
+	);
 
 	// J and K move through the rows as the filters leave them; Enter goes where the picked one leads.
 	useEffect(() => {
@@ -181,18 +202,18 @@ export function InboxPage() {
 			if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
 			if (event.key === 'j' || event.key === 'J' || event.key === 'ArrowDown') {
 				event.preventDefault();
-				setCursor((at) => Math.min(shown.length - 1, at + 1));
+				setCursor((at) => Math.min(shownRef.current.length - 1, at + 1));
 			} else if (event.key === 'k' || event.key === 'K' || event.key === 'ArrowUp') {
 				event.preventDefault();
 				setCursor((at) => Math.max(-1, at - 1));
-			} else if (event.key === 'Enter' && picked) {
+			} else if (event.key === 'Enter' && pickedRef.current) {
 				event.preventDefault();
-				openRow(picked);
+				openRow(pickedRef.current);
 			}
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	});
+	}, [openRow]);
 
 	useEffect(() => {
 		if (cursor < 0 || cursor >= shown.length) return;
@@ -305,8 +326,8 @@ export function InboxPage() {
 											notification={notification}
 											where={where(notification)}
 											on={!onePane && picked?.id === notification.id}
-											onPick={() => pick(notification)}
-											onToggleRead={() => read.mutate({ ids: [notification.id], read: !notification.read })}
+											onPick={pick}
+											onToggleRead={toggleRowRead}
 										/>
 									))}
 								</ul>
@@ -346,7 +367,7 @@ function KindMark({ kind, size = 14 }: { kind: NotificationKind; size?: number }
 	return <Icon icon={look.icon} size={size} className={look.color} />;
 }
 
-function Row({
+const Row = memo(function Row({
 	notification,
 	where,
 	on,
@@ -356,16 +377,16 @@ function Row({
 	notification: AppNotification;
 	where: string;
 	on: boolean;
-	onPick: () => void;
-	onToggleRead: () => void;
+	onPick: (notification: AppNotification) => void;
+	onToggleRead: (notification: AppNotification) => void;
 }) {
 	const look = LOOK[notification.kind];
 	const preview = plainPreview(notification.body);
 	return (
-		<li id={`inbox-row-${notification.id}`} className="group/row relative not-first:border-t not-first:border-(--line)">
+		<li id={`inbox-row-${notification.id}`} className="cv-row-tall group/row relative not-first:border-t not-first:border-(--line)">
 			<button
 				type="button"
-				onClick={onPick}
+				onClick={() => onPick(notification)}
 				aria-current={on || undefined}
 				className={cn(
 					'flex min-h-[52px] w-full items-start gap-2.5 px-3.5 pt-[9px] pb-2 text-left outline-none transition-colors duration-(--t-fast) focus-visible:shadow-(--focus-inset)',
@@ -401,12 +422,12 @@ function Row({
 				icon={notification.read ? CircleDot : Check}
 				size="xs"
 				label={notification.read ? 'Mark unread' : 'Mark read'}
-				onClick={onToggleRead}
+				onClick={() => onToggleRead(notification)}
 				className="absolute top-2 right-2.5 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
 			/>
 		</li>
 	);
-}
+});
 
 function Detail({
 	notification,

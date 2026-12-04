@@ -7,6 +7,7 @@ const RICH = /(https?:\/\/[^\s<>"'`]+)|(^\/[\w-]+(?=\s|$))|((?:^|(?<=\s))@[^\s@]
 const TRAILING = /[.,;:!?'")\]}]+$/;
 
 export function richRanges(text: string): RichRange[] {
+	if (!text.includes('://') && !text.includes('@') && !text.startsWith('/')) return [];
 	const ranges: RichRange[] = [];
 	for (const match of text.matchAll(RICH)) {
 		const kind: RichKind = match[1] ? 'link' : match[2] ? 'command' : 'file';

@@ -141,9 +141,10 @@ export function mobileApi(agents: AgentRouter, coordinators?: AgentRouter) {
 		return c.json({ messages: await transcript(coordinators, c.req.param('id')) });
 	});
 
-	app.get('/models', async (c) =>
-		c.json({ models: await listModels(), default: await defaultModel(), pinned: await pinnedModels(), enabled: await enabledPickerModels() }),
-	);
+	app.get('/models', async (c) => {
+		const [models, def, pinned, enabled] = await Promise.all([listModels(), defaultModel(), pinnedModels(), enabledPickerModels()]);
+		return c.json({ models, default: def, pinned, enabled });
+	});
 
 	return app;
 }

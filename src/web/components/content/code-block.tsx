@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Check, Copy } from '@/lib/icons';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, memo, useEffect, useMemo, useState } from 'react';
 import { IconBtn } from '@/components/kit/signal';
 import { hashText, highlight } from '@/lib/highlight';
 import { cn } from '@/lib/utils';
@@ -9,9 +9,10 @@ import { cn } from '@/lib/utils';
 export function useSettled<T>(value: T, delay = 250): T {
 	const [settled, setSettled] = useState(value);
 	useEffect(() => {
+		if (settled === value) return;
 		const timer = setTimeout(() => setSettled(value), delay);
 		return () => clearTimeout(timer);
-	}, [value, delay]);
+	}, [settled, value, delay]);
 	return settled;
 }
 
@@ -33,7 +34,7 @@ export function CopyButton({ text, label = 'Copy', className }: { text: string; 
 	);
 }
 
-export function CodeBlock({ code, language, className, source = false }: { code: string; language?: string; className?: string; source?: boolean }) {
+export const CodeBlock = memo(function CodeBlock({ code, language, className, source = false }: { code: string; language?: string; className?: string; source?: boolean }) {
 	const text = source ? code.replace(/\r\n?/g, '\n') : code.replace(/\n$/, '');
 	const settled = useSettled(text);
 	const textId = useMemo(() => hashText(settled), [settled]);
@@ -95,4 +96,4 @@ export function CodeBlock({ code, language, className, source = false }: { code:
 			</pre>
 		</div>
 	);
-}
+});

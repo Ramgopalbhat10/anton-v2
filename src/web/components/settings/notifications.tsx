@@ -75,7 +75,19 @@ function ThisDevice({ view, thisDevice }: { view: PushView; thisDevice: string |
 
 function WhatYouHear({ view }: { view: PushView }) {
 	const queryClient = useQueryClient();
-	const save = useMutation({ mutationFn: api.savePushOptions, onSuccess: (next) => queryClient.setQueryData(['push'], next) });
+	const save = useMutation({
+		mutationFn: api.savePushOptions,
+		onMutate: async (patch) => {
+			await queryClient.cancelQueries({ queryKey: ['push'] });
+			const prev = queryClient.getQueryData<PushView>(['push']);
+			if (prev) queryClient.setQueryData<PushView>(['push'], { ...prev, ...patch });
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['push'], prev);
+		},
+		onSuccess: (next) => queryClient.setQueryData(['push'], next),
+	});
 	return (
 		<Block
 			title="What you hear about"
@@ -104,7 +116,19 @@ function WhatYouHear({ view }: { view: PushView }) {
 
 function Devices({ view, thisDevice }: { view: PushView; thisDevice: string | null | undefined }) {
 	const queryClient = useQueryClient();
-	const remove = useMutation({ mutationFn: api.removePushDevice, onSuccess: (next) => queryClient.setQueryData(['push'], next) });
+	const remove = useMutation({
+		mutationFn: api.removePushDevice,
+		onMutate: async (id) => {
+			await queryClient.cancelQueries({ queryKey: ['push'] });
+			const prev = queryClient.getQueryData<PushView>(['push']);
+			if (prev) queryClient.setQueryData<PushView>(['push'], { ...prev, devices: prev.devices.filter((d) => d.id !== id) });
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['push'], prev);
+		},
+		onSuccess: (next) => queryClient.setQueryData(['push'], next),
+	});
 	return (
 		<Block title="Devices" icon={MonitorSmartphone} help="Phones and browsers with notifications on." info="Removing one stops its notifications.">
 			{view.devices.length === 0 ? (

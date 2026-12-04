@@ -1,5 +1,5 @@
 import { File as FileGlyph, FileArchive, FileCode, FileImage, FileSpreadsheet, FileText, type IconComponent, Paperclip, Presentation, X } from '@/lib/icons';
-import { type ClipboardEvent, type DragEvent, useCallback, useRef, useState } from 'react';
+import { type ClipboardEvent, type DragEvent, useCallback, useMemo, useRef, useState } from 'react';
 import { Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import type { AttachmentRef } from '../../../core/attachments';
 import { uniqueUploadNames } from '../../../core/upload-name';
@@ -173,16 +173,19 @@ export function useAttachments({ imagesAsFiles = false, overflowImagesAsFiles = 
 		},
 		[attach],
 	);
-	const dropZone = {
-		onDragOver: (event: DragEvent<HTMLElement>) => {
-			if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-		},
-		onDrop: (event: DragEvent<HTMLElement>) => {
-			if (!event.dataTransfer.files.length) return;
-			event.preventDefault();
-			void attach([...event.dataTransfer.files]);
-		},
-	};
+	const dropZone = useMemo(
+		() => ({
+			onDragOver: (event: DragEvent<HTMLElement>) => {
+				if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+			},
+			onDrop: (event: DragEvent<HTMLElement>) => {
+				if (!event.dataTransfer.files.length) return;
+				event.preventDefault();
+				void attach([...event.dataTransfer.files]);
+			},
+		}),
+		[attach],
+	);
 	const take = useCallback(() => {
 		const taken = latest.current;
 		setState({ images: [], files: [], notice: null, noticeWave: 0 });
@@ -196,25 +199,38 @@ export function useAttachments({ imagesAsFiles = false, overflowImagesAsFiles = 
 			files: uniqueFiles([...taken.files, ...current.files]),
 		}));
 	}, []);
+	const removeImage = useCallback(
+		(id: string) => setState((current) => ({ ...current, images: current.images.filter((image) => image.id !== id) })),
+		[],
+	);
+	const removeFile = useCallback(
+		(id: string) => setState((current) => ({ ...current, files: current.files.filter((file) => file.id !== id) })),
+		[],
+	);
 	const limitError = images.length > MAX_IMAGES ? `Remove ${images.length - MAX_IMAGES} image${images.length - MAX_IMAGES === 1 ? '' : 's'} to send (up to ${MAX_IMAGES} per message).` : files.length > MAX_FILES ? `Remove ${files.length - MAX_FILES} file${files.length - MAX_FILES === 1 ? '' : 's'} to send (up to ${MAX_FILES} per message).` : null;
-	return {
-		images,
-		files,
-		reading,
-		notice,
-		limitError,
-		setNotice,
-		attach,
-		addImages,
-		onPaste,
-		dropZone,
-		take,
-		restore,
-		removeImage: (id: string) => setState((current) => ({ ...current, images: current.images.filter((image) => image.id !== id) })),
-		removeFile: (id: string) => setState((current) => ({ ...current, files: current.files.filter((file) => file.id !== id) })),
-		count: images.length + files.length,
-		full: images.length >= MAX_IMAGES && files.length >= MAX_FILES,
-	};
+	const count = images.length + files.length;
+	const full = images.length >= MAX_IMAGES && files.length >= MAX_FILES;
+	return useMemo(
+		() => ({
+			images,
+			files,
+			reading,
+			notice,
+			limitError,
+			setNotice,
+			attach,
+			addImages,
+			onPaste,
+			dropZone,
+			take,
+			restore,
+			removeImage,
+			removeFile,
+			count,
+			full,
+		}),
+		[images, files, reading, notice, limitError, setNotice, attach, addImages, onPaste, dropZone, take, restore, removeImage, removeFile, count, full],
+	);
 }
 
 /** A picture's thumbnail, waiting to be sent or saved already. */

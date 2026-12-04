@@ -87,6 +87,24 @@ export async function listFindingRecords(sessionId: string): Promise<FindingReco
 	return result.rows.map((row) => toRecord(row as Row));
 }
 
+export async function listFindingsForSessions(sessionIds: string[]): Promise<Map<string, FindingRecord[]>> {
+	const bySession = new Map<string, FindingRecord[]>();
+	if (sessionIds.length === 0) return bySession;
+	const db = await appDb();
+	for (let at = 0; at < sessionIds.length; at += 400) {
+		const slice = sessionIds.slice(at, at + 400);
+		const marks = slice.map(() => '?').join(', ');
+		const result = await db.execute({ sql: `SELECT * FROM review_findings WHERE session_id IN (${marks}) ORDER BY number`, args: slice });
+		for (const row of result.rows) {
+			const record = toRecord(row as Row);
+			const list = bySession.get(record.sessionId);
+			if (list) list.push(record);
+			else bySession.set(record.sessionId, [record]);
+		}
+	}
+	return bySession;
+}
+
 /** Pull request reviews' findings since `since`, across every task, each with its task's repository. */
 export async function listPullFindingsSince(since: Date): Promise<Array<FindingRecord & { repo: string | null }>> {
 	const db = await appDb();

@@ -66,11 +66,15 @@ async function stored(name: string): Promise<SignIn> {
 	return ((await getMcpSignIn(name)) as SignIn | null) ?? {};
 }
 
-export async function signInView(name: string): Promise<McpSignInView> {
-	const signIn = await stored(name);
+export function signInViewFrom(raw: unknown): McpSignInView {
+	const signIn = (raw as SignIn | null) ?? {};
 	const clientId = signIn.pasted ? (signIn.client?.client_id ?? null) : null;
 	if (signIn.problem) return { state: 'needed', since: signIn.signedInAt ?? null, problem: signIn.problem, clientId, pastedClient: Boolean(signIn.pasted) };
 	return { state: signIn.tokens ? 'signed-in' : 'none', since: signIn.signedInAt ?? null, problem: null, clientId, pastedClient: Boolean(signIn.pasted) };
+}
+
+export async function signInView(name: string): Promise<McpSignInView> {
+	return signInViewFrom(await stored(name));
 }
 
 /** Each leg of a sign-in (and each renewal) works on a copy of what is kept, saved back once the leg is done. */

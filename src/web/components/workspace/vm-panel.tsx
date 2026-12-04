@@ -19,6 +19,26 @@ import { type PanelName, panels } from '@/components/workspace/panels';
  * Each panel takes only the task's id and keeps itself current, so it is memoized: streaming a reply never re-renders a
  * file tree. Most panels load their code on first open, so xterm and noVNC download only when used.
  */
+const PANEL_LOADERS: Partial<Record<PanelName, () => Promise<unknown>>> = {
+	PR: () => import('@/components/workspace/pr-tab'),
+	Agents: () => import('@/components/workspace/agents-tab'),
+	Terminal: () => import('@/components/workspace/terminal-tab'),
+	Files: () => import('@/components/workspace/files-tab'),
+	Preview: () => import('@/components/workspace/preview-tab'),
+	Browser: () => import('@/components/workspace/browser-tab'),
+	Computer: () => import('@/components/workspace/computer-tab'),
+	History: () => import('@/components/workspace/history-tab'),
+};
+
+const preloadedPanels = new Set<PanelName>();
+function preloadPanel(name: PanelName) {
+	if (preloadedPanels.has(name)) return;
+	const load = PANEL_LOADERS[name];
+	if (!load) return;
+	preloadedPanels.add(name);
+	void load().catch(() => preloadedPanels.delete(name));
+}
+
 const PrTab = lazy(() => import('@/components/workspace/pr-tab').then((module) => ({ default: module.PrTab })));
 const AgentsTab = lazy(() => import('@/components/workspace/agents-tab').then((module) => ({ default: module.AgentsTab })));
 const TerminalTab = lazy(() => import('@/components/workspace/terminal-tab').then((module) => ({ default: module.TerminalTab })));
@@ -120,6 +140,7 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 							on={current === name}
 							mark={<Icon icon={panels.find((panel) => panel.name === name)!.icon} size={13} />}
 							onSelect={() => onActiveChange(name)}
+							onIntent={() => preloadPanel(name)}
 							onClose={() => close(name)}
 							closeLabel={`Close ${name}`}
 						>
@@ -141,6 +162,8 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 								return (
 									<div key={panel.name} className="group/row flex items-center gap-0.5">
 										<MenuPrimitive.Item
+											onMouseEnter={() => preloadPanel(panel.name)}
+											onFocus={() => preloadPanel(panel.name)}
 											onSelect={() => show(panel.name)}
 											className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-inner px-2 outline-none data-highlighted:bg-(--bg-active)"
 										>
@@ -202,6 +225,8 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 								type="button"
 								key={panel.name}
 								title={panel.desc}
+								onMouseEnter={() => preloadPanel(panel.name)}
+								onFocus={() => preloadPanel(panel.name)}
 								onClick={() => show(panel.name)}
 								className="group/panel flex h-7 items-center gap-2 rounded-control px-2 text-left text-body font-medium text-(--text-2) outline-none hover:bg-(--bg-hover) hover:text-(--text) focus-visible:shadow-(--focus)"
 							>

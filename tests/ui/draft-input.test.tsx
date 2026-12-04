@@ -76,5 +76,21 @@ describe('draft editing', () => {
 		expect(screen.getByRole('status').textContent).toBe('/deploy see https://example.com/ba and @docs/x.md');
 		expect(box.querySelector('[data-rich="link"]')!.textContent).toBe('https://example.com/ba');
 	});
+
+	it('keeps the existing text node intact during plain typing without tearing down DOM children', async () => {
+		render(<Editor initial="hello" />);
+		const box = screen.getByRole('textbox');
+		const initialNode = box.firstChild;
+		expect(initialNode?.nodeType).toBe(Node.TEXT_NODE);
+		box.focus();
+		const range = document.createRange();
+		range.setStart(initialNode!, 5);
+		range.collapse(true);
+		window.getSelection()?.removeAllRanges();
+		window.getSelection()?.addRange(range);
+		await userEvent.keyboard(' world');
+		expect(screen.getByRole('status').textContent).toBe('hello world');
+		expect(box.firstChild).toBe(initialNode);
+	});
 });
 

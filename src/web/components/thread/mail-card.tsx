@@ -34,12 +34,24 @@ export const MailSendCard = memo(function MailSendCard({ sessionId, approvalId }
 	const approval = approvals.data?.approvals.find((item) => item.id === approvalId);
 	const decide = useMutation({
 		mutationFn: (send: boolean) => api.decideMail(sessionId, approvalId, send),
+		onMutate: async (send) => {
+			await queryClient.cancelQueries({ queryKey: ['mail', sessionId] });
+			const prev = queryClient.getQueryData<{ approvals: MailApproval[] }>(['mail', sessionId]);
+			if (!send && prev) {
+				queryClient.setQueryData<{ approvals: MailApproval[] }>(['mail', sessionId], {
+					approvals: prev.approvals.map((item) => (item.id === approvalId ? { ...item, state: 'declined' } : item)),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['mail', sessionId], prev);
+		},
 		onSuccess: (next) => {
 			queryClient.setQueryData<{ approvals: MailApproval[] }>(['mail', sessionId], (current) =>
 				current ? { approvals: current.approvals.map((item) => (item.id === next.id ? next : item)) } : current,
 			);
 		},
-		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['mail', sessionId] }),
 	});
 	if (!approval) {
 		return approvals.isPending ? (

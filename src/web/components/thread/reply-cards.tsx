@@ -11,6 +11,7 @@ import { Badge, Btn, Icon } from "@/components/kit/signal";
 import { MergeBox, MergeMethodMenu, mergeLabel, type MergeMethod } from '@/components/workspace/pr-merge';
 import { field } from "@/components/thread/tool-describe";
 import { api } from "@/lib/api";
+import { taskQueries } from "@/lib/task-queries";
 import { cn } from "@/lib/utils";
 
 export type ReplyActions = { send: (text: string) => void; busy: boolean };
@@ -218,10 +219,7 @@ export const PullRequestCard = memo(function PullRequestCard({
   url: string;
   title: string;
 }) {
-  const session = useQuery({
-    queryKey: ["session", sessionId],
-    queryFn: () => api.session(sessionId),
-  });
+  const session = useQuery(taskQueries.session(sessionId));
   const pull = session.data?.prUrl === url ? session.data.pullRequest : null;
   // .in-card lays itself out as a column, so the row is a link inside it.
   return (

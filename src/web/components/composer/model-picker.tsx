@@ -558,15 +558,27 @@ export const ModelPicker = memo(function ModelPicker({
 	const narrowed = activeSource !== ALL || filters.size > 0 || sort !== 'newest';
 
 	const queryClient = useQueryClient();
+	const pinSeq = useRef(0);
 	// The list moves the moment you pin; the server's answer, or a failure, settles it.
 	const pin = useMutation({
 		mutationFn: (pinned: string[]) => api.setPinnedModels(pinned),
-		onMutate: (pinned) => {
+		onMutate: async (pinned) => {
+			const seq = ++pinSeq.current;
+			await queryClient.cancelQueries({ queryKey: ['models'] });
 			const before = queryClient.getQueryData<{ pinned?: string[] }>(['models']);
 			queryClient.setQueryData<typeof models.data>(['models'], (current) => (current ? { ...current, pinned } : current));
-			return before?.pinned;
+			return { pinned: before?.pinned, seq };
 		},
-		onError: (_error, _pinned, before) => queryClient.setQueryData<typeof models.data>(['models'], (current) => (current ? { ...current, pinned: before } : current)),
+		onError: (_error, _pinned, context) => {
+			if (context && context.seq === pinSeq.current) {
+				queryClient.setQueryData<typeof models.data>(['models'], (current) => (current ? { ...current, pinned: context.pinned } : current));
+			}
+		},
+		onSuccess: (updated, _pinned, context) => {
+			if (!context || context.seq === pinSeq.current) {
+				queryClient.setQueryData<typeof models.data>(['models'], (current) => (current ? { ...current, pinned: updated.pinned } : current));
+			}
+		},
 	});
 
 	function togglePin(model: ModelInfo) {

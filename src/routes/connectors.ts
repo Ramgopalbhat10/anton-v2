@@ -30,7 +30,10 @@ app.post('/api/github/webhook', async (c) => {
 	return c.json({ ok: true, tasks: await gitHubDelivery(event, (delivery ?? {}) as Parameters<typeof gitHubDelivery>[1]) });
 });
 
-app.get('/api/connectors', async (c) => c.json({ ...(await connectorsView()), mcpServers: await mcpServersView(), composio: await composioView() }));
+app.get('/api/connectors', async (c) => {
+	const [base, mcpServers, composio] = await Promise.all([connectorsView(), mcpServersView(), composioView()]);
+	return c.json({ ...base, mcpServers, composio });
+});
 app.put('/api/connectors/accounts/:id/client', async (c) => {
 	const input = await body(
 		c,

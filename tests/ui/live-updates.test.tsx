@@ -94,11 +94,16 @@ describe('changing pages while the event stream is up', () => {
 		{ kind: 'general' },
 		{ kind: 'page', id: 'p', path: 'a', version: 1, from: 'x' },
 		...(['threads', 'files', 'settings', 'todos'] as const).map((what) => ({ kind: 'space', id: 'sp', what })),
-		...(['state', 'usage', 'files', 'browser', 'computer', 'subagents', 'todos', 'scripts', 'joins', 'mail', 'approvals', 'pr-metadata', 'settled'] as const).map((what) => ({ kind: 'task', id: 't', what })),
+		...(['state', 'usage', 'files', 'browser', 'computer', 'subagents', 'todos', 'scripts', 'joins', 'mail', 'approvals', 'pr-metadata', 'settled', 'findings', 'meta'] as const).map((what) => ({ kind: 'task', id: 't', what })),
 	] as Parameters<typeof staleFor>[0][];
 
 	it('marks mcp-tools stale on connector change events so open detail views refresh', () => {
 		expect(staleFor({ kind: 'connectors' })).toContainEqual(['mcp-tools']);
+	});
+
+	it('narrows task meta updates to single-row refresh without invalidating full sessions list', () => {
+		expect(staleFor({ kind: 'task', id: 't', what: 'meta' })).toEqual([['session', 't']]);
+		expect(rowsFor({ kind: 'task', id: 't', what: 'meta' })).toEqual(['t']);
 	});
 
 	it('keeps only reads that some server event marks stale', () => {

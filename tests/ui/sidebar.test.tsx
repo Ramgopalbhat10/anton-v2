@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 const { ChatSidebar } = await import('@/components/shell/chat-sidebar');
+const { optimisticStopSandboxes } = await import('@/components/shell/task-actions');
 const { showWorking } = await import('@/lib/working');
 
 const tasks = [
@@ -328,5 +329,24 @@ describe('sidebar', () => {
 		await userEvent.click(screen.getByRole('menuitem', { name: 'Fork into a new task' }));
 		expect(api.forkSession).toHaveBeenCalledWith('idle');
 		await waitFor(() => expect(router.state.location.pathname).toBe('/agents/fork'));
+	});
+
+	it('stops running sandboxes optimistically across caches and rolls back cleanly', () => {
+		const client = new QueryClient();
+		const busy = session({ id: 'busy', title: 'Busy task', status: 'running', working: true });
+		const idle = session({ id: 'idle', title: 'Idle task', status: 'stopped', working: false });
+		client.setQueryData(['sessions'], { sessions: [busy, idle] });
+		client.setQueryData(['session', 'busy'], busy);
+		client.setQueryData(['compute'], { running: [{ id: 'busy' }] });
+
+		const rollback = optimisticStopSandboxes(client, ['busy']);
+		expect(client.getQueryData<{ sessions: typeof tasks }>(['sessions'])?.sessions[0]).toMatchObject({ status: 'stopped', working: false });
+		expect(client.getQueryData<typeof busy>(['session', 'busy'])).toMatchObject({ status: 'stopped', working: false });
+		expect(client.getQueryData<{ running: Array<{ id: string }> }>(['compute'])?.running).toEqual([]);
+
+		rollback();
+		expect(client.getQueryData<{ sessions: typeof tasks }>(['sessions'])?.sessions[0]).toMatchObject({ status: 'running', working: true });
+		expect(client.getQueryData<typeof busy>(['session', 'busy'])).toMatchObject({ status: 'running', working: true });
+		expect(client.getQueryData<{ running: Array<{ id: string }> }>(['compute'])?.running).toEqual([{ id: 'busy' }]);
 	});
 });

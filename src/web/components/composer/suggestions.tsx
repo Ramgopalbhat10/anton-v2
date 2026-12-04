@@ -130,11 +130,12 @@ export function useSuggestions({
 	}
 
 	/** Keep in step with the caret: call from the box's onChange and onSelect. */
-	const track = (element: { selectionStart: number } | number) => {
+	const track = (element: { selectionStart: number } | number, nextText = text) => {
 		const next = typeof element === 'number' ? element : element.selectionStart;
 		// The box tracks on every key up, arrows included: the highlight goes back to the top only when the caret or text moved.
-		if (next === tracked.current.caret && text === tracked.current.text) return;
-		tracked.current = { caret: next, text };
+		if (next === tracked.current.caret && nextText === tracked.current.text) return;
+		tracked.current = { caret: next, text: nextText };
+		if (!found && triggerAt(nextText, Math.min(next, nextText.length)) === null) return;
 		setCaret(next);
 		setActive(0);
 	};
@@ -177,7 +178,8 @@ export function useSuggestions({
 		</div>
 	) : null;
 
-	const tokens = useMemo(
+	const hasTokens = text.includes('@') || text.includes('/');
+	const builtTokens = useMemo(
 		() =>
 			[
 				...(files.data?.paths ?? []).map((path) => ({ value: `@${path}`, label: `@${path.split('/').pop()}`, title: path, kind: 'file' as const })),
@@ -196,5 +198,8 @@ export function useSuggestions({
 			].sort((a, b) => b.value.length - a.value.length),
 		[files.data, commands.data, skills.data],
 	);
+	const tokens = hasTokens ? builtTokens : EMPTY_TOKENS;
 	return { onKeyDown, track, list: list ?? statusList, tokens };
 }
+
+const EMPTY_TOKENS: Array<{ value: string; label: string; title: string; kind: 'file' | 'command' }> = [];

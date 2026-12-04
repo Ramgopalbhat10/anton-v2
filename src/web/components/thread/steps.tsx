@@ -19,9 +19,11 @@ import { NowLabel } from '@/components/thread/waiting';
 
 /* Every streamed chunk gives only the reply being written a new object; the pieces below are memoized on those objects, so a chunk re-renders the reply it lands in and not the whole conversation. */
 
+const EMPTY_SCRIPT_CALLS: ScriptCall[] = [];
+
 const ThoughtRow = memo(function ThoughtRow({ part }: { part: ReasoningPart }) {
 	const [open, setOpen] = useState(false);
-	const words = part.text.trim().split(/\s+/).filter(Boolean).length;
+	const words = part.state === 'streaming' ? 0 : part.text.trim().split(/\s+/).filter(Boolean).length;
 	return (
 		<>
 			<button type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="flex h-[26px] min-w-0 items-center gap-2 rounded-control px-2 text-left outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)">
@@ -48,8 +50,12 @@ function scriptText(input: unknown): string {
 
 /** Read from Anton, as the runtime only has the program and its result; live while it runs. */
 function useScriptCalls(sessionId: string, toolCallId: string, enabled: boolean): ScriptCall[] {
-	const { data } = useQuery({ ...taskQueries.scripts(sessionId), enabled: enabled && Boolean(sessionId) });
-	return data?.scripts[toolCallId] ?? [];
+	const { data } = useQuery({
+		...taskQueries.scripts(sessionId),
+		enabled: enabled && Boolean(sessionId),
+		select: (view) => view.scripts[toolCallId] ?? EMPTY_SCRIPT_CALLS,
+	});
+	return data ?? EMPTY_SCRIPT_CALLS;
 }
 
 function ScriptCalls({ calls }: { calls: ScriptCall[] }) {

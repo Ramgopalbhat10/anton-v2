@@ -37,10 +37,44 @@ function lastRun(automation: Automation): string {
 }
 
 function AutomationRow({ automation }: { automation: Automation }) {
+	const queryClient = useQueryClient();
+	const key = queryKey(automation.projectId);
 	const refresh = useRefresh(automation.projectId);
-	const toggle = useMutation({ mutationFn: (enabled: boolean) => api.setAutomationEnabled(automation.id, enabled), onSettled: refresh });
+	const toggle = useMutation({
+		mutationFn: (enabled: boolean) => api.setAutomationEnabled(automation.id, enabled),
+		onMutate: async (enabled) => {
+			await queryClient.cancelQueries({ queryKey: key });
+			const prev = queryClient.getQueryData<{ automations: Automation[] }>(key);
+			if (prev) {
+				queryClient.setQueryData<{ automations: Automation[] }>(key, {
+					automations: prev.automations.map((item) => (item.id === automation.id ? { ...item, enabled } : item)),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(key, prev);
+		},
+		onSuccess: () => void queryClient.invalidateQueries({ queryKey: key }),
+	});
 	const run = useMutation({ mutationFn: () => api.runAutomation(automation.id), onSettled: refresh });
-	const remove = useMutation({ mutationFn: () => api.deleteAutomation(automation.id), onSettled: refresh });
+	const remove = useMutation({
+		mutationFn: () => api.deleteAutomation(automation.id),
+		onMutate: async () => {
+			await queryClient.cancelQueries({ queryKey: key });
+			const prev = queryClient.getQueryData<{ automations: Automation[] }>(key);
+			if (prev) {
+				queryClient.setQueryData<{ automations: Automation[] }>(key, {
+					automations: prev.automations.filter((item) => item.id !== automation.id),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(key, prev);
+		},
+		onSuccess: () => void queryClient.invalidateQueries({ queryKey: key }),
+	});
 	const [editing, setEditing] = useState(false);
 	const error = automation.lastError ?? (run.error ?? toggle.error ?? remove.error)?.message;
 	if (editing) return <AutomationForm projectId={automation.projectId} automation={automation} onDone={() => setEditing(false)} />;

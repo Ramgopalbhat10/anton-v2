@@ -24,6 +24,13 @@ import { useDraftWake } from '@/lib/wake';
 import { chooseProject, NO_REPO, useProjects } from '@/lib/projects';
 import { parseRouted } from '../../../core/model-route';
 
+let workspaceWarmed = false;
+function warmWorkspace() {
+	if (workspaceWarmed) return;
+	workspaceWarmed = true;
+	void import('@/components/shell/task-workspace');
+}
+
 function RepoPicker({ projects, value, onChange, onAdd }: { projects: Project[]; value?: Project; onChange: (id: string) => void; onAdd: () => void }) {
 	const navigate = useNavigate();
 	return (
@@ -104,8 +111,12 @@ export function AddRepo({ onAdded, onCancel }: { onAdded: (project: Project) => 
 	const add = useMutation({
 		mutationFn: (repo: string) => api.addProject(repo),
 		onSuccess: (project) => {
-			void queryClient.invalidateQueries({ queryKey: ['projects'] });
-			void queryClient.invalidateQueries({ queryKey: ['addable-repos'] });
+			queryClient.setQueryData<{ projects: Project[] }>(['projects'], (current) =>
+				current ? { projects: [project, ...current.projects.filter((item) => item.id !== project.id)] } : { projects: [project] },
+			);
+			queryClient.setQueryData<{ repos: string[] }>(['addable-repos'], (current) =>
+				current ? { repos: current.repos.filter((repo) => repo !== project.repoFullName) } : current,
+			);
 			onAdded(project);
 		},
 	});
@@ -251,6 +262,7 @@ export function Launcher() {
 	const hasContent = prompt.trim().length > 0 || attachments.images.length > 0 || attachments.files.length > 0;
 
 	async function start() {
+		warmWorkspace();
 		if (starting || !projects.isSuccess || !hasContent) return;
 		setStarting(true);
 		// Saved commands are read only for a prompt that starts with one, so any other opens its task without a round trip.
@@ -292,6 +304,7 @@ export function Launcher() {
 						<form
 							hidden={needsSetup}
 							className="home-composer in-enter relative flex flex-col"
+							onFocus={warmWorkspace}
 							onSubmit={(event) => {
 								event.preventDefault();
 								void start();

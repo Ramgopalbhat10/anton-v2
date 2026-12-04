@@ -4,7 +4,7 @@ import type { ReviewOf, RunOn, Session, SessionRecord, SessionStatus } from '../
 import { config } from '../../config.ts';
 import { announce } from '../../core/changes.ts';
 import { getProject } from '../../db/projects.ts';
-import { deleteSessionRecord, getSessionRecord, insertSession, listSessionRecords, listThreadRecords, updateSession, wasDeleted } from '../../db/sessions.ts';
+import { deleteSessionRecord, getSessionRecord, insertSession, listSessionRecords, listThreadRecords, sessionExists, updateSession, wasDeleted } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { isWorking, stopAgent } from './activity.ts';
 import { copyCheckpoint, deleteCheckpoints, saveCheckpoint } from '../git/checkpoints.ts';
@@ -76,8 +76,8 @@ export function routedModels(): string[] {
 	return [...new Set([...registeredRoutedModels(), ...[...choices.values()].map((choice) => routedId(choice.model, choice.route ?? null)).filter((model) => parseRouted(model).route)])];
 }
 
-export async function primeModel(id: string): Promise<void> {
-	const record = await getSessionRecord(id);
+export async function primeModel(id: string, preloaded?: SessionRecord | null): Promise<void> {
+	const record = preloaded === undefined ? await getSessionRecord(id) : preloaded;
 	if (!record) return;
 	const info = await findModel(record.model).catch(() => undefined);
 	const route = routable(record.model) ? record.route : null;
@@ -210,9 +210,14 @@ export async function listThreads(spaceId: string): Promise<Session[]> {
 }
 
 export async function getSession(id: string): Promise<Session> {
-	const record = await getSessionRecord(id);
+	const [record, running] = await Promise.all([getSessionRecord(id), runningKeys()]);
 	if (!record) throw new NotFoundError('Session not found');
-	return present(record, await runningKeys());
+	return present(record, running);
+}
+
+export async function requireSession(id: string): Promise<string> {
+	if (!(await sessionExists(id))) throw new NotFoundError('Session not found');
+	return id;
 }
 
 export async function isRunning(id: string): Promise<boolean> {

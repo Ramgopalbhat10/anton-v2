@@ -713,10 +713,12 @@ function startOfMonth(now = new Date()): Date {
 	return new Date(now.getFullYear(), now.getMonth(), 1);
 }
 
-export async function subscriptionView(provider: SubscriptionProvider): Promise<SubscriptionView> {
+type MonthlySpend = Promise<Awaited<ReturnType<typeof spendBy>>>;
+
+export async function subscriptionView(provider: SubscriptionProvider, sharedSpent?: () => MonthlySpend): Promise<SubscriptionView> {
 	const current = await stored(provider.id);
 	const attempt = attempts.get(provider.id);
-	const models = await withTokens(current.models, current.enabledModels);
+	const models = await withTokens(current.models, current.enabledModels, sharedSpent);
 	return {
 		id: provider.id,
 		name: provider.name,
@@ -745,15 +747,24 @@ export async function subscriptionView(provider: SubscriptionProvider): Promise<
 	};
 }
 
-async function withTokens(models: SubscriptionModel[], enabledModels: string[]): Promise<SubscriptionView['models']> {
+async function withTokens(models: SubscriptionModel[], enabledModels: string[], sharedSpent?: () => MonthlySpend): Promise<SubscriptionView['models']> {
 	// Usage is logged under `<gateway>/<model>`, the way tasks name the plan's models.
-	const spent = models.length ? await spendBy('model', startOfMonth()).catch(() => []) : [];
-	const tokensOf = (id: string) => spent.find((row) => row.key === id)?.tokens ?? 0;
+	const spent = models.length ? await (sharedSpent ? sharedSpent() : spendBy('model', startOfMonth()).catch(() => [])) : [];
+	const tokensMap = new Map(spent.map((row) => [row.key, row.tokens]));
+	const tokensOf = (id: string) => tokensMap.get(id) ?? 0;
+	const variantsOf = new Map<string, SubscriptionModel[]>();
+	for (const model of models) {
+		const base = model.variant?.of;
+		if (!base) continue;
+		const list = variantsOf.get(base);
+		if (list) list.push(model);
+		else variantsOf.set(base, [model]);
+	}
 	const enabled = new Set(enabledModels);
 	return models
 		.filter((model) => !model.variant)
 		.map(({ id, name, contextLength, vision, reasoning, defaultReasoning }) => {
-			const variants = models.filter((model) => model.variant?.of === id);
+			const variants = variantsOf.get(id) ?? [];
 			const contexts = [...new Set(variants.flatMap((model) => (model.variant?.context ? [model.variant.context.toUpperCase()] : [])))];
 			return {
 				id,
@@ -769,12 +780,15 @@ async function withTokens(models: SubscriptionModel[], enabledModels: string[]):
 		});
 }
 
-export async function runtimeView(runtime: AgentRuntime): Promise<SubscriptionView> {
+export async function runtimeView(runtime: AgentRuntime, sharedSpent?: () => MonthlySpend): Promise<SubscriptionView> {
 	const [current, status] = await Promise.all([stored(runtime.id), runtime.status()]);
 	const attempt = runtimeAttempts.get(runtime.id);
-	const [models, windows] = status.signedIn
-		? await Promise.all([withTokens(await freshModels(runtimePlan(runtime), current), current.enabledModels), runtime.windows?.() ?? Promise.resolve(null)])
-		: [[], null];
+	const [models, windows, isolation, oauthClient] = await Promise.all([
+		status.signedIn ? freshModels(runtimePlan(runtime), current).then((list) => withTokens(list, current.enabledModels, sharedSpent)) : Promise.resolve([]),
+		status.signedIn ? (runtime.windows?.() ?? Promise.resolve(null)) : Promise.resolve(null),
+		runtime.isolation ? runtime.isolation().catch(() => null) : Promise.resolve(null),
+		runtime.oauthClient ? runtime.oauthClient.get().then((client) => client ?? { clientId: '', clientSecret: '' }) : Promise.resolve(null),
+	]);
 	return {
 		id: runtime.id,
 		name: runtime.name,
@@ -800,8 +814,8 @@ export async function runtimeView(runtime: AgentRuntime): Promise<SubscriptionVi
 		keyPage: null,
 		keyHint: null,
 		windows,
-		isolation: runtime.isolation ? await runtime.isolation().catch(() => null) : null,
-		oauthClient: runtime.oauthClient ? ((await runtime.oauthClient.get()) ?? { clientId: '', clientSecret: '' }) : null,
+		isolation,
+		oauthClient,
 	};
 }
 
@@ -821,11 +835,13 @@ function planWindows(plan: Pick<KeyPlan, 'id' | 'name' | 'windows'>, key: string
 	return windows;
 }
 
-export async function keyView(plan: KeyPlan): Promise<SubscriptionView> {
+export async function keyView(plan: KeyPlan, sharedSpent?: () => MonthlySpend): Promise<SubscriptionView> {
 	const current = await stored(plan.id);
 	const connected = Boolean(current.key);
 	const [models, windows] = await Promise.all([
-		connected && current.enabled ? withTokens(await freshModels(keyedPlan(plan), current), current.enabledModels) : withTokens(current.models, current.enabledModels),
+		connected && current.enabled
+			? freshModels(keyedPlan(plan), current).then((list) => withTokens(list, current.enabledModels, sharedSpent))
+			: withTokens(current.models, current.enabledModels, sharedSpent),
 		connected && !current.problem ? planWindows(plan, current.key!) : Promise.resolve(null),
 	]);
 	return {
@@ -910,8 +926,8 @@ async function connectGatewayKey(gateway: Gateway, input: string): Promise<Subsc
 	return gatewayView(gateway);
 }
 
-async function gatewayModels(models: ModelInfo[], enabledModels: string[]): Promise<SubscriptionView['models']> {
-	const spent = models.length ? await spendBy('model', startOfMonth()).catch(() => []) : [];
+async function gatewayModels(models: ModelInfo[], enabledModels: string[], sharedSpent?: () => MonthlySpend): Promise<SubscriptionView['models']> {
+	const spent = models.length ? await (sharedSpent ? sharedSpent() : spendBy('model', startOfMonth()).catch(() => [])) : [];
 	const tokensOf = new Map(spent.map((row) => [row.key, row.tokens]));
 	const enabled = new Set(enabledModels);
 	return models.map(({ id, name, vendor, contextLength, vision, reasoning, defaultReasoning, price }) => ({
@@ -929,7 +945,7 @@ async function gatewayModels(models: ModelInfo[], enabledModels: string[]): Prom
 	}));
 }
 
-export async function gatewayView(gateway: Gateway): Promise<SubscriptionView> {
+export async function gatewayView(gateway: Gateway, sharedSpent?: () => MonthlySpend): Promise<SubscriptionView> {
 	const { account } = gateway;
 	const current = await gatewayStored(gateway);
 	const source = gateway.key.source();
@@ -943,7 +959,11 @@ export async function gatewayView(gateway: Gateway): Promise<SubscriptionView> {
 				planWindows(account, key),
 			])
 		: [[], null];
-	const models = await gatewayModels(listed.filter((model) => model.id.startsWith(`${account.gateway}/`)), current.enabledModels);
+	const models = await gatewayModels(
+		listed.filter((model) => model.id.startsWith(`${account.gateway}/`)),
+		current.enabledModels,
+		sharedSpent,
+	);
 	return {
 		id: account.id,
 		name: account.name,
@@ -972,12 +992,17 @@ export async function gatewayView(gateway: Gateway): Promise<SubscriptionView> {
 	};
 }
 
-export const subscriptionsView = async (): Promise<SubscriptionView[]> => [
-	...(await Promise.all(subscriptionProviders().map(subscriptionView))),
-	...(await Promise.all(agentRuntimes().map(runtimeView))),
-	...(await Promise.all(keyPlans().map(keyView))),
-	...(await Promise.all(gateways().map(gatewayView))),
-];
+export const subscriptionsView = async (): Promise<SubscriptionView[]> => {
+	let monthly: MonthlySpend | undefined;
+	const spent = () => (monthly ??= spendBy('model', startOfMonth()).catch(() => []));
+	const [oauth, runtimes, keyed, routed] = await Promise.all([
+		Promise.all(subscriptionProviders().map((provider) => subscriptionView(provider, spent))),
+		Promise.all(agentRuntimes().map((runtime) => runtimeView(runtime, spent))),
+		Promise.all(keyPlans().map((plan) => keyView(plan, spent))),
+		Promise.all(gateways().map((gateway) => gatewayView(gateway, spent))),
+	]);
+	return [...oauth, ...runtimes, ...keyed, ...routed];
+};
 
 /** OpenAI's Sign in with ChatGPT. */
 const LIMIT_CODES = ['subscription_sharing_usage_limit_exceeded', 'usage_limit_reached', 'usage_limit_exceeded'];
@@ -985,7 +1010,7 @@ const LIMIT_CODES = ['subscription_sharing_usage_limit_exceeded', 'usage_limit_r
 type TurnEvent = { type: string; request?: { providerId?: string }; response?: unknown; isError?: boolean };
 
 export async function recordPlanLimit(event: TurnEvent): Promise<void> {
-	if (event.type !== 'turn' || !event.request?.providerId) return;
+	if (event.type !== 'turn' || !event.request?.providerId || event.isError === false) return;
 	const provider = subscriptionProviders().find((candidate) => candidate.gateway === event.request?.providerId);
 	if (!provider || !(await stored(provider.id)).credential) return;
 	const text = JSON.stringify(event.response ?? '');

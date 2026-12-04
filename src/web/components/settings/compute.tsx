@@ -8,6 +8,7 @@ import { Btn, IconBtn, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { ComputeView } from '@/lib/api/settings';
 import { age } from '@/lib/format';
+import { optimisticStopSandboxes } from '@/components/shell/task-actions';
 import { PageHeading } from './parts';
 
 function Running({ view }: { view: ComputeView }) {
@@ -17,8 +18,19 @@ function Running({ view }: { view: ComputeView }) {
 		void queryClient.invalidateQueries({ queryKey: ['compute'] });
 		void queryClient.invalidateQueries({ queryKey: ['sessions'] });
 	};
-	const stop = useMutation({ mutationFn: (id: string) => api.stopSession(id), onSuccess: refresh });
-	const stopAll = useMutation({ mutationFn: api.stopAllSandboxes, onSuccess: refresh, onSettled: () => setConfirming(false) });
+	const stop = useMutation({
+		mutationFn: (id: string) => api.stopSession(id),
+		onMutate: (id) => optimisticStopSandboxes(queryClient, [id]),
+		onError: (_, __, rollback) => rollback?.(),
+		onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['compute'] }),
+	});
+	const stopAll = useMutation({
+		mutationFn: api.stopAllSandboxes,
+		onMutate: () => optimisticStopSandboxes(queryClient, 'all'),
+		onError: (_, __, rollback) => rollback?.(),
+		onSuccess: refresh,
+		onSettled: () => setConfirming(false),
+	});
 	const count = view.running.length;
 	return (
 		<Card

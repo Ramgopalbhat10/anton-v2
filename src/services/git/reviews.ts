@@ -2,9 +2,9 @@ import type { InboxPullRequest, InboxReason, PullRequestActivity } from '../../c
 import { isFlag, SEVERITIES, type Severity } from '../../core/findings.ts';
 import type { SessionRecord } from '../../core/types.ts';
 import { logProblem } from '../../core/log.ts';
-import { listFindingRecords } from '../../db/review-findings.ts';
-import { latestPostedRun } from '../../db/review-runs.ts';
-import { listSessionRecords } from '../../db/sessions.ts';
+import { type FindingRecord, listFindingsForSessions } from '../../db/review-findings.ts';
+import { latestPostedRuns, type ReviewRun } from '../../db/review-runs.ts';
+import { listSessionsWithPr } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { isAntonReview, reviewProgress } from './code-review.ts';
 
@@ -75,6 +75,8 @@ const count = (activity: PullRequestActivity | null, status: string) => activity
 /** The host announces nothing, so answers are kept briefly; a merged or closed one is kept for good. */
 const cache = new Map<string, { at: number; activity: PullRequestActivity }>();
 const FRESH_MS = 60_000;
+const MAX_CACHE = 500;
+const PR_READS_AT_ONCE = 8;
 
 async function activityOf(url: string): Promise<PullRequestActivity | null> {
 	const hit = cache.get(url);
@@ -82,11 +84,27 @@ async function activityOf(url: string): Promise<PullRequestActivity | null> {
 	if (hit && (final || Date.now() - hit.at < FRESH_MS)) return hit.activity;
 	try {
 		const activity = await getProviders().git.pullRequestActivity(url);
+		if (!cache.has(url) && cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
 		cache.set(url, { at: Date.now(), activity });
 		return activity;
 	} catch {
 		return hit?.activity ?? null;
 	}
+}
+
+async function mapLimited<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+	if (items.length === 0) return [];
+	const out = new Array<R>(items.length);
+	let next = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(limit, items.length) }, async () => {
+			while (next < items.length) {
+				const index = next++;
+				out[index] = await work(items[index]!);
+			}
+		}),
+	);
+	return out;
 }
 
 /** The search is one request for every repository, so it is kept as long as a pull request's own reads. */
@@ -111,8 +129,13 @@ const none = (): Record<Severity, number> => Object.fromEntries(SEVERITIES.map((
 
 export const NO_REVIEW: ReviewState = { state: 'none', head: null, reviews: 0, open: none(), fixing: 0, verdict: null };
 
-async function reviewStateOf(session: SessionRecord, url: string, activity: PullRequestActivity | null): Promise<ReviewState> {
-	const [records, run] = await Promise.all([listFindingRecords(session.id).catch(() => []), latestPostedRun(url).catch(() => null)]);
+function reviewStateOf(
+	session: SessionRecord,
+	url: string,
+	activity: PullRequestActivity | null,
+	records: FindingRecord[],
+	run: ReviewRun | null,
+): ReviewState {
 	const open = none();
 	let fixing = 0;
 	// Those found before the pull request opened belong to the one the task works on.
@@ -136,9 +159,13 @@ async function reviewStateOf(session: SessionRecord, url: string, activity: Pull
 	return { state, head, reviews, open, fixing, verdict };
 }
 
-async function taskItem(session: SessionRecord): Promise<ReviewItem> {
+function presentTaskItem(
+	session: SessionRecord,
+	activity: PullRequestActivity | null,
+	records: FindingRecord[],
+	run: ReviewRun | null,
+): ReviewItem {
 	const url = session.prUrl as string;
-	const activity = await activityOf(url);
 	return {
 		sessionId: session.id,
 		title: session.title,
@@ -157,7 +184,7 @@ async function taskItem(session: SessionRecord): Promise<ReviewItem> {
 		reasons: ['anton'],
 		createdAt: session.createdAt,
 		updatedAt: session.createdAt,
-		review: await reviewStateOf(session, url, activity),
+		review: reviewStateOf(session, url, activity, records, run),
 	};
 }
 
@@ -189,8 +216,19 @@ function inboxItem(pull: InboxPullRequest): ReviewItem {
  * the account or opened by it. One both know is listed once, as the task's, with the search's reasons added.
  */
 export async function reviewQueue(): Promise<ReviewQueue> {
-	const sessions = (await listSessionRecords()).filter((session) => session.prUrl);
-	const [tasks, found] = await Promise.all([Promise.all(sessions.map(taskItem)), inbox()]);
+	const sessions = await listSessionsWithPr();
+	const urls = sessions.map((session) => session.prUrl as string);
+	const [activities, findingsBySession, runsByUrl, found] = await Promise.all([
+		mapLimited([...new Set(urls)], PR_READS_AT_ONCE, async (url) => [url, await activityOf(url)] as const),
+		listFindingsForSessions(sessions.map((session) => session.id)).catch(() => new Map<string, FindingRecord[]>()),
+		latestPostedRuns(urls).catch(() => new Map<string, ReviewRun>()),
+		inbox(),
+	]);
+	const activityByUrl = new Map(activities);
+	const tasks = sessions.map((session) => {
+		const url = session.prUrl as string;
+		return presentTaskItem(session, activityByUrl.get(url) ?? null, findingsBySession.get(session.id) ?? [], runsByUrl.get(url) ?? null);
+	});
 	const byUrl = new Map<string, ReviewItem>();
 	// Sessions come newest first; a pull request two tasks share is the newest one's.
 	for (const item of tasks) if (!byUrl.has(item.url)) byUrl.set(item.url, item);

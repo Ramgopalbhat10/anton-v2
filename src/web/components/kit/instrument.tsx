@@ -549,6 +549,7 @@ export function PanelTabs({ label, children, scrollbar, className }: { label: st
 export function PanelTab({
 	on,
 	onSelect,
+	onIntent,
 	mark,
 	children,
 	onClose,
@@ -559,6 +560,7 @@ export function PanelTab({
 }: {
 	on: boolean;
 	onSelect: () => void;
+	onIntent?: () => void;
 	mark?: ReactNode;
 	children: ReactNode;
 	onClose?: () => void;
@@ -577,6 +579,8 @@ export function PanelTab({
 				aria-selected={on}
 				title={title}
 				onClick={onSelect}
+				onMouseEnter={onIntent}
+				onFocus={onIntent}
 				className={cn(
 					'flex h-full items-center gap-1.5 rounded-control pr-2 text-small font-medium whitespace-nowrap outline-none focus-visible:shadow-(--focus)',
 					mark ? 'pl-1.5' : 'pl-2',

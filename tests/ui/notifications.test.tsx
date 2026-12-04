@@ -43,7 +43,7 @@ const api = vi.hoisted(() => ({
 	spaces: vi.fn(async () => ({ spaces: [{ id: 'sp1', name: 'Billing v2', state: 'active', counts: {} }] })),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
-const { NotificationsBell } = await import('@/components/shell/notifications');
+const { NotificationsBell, optimisticReadNotifications } = await import('@/components/shell/notifications');
 const { InboxPage } = await import('@/components/pages/inbox-page');
 
 function mount(path = '/') {
@@ -125,5 +125,31 @@ describe('Notifications', () => {
 		await user.click(screen.getByRole('button', { name: /Mark all read/ }));
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications', hidden: true })).toBeTruthy());
 		expect(api.readNotifications).toHaveBeenCalledWith({ all: true });
+	});
+
+	it('updates notifications optimistically and rolls back cleanly on failure', async () => {
+		let fail!: (error: Error) => void;
+		api.readNotifications.mockImplementationOnce(
+			() =>
+				new Promise((_, reject) => {
+					fail = reject;
+				}),
+		);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(['notifications'], viewOf(rows));
+		const prev = optimisticReadNotifications(client, { ids: ['ask'] });
+		expect(prev?.unread['needs-you']).toBe(1);
+		expect(client.getQueryData<NotificationsView>(['notifications'])?.unread['needs-you']).toBe(0);
+		if (prev) client.setQueryData(['notifications'], prev);
+		expect(client.getQueryData<NotificationsView>(['notifications'])?.unread['needs-you']).toBe(1);
+
+		// Also verify UI rollback when API fails after optimistic mark-all-read.
+		mount('/inbox');
+		await screen.findByRole('button', { name: /Pick a database/ });
+		await user.click(screen.getByRole('button', { name: /Mark all read/ }));
+		await waitFor(() => expect(api.readNotifications).toHaveBeenCalledWith({ all: true }));
+		fail(new Error('network down'));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications, 2 unread' })).toBeTruthy());
 	});
 });

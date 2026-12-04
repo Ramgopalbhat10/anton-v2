@@ -74,11 +74,14 @@ export function useFollowLatest(ref: RefObject<HTMLElement | null>, { enabled = 
 		// A finger on the screen holds the view still, so the page never moves under it.
 		let touching = false;
 		const stick = () => {
+			const height = el.scrollHeight;
+			const client = el.clientHeight;
 			// Content that fits has nothing below it, so there is no latest to jump to.
-			if (!pinned.current && !navigating.current && el.scrollHeight <= el.clientHeight) pin(true);
-			if (pinned.current && !touching) el.scrollTop = el.scrollHeight;
-			last = el.scrollTop;
-			lastHeight = el.scrollHeight;
+			if (!pinned.current && !navigating.current && height <= client) pin(true);
+			const sticking = pinned.current && !touching;
+			if (sticking) el.scrollTop = height;
+			last = sticking ? Math.max(0, height - client) : el.scrollTop;
+			lastHeight = height;
 		};
 		const onScroll = () => {
 			const top = el.scrollTop;
