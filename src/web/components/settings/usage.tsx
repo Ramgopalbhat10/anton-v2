@@ -4,7 +4,7 @@ import { type ReactNode, useMemo, useState } from 'react';
 import { DATA_COLORS, dayKey, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
 import { Card, CardFooter, CardSection, Figure, Segmented, SegmentedItem, ShareRow, SplitBar, StatRow, Status, TickGauge, usedTone } from '@/components/kit/instrument';
 import { useModels } from '@/lib/models';
-import { Btn, Icon, Spinner } from '@/components/kit/signal';
+import { Btn, Icon } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Budget, Limits, PlanUsage, SpendRow, UsageView } from '@/lib/api/settings';
 import { age, dollars, tokens } from '@/lib/format';
@@ -21,7 +21,7 @@ const CHART_SERIES = 4;
 const TAIL_FROM = 5;
 
 /** Without `limits` it holds its place, disabled, until they load; give it a new `key` then, so it starts from them. */
-function Caps({ limits }: { limits: Limits | null }) {
+function Caps({ limits, failed, onRetry }: { limits: Limits | null; failed?: Error | null; onRetry?: () => void }) {
 	const queryClient = useQueryClient();
 	const [daily, setDaily] = useState(toInput(limits?.dailyUsd ?? null));
 	const [task, setTask] = useState(toInput(limits?.taskUsd ?? null));
@@ -60,7 +60,9 @@ function Caps({ limits }: { limits: Limits | null }) {
 				footer={
 					<CardFooter
 						caption={
-							invalid ? (
+							loading && failed ? (
+								<span className="text-small text-(--bad)">Could not load the caps: {failed.message}</span>
+							) : invalid ? (
 								<span className="text-small text-(--bad)">Use a dollar amount, or leave it empty for no cap.</span>
 							) : save.isSuccess || save.isError ? (
 								<SaveState pending={save.isPending} success={save.isSuccess} error={save.error} />
@@ -69,9 +71,15 @@ function Caps({ limits }: { limits: Limits | null }) {
 							)
 						}
 					>
-						<Btn type="submit" size="sm" variant="primary" disabled={loading || save.isPending || invalid}>
-							{save.isPending ? 'Saving…' : 'Save caps'}
-						</Btn>
+						{loading && failed ? (
+							<Btn type="button" size="sm" onClick={onRetry}>
+								Try again
+							</Btn>
+						) : (
+							<Btn type="submit" size="sm" variant="primary" disabled={loading || save.isPending || invalid}>
+								{save.isPending ? 'Saving…' : 'Save caps'}
+							</Btn>
+						)}
 					</CardFooter>
 				}
 			>
@@ -452,6 +460,8 @@ export function UsagePage() {
 			>
 				Model spend, and the caps that stop it.
 			</PageHeading>
+			{/* First, so the cards that load after it, as many plans as are connected, never move it. */}
+			<Caps key={budget.data ? 'loaded' : 'loading'} limits={budget.data?.limits ?? null} failed={budget.error} onRetry={() => void budget.refetch()} />
 			{usage.data && budget.data ? (
 				<>
 					<Allowance usage={usage.data} budget={budget.data} />
@@ -462,6 +472,13 @@ export function UsagePage() {
 						))}
 					<Daily usage={usage.data} cap={budget.data.limits.dailyUsd} modelName={modelName} />
 				</>
+			) : usage.isError || budget.isError ? (
+				<div className="flex items-center gap-2 rounded-card bg-(--bad-soft) px-3 py-2 text-small text-(--bad)">
+					<span className="min-w-0 flex-1">Could not load usage: {(usage.error ?? budget.error)?.message}</span>
+					<Btn size="xs" variant="ghost" onClick={() => void Promise.all([usage.isError && usage.refetch(), budget.isError && budget.refetch()])}>
+						Try again
+					</Btn>
+				</div>
 			) : (
 				<>
 					<LoadingCard icon={Activity} title="Today" sub={today()} height={195}>
@@ -473,7 +490,6 @@ export function UsagePage() {
 					</LoadingCard>
 				</>
 			)}
-			<Caps key={budget.data ? 'loaded' : 'loading'} limits={budget.data?.limits ?? null} />
 			{usage.data ? (
 				<>
 					<Breakdown

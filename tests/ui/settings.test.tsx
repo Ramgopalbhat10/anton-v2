@@ -158,6 +158,25 @@ describe('Settings', () => {
 		expect((screen.getByRole('textbox', { name: /Per task/ }) as HTMLInputElement).value).toBe('2');
 	});
 
+	it('says when the spend could not load, instead of loading forever, and tries again when asked', async () => {
+		api.budget.mockRejectedValueOnce(new Error('Server down'));
+		open('/settings/usage');
+		expect(await screen.findByText('Could not load the caps: Server down')).toBeTruthy();
+		expect(screen.getByText('Could not load usage: Server down')).toBeTruthy();
+		// The caps sit above the cards that load later, so those never move them.
+		const caps = screen.getByText('Spending caps');
+		expect(caps.compareDocumentPosition(screen.getByText('Could not load usage: Server down')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		fireEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]!);
+		await waitFor(() => expect((screen.getByRole('textbox', { name: /Per day, all tasks/ }) as HTMLInputElement).value).toBe('10'));
+		expect(screen.queryByText(/Could not load/)).toBeNull();
+	});
+
+	it('says on the overview when today\u2019s spend could not load', async () => {
+		api.budget.mockRejectedValueOnce(new Error('Server down'));
+		open('/settings');
+		expect(await screen.findByText('Could not load today\'s spend.')).toBeTruthy();
+	});
+
 	it('lists repositories with their branch, task count and whether an image is prepared', async () => {
 		const repo = (id: string, repoFullName: string, warmedAt: string | null) => ({ id, repoFullName, defaultBranch: 'main', memory: '', warmedAt, baseImage: null, env: {}, envKeys: [], setup: '', ports: [], fullVm: false });
 		api.projects.mockResolvedValueOnce({ projects: [repo('p1', 'acme/web', new Date(Date.now() - 3 * 3600_000).toISOString()), repo('p2', 'acme/api', null)] } as never);

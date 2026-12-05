@@ -57,7 +57,7 @@ function SpendCard() {
 					<div className="flex min-w-0 flex-col gap-2">
 						<Figure value={budget.data ? dollars(today) : '…'} unit={cap !== null ? `of $${cap}` : undefined} />
 						<Caption className="tracking-normal normal-case">
-							{!budget.data ? <Pending width={140} /> : cap === null ? 'No daily cap is set.' : `Agents stop for the day at $${cap}.`}
+							{budget.isPending ? <Pending width={140} /> : budget.isError ? <span className="text-(--bad)">Could not load today's spend.</span> : cap === null ? 'No daily cap is set.' : `Agents stop for the day at $${cap}.`}
 						</Caption>
 					</div>
 					{cap !== null ? (
