@@ -30,7 +30,7 @@ import { memo, type ReactNode, useMemo, useState } from 'react';
 import { Avatar, Icon, IconBtn, Kbd, Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, SearchField } from '@/components/kit/signal';
 import { Disclosure } from '@/components/kit/disclosure';
 import { Count, toneFill, usedTone } from '@/components/kit/instrument';
-import { Logo } from '@/components/marks/illustrations';
+import { Logo } from '@/components/marks/logo';
 import { prTone } from '@/components/marks/pr-status';
 import { loudUnread, useNotifications } from '@/components/shell/notifications';
 import { GroupHeading, ProjectSidebarBody, ProjectSwitcher, ProjectsSection } from '@/components/projects/project-sidebar';

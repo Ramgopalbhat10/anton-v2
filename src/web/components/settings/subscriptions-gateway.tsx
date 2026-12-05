@@ -4,7 +4,7 @@ import { KeyRound, RotateCw } from '@/lib/icons';
 import { useState } from 'react';
 import { PlanLinkArt } from '@/components/marks/illustrations';
 import { Card, CardFooter, CardSection, SpecGrid, Status, Well } from '@/components/kit/instrument';
-import { EffortRange } from '@/components/composer/model-picker';
+import { EffortRange } from '@/components/composer/model-picker-body';
 import { useModels } from '@/lib/models';
 import { Btn, EmptyLine, InlineCode, SearchField, Switch } from '@/components/kit/signal';
 import { api } from '@/lib/api';

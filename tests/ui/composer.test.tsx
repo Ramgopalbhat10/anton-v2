@@ -75,7 +75,7 @@ describe('Composer', () => {
 		});
 		const { client } = setup();
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-		expect(screen.getByRole('button', { name: 'Provider: any' })).toBeTruthy();
+		expect(await screen.findByRole('button', { name: 'Provider: any' })).toBeTruthy();
 		await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
 		await userEvent.click(screen.getByRole('menuitem', { name: /Price/ }));
 		await waitFor(() => expect(api.editSession).toHaveBeenCalledWith('s1', { route: { sort: 'price' } }));
@@ -104,7 +104,7 @@ describe('Composer', () => {
 			[['connectors'], CONNECTORS],
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-		const row = screen.getByRole('option', { name: /Other model/ });
+		const row = await screen.findByRole('option', { name: /Other model/ });
 		// A row's routing menus show once the pointer is on it.
 		await userEvent.hover(row);
 		await userEvent.click(within(row).getByRole('button', { name: 'Sort providers: default' }));
@@ -122,6 +122,7 @@ describe('Composer', () => {
 			[['connectors'], CONNECTORS],
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
+		await screen.findByRole('listbox', { name: 'Models' });
 		expect(screen.queryByRole('button', { name: /^Provider:|^Sort providers:/ })).toBeNull();
 	});
 
@@ -132,7 +133,7 @@ describe('Composer', () => {
 		setup();
 		await userEvent.click(screen.getByRole('button', { name: 'Add files and connectors' }));
 		expect(screen.getByRole('menuitem', { name: 'Attach files' })).toBeTruthy();
-		await userEvent.click(screen.getByRole('menuitem', { name: /Connectors/ }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /Connectors/ }));
 		const gmail = await screen.findByRole('menuitemcheckbox', { name: /Gmail/ });
 		expect(gmail.getAttribute('aria-checked')).toBe('true');
 		expect(screen.getByRole('menuitemcheckbox', { name: /tracker/ }).getAttribute('aria-checked')).toBe('false');
@@ -378,6 +379,19 @@ describe('attachments', () => {
 		expect(screen.getByText('notes.docx')).toBeTruthy();
 		expect(box.textContent).toBe('Read');
 		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it('does not fetch connectors while the + menu stays closed, and loads them once opened', async () => {
+		api.connectors.mockClear();
+		api.connectors.mockResolvedValue(CONNECTORS);
+		renderWithQueries(<Composer sessionId="s1" onSend={vi.fn()} onStop={vi.fn()} />, [
+			[['session', 's1'], session()],
+			[['models'], { models: [model], default: model.id }],
+			[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
+		]);
+		expect(api.connectors).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: 'Add files and connectors' }));
+		await waitFor(() => expect(api.connectors).toHaveBeenCalledTimes(1));
 	});
 });
 

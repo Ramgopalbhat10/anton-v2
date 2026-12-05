@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Logo } from '@/components/marks/illustrations';
+import { Logo } from '@/components/marks/logo';
 
 /** The original cube loader (66435c98), kept local to chat rather than every loading control. */
 export const WorkingLogo = memo(function WorkingLogo({ active, size = 16 }: { active: boolean; size?: number }) {

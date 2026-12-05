@@ -66,8 +66,7 @@ import vercel from '@lobehub/icons-static-svg/icons/vercel.svg?raw';
 import venice from '@lobehub/icons-static-svg/icons/venice-color.svg?raw';
 import vertex from '@lobehub/icons-static-svg/icons/vertexai-color.svg?raw';
 import type { ModelInfo } from './api/plans';
-
-const tint = (svg: string, color: string) => svg.replace('fill="currentColor"', `fill="${color}"`);
+import { registerLogos, tint, vendorSlug } from './logo-registry';
 
 /** By the vendor part of a model id, as OpenRouter and the plans name vendors; aliases where those differ. */
 const LOGOS: Record<string, string> = {
@@ -156,35 +155,12 @@ const HOSTS: Record<string, string> = {
 	vertex,
 };
 
-/** Rewrites internal SVG `id` attributes and `#id` references so repeated instances (e.g. masks/filters/gradients) never collide. */
-export function scopeSvgIds(svg: string, scope: string): string {
-	if (!svg.includes('id="')) return svg;
-	const suffix = scope.replace(/[^a-zA-Z0-9_-]/g, '');
-	if (!suffix) return svg;
-	const ids = new Set<string>();
-	for (const match of svg.matchAll(/\bid="([^"]+)"/g)) ids.add(match[1]);
-	if (ids.size === 0) return svg;
-	let out = svg;
-	for (const id of ids) {
-		const next = `${id}-${suffix}`;
-		out = out.replaceAll(`id="${id}"`, `id="${next}"`).replaceAll(`url(#${id})`, `url(#${next})`).replaceAll(`href="#${id}"`, `href="#${next}"`);
-	}
-	return out;
-}
+registerLogos(LOGOS, HOSTS);
 
 /** A hosting provider's logo by the slug a route names it with (`deepinfra/fp4` is DeepInfra's), or undefined when the set has none. */
 export function hostLogo(slug: string): string | undefined {
 	const name = slug.split('/')[0].toLowerCase();
 	return HOSTS[name] ?? LOGOS[name] ?? LOGOS[name.replace(/ai$/, '')];
-}
-
-/**
- * The vendor a model id names: `openrouter/anthropic/…` and `vercel/anthropic/…` are Anthropic's, `openai/…` (a ChatGPT plan's) is OpenAI's,
- * and `claude-code/…` (a Claude plan's), `opencode-go/…` and `cursor/…` take the plan's own logo.
- */
-export function vendorSlug(model: Pick<ModelInfo, 'id'>): string {
-	const [gateway, vendor] = model.id.split('/');
-	return (gateway === 'openrouter' || gateway === 'vercel' ? vendor || gateway : gateway).replace(/^~/, '').toLowerCase();
 }
 
 export function logoFor(model: Pick<ModelInfo, 'id'>): string | undefined {

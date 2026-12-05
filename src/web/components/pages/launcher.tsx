@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, BookOpen, CalendarClock, ChartNoAxesColumn, EyeOff, FileText, FlaskConical, Folder, GitBranch, GitPullRequest, Globe, type IconComponent, MessageSquare, Plus, Settings, TriangleAlert } from '@/lib/icons';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { PlanToggle } from '@/components/composer/plan-toggle';
 import { HomeDashboard, homeSummary } from '@/components/pages/home-dashboard';
-import { SetupCard } from '@/components/pages/setup-card';
 import { TopBar } from '@/components/kit/page-frame';
+
+const SetupCard = lazy(() => import('@/components/pages/setup-card').then((module) => ({ default: module.SetupCard })));
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
 import { ComposerInput } from '@/components/composer/composer-input';
@@ -312,7 +313,11 @@ export function Launcher() {
 							</p>
 						</div>
 
-						{needsSetup && setup.data ? <SetupCard setup={setup.data} /> : null}
+						{needsSetup && setup.data ? (
+							<Suspense fallback={null}>
+								<SetupCard setup={setup.data} />
+							</Suspense>
+						) : null}
 						<form
 							hidden={needsSetup}
 							className="home-composer in-enter relative flex flex-col"
