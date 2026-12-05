@@ -458,24 +458,25 @@ export function ProjectPage() {
 	return (
 		<div ref={setRow} className="flex min-h-0 min-w-0 flex-1">
 			<div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !centerVisible && 'hidden')}>
-				<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
+				<header className="@container/header flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
 					<MenuButton />
-					<nav aria-label="Where you are" className="flex min-w-10 items-center gap-1.5 text-body md:shrink-[20]">
-						<Link to="/projects" className="hidden shrink-0 rounded-control text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus) sm:inline">
+					{/* A grid whose only shrinkable track is the name's, so the breadcrumb never gets narrower than the parts beside the name and spills over the tabs. */}
+					<nav aria-label="Where you are" className="grid grid-cols-[auto_auto_auto_minmax(0,auto)_auto] items-center text-body @2xl/header:shrink-[20]">
+						<Link to="/projects" className="col-start-1 mr-1.5 hidden rounded-control text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus) @2xl/header:inline">
 							Projects
 						</Link>
-						<Icon icon={ChevronRight} size={12} className="hidden shrink-0 text-(--text-4) sm:block" />
-						<SpaceMark space={data} size={16} />
-						<span className="min-w-0 truncate font-medium text-(--text)">{data.name}</span>
-						{busy ? (
-							<Status tone="accent" pulse>
-								<span className="max-sm:sr-only">Coordinating</span>
-							</Status>
-						) : data.state !== 'active' ? (
-							<Status tone="warning">{data.state === 'paused' ? 'Paused' : 'Archived'}</Status>
+						<Icon icon={ChevronRight} size={12} className="col-start-2 mr-1.5 hidden text-(--text-4) @2xl/header:block" />
+						<SpaceMark space={data} size={16} className="col-start-3 mr-1.5" />
+						<span className="col-start-4 truncate font-medium text-(--text)">{data.name}</span>
+						{busy || data.state !== 'active' ? (
+							<span className="col-start-5 ml-1.5 flex">
+								<Status tone={busy ? 'accent' : 'warning'} pulse={busy}>
+									<span className="@max-xl/header:sr-only">{busy ? 'Coordinating' : data.state === 'paused' ? 'Paused' : 'Archived'}</span>
+								</Status>
+							</span>
 						) : null}
 					</nav>
-					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] max-md:shrink-[3]">
+					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
 						{VIEWS.map((view) => (
 							<PanelTab key={view.id} on={saved.view === view.id} onSelect={() => changeDock({ view: view.id })}>
 								{view.label}
@@ -488,8 +489,8 @@ export function ProjectPage() {
 						</div>
 					) : null}
 					<IconBtn icon={Settings} size="sm" label="Project settings" onClick={() => openProjectSettings(spaceId)} />
-					<Btn size="sm" variant="primary" icon={Waypoints} onClick={startThread}>
-						<span className="hidden sm:inline">New thread</span>
+					<Btn size="sm" variant="primary" icon={Waypoints} aria-label="New thread" onClick={startThread}>
+						<span className="hidden @md/header:inline">New thread</span>
 					</Btn>
 					{!dockOpen ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
 				</header>

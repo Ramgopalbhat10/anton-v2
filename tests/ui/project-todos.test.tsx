@@ -350,7 +350,7 @@ it.each([
 	await userEvent.click(await screen.findByRole('button', { name: 'Actions for Backlog item' }));
 	await userEvent.click(await screen.findByRole('menuitem', { name: 'Hand to the coordinator' }));
 	await screen.findByText('Waiting for the coordinator to pick up “Backlog item”');
-	expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByText('Coordinating').className).toBe('max-sm:sr-only');
+	expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByText('Coordinating').className).toBe('@max-xl/header:sr-only');
 	const marker = (id: string, body: string): FlueConversationMessage => ({
 		id: `entry_submission_${outcome === 'aborted' ? 'aborted' : 'interrupted'}_${id}`,
 		role: 'system', purpose: 'advisory', display: 'diagnostic', settlement: { outcome },
