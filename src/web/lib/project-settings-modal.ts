@@ -24,13 +24,16 @@ export function closeProjectSettings() {
 	emit();
 }
 
+function subscribe(listener: () => void) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
+const getProjectSettings = () => open;
+const getNull = () => null;
+
 export function useProjectSettings(): ProjectSettingsAt | null {
-	return useSyncExternalStore(
-		(listener) => {
-			listeners.add(listener);
-			return () => void listeners.delete(listener);
-		},
-		() => open,
-		() => null,
-	);
+	return useSyncExternalStore(subscribe, getProjectSettings, getNull);
 }

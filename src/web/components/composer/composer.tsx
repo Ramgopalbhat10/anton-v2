@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, ListChecks, SquareDashedMousePointer, Square, X } from '@/lib/icons';
+import { ArrowUp, SquareDashedMousePointer, Square, X } from '@/lib/icons';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
 import { ComposerInput } from '@/components/composer/composer-input';
 import { ContextMeter } from '@/components/composer/context-meter';
+import { PlanToggle } from '@/components/composer/plan-toggle';
 import { Mascot, useMascotMood } from '@/components/marks/mascot';
 import { type PendingChange, placeholders } from '@/components/thread/pending-send';
 import { ModelPicker } from '@/components/composer/model-picker';
@@ -62,23 +63,6 @@ function ElementChips({ elements, onRemove }: { elements: Element[]; onRemove: (
 		</div>
 	);
 }
-
-export const PlanToggle = memo(function PlanToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
-	return (
-		<Btn
-			size="sm"
-			variant="ghost"
-			icon={ListChecks}
-			aria-pressed={on}
-			aria-label={on ? 'Plan mode on: the agent proposes a plan and changes nothing until you approve it' : 'Plan mode off: turn on plan mode'}
-			title={on ? 'The agent proposes a plan and changes nothing until you approve it' : 'Turn on plan mode'}
-			onClick={() => onChange(!on)}
-			className={on ? 'bg-(--accent-soft) text-(--accent-text) shadow-[inset_0_0_0_1px_var(--accent-line)] hover:bg-(--accent-soft) hover:text-(--accent-text)' : 'text-(--text-2)'}
-		>
-			{on ? 'Plan · approval' : 'Plan'}
-		</Btn>
-	);
-});
 
 const STIR_THROTTLE_MS = 30_000;
 

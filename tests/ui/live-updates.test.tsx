@@ -54,6 +54,22 @@ describe('a model turn in another task', () => {
 		await vi.advanceTimersByTimeAsync(400);
 		expect(fetched).toEqual([]);
 	});
+
+	it('cancels a scheduled refetch when disposed before it fires', async () => {
+		vi.useFakeTimers();
+		const queryClient = appQueryClient();
+		queryClient.setQueryData(['sessions'], { sessions: [session({ id: 's1', title: 'one' })] });
+		const fetched: string[] = [];
+		vi.stubGlobal('fetch', async (url: string) => {
+			fetched.push(url);
+			return new Response('{}');
+		});
+		const refetch = refetcher(queryClient);
+		refetch(staleFor({ kind: 'task', id: 's1', what: 'usage' }), ['s1']);
+		refetch.cancel();
+		await vi.advanceTimersByTimeAsync(400);
+		expect(fetched).toEqual([]);
+	});
 });
 
 describe('coming back to the tab', () => {

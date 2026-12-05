@@ -73,14 +73,15 @@ export function focusRun(sessionId: string, runId: string | null): void {
 	for (const listener of listeners) listener();
 }
 
+function subscribeFocusedRun(listener: () => void) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
 export function useFocusedRun(sessionId: string): string | null {
-	return useSyncExternalStore(
-		(listener) => {
-			listeners.add(listener);
-			return () => void listeners.delete(listener);
-		},
-		() => focused.get(sessionId) ?? null,
-	);
+	return useSyncExternalStore(subscribeFocusedRun, () => focused.get(sessionId) ?? null);
 }
 
 /** Which changes the Changes panel shows, per task: the unpushed work, or the whole branch. */
@@ -92,12 +93,13 @@ export function setChangesScope(sessionId: string, scope: ChangesScope): void {
 	for (const listener of scopeListeners) listener();
 }
 
+function subscribeChangesScope(listener: () => void) {
+	scopeListeners.add(listener);
+	return () => {
+		scopeListeners.delete(listener);
+	};
+}
+
 export function useChangesScope(sessionId: string): ChangesScope {
-	return useSyncExternalStore(
-		(listener) => {
-			scopeListeners.add(listener);
-			return () => void scopeListeners.delete(listener);
-		},
-		() => changesScope.get(sessionId) ?? 'unpushed',
-	);
+	return useSyncExternalStore(subscribeChangesScope, () => changesScope.get(sessionId) ?? 'unpushed');
 }

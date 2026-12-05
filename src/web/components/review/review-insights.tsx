@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronLeft, Rows3, Scale, Table2, Target } from '@/lib/icons';
 import { type ReactNode, useId, useMemo, useState } from 'react';
-import { ArcDial, DATA_COLORS, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
+import { ArcDial, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
+import { DATA_COLORS } from '@/components/kit/data-colors';
 import { Caption, Card, CardFooter, CardSection, Segmented, SegmentedItem, ShareRow, SplitBar } from '@/components/kit/instrument';
 import { cn } from '@/lib/utils';
 import { EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';

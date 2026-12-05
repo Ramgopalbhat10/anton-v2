@@ -2,7 +2,7 @@ import { type CSSProperties, createContext, type ReactNode, useContext, useEffec
 import { cn } from '@/lib/utils';
 import { useViewer } from '@/lib/viewer';
 import { useOnePane } from '@/lib/one-pane';
-import { OutputViewerDock } from '@/components/content/output-viewer';
+import { OutputViewerDock } from '@/components/content/output-viewer-dock';
 
 const WIDTH_KEY = 'anton.workspace-width';
 const MIN_WIDTH = 360;

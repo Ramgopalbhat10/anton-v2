@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OutputCards, OutputViewerHost } from '@/components/content/output-viewer';
 import { TaskWorkspace, type TaskPanels } from '@/components/shell/task-workspace';
 import type { PanelName } from '@/components/workspace/panels';
-import { closeViewer } from '@/lib/viewer';
+import { closeViewer, openViewer } from '@/lib/viewer';
 import { session } from './render';
 
 const picture = { sessionId: 's1', path: `images/${'long-filename-'.repeat(15)}.png` };
@@ -161,5 +161,16 @@ describe('artifact viewer layout', () => {
 		fireEvent.click(within(viewer).getByRole('button', { name: 'Next file' }));
 		expect((await screen.findByRole('complementary', { name: 'Viewing resume.pdf' })).classList.contains('sg-viewer-sheet')).toBe(true);
 		act(closeViewer);
+	});
+
+	it('keeps an already-open viewer visible when OutputViewerHost mounts lazily', async () => {
+		openViewer(source, items, null);
+		const root = createRootRoute({ component: OutputViewerHost });
+		const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		client.setQueryData(['output', 's1', source.path], sourceText);
+		client.setQueryData(['outputs', 's1'], { outputs: items.map((item) => ({ path: item.path, size: 1, mtimeMs: 1 })) });
+		render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+		expect(await screen.findByRole('complementary', { name: 'Viewing example.js' })).toBeTruthy();
 	});
 });
