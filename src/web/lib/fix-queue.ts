@@ -28,12 +28,13 @@ export function clearQueuedFixes(sessionId: string): void {
 	changed();
 }
 
+function subscribe(listener: () => void) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
 export function useQueuedFixes(sessionId: string): readonly number[] {
-	return useSyncExternalStore(
-		(listener) => {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		},
-		() => queuedFixes(sessionId),
-	);
+	return useSyncExternalStore(subscribe, () => queuedFixes(sessionId));
 }

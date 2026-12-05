@@ -1,6 +1,6 @@
 import { type DiffsTheme, type FileDiffContentsLoader, type FileDiffMetadata, parsePatchFiles, registerCustomTheme } from '@pierre/diffs';
 import { WorkerPoolContextProvider, useWorkerPool } from '@pierre/diffs/react';
-import { createElement, Fragment, type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
+import { createElement, Fragment, type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { DiffFileContents } from '@/lib/api/workspace';
 import type { FileDiff } from '@/lib/diff';
 import { createAuraZedTheme, hashText } from '@/lib/highlight';
@@ -168,17 +168,17 @@ export function setDiffViewPrefs(patch: Partial<DiffViewPrefs>): void {
 	for (const listener of prefsListeners) listener();
 }
 
+function subscribeDiffViewPrefs(listener: () => void) {
+	prefsListeners.add(listener);
+	return () => {
+		prefsListeners.delete(listener);
+	};
+}
+
+const getDiffViewPrefsServerSnapshot = () => DEFAULT_DIFF_PREFS;
+
 export function useDiffViewPrefs(): DiffViewPrefs {
-	return useSyncExternalStore(
-		(listener) => {
-			prefsListeners.add(listener);
-			return () => {
-				prefsListeners.delete(listener);
-			};
-		},
-		() => currentPrefs,
-		() => DEFAULT_DIFF_PREFS,
-	);
+	return useSyncExternalStore(subscribeDiffViewPrefs, getDiffViewPrefs, getDiffViewPrefsServerSnapshot);
 }
 
 const MAX_DIFF_CACHE = 500;
@@ -480,9 +480,25 @@ function WorkerPoolOptionsSync({ lineDiffType }: { lineDiffType: DiffViewPrefs['
 	return null;
 }
 
+const DIFF_WORKER_POOL_OPTIONS = {
+	workerFactory: () => new Worker(new URL('@pierre/diffs/worker/worker.js', import.meta.url), { type: 'module' }),
+	poolSize: 2,
+	totalASTLRUCacheSize: 120,
+};
+
 export function DiffWorkerProvider({ children }: { children: ReactNode }) {
 	const prefs = useDiffViewPrefs();
 	const [initialLineDiffType] = useState(() => prefs.lineDiffType);
+	const highlighterOptions = useMemo(
+		() => ({
+			theme: AURA_DIFF_THEMES,
+			preferredHighlighter: 'highlights' as const,
+			preferredDiffLib: '@pierre/patches' as const,
+			lineDiffType: initialLineDiffType,
+			tokenizeMaxLineLength: 4_000,
+		}),
+		[initialLineDiffType],
+	);
 	ensureAuraDiffThemes();
 
 	if (typeof window === 'undefined' || typeof Worker === 'undefined') {
@@ -490,18 +506,8 @@ export function DiffWorkerProvider({ children }: { children: ReactNode }) {
 	}
 
 	return createElement(WorkerPoolContextProvider, {
-		poolOptions: {
-			workerFactory: () => new Worker(new URL('@pierre/diffs/worker/worker.js', import.meta.url), { type: 'module' }),
-			poolSize: 2,
-			totalASTLRUCacheSize: 120,
-		},
-		highlighterOptions: {
-			theme: AURA_DIFF_THEMES,
-			preferredHighlighter: 'highlights',
-			preferredDiffLib: '@pierre/patches',
-			lineDiffType: initialLineDiffType,
-			tokenizeMaxLineLength: 4_000,
-		},
+		poolOptions: DIFF_WORKER_POOL_OPTIONS,
+		highlighterOptions,
 		children: createElement(Fragment, null, createElement(WorkerPoolOptionsSync, { lineDiffType: prefs.lineDiffType }), children),
 	});
 }

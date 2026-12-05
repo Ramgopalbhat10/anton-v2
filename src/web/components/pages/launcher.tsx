@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, BookOpen, CalendarClock, ChartNoAxesColumn, EyeOff, FileText, FlaskConical, Folder, GitBranch, GitPullRequest, Globe, type IconComponent, MessageSquare, Plus, Settings, TriangleAlert } from '@/lib/icons';
-import { useEffect, useState } from 'react';
-import { PlanToggle } from '@/components/composer/composer';
+import { useState } from 'react';
+import { PlanToggle } from '@/components/composer/plan-toggle';
 import { HomeDashboard, homeSummary } from '@/components/pages/home-dashboard';
 import { SetupCard } from '@/components/pages/setup-card';
 import { TopBar } from '@/components/kit/page-frame';
@@ -28,7 +28,18 @@ let workspaceWarmed = false;
 function warmWorkspace() {
 	if (workspaceWarmed) return;
 	workspaceWarmed = true;
-	void import('@/components/shell/task-workspace');
+	void import('@/components/shell/task-workspace').catch(() => {
+		workspaceWarmed = false;
+	});
+}
+
+let incognitoWarmed = false;
+function warmIncognito() {
+	if (incognitoWarmed) return;
+	incognitoWarmed = true;
+	void import('@/components/pages/incognito').catch(() => {
+		incognitoWarmed = false;
+	});
 }
 
 function RepoPicker({ projects, value, onChange, onAdd }: { projects: Project[]; value?: Project; onChange: (id: string) => void; onAdd: () => void }) {
@@ -211,10 +222,6 @@ function Starters({ chat, onPick }: { chat: boolean; onPick: (prompt: string) =>
 }
 
 export function Launcher() {
-	// Incognito opens only from here: warm its route once the launcher is on screen, not on unrelated routes.
-	useEffect(() => {
-		void import('@/components/pages/incognito').catch(() => undefined);
-	}, []);
 	const navigate = useNavigate();
 	const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile, staleTime: Number.POSITIVE_INFINITY });
 	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: SAFETY_NET_MS });
@@ -261,6 +268,11 @@ export function Launcher() {
 
 	const hasContent = prompt.trim().length > 0 || attachments.images.length > 0 || attachments.files.length > 0;
 
+	function onPromptChange(next: string) {
+		setPrompt(next);
+		if (next.trim()) warmWorkspace();
+	}
+
 	async function start() {
 		warmWorkspace();
 		if (starting || !projects.isSuccess || !hasContent) return;
@@ -288,7 +300,7 @@ export function Launcher() {
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
 			<TopBar>
-				<IconBtn size="sm" variant="ghost" icon={EyeOff} label="Start a chat that keeps nothing" onClick={() => void navigate({ to: '/incognito' })} />
+				<IconBtn size="sm" variant="ghost" icon={EyeOff} label="Start a chat that keeps nothing" onMouseEnter={warmIncognito} onFocus={warmIncognito} onClick={() => void navigate({ to: '/incognito' })} />
 			</TopBar>
 			<div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-6">
 				<div className="mx-auto flex max-w-[760px] flex-col gap-11 pt-8 md:pt-[min(11vh,88px)]">
@@ -304,7 +316,7 @@ export function Launcher() {
 						<form
 							hidden={needsSetup}
 							className="home-composer in-enter relative flex flex-col"
-							onFocus={warmWorkspace}
+							onPointerDown={warmWorkspace}
 							onSubmit={(event) => {
 								event.preventDefault();
 								void start();
@@ -316,7 +328,7 @@ export function Launcher() {
 							<ComposerInput
 								autoFocus
 								value={prompt}
-								onChange={setPrompt}
+								onChange={onPromptChange}
 								projectId={project?.id}
 								branch={chosenBranch}
 								submitOn="mod-enter"
@@ -357,7 +369,7 @@ export function Launcher() {
 								onCancel={() => setAdding(false)}
 							/>
 						) : null}
-						{needsSetup ? null : <Starters chat={chat} onPick={setPrompt} />}
+						{needsSetup ? null : <Starters chat={chat} onPick={onPromptChange} />}
 					</div>
 
 					<HomeDashboard />

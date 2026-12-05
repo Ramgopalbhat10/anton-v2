@@ -979,6 +979,15 @@ describe('Model picker', () => {
 			expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('GPT-6.1-Sol')]),
 		);
 	});
+
+	it('defers loading subscriptions until the picker opens', async () => {
+		api.subscriptions.mockClear();
+		api.subscriptions.mockResolvedValue({ subscriptions: [connected] });
+		renderWithQueries(<Picker start={{ model: routed.id, reasoning: null }} />, [[['models'], { models: [routed, gpt], default: routed.id }]]);
+		expect(api.subscriptions).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
+		await waitFor(() => expect(api.subscriptions).toHaveBeenCalledTimes(1));
+	});
 });
 
 describe('Plans used with a key', () => {

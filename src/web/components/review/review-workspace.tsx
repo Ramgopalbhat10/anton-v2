@@ -39,15 +39,16 @@ const isOpen = (pull: PullRequestDetail | undefined) => pull?.state === 'open' |
 /** Wide enough for the review beside the change: Tailwind's `xl`. Narrower, it sits under the title, before the change. */
 const WIDE = '(min-width: 1280px)';
 const wideMedia = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(WIDE) : null);
+function subscribeWide(change: () => void) {
+	const media = wideMedia();
+	media?.addEventListener('change', change);
+	return () => media?.removeEventListener('change', change);
+}
+
+const getWideSnapshot = () => wideMedia()?.matches ?? true;
+
 function useWide(): boolean {
-	return useSyncExternalStore(
-		(change) => {
-			const media = wideMedia();
-			media?.addEventListener('change', change);
-			return () => media?.removeEventListener('change', change);
-		},
-		() => wideMedia()?.matches ?? true,
-	);
+	return useSyncExternalStore(subscribeWide, getWideSnapshot);
 }
 
 /** The reader's column at its widest, its padding included. */

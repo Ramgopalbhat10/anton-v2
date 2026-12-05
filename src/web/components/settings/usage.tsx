@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, ArrowUpRight, CalendarDays, ChevronDown, Coins, CreditCard, Folder, Gauge } from '@/lib/icons';
 import { type ReactNode, useMemo, useState } from 'react';
-import { DATA_COLORS, dayKey, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
+import { dayKey, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
+import { DATA_COLORS } from '@/components/kit/data-colors';
 import { Card, CardFooter, CardSection, Figure, Segmented, SegmentedItem, ShareRow, SplitBar, StatRow, Status, TickGauge, usedTone } from '@/components/kit/instrument';
 import { useModels } from '@/lib/models';
 import { Btn, Icon } from '@/components/kit/signal';

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Check, ChevronDown, CircleCheck, CircleDot, CircleX, Copy, GitCommitHorizontal, GitPullRequest, MessageSquare } from '@/lib/icons';
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { DiffList, type ForeignDiffComment } from '@/components/workspace/diff-list';
 import { clearFocusedPullSection, focusChange, useFocusedChange, useFocusedPullSection, type PullSectionName } from '@/lib/workspace';
 import { createDiffFilesLoader } from '@/lib/pierre-diffs';
@@ -35,6 +35,8 @@ export function StatePill({ state, size = 'md' }: { state: PullRequestState | nu
 
 export function BranchChip({ name }: { name: string }) {
 	const [copied, setCopied] = useState(false);
+	const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(resetTimer.current), []);
 	return (
 		<span className="inline-flex h-5 min-w-0 items-center gap-1 rounded-control bg-(--bg-active) pr-0.5 pl-1.5 text-micro text-(--text-2)">
 			<span className="truncate">{name}</span>
@@ -45,7 +47,8 @@ export function BranchChip({ name }: { name: string }) {
 				onClick={() =>
 					void navigator.clipboard?.writeText(name).then(() => {
 						setCopied(true);
-						setTimeout(() => setCopied(false), 1200);
+						clearTimeout(resetTimer.current);
+						resetTimer.current = setTimeout(() => setCopied(false), 1200);
 					})
 				}
 				className="inline-flex size-4 shrink-0 items-center justify-center rounded-control text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"

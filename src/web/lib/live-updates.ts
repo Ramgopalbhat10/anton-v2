@@ -106,7 +106,7 @@ export function refetcher(queryClient: QueryClient) {
 	const pending = new Map<string, QueryKey>();
 	const rows = new Set<string>();
 	let timer: ReturnType<typeof setTimeout> | null = null;
-	return (keys: QueryKey[], ids: string[] = []) => {
+	const schedule = (keys: QueryKey[], ids: string[] = []) => {
 		for (const key of keys) pending.set(JSON.stringify(key), key);
 		for (const id of ids) rows.add(id);
 		timer ??= setTimeout(() => {
@@ -119,6 +119,15 @@ export function refetcher(queryClient: QueryClient) {
 			rows.clear();
 		}, SETTLE_MS);
 	};
+	const cancel = () => {
+		if (timer !== null) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		pending.clear();
+		rows.clear();
+	};
+	return Object.assign(schedule, { cancel });
 }
 
 /** Back from this long away, a page reads again what it shows: a phone may have frozen the page and its stream meanwhile. */
@@ -241,6 +250,7 @@ export function useLiveUpdates() {
 		};
 		return () => {
 			stream.open = false;
+			refetch.cancel();
 			events.close();
 		};
 	}, [queryClient]);
