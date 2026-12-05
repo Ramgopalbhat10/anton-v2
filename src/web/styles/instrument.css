@@ -187,56 +187,54 @@
 	animation: agent-breathe 0.9s ease-in-out infinite alternate;
 }
 
-@keyframes agent-live {
-	from {
-		background-position: 100% 0;
-	}
-	to {
-		background-position: -100% 0;
-	}
-}
-.agent-live-line > span:last-child {
-	background: linear-gradient(90deg, var(--text-3) 0%, var(--text-3) 40%, var(--text) 50%, var(--text-3) 60%, var(--text-3) 100%);
-	background-size: 200% 100%;
-	-webkit-background-clip: text;
-	background-clip: text;
-	color: transparent;
-	animation: agent-live 2.4s linear infinite;
-}
-.agent-live-line > span:last-child * {
-	color: inherit;
-}
 .in-fold-fade {
 	-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 .in-shimmer {
-	background: linear-gradient(90deg, var(--text-2) 0%, var(--text-2) 40%, var(--text) 50%, var(--text-2) 60%, var(--text-2) 100%);
-	background-size: 200% 100%;
-	-webkit-background-clip: text;
-	background-clip: text;
-	color: transparent;
-	animation: agent-live 2.4s linear infinite;
+	position: relative;
+	overflow: hidden;
+	color: var(--text-2);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* The bright copy counter-translates so its glyphs stay aligned with the
+	   readable text as the mask slides across it. */
+	.in-shimmer-band {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		user-select: none;
+		mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
+		animation: in-shimmer-slide 2.4s linear infinite;
+	}
+	.in-shimmer-highlight {
+		color: var(--text);
+		animation: in-shimmer-slide 2.4s linear infinite reverse;
+	}
+	.in-shimmer-highlight::before { content: attr(data-text); }
+	.in-shimmer-rich { animation: in-shimmer-breathe 1.2s var(--ease) infinite alternate; }
+}
+@keyframes in-shimmer-slide {
+	from { transform: translateX(-75%); }
+	to { transform: translateX(75%); }
+}
+@keyframes in-shimmer-breathe {
+	from { opacity: 0.8; }
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.in-enter,
 	.in-sent,
-	.in-row-enter,
-	.in-dock-drawer,
+	.in-row-enter {
+		animation-name: in-fade-in;
+	}
 	.in-pulse,
 	.in-sweep::after,
-	.agent-tile--running,
-	.agent-live-line > span:last-child,
-	.in-shimmer {
+	.agent-tile--running {
 		animation: none;
 	}
-	.in-shimmer {
-		color: var(--text-2);
-	}
-	.agent-live-line > span:last-child {
-		color: var(--text-3);
-	}
+	.in-shimmer-band { display: none; }
 }
 
 .in-list {
@@ -311,6 +309,17 @@
 		transform: scale(0.97);
 	}
 }
+@keyframes in-fade-in {
+	from { opacity: 0; }
+}
+@keyframes in-fade-out {
+	to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	[data-radix-popper-content-wrapper] > .in-pop[data-state='open'],
+	.in-dock-drawer { animation-name: in-fade-in; }
+	[data-radix-popper-content-wrapper] > .in-pop[data-state='closed'] { animation-name: in-fade-out; }
+}
 
 /* The chosen one of a set: one grey fill and primary text on any surface; the accent is kept for focus and for what wants you. */
 .in-chosen,
@@ -367,10 +376,10 @@
 @media (prefers-reduced-motion: reduce) {
 	.glyph-spin,
 	.viz-flow,
-	.viz-caret::after,
-	.viz-in {
+	.viz-caret::after {
 		animation: none;
 	}
+	.viz-in { animation-name: in-fade-in; animation-delay: 0s; }
 }
 
 /* Anton's mascot (mascot.tsx): a pixel cube on the composer's edge. Lengths

@@ -4,6 +4,7 @@ import { memo, type ReactNode, useRef, useState } from 'react';
 import { AgentsArt } from '@/components/marks/illustrations';
 import { Markdown } from '@/components/content/markdown';
 import { EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { Shimmer } from '@/components/kit/shimmer';
 import { Caption, SplitBar, Status, type Tone } from '@/components/kit/instrument';
 import { AgentTile, runLine, StatusGlyph, stepBody, StopRunButton, stepTone, useNow, useSubagentRuns } from '@/components/thread/subagents';
 import { decisionsOf, lookOf, runElapsed, runEnd, spanOf, titleOf, WORK, type WorkKind, workKind } from '@/lib/subagents';
@@ -222,7 +223,7 @@ function RunRow({ run, from, span, now, onOpen }: { run: SubagentRun; from: numb
 					type="button"
 					tabIndex={-1}
 					onClick={onOpen}
-					className={cn('ml-[26px] truncate text-left text-small outline-none', run.status === 'failed' ? 'text-(--bad)' : 'text-(--text-3)', live && 'agent-live-line')}
+					className={cn('ml-[26px] truncate text-left text-small outline-none', run.status === 'failed' ? 'text-(--bad)' : 'text-(--text-3)')}
 				>
 					{line}
 				</button>
@@ -514,12 +515,12 @@ function Transcript({ sessionId, run, now }: { sessionId: string; run: SubagentR
 						<span className="in-num pt-0.5 text-right text-micro leading-4 text-(--accent-text)">{mark(to - from)}</span>
 						<Node tone="var(--accent)" live />
 						{run.writing ? (
-							<p className="agent-live-line m-0 flex gap-1.5 text-small leading-[18px]">
+							<p className="m-0 flex gap-1.5 text-small leading-[18px]">
 								<span className="in-caption shrink-0">Writing</span>
-								<span className="line-clamp-3">{run.writing}</span>
+								<Shimmer className="min-w-0 text-(--text-3)" textClassName="line-clamp-3">{run.writing}</Shimmer>
 							</p>
 						) : (
-							<span className="in-shimmer text-small leading-5">Working</span>
+							<Shimmer className="w-fit max-w-full text-small leading-5">Working</Shimmer>
 						)}
 					</div>
 				) : run.result ? (

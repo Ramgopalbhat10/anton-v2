@@ -116,7 +116,7 @@ export function AppShell() {
 					className="sg-nav-scrim fixed inset-0 z-20 bg-(--bg-scrim) md:hidden"
 					onClick={() => setNavOpen(false)}
 				/>
-				{/* The column narrows over a sidebar that never moves, so the page slides across it like a sheet and the icons that stay keep their place. */}
+				{/* The rail keeps the pinned icons in place when the column narrows. */}
 				{incognito ? null : (
 					<div className="sg-nav-column" data-collapsed={collapsed} style={{ '--nav-w': `${navWidth}px` } as CSSProperties}>
 						{collapsed ? null : (

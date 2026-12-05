@@ -54,9 +54,9 @@ export function WorkspacePane({ expanded, closingExpanded = false, narrow = fals
 	const viewing = Boolean(viewer) && !onePane;
 	const slim = narrow && !viewing;
 	const [layoutMotion, setLayoutMotion] = useState(false);
-	const lastLayout = useRef({ slim, expanded });
-	if (lastLayout.current.slim !== slim || lastLayout.current.expanded !== expanded) {
-		lastLayout.current = { slim, expanded };
+	const [lastLayout, setLastLayout] = useState({ slim, expanded });
+	if (lastLayout.slim !== slim || lastLayout.expanded !== expanded) {
+		setLastLayout({ slim, expanded });
 		setLayoutMotion(true);
 	}
 	useEffect(() => {
@@ -103,8 +103,9 @@ export function WorkspacePane({ expanded, closingExpanded = false, narrow = fals
 			data-resizing={resizing}
 			data-narrow={narrow}
 			data-slide={slide}
-			data-layout-motion={layoutMotion}
+			data-layout-motion={layoutMotion || undefined}
 			data-closing-expanded={closingExpanded}
+			inert={slide === 'out'}
 			style={{ '--workspace-width': available ? `${width}px` : '46%', '--workspace-expanded-width': available ? `${available}px` : '100%' } as CSSProperties}
 		>
 			<div className="sg-workspace-body flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

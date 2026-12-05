@@ -4,6 +4,7 @@ import { Fragment, type ReactNode, useContext, useEffect, useState } from 'react
 import { HoverPeek } from '@/components/kit/hover-peek';
 import { RunFindings } from '@/components/workspace/bugs';
 import { Chip } from '@/components/kit/instrument';
+import { Shimmer } from '@/components/kit/shimmer';
 import { Btn, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { describeTool, field, toolTone } from '@/components/thread/tool-describe';
 import { api } from '@/lib/api';
@@ -153,9 +154,9 @@ function RunPeek({ sessionId, call, run, now, onOpen }: { sessionId: string; cal
 			</div>
 			<span className="line-clamp-2 text-body leading-[18px] font-medium text-(--text)">{titleOf(call.prompt, call.description)}</span>
 			{live ? (
-				<span className="agent-live-line flex min-w-0 items-start gap-1.5 text-small leading-[17px]">
+				<span className="flex min-w-0 items-start gap-1.5 text-small leading-[17px]">
 					{latest && !run?.writing ? <Icon icon={stepBody(latest).icon} size={12} className="mt-[2px] shrink-0" /> : null}
-					<span className="line-clamp-2 min-w-0">{runLine(run, call)}</span>
+					<Shimmer className="min-w-0 text-(--text-3)" textClassName="line-clamp-2">{runLine(run, call)}</Shimmer>
 				</span>
 			) : answer ? (
 				<p className={cn('m-0 line-clamp-4 text-small leading-[17px] text-pretty', status === 'failed' ? 'text-(--bad)' : 'text-(--text-2)')}>{answer}</p>
@@ -212,9 +213,9 @@ function AgentRow({ sessionId, call, run, now }: { sessionId: string; call: Dele
 						{run ? <span className={cn('in-num w-12 shrink-0 text-right text-micro', live ? 'text-(--accent-text)' : 'text-(--text-3)')}>{elapsed(runElapsed(run, now))}</span> : null}
 					</span>
 					{live ? (
-						<span className="agent-live-line flex min-w-0 items-center gap-1.5 pl-[22px] text-small">
+						<span className="flex min-w-0 items-center gap-1.5 pl-[22px] text-small">
 							{latest && !run?.writing ? <Icon icon={stepBody(latest).icon} size={11} className="shrink-0" /> : null}
-							<span className="min-w-0 truncate">{runLine(run, call)}</span>
+							<Shimmer className="min-w-0 text-(--text-3)">{runLine(run, call)}</Shimmer>
 						</span>
 					) : null}
 				</button>

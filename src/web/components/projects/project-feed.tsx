@@ -12,6 +12,7 @@ import { PlanToggle } from '@/components/composer/composer';
 import { Mascot, useMascotMood } from '@/components/marks/mascot';
 import { PendingMessage, SentText, useSends } from '@/components/thread/sent-text';
 import { Caption } from '@/components/kit/instrument';
+import { Shimmer } from '@/components/kit/shimmer';
 import { InlineLinks, Markdown, OutputLinks } from '@/components/content/markdown';
 import { OutputCards } from '@/components/content/output-viewer';
 import { ModelPicker } from '@/components/composer/model-picker';
@@ -397,7 +398,7 @@ function Starting({ part }: { part: ToolPart }) {
 				) : (
 					<span aria-hidden className="in-pulse h-2.5 w-[140px] rounded-full bg-(--bg-active)" />
 				)}
-				{failed ? null : <span className="in-shimmer shrink-0 text-small">Starting</span>}
+				{failed ? null : <Shimmer className="shrink-0 text-small">Starting</Shimmer>}
 			</div>
 		</div>
 	);

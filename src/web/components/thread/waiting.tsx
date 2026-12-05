@@ -3,6 +3,7 @@ import { memo, useContext, useEffect, useState } from 'react';
 import { useStopRun, useSubagentRuns } from '@/components/thread/subagents';
 import { lookOf } from '@/lib/subagents';
 import { Btn, Spinner } from '@/components/kit/signal';
+import { Shimmer } from '@/components/kit/shimmer';
 import { elapsed } from '@/lib/format';
 import { nowText, type ReplyPhase } from '@/lib/now-text';
 import { taskQueries } from '@/lib/task-queries';
@@ -30,7 +31,7 @@ export function NowLabel() {
 	const { now, took } = useNow(useContext(SessionId));
 	return (
 		<div className="flex min-w-0 flex-auto items-center gap-2 text-body">
-			<span className="in-shimmer min-w-0 truncate">{nowText(now, 'replying')}</span>
+			<Shimmer className="min-w-0">{nowText(now, 'replying')}</Shimmer>
 			{now && took >= 1000 ? (
 				<span className="in-num shrink-0 text-(--text-4)" aria-hidden>
 					{elapsed(took)}

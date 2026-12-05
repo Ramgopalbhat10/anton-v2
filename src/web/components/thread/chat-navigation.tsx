@@ -76,14 +76,14 @@ export const ChatNavigation = memo(function ChatNavigation({ rows, onNavigate }:
 				className={`absolute right-0 ${open ? '-top-10' : ''} flex h-10 w-4 items-center justify-center rounded-l-control text-(--text-3) outline-none hover:bg-(--bg-hover) hover:text-(--text-2) focus-visible:shadow-(--focus) [@media(hover:hover)]:group-hover/nav:pointer-events-none [@media(hover:hover)]:group-hover/nav:opacity-0 [@media(hover:hover)]:focus-visible:pointer-events-auto [@media(hover:hover)]:focus-visible:opacity-100`}>
 				<span aria-hidden="true">⋮</span>
 			</button>
-			<div ref={list} className={`flex max-h-[50vh] flex-col overflow-x-hidden overflow-y-auto py-1 transition-[opacity,width] duration-200 motion-reduce:transition-none [@media(hover:hover)]:group-hover/nav:w-10 [@media(hover:hover)]:group-hover/nav:opacity-100 [@media(hover:hover)]:group-hover/nav:pointer-events-auto ${open ? 'w-10 opacity-100' : 'pointer-events-none w-5 opacity-0'}`}>
+			<div ref={list} className={`flex max-h-[50vh] flex-col overflow-x-hidden overflow-y-auto py-1 transition-opacity duration-200 [@media(hover:hover)]:group-hover/nav:w-10 [@media(hover:hover)]:group-hover/nav:opacity-100 [@media(hover:hover)]:group-hover/nav:pointer-events-auto ${open ? 'w-10 opacity-100' : 'pointer-events-none w-5 opacity-0'}`}>
 				{turns.map((turn, index) => (
 					<button key={turn.id} type="button" tabIndex={open ? 0 : -1} aria-label={`Go to input ${index + 1}: ${turn.input}`} aria-describedby={active?.id === turn.id ? previewId : undefined}
 						onMouseEnter={(event) => setActive({ id: turn.id, button: event.currentTarget })}
 						onFocus={(event) => setActive({ id: turn.id, button: event.currentTarget })} onBlur={() => setActive((current) => current?.id === turn.id ? null : current)}
 						onClick={(event) => { onNavigate(turn.id); setOpen(false); setActive(null); if (event.detail === 0) handle.current?.focus(); else event.currentTarget.blur(); }}
 						className="group flex h-3 w-10 shrink-0 items-center justify-end rounded-inner outline-none focus-visible:shadow-(--focus)">
-						<span className="h-[3px] w-4 rounded-full bg-(--text-3) transition-[width,background-color] duration-200 group-hover:w-8 group-hover:bg-(--accent) group-focus-visible:w-8 group-focus-visible:bg-(--accent) motion-reduce:transition-none" />
+						<span className="h-[3px] w-8 origin-right scale-x-50 rounded-full bg-(--text-3) transition-[scale,background-color] duration-200 group-hover:scale-x-100 group-hover:bg-(--accent) group-focus-visible:scale-x-100 group-focus-visible:bg-(--accent) motion-reduce:transition-colors" />
 					</button>
 				))}
 			</div>
