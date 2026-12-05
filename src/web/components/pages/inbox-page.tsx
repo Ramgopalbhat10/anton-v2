@@ -131,7 +131,11 @@ export function InboxPage() {
 
 	const spaceName = useMemo(() => new Map((spaces.data?.spaces ?? []).map((space) => [space.id, space.name])), [spaces.data]);
 	const taskOf = useMemo(() => new Map((sessions.data?.sessions ?? []).map((session) => [session.id, session])), [sessions.data]);
-	const all = data?.notifications ?? [];
+	// Day groups join neighbouring rows, so they need newest first whatever order arrives.
+	const all = useMemo(
+		() => [...(data?.notifications ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+		[data?.notifications],
+	);
 	const unreadCount = all.filter((notification) => !notification.read).length;
 
 	const inPlace = (notification: AppNotification) =>
