@@ -460,22 +460,22 @@ export function ProjectPage() {
 			<div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !centerVisible && 'hidden')}>
 				<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
 					<MenuButton />
-					<nav aria-label="Where you are" className="flex min-w-0 shrink-0 items-center gap-1.5 text-body">
-						<Link to="/projects" className="shrink-0 rounded-control text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)">
+					<nav aria-label="Where you are" className="flex min-w-10 items-center gap-1.5 text-body md:shrink-[20]">
+						<Link to="/projects" className="hidden shrink-0 rounded-control text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus) sm:inline">
 							Projects
 						</Link>
-						<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-4)" />
+						<Icon icon={ChevronRight} size={12} className="hidden shrink-0 text-(--text-4) sm:block" />
 						<SpaceMark space={data} size={16} />
 						<span className="min-w-0 truncate font-medium text-(--text)">{data.name}</span>
 						{busy ? (
 							<Status tone="accent" pulse>
-								Coordinating
+								<span className="max-sm:sr-only">Coordinating</span>
 							</Status>
 						) : data.state !== 'active' ? (
 							<Status tone="warning">{data.state === 'paused' ? 'Paused' : 'Archived'}</Status>
 						) : null}
 					</nav>
-					<PanelTabs label="Project views" className="min-w-0 flex-1">
+					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] max-md:shrink-[3]">
 						{VIEWS.map((view) => (
 							<PanelTab key={view.id} on={saved.view === view.id} onSelect={() => changeDock({ view: view.id })}>
 								{view.label}
