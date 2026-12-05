@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, ArrowUpRight, CalendarDays, ChevronDown, Coins, CreditCard, Folder, Gauge } from '@/lib/icons';
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { DATA_COLORS, dayKey, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
 import { Card, CardFooter, CardSection, Figure, Segmented, SegmentedItem, ShareRow, SplitBar, StatRow, Status, TickGauge, usedTone } from '@/components/kit/instrument';
 import { useModels } from '@/lib/models';
@@ -20,10 +20,12 @@ const CHART_SERIES = 4;
 /** How many rows of a breakdown always show before its long tail folds. */
 const TAIL_FROM = 5;
 
-function Caps({ limits }: { limits: Limits }) {
+/** Without `limits` it holds its place, disabled, until they load; give it a new `key` then, so it starts from them. */
+function Caps({ limits }: { limits: Limits | null }) {
 	const queryClient = useQueryClient();
-	const [daily, setDaily] = useState(toInput(limits.dailyUsd));
-	const [task, setTask] = useState(toInput(limits.taskUsd));
+	const [daily, setDaily] = useState(toInput(limits?.dailyUsd ?? null));
+	const [task, setTask] = useState(toInput(limits?.taskUsd ?? null));
+	const loading = limits === null;
 	const save = useMutation({
 		mutationFn: () => api.setLimits({ dailyUsd: fromInput(daily), taskUsd: fromInput(task) }),
 		onMutate: async () => {
@@ -47,7 +49,7 @@ function Caps({ limits }: { limits: Limits }) {
 		<form
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (!invalid) save.mutate();
+				if (!invalid && !loading) save.mutate();
 			}}
 		>
 			<Card
@@ -67,7 +69,7 @@ function Caps({ limits }: { limits: Limits }) {
 							)
 						}
 					>
-						<Btn type="submit" size="sm" variant="primary" disabled={save.isPending || invalid}>
+						<Btn type="submit" size="sm" variant="primary" disabled={loading || save.isPending || invalid}>
 							{save.isPending ? 'Saving…' : 'Save caps'}
 						</Btn>
 					</CardFooter>
@@ -82,20 +84,35 @@ function Caps({ limits }: { limits: Limits }) {
 							<span className="in-caption">Per day, all tasks</span>
 							<span className="relative flex items-center">
 								<span className="in-num pointer-events-none absolute left-2.5 text-body text-(--text-4)">$</span>
-								<input inputMode="decimal" value={daily} onChange={(event) => setDaily(event.target.value)} placeholder="No cap" className={`${FIELD} in-num w-full pl-6`} />
+								<input inputMode="decimal" value={daily} onChange={(event) => setDaily(event.target.value)} disabled={loading} placeholder={loading ? '' : 'No cap'} className={`${FIELD} in-num w-full pl-6`} />
 							</span>
 						</label>
 						<label className="flex flex-col gap-1.5">
 							<span className="in-caption">Per task</span>
 							<span className="relative flex items-center">
 								<span className="in-num pointer-events-none absolute left-2.5 text-body text-(--text-4)">$</span>
-								<input inputMode="decimal" value={task} onChange={(event) => setTask(event.target.value)} placeholder="No cap" className={`${FIELD} in-num w-full pl-6`} />
+								<input inputMode="decimal" value={task} onChange={(event) => setTask(event.target.value)} disabled={loading} placeholder={loading ? '' : 'No cap'} className={`${FIELD} in-num w-full pl-6`} />
 							</span>
 						</label>
 					</div>
 				</CardSection>
 			</Card>
 		</form>
+	);
+}
+
+const today = () => new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+
+/** A card's frame at the height it has once loaded (a daily cap set, no models in the legend), so the cards below it stay put. */
+function LoadingCard({ icon, title, sub, height, children }: { icon: typeof Coins; title: string; sub: string; height: number; children: ReactNode }) {
+	return (
+		<Card icon={icon} title={title} sub={sub} footer={<CardFooter />}>
+			<CardSection ruled={false} className="pt-1">
+				<div aria-hidden className="flex flex-col gap-3" style={{ height }}>
+					{children}
+				</div>
+			</CardSection>
+		</Card>
 	);
 }
 
@@ -109,7 +126,7 @@ function Allowance({ usage, budget }: { usage: UsageView; budget: Budget }) {
 		<Card
 			icon={Activity}
 			title="Today"
-			sub={new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}
+			sub={today()}
 			status={
 				cap === null ? (
 					<Status>No daily cap</Status>
@@ -446,9 +463,17 @@ export function UsagePage() {
 					<Daily usage={usage.data} cap={budget.data.limits.dailyUsd} modelName={modelName} />
 				</>
 			) : (
-				<Spinner size={12} />
+				<>
+					<LoadingCard icon={Activity} title="Today" sub={today()} height={195}>
+						<span className="in-pulse mt-5 h-[38px] w-40 rounded-control bg-(--bg-active)" />
+						<span className="in-pulse h-2.5 rounded-full bg-(--bg-active)" />
+					</LoadingCard>
+					<LoadingCard icon={CalendarDays} title="By day" sub="last 30 days · by model" height={184}>
+						<span className="in-pulse flex-1 rounded-card bg-(--bg-hover)" />
+					</LoadingCard>
+				</>
 			)}
-			{budget.data ? <Caps limits={budget.data.limits} /> : null}
+			<Caps key={budget.data ? 'loaded' : 'loading'} limits={budget.data?.limits ?? null} />
 			{usage.data ? (
 				<>
 					<Breakdown

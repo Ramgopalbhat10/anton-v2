@@ -313,8 +313,10 @@ export function ReviewsPage() {
 				<div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-(--line) px-3 py-2">
 					<FilterChip size="sm" label="Asked of you" on={whose === 'asked'} count={asked || undefined} onToggle={() => setWhose(whose === 'asked' ? 'all' : 'asked')} />
 					<FilterChip size="sm" label="Yours" on={whose === 'yours'} onToggle={() => setWhose(whose === 'yours' ? 'all' : 'yours')} />
-					{repos.length > 1 ? (
+					{/* Held, disabled, while the list loads, so the search beside it does not wrap to a new line when it turns up. */}
+					{reviews.isPending || repos.length > 1 ? (
 						<FilterMenu
+							disabled={reviews.isPending}
 							icon={FolderGit2}
 							label="Repository"
 							anyLabel="Every repository"
@@ -326,11 +328,6 @@ export function ReviewsPage() {
 					) : null}
 					<SearchField size="sm" value={search} onChange={setSearch} placeholder="Filter" label="Filter pull requests" className="min-w-[120px] flex-1" />
 				</div>
-				{reviews.data?.inboxError ? (
-					<p className="m-0 border-b border-(--line) px-3.5 py-2 text-small text-(--warn)" title={reviews.data.inboxError}>
-						GitHub's search did not answer, so pull requests asked of you may be missing.
-					</p>
-				) : null}
 				<div className="min-h-0 flex-1 overflow-y-auto">
 					{reviews.isPending ? (
 						<div className="p-4">
@@ -368,6 +365,12 @@ export function ReviewsPage() {
 						))
 					)}
 				</div>
+				{/* Below the list, so the rows stay put when a later check brings it or takes it away. */}
+				{reviews.data?.inboxError ? (
+					<p className="m-0 shrink-0 border-t border-(--line) px-3.5 py-2 text-small text-(--warn)" title={reviews.data.inboxError}>
+						GitHub's search did not answer, so pull requests asked of you may be missing.
+					</p>
+				) : null}
 			</div>
 			{view === 'rules' ? (
 				<ReviewRulesView onBack={() => setView(null)} />

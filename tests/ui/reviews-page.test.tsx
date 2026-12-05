@@ -171,6 +171,17 @@ describe('Reviews', () => {
 		expect(within(screen.getByRole('region', { name: 'Asked of you' })).getByText('Their change')).toBeTruthy();
 	});
 
+	it('holds the Repository filter, disabled, while pull requests load, and drops it for a single repository', async () => {
+		let resolve: (value: ReviewQueue) => void = () => {};
+		api.reviews.mockImplementationOnce(() => new Promise<ReviewQueue>((done) => (resolve = done)));
+		renderWithQueries(<ReviewsPage />);
+		const menu = screen.getByRole('button', { name: 'Repository' }) as HTMLButtonElement;
+		expect(menu.disabled).toBe(true);
+		resolve({ viewer: 'ada', inboxError: null, reviews: [ASKED] });
+		await screen.findByRole('region', { name: 'Asked of you' });
+		expect(screen.queryByRole('button', { name: 'Repository' })).toBeNull();
+	});
+
 	it('reads a pull request no task has, and starts a review only when asked', async () => {
 		setup();
 		const review = await screen.findByRole('region', { name: "Anton's review" });

@@ -649,6 +649,8 @@ export const ModelPicker = memo(function ModelPicker({
 
 	let offset = 0;
 	const routed = selected && !selected.subscription && routable(selected.id) ? selected : undefined;
+	// Loading, the trigger is about as wide as a name with its reasoning meter, so the controls beside it do not move when the catalog arrives.
+	const loading = !selected && !emptyLabel && models.isPending;
 	const triggerLabel = shown
 		? `${label}: ${shown.name}${effort && selected?.reasoning.length ? `, reasoning ${REASONING_LABEL[reasoning]}` : ''}`
 		: label;
@@ -686,8 +688,17 @@ export const ModelPicker = memo(function ModelPicker({
 						height === 28 ? 'h-7' : 'h-6',
 					)}
 				>
-					{selected ? <ModelMark model={selected} size={16} /> : !emptyLabel || (models.isPending && value.model) ? <Spinner size={12} tone="neutral" /> : null}
-					<span className="min-w-0 truncate text-small">{shown ? shortName(shown) : emptyLabel ? value.model || emptyLabel : 'Model'}</span>
+					{loading ? (
+						<>
+							<span aria-hidden className="in-pulse size-4 shrink-0 rounded-full bg-(--bg-active)" />
+							<span aria-hidden className="in-pulse h-2.5 w-[92px] min-w-0 shrink rounded-full bg-(--bg-active)" />
+						</>
+					) : (
+						<>
+							{selected ? <ModelMark model={selected} size={16} /> : !emptyLabel || (models.isPending && value.model) ? <Spinner size={12} tone="neutral" /> : null}
+							<span className="min-w-0 truncate text-small">{shown ? shortName(shown) : emptyLabel ? value.model || emptyLabel : 'Model'}</span>
+						</>
+					)}
 					{options?.chosen.context ? (
 						<span className="in-num hidden rounded-inner bg-(--bg-active) px-1 py-px text-nano font-normal text-(--text-2) sm:inline" title={`${tokens(selected!.contextLength)} context`}>
 							{tokens(selected!.contextLength)}

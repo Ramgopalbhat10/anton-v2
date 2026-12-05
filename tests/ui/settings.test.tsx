@@ -145,6 +145,19 @@ describe('Settings', () => {
 		expect(screen.getByRole('button', { name: 'Show fewer' }).getAttribute('aria-expanded')).toBe('true');
 	});
 
+	it('holds the spending caps in place, disabled, until the limits load, then fills them in', async () => {
+		let resolve: (value: unknown) => void = () => {};
+		api.budget.mockImplementationOnce(() => new Promise((done) => (resolve = done)) as never);
+		open('/settings/usage');
+		const daily = await screen.findByRole('textbox', { name: /Per day, all tasks/ });
+		expect((daily as HTMLInputElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'Save caps' }) as HTMLButtonElement).disabled).toBe(true);
+		resolve({ limits: { dailyUsd: 15, taskUsd: 2 }, today: 1, task: null, blocked: null });
+		await waitFor(() => expect((screen.getByRole('textbox', { name: /Per day, all tasks/ }) as HTMLInputElement).value).toBe('15'));
+		expect((screen.getByRole('textbox', { name: /Per day, all tasks/ }) as HTMLInputElement).disabled).toBe(false);
+		expect((screen.getByRole('textbox', { name: /Per task/ }) as HTMLInputElement).value).toBe('2');
+	});
+
 	it('lists repositories with their branch, task count and whether an image is prepared', async () => {
 		const repo = (id: string, repoFullName: string, warmedAt: string | null) => ({ id, repoFullName, defaultBranch: 'main', memory: '', warmedAt, baseImage: null, env: {}, envKeys: [], setup: '', ports: [], fullVm: false });
 		api.projects.mockResolvedValueOnce({ projects: [repo('p1', 'acme/web', new Date(Date.now() - 3 * 3600_000).toISOString()), repo('p2', 'acme/api', null)] } as never);

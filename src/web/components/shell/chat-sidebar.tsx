@@ -72,6 +72,18 @@ function NavIcon({ icon }: { icon: IconComponent }) {
 
 function SpentToday() {
 	const budget = useQuery({ queryKey: ['budget'], queryFn: () => api.budget(), refetchInterval: SAFETY_NET_MS });
+	// Holds the line and meter it will show, so the footer does not grow under the task list when spend arrives.
+	if (budget.isPending) {
+		return (
+			<div aria-hidden className="-mx-1.5 flex min-w-0 flex-col gap-2 px-1.5 py-1">
+				<span className="flex items-center gap-1 text-small text-(--text-3)">
+					<span className="flex-1">Today</span>
+					<span className="in-pulse h-2.5 w-14 rounded-full bg-(--bg-active)" />
+				</span>
+				<span className="in-pulse block h-1 rounded-full bg-(--bg-active)" />
+			</div>
+		);
+	}
 	if (!budget.data) return null;
 	const { today, limits } = budget.data;
 	const used = limits.dailyUsd ? today / limits.dailyUsd : 0;
@@ -665,7 +677,9 @@ export function ChatSidebar({
 				<section aria-label="Recent">
 					<SectionHeader {...header('recent', 'Recent', recent.length)} />
 					<Disclosure open={!folded('recent')}>
-						{recent.length ? (
+						{sessionsQuery.isPending ? (
+							<div className="h-10 rounded-control bg-(--bg-hover)" />
+						) : recent.length ? (
 							<>
 								{rows(recent.length > recentShown ? recent.slice(0, recentShown) : recent, 'recent')}
 								{recent.length > recentShown ? (
