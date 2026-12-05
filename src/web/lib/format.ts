@@ -59,6 +59,13 @@ export function dollars(amount: number): string {
 	return `$${amount.toFixed(amount < 0.1 ? 3 : 2)}`;
 }
 
+/** `dollars` for a narrow column: "$12.3k" and "$1.2M" from a thousand up. */
+export function shortDollars(amount: number): string {
+	if (amount < 999.995) return dollars(amount);
+	const [value, unit] = amount < 999_500 ? [amount / 1000, 'k'] : [amount / 1_000_000, 'M'];
+	return `$${value < 99.95 ? value.toFixed(1) : Math.round(value)}${unit}`;
+}
+
 /** Fractions of a cent, as the decision model costs: "$0.0009". */
 export function fineDollars(amount: number): string {
 	if (amount === 0) return '$0';

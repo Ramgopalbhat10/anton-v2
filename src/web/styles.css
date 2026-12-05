@@ -71,6 +71,24 @@ html {
 	}
 }
 
+/* On touch, small controls take taps across 44px without looking any bigger. Layered, so `absolute` and the like still win over the `position`. */
+@layer components {
+	@media (pointer: coarse) {
+		:where(.sg-icon-btn, .sg-hit) {
+			position: relative;
+		}
+		:is(.sg-icon-btn, .sg-hit)::after {
+			content: '';
+			position: absolute;
+			top: 50%;
+			left: 50%;
+			width: max(100%, 44px);
+			height: max(100%, 44px);
+			translate: -50% -50%;
+		}
+	}
+}
+
 body {
 	margin: 0;
 	background: var(--bg-app);

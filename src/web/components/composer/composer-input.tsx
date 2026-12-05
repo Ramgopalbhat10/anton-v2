@@ -51,6 +51,7 @@ export function ComposerInput({
 					tokens={suggestions.tokens}
 					placeholder={placeholder}
 					autoFocus={autoFocus}
+					enterKeyHint={submitOn === 'enter' ? 'send' : 'enter'}
 					className={cn(className, fold.long && 'pr-8')}
 					style={fold.style}
 					onChange={(next, caret) => {

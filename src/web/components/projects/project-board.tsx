@@ -62,7 +62,7 @@ const BoardCard = memo(function BoardCard({ thread }: { thread: Session }) {
 		>
 			<span className="flex min-w-0 items-start gap-2">
 				<Glyph kind={kind} size={13} className="mt-[3px]" />
-				<span className="line-clamp-2 min-w-0 flex-1 text-body leading-[18px] font-medium text-(--text)">{thread.title}</span>
+				<span className="line-clamp-2 min-w-0 flex-1 text-body leading-[18px] font-medium wrap-anywhere text-(--text)">{thread.title}</span>
 			</span>
 			<span className="flex h-[18px] min-w-0 items-center gap-1.5 text-small text-(--text-3)">
 				<Icon icon={thread.projectId ? FolderGit2 : MessageSquare} size={11} className="shrink-0" />
@@ -73,7 +73,7 @@ const BoardCard = memo(function BoardCard({ thread }: { thread: Session }) {
 					</span>
 				) : null}
 			</span>
-			{line ? <span className="line-clamp-2 border-t border-(--line) pt-1.5 text-small leading-[16px] text-(--text-3)">{line}</span> : null}
+			{line ? <span className="line-clamp-2 border-t border-(--line) pt-1.5 text-small leading-[16px] wrap-anywhere text-(--text-3)">{line}</span> : null}
 		</button>
 	);
 });
@@ -475,8 +475,8 @@ const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, o
 			<div className="flex min-w-0 items-start gap-1">
 				<div className="flex min-w-0 flex-1 flex-col gap-1">
 					<button type="button" onClick={() => onEdit(todo)} disabled={unsaved} className="flex min-w-0 flex-col gap-1 text-left outline-none focus-visible:shadow-(--focus)">
-						<span className="line-clamp-2 text-body leading-[18px] font-medium text-(--text)">{todo.title}</span>
-						{todo.description ? <span className="line-clamp-2 text-small leading-[16px] text-(--text-3)">{todo.description}</span> : null}
+						<span className="line-clamp-2 text-body leading-[18px] font-medium wrap-anywhere text-(--text)">{todo.title}</span>
+						{todo.description ? <span className="line-clamp-2 text-small leading-[16px] wrap-anywhere text-(--text-3)">{todo.description}</span> : null}
 					</button>
 					{tagged.length || todo.threadModel?.model ? (
 						<div className="flex min-w-0 items-center gap-1.5 text-small text-(--text-3)">

@@ -111,6 +111,7 @@ export function DraftInput({
 	onPaste,
 	placeholder,
 	autoFocus,
+	enterKeyHint,
 	className,
 	style,
 }: {
@@ -123,6 +124,7 @@ export function DraftInput({
 	onPaste?: (event: ClipboardEvent<HTMLDivElement>) => void;
 	placeholder: string;
 	autoFocus?: boolean;
+	enterKeyHint?: 'enter' | 'send';
 	className?: string;
 	style?: CSSProperties;
 }) {
@@ -221,6 +223,7 @@ export function DraftInput({
 			contentEditable
 			suppressContentEditableWarning
 			data-placeholder={placeholder}
+			enterKeyHint={enterKeyHint}
 			className={cn(
 				'sg-draft min-h-[38px] max-h-52 w-full overflow-y-auto border-0 bg-transparent p-0 text-body leading-[22px] whitespace-pre-wrap break-words text-(--text) outline-none',
 				className,

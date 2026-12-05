@@ -493,7 +493,7 @@ export function FilterChip({
 			aria-label={count === undefined ? undefined : `${label}, ${count}`}
 			onClick={onToggle}
 			className={cn(
-				'sg-press inline-flex shrink-0 items-center gap-[5px] rounded-control whitespace-nowrap outline-none focus-visible:shadow-(--focus)',
+				'sg-press sg-hit inline-flex shrink-0 items-center gap-[5px] rounded-control whitespace-nowrap outline-none focus-visible:shadow-(--focus)',
 				size === 'sm' ? 'h-[22px] px-2 text-micro' : 'h-6 px-2 text-small',
 				on
 					? 'bg-(--accent-soft) text-(--accent-text) shadow-[inset_0_0_0_1px_var(--accent-line)]'
@@ -543,6 +543,8 @@ export function SearchField({
 			<Icon icon={Search} size={size === 'sm' ? 13 : 14} className="text-(--text-3)" />
 			<input
 				ref={inputRef}
+				type="search"
+				enterKeyHint="search"
 				autoFocus={autoFocus}
 				value={value}
 				onChange={(event) => onChange(event.target.value)}
@@ -553,7 +555,7 @@ export function SearchField({
 				}}
 				placeholder={placeholder}
 				aria-label={label ?? placeholder}
-				className={cn('min-w-0 flex-1 border-0 bg-transparent p-0 text-(--text) outline-none placeholder:text-(--text-4)', size === 'sm' ? 'text-small' : 'text-body')}
+				className={cn('min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-(--text) outline-none placeholder:text-(--text-4) [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden', size === 'sm' ? 'text-small' : 'text-body')}
 			/>
 			{value ? (
 				<button

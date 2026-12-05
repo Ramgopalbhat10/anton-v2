@@ -50,6 +50,10 @@ describe('draft editing', () => {
 		await userEvent.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
 		expect(screen.getByRole('status').textContent).toBe('@src/server.ts x');
 	});
+	it('labels the on-screen Enter key with what Enter does', () => {
+		render(<DraftInput value="" tokens={[]} placeholder="Draft" enterKeyHint="send" onChange={() => undefined} onSelect={() => undefined} onKeyDown={() => undefined} />);
+		expect(screen.getByRole('textbox').getAttribute('enterkeyhint')).toBe('send');
+	});
 	it('pastes multiline plain text without interpreting HTML', () => {
 		render(<Editor />);
 		const box = screen.getByRole('textbox');
