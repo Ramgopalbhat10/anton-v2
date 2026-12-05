@@ -107,6 +107,23 @@ describe('Notifications', () => {
 		expect(within(list).getByText('Refactor')).toBeTruthy();
 	});
 
+	it('shows each day once even when rows arrive out of order', async () => {
+		const days = 24 * 60;
+		const mixed = [
+			row({ id: 'week', title: 'Last week', createdAt: minutesAgo(4 * days) }),
+			row({ id: 'today', title: 'This morning', createdAt: minutesAgo(1) }),
+			row({ id: 'older', title: 'Long ago', createdAt: minutesAgo(30 * days) }),
+			row({ id: 'week2', title: 'Earlier this week', createdAt: minutesAgo(3 * days) }),
+		];
+		api.notifications.mockImplementation(async () => viewOf(mixed));
+		mount('/inbox');
+		await screen.findByRole('region', { name: 'Today' });
+		const labels = screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'));
+		expect(labels).toEqual(['Today', 'This week', 'Older']);
+		const week = within(screen.getByRole('region', { name: 'This week' }));
+		expect(week.getByText('Earlier this week').compareDocumentPosition(week.getByText('Last week')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
 	it('opens the task a row is about and marks it read', async () => {
 		const user = userEvent.setup();
 		const router = mount('/inbox');
