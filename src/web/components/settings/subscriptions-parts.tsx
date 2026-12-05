@@ -2,7 +2,7 @@ import { unrouted } from '../../../core/model-route';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useRef, useState } from 'react';
 import { Caption, CardSection, SegmentMeter, Status, usedTone } from '@/components/kit/instrument';
-import { EffortRange } from '@/components/composer/model-picker';
+import { EffortRange } from '@/components/composer/model-picker-body';
 import { useModels } from '@/lib/models';
 import { ChevronLeft, ChevronRight } from '@/lib/icons';
 import { Btn, EmptyLine, Icon, InfoTip, InlineCode, SearchField, Switch } from '@/components/kit/signal';

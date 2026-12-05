@@ -627,7 +627,7 @@ describe('the To do column on the project board', () => {
 			const edit = within(await screen.findByRole('dialog', { name: 'Edit to-do' }));
 			const picker = edit.getByRole('button', { name: /^Main thread model/ });
 			await userEvent.click(picker);
-			await userEvent.click(screen.getByRole('textbox', { name: 'Search models' }));
+			await userEvent.click(await screen.findByRole('textbox', { name: 'Search models' }));
 			expect(await screen.findByText('No models match.')).toBeTruthy();
 			await userEvent.keyboard('{Escape}');
 			expect(picker.textContent).toContain('openrouter/test/delisted');

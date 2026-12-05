@@ -28,5 +28,41 @@ export default defineConfig({
 	build: {
 		outDir: '../../dist/client',
 		emptyOutDir: true,
+		rolldownOptions: {
+			output: {
+				codeSplitting: {
+					groups: [
+						{
+							name: 'vendor-react',
+							test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+							priority: 40,
+						},
+						{
+							name: 'vendor-tanstack',
+							tags: ['$initial'],
+							test: /[\\/]node_modules[\\/]@tanstack[\\/]/,
+							priority: 30,
+						},
+						{
+							name: 'vendor-radix',
+							tags: ['$initial'],
+							test: /[\\/]node_modules[\\/](?:radix-ui|@radix-ui)[\\/]/,
+							priority: 20,
+						},
+						{
+							name: 'vendor-libs',
+							tags: ['$initial'],
+							test: /[\\/]node_modules[\\/]/,
+							priority: 10,
+						},
+						{
+							name: 'app-shared',
+							tags: ['$initial'],
+							priority: 5,
+						},
+					],
+				},
+			},
+		},
 	},
 });
