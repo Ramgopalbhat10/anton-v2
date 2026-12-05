@@ -2,11 +2,11 @@ import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
-import { ChevronRight, FolderGit2, Maximize2, Minimize2, PanelRight, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
+import { ChevronRight, FileArchive, FolderGit2, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '@/lib/api';
 import type { Space } from '@/lib/api/spaces';
-import { PanelTab, PanelTabs, Status } from '@/components/kit/instrument';
+import { Caption, PanelTab, PanelTabs, StatusDot } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
 import { ProjectBoard } from '@/components/projects/project-board';
 import { ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
@@ -438,6 +438,11 @@ export function ProjectPage() {
 	}
 	if (!space.data) return <div className="flex-1" />;
 	const data = space.data;
+	const projectStatus = busy ? { label: 'Coordinating', icon: Loader }
+		: data.state === 'paused' ? { label: 'Paused', icon: Pause }
+		: data.state === 'archived' ? { label: 'Archived', icon: FileArchive }
+		: null;
+	const statusTone = busy ? 'accent' : 'warning';
 	const centerVisible = !(dockOpen && (onePane || expanded));
 	// Expanded or on a phone the dock covers the board, so it has no width of its own to keep.
 	const covers = expanded || onePane;
@@ -458,24 +463,27 @@ export function ProjectPage() {
 	return (
 		<div ref={setRow} className="flex min-h-0 min-w-0 flex-1">
 			<div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !centerVisible && 'hidden')}>
-				<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
+				<header className="@container/header flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
 					<MenuButton />
-					<nav aria-label="Where you are" className="flex min-w-0 shrink-0 items-center gap-1.5 text-body">
-						<Link to="/projects" className="shrink-0 rounded-control text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)">
+					{/* A grid whose only shrinkable track is the name's, so the breadcrumb never gets narrower than the parts beside the name and spills over the tabs. */}
+					<nav aria-label="Where you are" className="grid grid-cols-[auto_auto_auto_minmax(0,auto)_auto] items-center text-body @2xl/header:shrink-[20]">
+						<Link to="/projects" className="col-start-1 mr-1.5 hidden rounded-control text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus) @2xl/header:inline">
 							Projects
 						</Link>
-						<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-4)" />
-						<SpaceMark space={data} size={16} />
-						<span className="min-w-0 truncate font-medium text-(--text)">{data.name}</span>
-						{busy ? (
-							<Status tone="accent" pulse>
-								Coordinating
-							</Status>
-						) : data.state !== 'active' ? (
-							<Status tone="warning">{data.state === 'paused' ? 'Paused' : 'Archived'}</Status>
+						<Icon icon={ChevronRight} size={12} className="col-start-2 mr-1.5 hidden text-(--text-4) @2xl/header:block" />
+						<SpaceMark space={data} size={16} className="col-start-3 mr-1.5" />
+						<span className="col-start-4 truncate font-medium text-(--text)">{data.name}</span>
+						{projectStatus ? (
+							<span title={projectStatus.label} className="col-start-5 ml-1.5 flex">
+								<Caption tone={statusTone} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+									<StatusDot tone={statusTone} pulse={busy} className="hidden @xl/header:block" />
+									<Icon icon={projectStatus.icon} size={12} className="@xl/header:hidden" />
+									<span className="@max-xl/header:sr-only">{projectStatus.label}</span>
+								</Caption>
+							</span>
 						) : null}
 					</nav>
-					<PanelTabs label="Project views" className="min-w-0 flex-1">
+					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
 						{VIEWS.map((view) => (
 							<PanelTab key={view.id} on={saved.view === view.id} onSelect={() => changeDock({ view: view.id })}>
 								{view.label}
@@ -488,8 +496,8 @@ export function ProjectPage() {
 						</div>
 					) : null}
 					<IconBtn icon={Settings} size="sm" label="Project settings" onClick={() => openProjectSettings(spaceId)} />
-					<Btn size="sm" variant="primary" icon={Waypoints} onClick={startThread}>
-						<span className="hidden sm:inline">New thread</span>
+					<Btn size="sm" variant="primary" icon={Waypoints} aria-label="New thread" onClick={startThread}>
+						<span className="hidden @md/header:inline">New thread</span>
 					</Btn>
 					{!dockOpen ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
 				</header>
