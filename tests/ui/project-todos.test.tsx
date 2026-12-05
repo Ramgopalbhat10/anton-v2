@@ -184,6 +184,19 @@ function coordinatorConversation() {
 	return { publish, refresh, send };
 }
 
+it.each([
+	['paused', 'Paused', 'pause'],
+	['archived', 'Archived', 'file-archive'],
+] as const)('gives a %s project a distinct compact status icon and label', async (state, label, icon) => {
+	api.space.mockResolvedValueOnce({ ...space, state });
+	coordinatorConversation();
+	renderWithRouter(() => <Outlet />, '/projects/space_1');
+	const breadcrumb = within(await screen.findByRole('navigation', { name: 'Where you are' }));
+	const status = breadcrumb.getByTitle(label);
+	expect(status.textContent).toBe(label);
+	expect(status.querySelector(`svg.icon-${icon}`)?.getAttribute('aria-hidden')).toBe('true');
+});
+
 it('opens the coordinator during a delayed handoff, makes failure retryable, and tracks the accepted submission', async () => {
 	const item = makeTodo({ id: 'todo_open', title: 'Backlog item', description: '' });
 	api.spaceTodos.mockResolvedValue({ todos: [item] });
@@ -350,7 +363,9 @@ it.each([
 	await userEvent.click(await screen.findByRole('button', { name: 'Actions for Backlog item' }));
 	await userEvent.click(await screen.findByRole('menuitem', { name: 'Hand to the coordinator' }));
 	await screen.findByText('Waiting for the coordinator to pick up “Backlog item”');
-	expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByText('Coordinating').className).toBe('@max-xl/header:sr-only');
+	const status = within(screen.getByRole('navigation', { name: 'Where you are' })).getByTitle('Coordinating');
+	expect(status.textContent).toBe('Coordinating');
+	expect(status.querySelector('svg.icon-loader')?.getAttribute('aria-hidden')).toBe('true');
 	const marker = (id: string, body: string): FlueConversationMessage => ({
 		id: `entry_submission_${outcome === 'aborted' ? 'aborted' : 'interrupted'}_${id}`,
 		role: 'system', purpose: 'advisory', display: 'diagnostic', settlement: { outcome },

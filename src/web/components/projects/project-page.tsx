@@ -2,11 +2,11 @@ import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
-import { ChevronRight, FolderGit2, Maximize2, Minimize2, PanelRight, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
+import { ChevronRight, FileArchive, FolderGit2, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '@/lib/api';
 import type { Space } from '@/lib/api/spaces';
-import { PanelTab, PanelTabs, Status } from '@/components/kit/instrument';
+import { Caption, PanelTab, PanelTabs, StatusDot } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
 import { ProjectBoard } from '@/components/projects/project-board';
 import { ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
@@ -438,6 +438,11 @@ export function ProjectPage() {
 	}
 	if (!space.data) return <div className="flex-1" />;
 	const data = space.data;
+	const projectStatus = busy ? { label: 'Coordinating', icon: Loader }
+		: data.state === 'paused' ? { label: 'Paused', icon: Pause }
+		: data.state === 'archived' ? { label: 'Archived', icon: FileArchive }
+		: null;
+	const statusTone = busy ? 'accent' : 'warning';
 	const centerVisible = !(dockOpen && (onePane || expanded));
 	// Expanded or on a phone the dock covers the board, so it has no width of its own to keep.
 	const covers = expanded || onePane;
@@ -468,11 +473,13 @@ export function ProjectPage() {
 						<Icon icon={ChevronRight} size={12} className="col-start-2 mr-1.5 hidden text-(--text-4) @2xl/header:block" />
 						<SpaceMark space={data} size={16} className="col-start-3 mr-1.5" />
 						<span className="col-start-4 truncate font-medium text-(--text)">{data.name}</span>
-						{busy || data.state !== 'active' ? (
-							<span className="col-start-5 ml-1.5 flex">
-								<Status tone={busy ? 'accent' : 'warning'} pulse={busy}>
-									<span className="@max-xl/header:sr-only">{busy ? 'Coordinating' : data.state === 'paused' ? 'Paused' : 'Archived'}</span>
-								</Status>
+						{projectStatus ? (
+							<span title={projectStatus.label} className="col-start-5 ml-1.5 flex">
+								<Caption tone={statusTone} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+									<StatusDot tone={statusTone} pulse={busy} className="hidden @xl/header:block" />
+									<Icon icon={projectStatus.icon} size={12} className="@xl/header:hidden" />
+									<span className="@max-xl/header:sr-only">{projectStatus.label}</span>
+								</Caption>
 							</span>
 						) : null}
 					</nav>
