@@ -256,9 +256,11 @@
 	background: var(--line);
 	pointer-events: none;
 }
-.in-list > :hover::before,
-.in-list > :hover + *::before {
-	opacity: 0;
+@media (hover: hover) and (pointer: fine) {
+	.in-list > :hover::before,
+	.in-list > :hover + *::before {
+		opacity: 0;
+	}
 }
 .in-card .in-list {
 	border: 0;
@@ -312,11 +314,16 @@
 
 /* The chosen one of a set: one grey fill and primary text on any surface; the accent is kept for focus and for what wants you. */
 .in-chosen,
-.in-chosen:hover,
-.sg-file-row[aria-current='true'],
-.sg-file-row[aria-current='true']:hover {
+.sg-file-row[aria-current='true'] {
 	background: var(--bg-active);
 	color: var(--text);
+}
+@media (hover: hover) and (pointer: fine) {
+	.in-chosen:hover,
+	.sg-file-row[aria-current='true']:hover {
+		background: var(--bg-active);
+		color: var(--text);
+	}
 }
 
 .glyph-spin {
@@ -584,8 +591,10 @@
 	}
 }
 
-.anton-mascot:not([data-mood='sleeping']):hover .am-arm-r {
-	animation: am-wave 0.36s steps(1, end) infinite;
+@media (hover: hover) and (pointer: fine) {
+	.anton-mascot:not([data-mood='sleeping']):hover .am-arm-r {
+		animation: am-wave 0.36s steps(1, end) infinite;
+	}
 }
 @keyframes am-wave {
 	0%,
@@ -800,8 +809,10 @@
 	outline: none;
 	transition: background-color var(--t) var(--ease);
 }
-.incognito-exit:hover {
-	background: rgb(40 40 40 / 0.94);
+@media (hover: hover) and (pointer: fine) {
+	.incognito-exit:hover {
+		background: rgb(40 40 40 / 0.94);
+	}
 }
 .incognito-exit:focus-visible {
 	box-shadow: var(--focus);
@@ -815,13 +826,19 @@
 	opacity: 0;
 	transition: opacity var(--t-fast) var(--ease);
 }
-.incognito-exit:hover .incognito-exit-eye,
 .incognito-exit:focus-visible .incognito-exit-eye {
 	opacity: 0;
 }
-.incognito-exit:hover .incognito-exit-x,
 .incognito-exit:focus-visible .incognito-exit-x {
 	opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+	.incognito-exit:hover .incognito-exit-eye {
+		opacity: 0;
+	}
+	.incognito-exit:hover .incognito-exit-x {
+		opacity: 1;
+	}
 }
 @media (prefers-reduced-motion: reduce) {
 	.incognito-card,
@@ -838,11 +855,17 @@
 	animation-duration: 440ms;
 }
 
-.in-segment-on,
-.in-segment-on:hover {
+.in-segment-on {
 	background: var(--bg-overlay);
 	color: var(--text);
 	box-shadow: inset 0 0 0 1px var(--line-strong), var(--sh-1);
+}
+@media (hover: hover) and (pointer: fine) {
+	.in-segment-on:hover {
+		background: var(--bg-overlay);
+		color: var(--text);
+		box-shadow: inset 0 0 0 1px var(--line-strong), var(--sh-1);
+	}
 }
 
 .in-callout {
@@ -988,14 +1011,16 @@
 	transform-box: fill-box;
 	transform-origin: 50% 50%;
 }
-.anton-logo:hover .al-cube {
-	animation: al-hop 0.62s cubic-bezier(0.3, 0.7, 0.4, 1);
-}
-.anton-logo:hover .al-eyes {
-	animation: al-glance 1.1s ease-in-out;
-}
-.anton-logo:hover .al-eye {
-	animation: al-blink 1.1s steps(1, end);
+@media (hover: hover) and (pointer: fine) {
+	.anton-logo:hover .al-cube {
+		animation: al-hop 0.62s cubic-bezier(0.3, 0.7, 0.4, 1);
+	}
+	.anton-logo:hover .al-eyes {
+		animation: al-glance 1.1s ease-in-out;
+	}
+	.anton-logo:hover .al-eye {
+		animation: al-blink 1.1s steps(1, end);
+	}
 }
 @keyframes al-hop {
 	0%,
