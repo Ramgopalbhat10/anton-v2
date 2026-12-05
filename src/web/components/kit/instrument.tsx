@@ -538,7 +538,12 @@ export function PanelTabs({ label, children, scrollbar, className }: { label: st
 			data-noscrollbar={scrollbar ? undefined : true}
 			role="tablist"
 			aria-label={label}
-			className={cn('flex min-w-0 flex-auto items-center gap-0.5 overflow-x-auto overflow-y-hidden', scrollbar && 'sg-tab-scroll self-stretch', className)}
+			className={cn(
+				'flex min-w-0 flex-auto items-center gap-0.5 overflow-x-auto overflow-y-hidden',
+				// On touch the strip reaches 44px tall without moving, or it would clip its tabs' larger hit areas.
+				scrollbar ? 'sg-tab-scroll self-stretch' : 'pointer-coarse:-my-[9px] pointer-coarse:py-[9px]',
+				className,
+			)}
 		>
 			{children}
 		</div>
@@ -582,7 +587,7 @@ export function PanelTab({
 				onMouseEnter={onIntent}
 				onFocus={onIntent}
 				className={cn(
-					'flex h-full items-center gap-1.5 rounded-control pr-2 text-small font-medium whitespace-nowrap outline-none focus-visible:shadow-(--focus)',
+					'sg-hit flex h-full items-center gap-1.5 rounded-control pr-2 text-small font-medium whitespace-nowrap outline-none focus-visible:shadow-(--focus)',
 					mark ? 'pl-1.5' : 'pl-2',
 					on ? 'text-(--text)' : 'text-(--text-3) group-hover/tab:text-(--text)',
 				)}

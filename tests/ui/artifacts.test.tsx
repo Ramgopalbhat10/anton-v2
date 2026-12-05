@@ -298,7 +298,7 @@ describe('Artifacts', () => {
 		expect(screen.getByText('Budget planner')).toBeTruthy();
 		expect(screen.queryByText('findings.md')).toBeNull();
 		await userEvent.click(screen.getByRole('button', { name: /All,\s*3/ }));
-		await userEvent.type(screen.getByRole('textbox', { name: 'Search artifacts' }), 'landing');
+		await userEvent.type(screen.getByRole('searchbox', { name: 'Search artifacts' }), 'landing');
 		expect(await screen.findByText('home.png')).toBeTruthy();
 		expect(screen.queryByText('Budget planner')).toBeNull();
 	});

@@ -304,7 +304,7 @@ describe('sidebar', () => {
 		open();
 		await screen.findByText('Busy task');
 		await userEvent.click(screen.getByRole('button', { name: 'Search tasks' }));
-		await userEvent.type(screen.getByRole('textbox', { name: 'Search tasks' }), 'pinned');
+		await userEvent.type(screen.getByRole('searchbox', { name: 'Search tasks' }), 'pinned');
 		expect(titles('Pinned')).toEqual(['Pinned oldest']);
 		expect(titles('Running')).toEqual([]);
 	});

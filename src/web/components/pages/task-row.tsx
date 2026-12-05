@@ -6,7 +6,7 @@ import { TaskStatusIcon } from '@/components/marks/task-status';
 import { PrStatus } from '@/components/marks/pr-status';
 import { ModelLogo } from '@/components/marks/model-marks';
 import { isChat, repoShort, type Session } from '@/lib/api/sessions';
-import { dollars, when } from '@/lib/format';
+import { dollars, shortDollars, when } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /** The right-hand facts are fixed-width and tabular so the columns line up; `active` is the list's keyboard cursor, not a task state. */
@@ -45,7 +45,9 @@ export const TaskRow = memo(function TaskRow({ session, modelName, active = fals
 					</>
 				) : null}
 			</span>
-			<span className="in-num hidden w-[64px] shrink-0 text-right text-small text-(--text-3) sm:inline">{session.usage.cost ? dollars(session.usage.cost) : null}</span>
+			<span className="in-num hidden min-w-[64px] shrink-0 text-right text-small whitespace-nowrap text-(--text-3) sm:inline" title={session.usage.cost ? dollars(session.usage.cost) : undefined}>
+				{session.usage.cost ? shortDollars(session.usage.cost) : null}
+			</span>
 			<span className="in-num w-11 shrink-0 text-right text-small text-(--text-3)" title={new Date(session.createdAt).toLocaleString()}>
 				{when(session.createdAt)}
 			</span>

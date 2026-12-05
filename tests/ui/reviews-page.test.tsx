@@ -166,7 +166,7 @@ describe('Reviews', () => {
 		expect(screen.queryByRole('region', { name: 'Asked of you' })).toBeNull();
 		expect(list().getByText('Expose invoices over the API')).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'Yours' }));
-		fireEvent.change(screen.getByRole('textbox', { name: 'Filter pull requests' }), { target: { value: 'their' } });
+		fireEvent.change(screen.getByRole('searchbox', { name: 'Filter pull requests' }), { target: { value: 'their' } });
 		expect(screen.queryByRole('region', { name: 'Bugs to settle' })).toBeNull();
 		expect(within(screen.getByRole('region', { name: 'Asked of you' })).getByText('Their change')).toBeTruthy();
 	});
