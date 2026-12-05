@@ -6,14 +6,16 @@ import {
 	createRouter,
 	lazyRouteComponent,
 	redirect,
+	useRouterState,
 } from '@tanstack/react-router';
-import { lazy, StrictMode, Suspense } from 'react';
+import { lazy, StrictMode, Suspense, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ArtifactsSearch } from '@/components/pages/artifacts-page';
 import { connectorViewSearch, sectionSearch, skillViewSearch } from '@/components/settings/routes';
 import { openProjectSettings } from '@/lib/project-settings-modal';
 import { openSettings } from '@/lib/settings-modal';
 import { bootTheme } from '@/lib/theme';
+import { closeViewer, useViewer } from '@/lib/viewer';
 import { RouteError } from '@/components/kit/error-boundary';
 import { AppShell, HomePage } from '@/components/shell/shell';
 import { TitleTips } from '@/components/shell/title-tips';
@@ -28,6 +30,23 @@ import { appQueryClient } from '@/lib/task-sync';
 import './styles.css';
 
 const OutputViewerHost = lazy(() => import('@/components/content/output-viewer').then((module) => ({ default: module.OutputViewerHost })));
+
+function OutputViewerGate() {
+	const viewer = useViewer();
+	const pathname = useRouterState({ select: (state) => state.location.pathname });
+	const lastPath = useRef(pathname);
+	useEffect(() => {
+		if (lastPath.current === pathname) return;
+		lastPath.current = pathname;
+		closeViewer();
+	}, [pathname]);
+	if (!viewer) return null;
+	return (
+		<Suspense fallback={null}>
+			<OutputViewerHost />
+		</Suspense>
+	);
+}
 
 const queryClient = appQueryClient();
 installReturnRefetch();
@@ -56,7 +75,7 @@ const rootRoute = createRootRoute({
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
 				<AppShell />
-				<Suspense fallback={null}><OutputViewerHost /></Suspense>
+				<OutputViewerGate />
 				<TitleTips />
 			</TooltipProvider>
 		</QueryClientProvider>

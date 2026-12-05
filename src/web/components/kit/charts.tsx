@@ -1,8 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useId, useMemo, useState } from 'react';
 import { useElementSize } from '@/lib/use-element-size';
+import { DATA_COLORS } from '@/components/kit/data-colors';
 import { cn } from '@/lib/utils';
-
-export const DATA_COLORS = ['var(--data-1)', 'var(--data-2)', 'var(--data-3)', 'var(--data-4)', 'var(--data-5)', 'var(--data-6)'];
 
 /** A local date as `YYYY-MM-DD`, the key the usage view's days use. */
 export function dayKey(date: Date): string {

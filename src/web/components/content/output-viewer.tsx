@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { ChevronLeft, ChevronRight, Download, ExternalLink, FileX2, PencilLine, X } from '@/lib/icons';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { HtmlFrame } from '@/components/content/html-frame';
 import { kindOf } from '@/lib/library';
@@ -17,7 +17,7 @@ import { deletedNoun, useDeletedOutput } from '@/lib/deleted-outputs';
 import { useElementSize } from '@/lib/use-element-size';
 import { useOnePane } from '@/lib/one-pane';
 import { cn } from '@/lib/utils';
-import { closeViewer, openViewer, setViewerDock, stepViewer, useViewer, useViewerDock, type ViewerItem, type ViewerState } from '@/lib/viewer';
+import { closeViewer, openViewer, stepViewer, useViewer, useViewerDock, type ViewerItem, type ViewerState } from '@/lib/viewer';
 import { isImagePath } from '../../../core/outputs';
 
 const keyOf = (item: ViewerItem) => `${item.sessionId}\n${item.path}\n${item.src ?? ''}`;
@@ -285,10 +285,6 @@ function MarkupStage({ item, composer, onDone }: { item: ViewerItem; composer: s
 	);
 }
 
-export function OutputViewerDock({ active }: { active: boolean }) {
-	return <div ref={setViewerDock} className={cn('min-h-0 min-w-0 flex-1 flex-col', active ? 'flex' : 'hidden')} />;
-}
-
 function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean }) {
 	const item = viewer.items[viewer.index];
 	const image = isImageItem(item);
@@ -423,7 +419,13 @@ export function OutputViewerHost(): ReactNode {
 	const dock = useViewerDock();
 	const onePane = useOnePane();
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
-	useEffect(() => closeViewer(), [pathname]);
+	const lastPath = useRef(pathname);
+	// Only close on navigation after mount so lazy-mounting when a viewer opens does not immediately dismiss it.
+	useEffect(() => {
+		if (lastPath.current === pathname) return;
+		lastPath.current = pathname;
+		closeViewer();
+	}, [pathname]);
 	if (!viewer) return null;
 	return dock && !onePane ? createPortal(<ViewerPanel viewer={viewer} docked />, dock) : <ViewerPanel viewer={viewer} docked={false} />;
 }

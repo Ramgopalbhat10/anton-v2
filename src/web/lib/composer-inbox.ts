@@ -20,14 +20,15 @@ export function takeFromInbox(sessionId: string): InboxItem[] {
 	return items;
 }
 
+function subscribe(listener: () => void) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
 export function useInbox(sessionId: string): InboxItem[] {
-	return useSyncExternalStore(
-		(listener) => {
-			listeners.add(listener);
-			return () => void listeners.delete(listener);
-		},
-		() => inboxes.get(sessionId) ?? EMPTY,
-	);
+	return useSyncExternalStore(subscribe, () => inboxes.get(sessionId) ?? EMPTY);
 }
 
 /** A picked element's label: its tag and the nearest React component, as `<button> in LoginForm`. */

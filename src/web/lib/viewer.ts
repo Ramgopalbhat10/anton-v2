@@ -20,15 +20,18 @@ export function setViewerDock(next: HTMLElement | null): void {
 	for (const listener of dockListeners) listener();
 }
 
+function subscribeDock(listener: () => void) {
+	dockListeners.add(listener);
+	return () => {
+		dockListeners.delete(listener);
+	};
+}
+
+const getDock = () => dock;
+const getNull = () => null;
+
 export function useViewerDock(): HTMLElement | null {
-	return useSyncExternalStore(
-		(listener) => {
-			dockListeners.add(listener);
-			return () => void dockListeners.delete(listener);
-		},
-		() => dock,
-		() => null,
-	);
+	return useSyncExternalStore(subscribeDock, getDock, getNull);
 }
 
 function set(next: ViewerState | null): void {
@@ -52,13 +55,15 @@ export function stepViewer(by: number): void {
 	set({ ...state, index: (state.index + by + state.items.length) % state.items.length });
 }
 
+function subscribeViewer(listener: () => void) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
+const getViewer = () => state;
+
 export function useViewer(): ViewerState | null {
-	return useSyncExternalStore(
-		(listener) => {
-			listeners.add(listener);
-			return () => void listeners.delete(listener);
-		},
-		() => state,
-		() => null,
-	);
+	return useSyncExternalStore(subscribeViewer, getViewer, getNull);
 }

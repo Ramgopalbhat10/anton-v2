@@ -70,6 +70,7 @@ function Screen({ sessionId, viewOnly, onLink }: { sessionId: string; viewOnly: 
 	useEffect(() => {
 		let cancelled = false;
 		let rfb: RFB | null = null;
+		let retryTimer: ReturnType<typeof setTimeout> | undefined;
 		onLink({ state: 'connecting' });
 		api
 			.connectComputer(sessionId)
@@ -80,19 +81,26 @@ function Screen({ sessionId, viewOnly, onLink }: { sessionId: string; viewOnly: 
 				rfb.resizeSession = false;
 				rfb.background = 'transparent';
 				rfb.viewOnly = readOnly.current;
-				rfb.addEventListener('connect', () => onLink({ state: 'connected' }));
+				rfb.addEventListener('connect', () => {
+					if (!cancelled) onLink({ state: 'connected' });
+				});
 				rfb.addEventListener('disconnect', (event) => {
 					client.current = null;
 					if (cancelled) return;
 					const clean = (event as CustomEvent<{ clean?: boolean }>).detail?.clean;
-					if (!clean && attempt < 2) setTimeout(() => setAttempt((count) => count + 1), 1000);
-					else onLink({ state: 'closed' });
+					if (!clean && attempt < 2) {
+						clearTimeout(retryTimer);
+						retryTimer = setTimeout(() => {
+							if (!cancelled) setAttempt((count) => count + 1);
+						}, 1000);
+					} else onLink({ state: 'closed' });
 				});
 				client.current = rfb;
 			})
 			.catch((error: Error) => !cancelled && onLink({ state: 'closed', error: error.message }));
 		return () => {
 			cancelled = true;
+			clearTimeout(retryTimer);
 			rfb?.disconnect();
 			client.current = null;
 		};
@@ -119,12 +127,17 @@ function BrowserScreen({ sessionId, viewOnly, onLink, canvas }: { sessionId: str
 		let ws: WebSocket | null = null;
 		let latest: Blob | null = null;
 		let drawing = false;
+		let retryTimer: ReturnType<typeof setTimeout> | undefined;
 		const draw = async () => {
 			drawing = true;
 			while (latest && !cancelled) {
 				const blob = latest;
 				latest = null;
 				const image = await createImageBitmap(blob).catch(() => null);
+				if (cancelled) {
+					image?.close();
+					break;
+				}
 				const target = canvas.current;
 				if (image && target) target.getContext('2d')?.drawImage(image, 0, 0, target.width, target.height);
 				image?.close();
@@ -138,8 +151,11 @@ function BrowserScreen({ sessionId, viewOnly, onLink, canvas }: { sessionId: str
 				if (cancelled) return;
 				ws = new WebSocket(url);
 				ws.binaryType = 'blob';
-				ws.onopen = () => onLink({ state: 'connected' });
+				ws.onopen = () => {
+					if (!cancelled) onLink({ state: 'connected' });
+				};
 				ws.onmessage = (event: MessageEvent<Blob | string>) => {
+					if (cancelled) return;
 					if (typeof event.data === 'string') {
 						const message = JSON.parse(event.data) as { type: string; width?: number; height?: number };
 						if (message.type === 'size' && canvas.current && message.width && message.height) {
@@ -154,14 +170,20 @@ function BrowserScreen({ sessionId, viewOnly, onLink, canvas }: { sessionId: str
 				ws.onclose = (event) => {
 					socket.current = null;
 					if (cancelled) return;
-					if (!event.wasClean && attempt < 2) setTimeout(() => setAttempt((count) => count + 1), 1000);
-					else onLink({ state: 'closed' });
+					if (!event.wasClean && attempt < 2) {
+						clearTimeout(retryTimer);
+						retryTimer = setTimeout(() => {
+							if (!cancelled) setAttempt((count) => count + 1);
+						}, 1000);
+					} else onLink({ state: 'closed' });
 				};
 				socket.current = ws;
 			})
 			.catch((error: Error) => !cancelled && onLink({ state: 'closed', error: error.message }));
 		return () => {
 			cancelled = true;
+			clearTimeout(retryTimer);
+			latest = null;
 			ws?.close();
 			socket.current = null;
 		};

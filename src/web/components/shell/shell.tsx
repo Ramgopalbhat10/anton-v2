@@ -1,7 +1,6 @@
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { type CSSProperties, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { ChatSidebar } from '@/components/shell/chat-sidebar';
-import { CommandPalette } from '@/components/shell/command-palette';
 import { MobileNav } from '@/components/shell/mobile-nav';
 import { ErrorBoundary } from '@/components/kit/error-boundary';
 import { ResizeHandle, useStoredState } from '@/components/kit/split-pane';
@@ -14,6 +13,8 @@ import { ProjectSettingsModal } from '@/components/projects/project-settings-mod
 import { SettingsModal } from '@/components/settings/modal';
 import { DeletionFailures } from '@/components/shell/deletion-failures';
 import { cn } from '@/lib/utils';
+
+const CommandPalette = lazy(() => import('@/components/shell/command-palette').then((module) => ({ default: module.CommandPalette })));
 
 function readCollapsed() {
 	try {
@@ -147,9 +148,13 @@ export function AppShell() {
 					<Outlet />
 				</main>
 				{incognito ? null : <MobileNav onNew={openPalette} />}
-				<ErrorBoundary label="The command palette" className={FLOATING}>
-					<CommandPalette open={paletteOpen} onClose={closePalette} />
-				</ErrorBoundary>
+				{paletteOpen ? (
+					<ErrorBoundary label="The command palette" className={FLOATING}>
+						<Suspense fallback={null}>
+							<CommandPalette open onClose={closePalette} />
+						</Suspense>
+					</ErrorBoundary>
+				) : null}
 				<ErrorBoundary label="Settings" className={FLOATING}>
 					<SettingsModal />
 				</ErrorBoundary>

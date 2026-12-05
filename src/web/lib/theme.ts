@@ -49,13 +49,16 @@ export function toggleTheme() {
 	applyTheme(next);
 }
 
+function subscribe(listener: () => void) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
+const getTheme = () => current;
+const getServerTheme = (): Theme => 'dark';
+
 export function useTheme(): Theme {
-	return useSyncExternalStore(
-		(listener) => {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		},
-		() => current,
-		() => 'dark',
-	);
+	return useSyncExternalStore(subscribe, getTheme, getServerTheme);
 }

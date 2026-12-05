@@ -8,7 +8,7 @@ import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachButton, AttachmentTray, SentAttachments, useAttachments } from '@/components/composer/attachments';
 import { besidePictures, SentImages, sentPictures } from '@/components/thread/sent-images';
 import { ComposerInput } from '@/components/composer/composer-input';
-import { PlanToggle } from '@/components/composer/composer';
+import { PlanToggle } from '@/components/composer/plan-toggle';
 import { Mascot, useMascotMood } from '@/components/marks/mascot';
 import { PendingMessage, SentText, useSends } from '@/components/thread/sent-text';
 import { Caption } from '@/components/kit/instrument';

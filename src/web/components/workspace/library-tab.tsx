@@ -101,8 +101,10 @@ const TYPES: Array<{ key: 'all' | Kind; label: string }> = [
 	{ key: 'other', label: 'Other' },
 ];
 
-const modified = (output: Output) => new Date(output.mtimeMs).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-const stamp = (output: Output) => new Date(output.mtimeMs).toLocaleString([], { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const MODIFIED_FORMAT = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const STAMP_FORMAT = new Intl.DateTimeFormat([], { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const modified = (output: Output) => MODIFIED_FORMAT.format(output.mtimeMs);
+const stamp = (output: Output) => STAMP_FORMAT.format(output.mtimeMs);
 
 type Folder = { path: string; name: string; count: number; mtimeMs: number };
 

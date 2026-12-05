@@ -197,4 +197,38 @@ describe('The Computer panel', () => {
 		expect(await screen.findByText('The sandbox is not running. Start the computer first.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy();
 	});
+
+	it('cancels a pending RFB reconnect timer when unmounted before it fires', async () => {
+		api.computer.mockResolvedValue(view());
+		const { unmount } = renderWithQueries(<ComputerTab sessionId="s1" />);
+		await waitFor(() => expect(clients).toHaveLength(1));
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			act(() => void clients[0].dispatchEvent(new CustomEvent('disconnect', { detail: { clean: false } })));
+			unmount();
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1500);
+			});
+			expect(api.connectComputer).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('cancels a pending browser reconnect timer when unmounted before it fires', async () => {
+		api.computer.mockResolvedValue(view({ running: false, browser: true }));
+		const { unmount } = renderWithQueries(<ComputerTab sessionId="s1" />);
+		await waitFor(() => expect(sockets).toHaveLength(1));
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			act(() => void sockets[0].onclose?.({ wasClean: false }));
+			unmount();
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1500);
+			});
+			expect(api.connectSandboxBrowser).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
