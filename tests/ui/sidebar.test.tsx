@@ -94,6 +94,19 @@ describe('sidebar', () => {
 		expect(within(screen.getByRole('link', { name: /^Reviews/ })).getByText('1')).toBeTruthy();
 	});
 
+	it('keeps the Projects section and the spend of the day in place while they load', async () => {
+		let spaces: (value: { spaces: Array<Record<string, unknown>> }) => void = () => {};
+		api.spaces.mockImplementationOnce(() => new Promise((done) => (spaces = done)));
+		api.budget.mockImplementationOnce(() => new Promise(() => {}));
+		open();
+		const section = await screen.findByRole('region', { name: 'Projects' });
+		expect(section.getAttribute('aria-busy')).toBe('true');
+		expect(screen.getByText('Today')).toBeTruthy();
+		spaces({ spaces: [] });
+		await waitFor(() => expect(section.getAttribute('aria-busy')).toBeNull());
+		expect(within(section).getByText('Group work and run threads in parallel.')).toBeTruthy();
+	});
+
 	it('has no Home row, since the logo and New task already go home', async () => {
 		open();
 		const pages = await screen.findByRole('navigation', { name: 'Pages' });

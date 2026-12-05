@@ -93,13 +93,23 @@ export function GroupHeading({ label, count, open = true, onToggle, children, cl
 	);
 }
 
+/** A row's shape while its list loads, so the rows that arrive take its place rather than push the sidebar down. */
+export function SkeletonRow({ width = '60%' }: { width?: string }) {
+	return (
+		<div aria-hidden className="flex h-7 shrink-0 items-center gap-2 px-2">
+			<span className="in-pulse size-[15px] shrink-0 rounded-mark bg-(--bg-active)" />
+			<span className="in-pulse h-2.5 rounded-full bg-(--bg-active)" style={{ width }} />
+		</div>
+	);
+}
+
 export function ProjectsSection({ onNavigate }: { onNavigate: () => void }) {
 	const spaces = useSpaces();
 	const [open, setOpen] = useState(true);
 	const list = (spaces.data?.spaces ?? []).filter((space) => space.state !== 'archived');
-	if (!spaces.data) return null;
+	if (!spaces.data && !spaces.isPending) return null;
 	return (
-		<section aria-label="Projects" className="flex flex-col">
+		<section aria-label="Projects" aria-busy={spaces.isPending || undefined} className="flex flex-col">
 			<GroupHeading label="Projects" count={list.length} open={open} onToggle={() => setOpen((current) => !current)}>
 				<Link to="/projects" search={{ create: true }} onClick={onNavigate} aria-label="New project" title="New project" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--xs">
 					<Icon icon={Plus} size={12} />
@@ -107,6 +117,12 @@ export function ProjectsSection({ onNavigate }: { onNavigate: () => void }) {
 			</GroupHeading>
 			<Disclosure open={open}>
 				<div className="flex flex-col gap-px">
+					{spaces.isPending ? (
+						<>
+							<SkeletonRow width="58%" />
+							<SkeletonRow width="42%" />
+						</>
+					) : null}
 					{list.map((space) => (
 						<Link key={space.id} to="/projects/$spaceId" params={{ spaceId: space.id }} onClick={onNavigate} className={cn(ROW, LIFTED, 'h-7')}>
 							<SpaceMark space={space} size={15} />
@@ -114,7 +130,7 @@ export function ProjectsSection({ onNavigate }: { onNavigate: () => void }) {
 							<SpaceSignal space={space} />
 						</Link>
 					))}
-					{list.length === 0 ? (
+					{spaces.data && list.length === 0 ? (
 						<Link to="/projects" search={{ create: true }} onClick={onNavigate} className="rounded-control px-2 py-1 text-small text-(--text-4) hover:bg-(--bg-hover) hover:text-(--text-3)">
 							Group work and run threads in parallel.
 						</Link>

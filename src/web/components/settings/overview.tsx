@@ -10,6 +10,7 @@ import { isLive } from '@/components/marks/task-status';
 import { api } from '@/lib/api';
 import { age, dollars } from '@/lib/format';
 import { useProjects } from '@/lib/projects';
+import { cn } from '@/lib/utils';
 import { size } from './parts';
 import { GROUPS, SECTIONS } from './sections';
 
@@ -26,6 +27,11 @@ function Open({ section, children }: { section: string; children: ReactNode }) {
 	);
 }
 
+/** A line of text still loading, inline so it keeps the line's height. */
+function Pending({ width }: { width: number }) {
+	return <span aria-hidden className="in-pulse inline-block h-2 rounded-full bg-(--bg-active) align-middle" style={{ width }} />;
+}
+
 function SpendCard() {
 	const budget = useQuery({ queryKey: ['budget'], queryFn: () => api.budget() });
 	const usage = useQuery({ queryKey: ['usage'], queryFn: api.usage });
@@ -39,7 +45,7 @@ function SpendCard() {
 			icon={Activity}
 			title="Spend today"
 			sub="all tasks"
-			status={cap === null ? <Status>No cap</Status> : <Status tone={usedTone(used)}>{Math.round(used * 100)}% of cap</Status>}
+			status={!budget.data ? undefined : cap === null ? <Status>No cap</Status> : <Status tone={usedTone(used)}>{Math.round(used * 100)}% of cap</Status>}
 			footer={
 				<CardFooter caption="Resets at midnight">
 					<Open section="usage">Usage</Open>
@@ -51,7 +57,7 @@ function SpendCard() {
 					<div className="flex min-w-0 flex-col gap-2">
 						<Figure value={budget.data ? dollars(today) : '…'} unit={cap !== null ? `of $${cap}` : undefined} />
 						<Caption className="tracking-normal normal-case">
-							{cap === null ? 'No daily cap is set.' : `Agents stop for the day at $${cap}.`}
+							{budget.isPending ? <Pending width={140} /> : budget.isError ? <span className="text-(--bad)">Could not load today's spend.</span> : cap === null ? 'No daily cap is set.' : `Agents stop for the day at $${cap}.`}
 						</Caption>
 					</div>
 					{cap !== null ? (
@@ -59,6 +65,9 @@ function SpendCard() {
 							<span className="in-num text-h3 leading-none text-(--text)">{dollars(Math.max(0, cap - today))}</span>
 							<span className="in-caption">left</span>
 						</ArcDial>
+					) : budget.isPending ? (
+						// The dial's own size, so the card does not grow when a cap turns up.
+						<span aria-hidden className="h-[94px] w-[132px] shrink-0" />
 					) : null}
 				</div>
 			</CardSection>
@@ -94,9 +103,13 @@ function TasksCard() {
 				<Figure value={sessions.data ? String(running) : '…'} unit={running === 1 ? 'sandbox' : 'sandboxes'} />
 				<SplitBar label="Tasks by state" parts={parts} />
 			</CardSection>
-			<CardSection className="flex-1 pt-3">
+			{/* The drawing keeps its room under the list, so the card is one height whether or not anything runs. */}
+			<CardSection className="grid flex-1 pt-3">
+				<Well grid className={cn('col-start-1 row-start-1 flex min-h-[140px] items-center justify-center py-3', running && 'invisible')}>
+					<SandboxArt className="w-full max-w-[230px]" />
+				</Well>
 				{running ? (
-					<div className="flex flex-col gap-1">
+					<div className="col-start-1 row-start-1 flex flex-col gap-1 self-start">
 						{all
 							.filter((session) => session.status === 'running')
 							.slice(0, 4)
@@ -114,11 +127,7 @@ function TasksCard() {
 								</Link>
 							))}
 					</div>
-				) : (
-					<Well grid className="flex flex-1 items-center justify-center py-3">
-						<SandboxArt className="w-full max-w-[230px]" />
-					</Well>
-				)}
+				) : null}
 			</CardSection>
 		</Card>
 	);
@@ -144,9 +153,19 @@ function ReposCard() {
 		>
 			<CardSection ruled={false} className="gap-1 pt-1">
 				<Figure value={projects.data ? String(projects.data.projects.length) : '…'} unit={projects.data?.projects.length === 1 ? 'repository' : 'repositories'} />
-				{counts.slice(0, 3).map(({ project, tasks }) => (
-					<ShareRow key={project.id} label={project.repoFullName.split('/').pop()} sub={project.repoFullName.split('/')[0]} share={tasks / most} value={`${tasks} ${tasks === 1 ? 'task' : 'tasks'}`} />
-				))}
+				{[0, 1, 2].map((index) => {
+					const entry = projects.isPending ? undefined : counts[index];
+					if (entry) {
+						const { project, tasks } = entry;
+						return <ShareRow key={project.id} label={project.repoFullName.split('/').pop()} sub={project.repoFullName.split('/')[0]} share={tasks / most} value={`${tasks} ${tasks === 1 ? 'task' : 'tasks'}`} />;
+					}
+					// Loading, a row pulses; past the last repository it only keeps the room, so the card is one height either way.
+					return (
+						<div key={index} aria-hidden className={cn(!projects.isPending && 'invisible')}>
+							<ShareRow label={<Pending width={96} />} sub={<Pending width={48} />} share={0} value={<Pending width={40} />} color="transparent" />
+						</div>
+					);
+				})}
 			</CardSection>
 		</Card>
 	);

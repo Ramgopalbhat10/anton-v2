@@ -429,6 +429,7 @@ export function FilterMenu({
 	valueLabel,
 	options,
 	onPick,
+	disabled,
 }: {
 	icon: IconComponent;
 	label: string;
@@ -437,14 +438,15 @@ export function FilterMenu({
 	valueLabel: string | null;
 	options: Array<{ id: string; label: string; hint?: number }>;
 	onPick: (id: string | null) => void;
+	disabled?: boolean;
 }) {
 	return (
 		<Menu>
-			<MenuTrigger asChild>
+			<MenuTrigger asChild disabled={disabled}>
 				<button
 					type="button"
 					className={cn(
-						'sg-press inline-flex h-6 max-w-[220px] shrink-0 items-center gap-1.5 rounded-control px-2 text-small whitespace-nowrap outline-none focus-visible:shadow-(--focus)',
+						'sg-press inline-flex h-6 max-w-[220px] shrink-0 items-center gap-1.5 rounded-control px-2 text-small whitespace-nowrap outline-none focus-visible:shadow-(--focus) disabled:pointer-events-none disabled:opacity-50',
 						value
 							? 'bg-(--accent-soft) text-(--accent-text) shadow-[inset_0_0_0_1px_var(--accent-line)]'
 							: 'text-(--text-2) shadow-[inset_0_0_0_1px_var(--line-strong)] hover:bg-(--bg-hover) hover:text-(--text)',
