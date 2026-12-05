@@ -44,6 +44,33 @@ body,
 	height: 100%;
 }
 
+/* The shell scrolls inside its own panes; the page itself never rubber-bands or starts a pull-to-refresh. */
+html,
+body {
+	overscroll-behavior: none;
+}
+
+/* Controls draw their own press states. */
+html {
+	-webkit-tap-highlight-color: transparent;
+}
+
+@media (pointer: coarse) {
+	/* iOS zooms the page into any focused field under 16px, and stays zoomed after blur. Unlayered, so it wins over text-* utilities. */
+	input,
+	textarea,
+	select,
+	[contenteditable='true'] {
+		font-size: max(16px, 1em);
+	}
+	/* A long press on a control is a press, not a text selection or a link callout. Text in a reply stays copyable whole. */
+	:is(button, [role='button'], [role='tab'], .sg-btn):not(.sg-markdown *) {
+		-webkit-user-select: none;
+		user-select: none;
+		-webkit-touch-callout: none;
+	}
+}
+
 body {
 	margin: 0;
 	background: var(--bg-app);

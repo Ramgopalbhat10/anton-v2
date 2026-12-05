@@ -31,10 +31,15 @@
 	transform: scale(0.97);
 }
 .sg-btn:disabled,
-.sg-btn:disabled:hover,
 .sg-btn:disabled:active {
 	opacity: 0.45;
 	transform: none;
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-btn:disabled:hover {
+		opacity: 0.45;
+		transform: none;
+	}
 }
 .sg-btn svg {
 	opacity: 0.85;
@@ -72,9 +77,13 @@
 		0 1px 0 rgba(255, 255, 255, 0.14) inset,
 		0 1px 2px rgba(0, 0, 0, 0.3);
 }
-.sg-btn--primary:hover,
 .sg-btn--primary.is-hover {
 	background: var(--accent-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-btn--primary:hover {
+		background: var(--accent-hover);
+	}
 }
 .sg-btn--primary:active,
 .sg-btn--primary.is-active {
@@ -89,9 +98,13 @@
 	background: var(--bg-inverse);
 	color: var(--text-inverse);
 }
-.sg-btn--inverse:hover,
 .sg-btn--inverse.is-hover {
 	opacity: 0.9;
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-btn--inverse:hover {
+		opacity: 0.9;
+	}
 }
 .sg-btn--inverse:active {
 	opacity: 0.8;
@@ -103,9 +116,13 @@
 		0 0 0 1px var(--line-strong) inset,
 		var(--sh-1);
 }
-.sg-btn--secondary:hover,
 .sg-btn--secondary.is-hover {
 	background: var(--bg-overlay);
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-btn--secondary:hover {
+		background: var(--bg-overlay);
+	}
 }
 .sg-btn--secondary:active,
 .sg-btn--secondary.is-active,
@@ -121,11 +138,16 @@
 .sg-btn--ghost {
 	color: var(--text-2);
 }
-.sg-btn--ghost:hover,
 .sg-btn--ghost.is-hover,
 .sg-btn--ghost[data-state='open'] {
 	background: var(--bg-hover);
 	color: var(--text);
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-btn--ghost:hover {
+		background: var(--bg-hover);
+		color: var(--text);
+	}
 }
 .sg-btn--ghost:active,
 .sg-btn--ghost.is-active,
@@ -137,16 +159,24 @@
 	background: var(--bad-soft);
 	color: var(--bad);
 }
-.sg-btn--danger:hover,
 .sg-btn--danger.is-hover {
 	background: color-mix(in srgb, var(--bad) 20%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-btn--danger:hover {
+		background: color-mix(in srgb, var(--bad) 20%, transparent);
+	}
 }
 .sg-btn--dangerGhost {
 	color: var(--bad);
 }
-.sg-btn--dangerGhost:hover,
 .sg-btn--dangerGhost.is-hover {
 	background: var(--bad-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-btn--dangerGhost:hover {
+		background: var(--bad-soft);
+	}
 }
 .sg-btn:disabled,
 .sg-btn.is-disabled {
@@ -319,8 +349,10 @@
 	background: transparent;
 	box-shadow: none;
 }
-.sg-field--ghost:hover {
-	background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+	.sg-field--ghost:hover {
+		background: var(--bg-hover);
+	}
 }
 
 .sg-code {
@@ -362,11 +394,15 @@
 		background var(--t-fast),
 		color var(--t-fast);
 }
-.sg-menu-item:hover,
 .sg-menu-item.is-hover,
 .sg-menu-item.is-highlighted,
 .sg-menu-item[data-highlighted] {
 	background: var(--bg-active);
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-menu-item:hover {
+		background: var(--bg-active);
+	}
 }
 .sg-menu-item:focus-visible,
 .sg-menu-item.is-focus {
@@ -380,10 +416,14 @@
 .sg-menu-item--destructive {
 	color: var(--bad);
 }
-.sg-menu-item--destructive:hover,
 .sg-menu-item--destructive.is-hover,
 .sg-menu-item--destructive[data-highlighted] {
 	background: var(--bad-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+	.sg-menu-item--destructive:hover {
+		background: var(--bad-soft);
+	}
 }
 .sg-menu-item.is-disabled,
 .sg-menu-item[data-disabled] {
@@ -524,8 +564,12 @@
  .sg-nav[data-collapsed='true'] .sg-nav-more { opacity: 0; visibility: hidden; transition: opacity var(--t) var(--ease), visibility 0s var(--t); }
  .sg-nav[data-collapsed='true'] .sg-nav-dot { opacity: 1; visibility: visible; }
  .sg-nav[data-collapsed='true'] .sg-nav-expand { visibility: visible; transition: opacity var(--t-fast) var(--ease); }
- .sg-nav[data-collapsed='true'] .sg-nav-expand:is(:hover, :focus-visible) { opacity: 1; }
- .sg-nav[data-collapsed='true'] .sg-nav-brand:has(.sg-nav-expand:is(:hover, :focus-visible)) .sg-nav-logo { opacity: 0; }
+ .sg-nav[data-collapsed='true'] .sg-nav-expand:focus-visible { opacity: 1; }
+ .sg-nav[data-collapsed='true'] .sg-nav-brand:has(.sg-nav-expand:focus-visible) .sg-nav-logo { opacity: 0; }
+}
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+ .sg-nav[data-collapsed='true'] .sg-nav-expand:hover { opacity: 1; }
+ .sg-nav[data-collapsed='true'] .sg-nav-brand:has(.sg-nav-expand:hover) .sg-nav-logo { opacity: 0; }
 }
 
 .sg-workspace { flex: 1 1 0%; }
@@ -549,7 +593,9 @@
  opacity: 0;
  transition: opacity var(--t-fast) var(--ease);
 }
-.sg-workspace-resizer:hover::after,
+@media (hover: hover) and (pointer: fine) {
+ .sg-workspace-resizer:hover::after { opacity: 1; }
+}
 .sg-workspace-resizer:focus-visible::after,
 .sg-workspace[data-resizing='true'] .sg-workspace-resizer::after,
 .sg-project-dock[data-resizing='true'] .sg-workspace-resizer::after { opacity: 1; }
@@ -596,11 +642,11 @@
 .sg-markdown .sg-code pre{padding:10px 12px;border-radius:0;background:transparent;box-shadow:none}
 .sg-markdown .sg-file-ref{display:inline;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer}
 .sg-markdown .sg-file-ref code{color:var(--accent-text)}
-.sg-markdown .sg-file-ref:hover code{background:var(--accent-soft)}
+@media (hover:hover) and (pointer:fine){.sg-markdown .sg-file-ref:hover code{background:var(--accent-soft)}}
 .sg-markdown .sg-file-ref:focus-visible{outline:none;box-shadow:var(--focus);border-radius:var(--r-6)}
 .sg-markdown .sg-output-image{display:block;margin:8px 0;padding:0;border:0;background:none;cursor:zoom-in;max-width:100%;border-radius:var(--r-6);outline:none}
 .sg-markdown .sg-output-image img{display:block;max-width:100%;max-height:360px;border-radius:var(--r-6);border:1px solid var(--line);background:var(--bg-app)}
-.sg-markdown .sg-output-image:hover img{border-color:var(--line-strong)}
+@media (hover:hover) and (pointer:fine){.sg-markdown .sg-output-image:hover img{border-color:var(--line-strong)}}
 .sg-markdown .sg-output-image:focus-visible{box-shadow:var(--focus)}
 .sg-markdown .sg-md-image{display:block;max-width:100%;max-height:360px;margin:8px 0;border:1px solid var(--line);border-radius:var(--r-6);background:var(--bg-app)}
 .sg-markdown .sg-output-deleted{color:var(--text-3);text-decoration:line-through;text-decoration-color:var(--text-4);cursor:default}
