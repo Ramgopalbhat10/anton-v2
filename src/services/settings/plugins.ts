@@ -195,7 +195,9 @@ export async function installPlugin(input: PluginPick | { plugin: string }): Pro
 		const servers = plugin.mcpServers.length ? ` It only adds MCP servers (${plugin.mcpServers.join(', ')}); add them in Settings › Connectors.` : '';
 		throw new InvalidInputError(`${plugin.name} has no skills Anton can use.${servers}${plugin.skipped.length ? ` ${plugin.skipped.join('; ')}` : ''}`);
 	}
-	return savePlugin({ id: idFor({ ...source, ref: null }, named), ...plugin, source, sha, marketplace, pick });
+	const saved = await savePlugin({ id: idFor({ ...source, ref: null }, named), ...plugin, source, sha, marketplace, pick });
+	pluginsChanged();
+	return saved;
 }
 
 const ADDED_SOURCE = ADDED_FILES;
@@ -231,7 +233,7 @@ export async function installAddedSkill(path: string): Promise<InstalledPlugin> 
 	const source: PluginSource = { repo: ADDED_SOURCE, path, ref: null };
 	const sha = createHash('sha1').update(bytes).digest('hex');
 	const { folder: _folder, ...parsed } = skill;
-	return savePlugin({
+	const saved = await savePlugin({
 		id: idFor(source, null),
 		name: skill.name,
 		description: skill.description,
@@ -243,6 +245,8 @@ export async function installAddedSkill(path: string): Promise<InstalledPlugin> 
 		mcpServers: [],
 		skipped: [],
 	});
+	pluginsChanged();
+	return saved;
 }
 
 const MAX_LISTED_FILES = 2000;
@@ -431,10 +435,12 @@ export async function pluginsView(): Promise<PluginView[]> {
 export async function setEnabled(id: string, enabled: boolean): Promise<void> {
 	if (!(await getPlugin(id))) throw new NotFoundError('Plugin not found');
 	await setPluginEnabled(id, enabled);
+	pluginsChanged();
 }
 
 export async function removePlugin(id: string): Promise<void> {
 	await deletePlugin(id);
+	pluginsChanged();
 }
 
 export type MountedSkill = {
@@ -522,6 +528,31 @@ function repoContext(repo: string, sha: string): Promise<RepoContext> {
 /** The agent renders synchronously; filled before every message. */
 const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[] }>();
 
+/**
+ * Every task mounts the same installed skills, so they are read and unpacked once and the tasks share them: a copy per
+ * task (every task is primed at startup) grew to gigabytes with a few large plugins. Any change to the plugins reads them again.
+ */
+let installedSkills: Promise<MountedSkill[]> | null = null;
+
+function pluginsChanged(): void {
+	installedSkills = null;
+}
+
+function mountedPluginSkills(): Promise<MountedSkill[]> {
+	if (installedSkills) return installedSkills;
+	const reading = (async () => {
+		const plugins = await Promise.all((await listPlugins()).map((plugin) => (plugin.enabled ? repacked(plugin) : plugin)));
+		return marked(plugins)
+			.filter((item) => item.active)
+			.map((item) => toMounted(item.skill));
+	})();
+	installedSkills = reading;
+	reading.catch(() => {
+		if (installedSkills === reading) installedSkills = null;
+	});
+	return reading;
+}
+
 export async function primeSkills(id: string, preloaded?: SessionRecord | null): Promise<void> {
 	const session = preloaded !== undefined ? preloaded : await getSessionRecord(id);
 	const project = session && (await getProject(session.projectId));
@@ -533,11 +564,7 @@ export async function primeSkills(id: string, preloaded?: SessionRecord | null):
 				logProblem('warn', "Could not read the repository's skills", error, id);
 				return NO_CONTEXT;
 			});
-	const plugins = await Promise.all((await listPlugins()).map((plugin) => (plugin.enabled ? repacked(plugin) : plugin)));
-	const installed = marked(plugins)
-		.filter((item) => item.active)
-		.map((item) => toMounted(item.skill));
-	primed.set(id, { repo, plugins: installed });
+	primed.set(id, { repo, plugins: await mountedPluginSkills() });
 }
 
 /** The repo's own come first and win a name. `.agents/skills` is read by Flue itself once there is a sandbox, so only `.claude/skills` is mounted then. */
