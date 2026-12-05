@@ -69,9 +69,9 @@ export function ActivityBars({ bars, height = 32, className }: { bars: number[];
 				return (
 					<span
 						key={index}
-						className="min-w-0 flex-1 rounded-mark transition-[height] duration-300"
+						className="h-full min-w-0 flex-1 origin-bottom rounded-mark transition-transform duration-300 motion-reduce:transition-none"
 						style={{
-							height: bar ? `${Math.max(14, (bar / max) * 100)}%` : 2,
+							transform: `scaleY(${bar ? Math.max(0.14, bar / max) : height > 0 ? 2 / height : 0})`,
 							background: last ? (bar ? 'var(--accent)' : 'var(--accent-line)') : bar === 0 ? 'var(--bg-active)' : index === peak ? 'var(--text-3)' : 'var(--track)',
 						}}
 					/>

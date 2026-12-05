@@ -400,7 +400,7 @@ export function ProgressBar({ value, tone = 'accent', label }: { value: number; 
 	const clamped = Math.min(100, Math.max(0, value));
 	return (
 		<div role="progressbar" aria-label={label} aria-valuenow={Math.round(clamped)} aria-valuemin={0} aria-valuemax={100} className="h-1 w-full overflow-hidden rounded-full bg-(--bg-active)">
-			<div className={cn('h-full rounded-full transition-[width] duration-(--t-fast)', BAR_TONE[tone])} style={{ width: `${clamped}%` }} />
+			<div className={cn('h-full w-full origin-left rounded-full transition-transform duration-(--t-fast) motion-reduce:transition-none', BAR_TONE[tone])} style={{ transform: `scaleX(${clamped / 100})` }} />
 		</div>
 	);
 }

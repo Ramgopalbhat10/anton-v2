@@ -19,6 +19,7 @@ Linked from [AGENTS.md](../../AGENTS.md). Paths below are under `src/web/` unles
 - The logo (`Logo`, `.anton-logo` in `styles/instrument.css`) uses fixed hex values so the favicon and app icons match; run `node scripts/make-icons.ts` after changing it.
 - Chat uses `WorkingLogo` for the original expanding, spinning and hopping cube. `useReplyActivity` defers its finish with the conversation, so it stays active through the final render, independent of usage metadata and the steps card's live state. Reduced motion keeps the mark and working status static, with no turn timer.
 - Theme (`lib/theme.ts`): dark by default; the choice is in `localStorage` (`anton.theme`), else the system preference; `index.html` sets `data-theme` before paint, and artifact frames follow it.
+- Panels set their layout size immediately and slide their bodies with transforms. Reduced motion zeros `--t-move` and `--t-panel`, leaving opacity and colour feedback intact and disabling decorative loops.
 
 ## App structure
 

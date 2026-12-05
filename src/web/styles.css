@@ -230,6 +230,12 @@ textarea::placeholder {
 	}
 }
 
+@layer utilities {
+	@media (prefers-reduced-motion: reduce) {
+		.transition-transform { transition-duration: 0ms; }
+	}
+}
+
 .app-main {
 	position: relative;
 	z-index: 1;
@@ -247,6 +253,12 @@ textarea::placeholder {
 	.app-main--alone {
 		margin-left: 8px;
 	}
+}
+
+/* A closing panel gives up even the pixel taken by its border utility. */
+@media (min-width: 768px) {
+	.sg-workspace[data-compact='false'][data-slide='out'],
+	.sg-project-dock[data-slide='out'] { border-left-width: 0; }
 }
 
 .composer,

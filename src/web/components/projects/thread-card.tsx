@@ -304,7 +304,7 @@ export function ThreadPeek({ thread }: { thread: Session }) {
 						<InlineLinks.Provider value={null}><Markdown text={line} /></InlineLinks.Provider>
 					</div>
 				) : (
-					<div className={cn('m-0 flex min-w-0 items-baseline gap-1.5 text-body leading-[18px] text-pretty text-(--text-3)', live && 'agent-live-line')}>
+					<div className="m-0 flex min-w-0 items-baseline gap-1.5 text-body leading-[18px] text-pretty text-(--text-3)">
 						{live?.total ? (
 							<span className="in-num shrink-0 text-micro text-(--text-4)">
 								{live.done}/{live.total}
@@ -360,7 +360,7 @@ function LiveLine({ text, live, className }: { text: string; live: ThreadNow | n
 					{live.done}/{live.total}
 				</span>
 			) : null}
-			<div key={text} className={cn('min-w-0 duration-300 animate-in fade-in-0 slide-in-from-bottom-1', live && 'agent-live-line')}>
+			<div key={text} className="min-w-0 duration-300 animate-in fade-in-0 motion-safe:slide-in-from-bottom-1">
 				<div className="truncate [&_.sg-markdown]:truncate [&_.sg-markdown]:text-small [&_.sg-markdown]:leading-[17px] [&_.sg-markdown]:text-inherit" onClick={(event) => { if ((event.target as HTMLElement).closest('a')) event.stopPropagation(); }}><InlineLinks.Provider value={null}><Markdown text={text} /></InlineLinks.Provider></div>
 			</div>
 		</div>

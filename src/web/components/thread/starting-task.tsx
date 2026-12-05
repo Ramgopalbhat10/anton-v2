@@ -9,6 +9,7 @@ import { SentText } from '@/components/thread/sent-text';
 import { ModelMark } from '@/components/marks/model-marks';
 import { useModels } from '@/lib/models';
 import { Btn, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { Shimmer } from '@/components/kit/shimmer';
 import { WorkspacePane } from '@/components/workspace/workspace-pane';
 import { shortName } from '@/lib/model-catalog';
 import { useOnePane } from '@/lib/one-pane';
@@ -156,7 +157,7 @@ export function StartingTask({
 							<div role="status" className="flex flex-col gap-3">
 								<div className="flex min-w-0 items-center gap-2 text-small text-(--text-2)">
 									<Spinner size={12} />
-									<span className="in-shimmer min-w-0 truncate">Starting the {kind}</span>
+									<Shimmer className="min-w-0">{`Starting the ${kind}`}</Shimmer>
 								</div>
 								<ReplySkeleton />
 							</div>
