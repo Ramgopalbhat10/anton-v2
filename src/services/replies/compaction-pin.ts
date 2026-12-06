@@ -5,10 +5,10 @@ import { changeGate, gate } from './gate-state.ts';
 import { type Todo, todosFor } from './todos.ts';
 
 /*
- * After a compaction the summary paraphrases the request and drops the todo list, so the next message to the Coder carries
- * both word for word. Flue lets Anton add a message only from its start and finish hooks: it rides on whatever the finish
- * hook sends back (never alone, as that costs a model call over the whole conversation), else the next message's start.
- * Never in the system prompt or a tool's description, which stay byte for byte the same for the prompt cache.
+ * After a compaction the summary paraphrases the request and drops the todo list, so the next message or tool result to
+ * the Coder carries both word for word: it rides on the very next main-Coder tool result mid-reply, or on whatever the
+ * finish hook sends back (never alone, as that costs a model call over the whole conversation), else the next message's
+ * start. Never in the system prompt or a tool's description, which stay byte for byte the same for the prompt cache.
  */
 
 type CompactionEvent = { type?: string; isError?: boolean; instanceId?: string; taskId?: string; session?: string; agentName?: string };

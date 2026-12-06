@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { toolResultCutInterceptor } from '../src/flue/tool-result-cut.ts';
-import { cutHeadAndTail, cutResult, forgetResults, MAX_RESULT_BYTES, partAt, readFullResult } from '../src/services/context/tool-results.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-tool-results-'));
+process.env.ANTON_DATA_DIR = dir;
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const { toolResultCutInterceptor } = await import('../src/flue/tool-result-cut.ts');
+const { cutHeadAndTail, cutResult, forgetResults, MAX_RESULT_BYTES, partAt, readFullResult } = await import('../src/services/context/tool-results.ts');
+const { upsertProject } = await import('../src/db/projects.ts');
+const { insertSession } = await import('../src/db/sessions.ts');
+const { loadGate } = await import('../src/services/replies/gate-state.ts');
+const { noteRequest } = await import('../src/services/replies/finish-review.ts');
+const { writeTodos } = await import('../src/services/replies/todos.ts');
+const { noteCompaction } = await import('../src/services/replies/compaction-pin.ts');
+const { CLOCK_AFTER_MS, startReplyClock } = await import('../src/services/replies/reply-clock.ts');
+const { primeIncognitoModel } = await import('../src/services/tasks/sessions.ts');
+
+const project = await upsertProject('acme/demo', 'main');
 
 const result = (text: string, ...more: Array<Record<string, unknown>>) => ({ content: [{ type: 'text', text }, ...more], details: { customTool: 'web_fetch' } });
 const page = (size: number) => Array.from({ length: Math.ceil(size / 10) }, (_, index) => String(index).padStart(9, '0') + '\n').join('').slice(0, size);
@@ -83,4 +101,64 @@ test('a subagent’s long result keeps its start and its end, where an error usu
 	const short = result(page(20_000));
 	assert.equal(cutHeadAndTail('connector_call', short), short);
 	assert.equal(cutHeadAndTail('bash', result(text)).content[0].text, text, 'the runtime’s tools cut their own');
+});
+
+test('after a mid-reply compaction the pinned request rides on the next main-Coder tool result, never a subagent’s', async () => {
+	const id = 'pin-mid-reply';
+	await insertSession({ id, projectId: project.id, title: 'Pin', model: 'anthropic/claude-sonnet-5', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	await loadGate(id);
+	noteRequest(id, 'Add flag `--check` to verify output.');
+	await writeTodos(id, [{ content: 'Implement --check', status: 'in_progress' }]);
+	noteCompaction({ type: 'compaction', isError: false, instanceId: id, agentName: 'Coder', session: 'default' });
+
+	const rawSub = result('subagent ok');
+	const subOut = await toolResultCutInterceptor({ type: 'tool', toolCallId: 'sub-1', toolName: 'edit' }, { instanceId: id, taskId: 'exp-1', session: 'task:default:exp-1' }, async () => rawSub);
+	assert.equal(subOut, rawSub, 'subagent calls leave the pin for the main Coder');
+
+	const rawMain = result('Successfully edited src/app.ts');
+	const mainOut = (await toolResultCutInterceptor({ type: 'tool', toolCallId: 'm-1', toolName: 'edit' }, { instanceId: id, agentName: 'Coder', session: 'default' }, async () => rawMain)) as unknown as {
+		content: Array<{ text: string }>;
+	};
+	assert.equal(mainOut.content.length, 2);
+	assert.match(mainOut.content[1].text, /Add flag `--check`/);
+	assert.match(mainOut.content[1].text, /1\. Implement --check \(in_progress\)/);
+
+	const nextMain = await toolResultCutInterceptor({ type: 'tool', toolCallId: 'm-2', toolName: 'edit' }, { instanceId: id, agentName: 'Coder', session: 'default' }, async () => rawMain);
+	assert.equal(nextMain, rawMain, 'delivered once per compaction');
+});
+
+test('pending notices ride on non-bash main-Coder tools, and skip ACP raw read/write tools', async () => {
+	const regular = 'notice-edit';
+	await insertSession({ id: regular, projectId: project.id, title: 'Edit notice', model: 'anthropic/claude-sonnet-5', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	await loadGate(regular);
+	startReplyClock(regular, Date.now() - CLOCK_AFTER_MS - 60_000);
+	const raw = result('Successfully edited a.ts');
+	const edited = (await toolResultCutInterceptor({ type: 'tool', toolCallId: 'e-1', toolName: 'edit' }, { instanceId: regular, agentName: 'Coder', session: 'default' }, async () => raw)) as unknown as {
+		content: Array<{ text: string }>;
+	};
+	assert.equal(edited.content.length, 2);
+	assert.match(edited.content[1].text, /^\[anton\] \d+m since this reply started/);
+	assert.equal(await toolResultCutInterceptor({ type: 'tool', toolCallId: 'e-2', toolName: 'edit' }, { instanceId: regular, agentName: 'Coder', session: 'default' }, async () => raw), raw);
+
+	const acp = 'notice-acp';
+	await insertSession({ id: acp, projectId: project.id, title: 'ACP notice', model: 'devin/swe-2', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	await primeIncognitoModel(acp, { model: 'devin/swe-2' });
+	await loadGate(acp);
+	startReplyClock(acp, Date.now() - CLOCK_AFTER_MS - 60_000);
+	const rawRead = result('1→const x = 1;');
+	assert.equal(
+		await toolResultCutInterceptor({ type: 'tool', toolCallId: 'r-1', toolName: 'read' }, { instanceId: acp, agentName: 'Coder', session: 'default' }, async () => rawRead),
+		rawRead,
+		'ACP read must not consume or attach sidecar notices',
+	);
+	assert.equal(
+		await toolResultCutInterceptor({ type: 'tool', toolCallId: 'w-1', toolName: 'write' }, { instanceId: acp, agentName: 'Coder', session: 'default' }, async () => raw),
+		raw,
+		'ACP write must not consume or attach sidecar notices',
+	);
+	const grepOut = (await toolResultCutInterceptor({ type: 'tool', toolCallId: 'g-1', toolName: 'grep' }, { instanceId: acp, agentName: 'Coder', session: 'default' }, async () => result('a.ts:1: x'))) as unknown as {
+		content: Array<{ text: string }>;
+	};
+	assert.equal(grepOut.content.length, 2);
+	assert.match(grepOut.content[1].text, /^\[anton\] \d+m since this reply started/);
 });

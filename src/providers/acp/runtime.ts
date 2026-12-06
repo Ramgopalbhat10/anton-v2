@@ -259,7 +259,9 @@ const toAcpPrompt = (content: RuntimeContent[]) =>
 			: { type: 'image' as const, data: part.data, mimeType: part.mimeType },
 	);
 
-/** Flue calls the model once per step; the agent pauses at each Anton tool call. Each pause closes one synthetic message. */
+const TOOL_BATCH_MS = 40;
+
+/** Flue calls the model once per step; the agent pauses at each Anton tool call. Concurrent calls batch within a window. */
 class AcpConversation implements RuntimeConversation {
 	private readonly eventsOut = channel<RuntimeEvent>();
 	private readonly options: RuntimeConversationOptions;
@@ -279,6 +281,9 @@ class AcpConversation implements RuntimeConversation {
 	private readonly messagePrefix = `acp-${randomUUID().slice(0, 8)}`;
 	private toolSeq = 0;
 	private seg = { open: false, block: null as 'text' | 'thinking' | null, index: 0 };
+	private toolFlush: ReturnType<typeof setTimeout> | null = null;
+	private toolBatchReady: Promise<void> | null = null;
+	private resolveToolBatch: (() => void) | null = null;
 	private closed = false;
 	private stepSeq = 0;
 	private spawnMs = 0;
@@ -355,6 +360,7 @@ class AcpConversation implements RuntimeConversation {
 	close(): void {
 		if (this.closed) return;
 		this.closed = true;
+		if (this.toolFlush || this.resolveToolBatch) this.flushTools();
 		if (this.sessionId) this.acp?.notify('session/cancel', { sessionId: this.sessionId });
 		this.acp?.close();
 		this.mcp?.close();
@@ -386,8 +392,25 @@ class AcpConversation implements RuntimeConversation {
 		this.seg.block = null;
 	}
 
+	private flushTools(): void {
+		if (this.toolFlush) clearTimeout(this.toolFlush);
+		this.toolFlush = null;
+		if (!this.closed && this.seg.open) {
+			this.closeBlock();
+			this.push({ type: 'message_delta', stopReason: 'tool_use', usage: {} });
+			this.push({ type: 'message_stop' });
+			this.seg.open = false;
+			this.book(this.segUsage ?? ZERO_USAGE);
+		}
+		const resolve = this.resolveToolBatch;
+		this.toolBatchReady = null;
+		this.resolveToolBatch = null;
+		resolve?.();
+	}
+
 	private chunk(kind: 'text' | 'thinking', text: string): void {
 		if (!text) return;
+		if (this.toolFlush) this.flushTools();
 		if (this.promptAt && this.ttftMs === null) this.ttftMs = Date.now() - this.promptAt;
 		this.ensureSegment();
 		if (this.seg.block !== kind) {
@@ -400,6 +423,7 @@ class AcpConversation implements RuntimeConversation {
 	}
 
 	private closeSegment(stopReason: string | null, usage: Partial<RuntimeUsage> = {}): void {
+		if (this.toolFlush) this.flushTools();
 		if (!this.seg.open) return;
 		this.closeBlock();
 		this.push({ type: 'message_delta', stopReason, usage });
@@ -507,6 +531,7 @@ class AcpConversation implements RuntimeConversation {
 	private pushUsage(update: SessionUpdate): void {
 		const usage = readUsage({ ...update, ...update._meta }, this.agent.metaNamespace);
 		if (!usage) return;
+		if (this.toolFlush) this.flushTools();
 		if (!usage.occupancy) this.turnMeasured = true;
 		const cached = usage.occupancy ? Math.min(this.lastContext, usage.input) : 0;
 		if (usage.occupancy) this.lastContext = usage.input;
@@ -616,13 +641,20 @@ class AcpConversation implements RuntimeConversation {
 		this.seg.index += 1;
 		this.push({ type: 'block_delta', index: this.seg.index - 1, json: JSON.stringify(args ?? {}) });
 		this.push({ type: 'block_stop', index: this.seg.index - 1 });
-		// The agent is blocked on this call: its model step is over until Flue delivers the result.
-		this.push({ type: 'message_delta', stopReason: 'tool_use', usage: {} });
-		this.push({ type: 'message_stop' });
-		this.seg.open = false;
-		this.book(this.segUsage ?? ZERO_USAGE);
 		this.parkedTools += 1;
 		try {
+			// Concurrent MCP calls wait together for TOOL_BATCH_MS so Flue sees one assistant step before running them.
+			if (!this.toolBatchReady) {
+				this.toolBatchReady = new Promise<void>((resolve) => {
+					this.resolveToolBatch = resolve;
+				});
+			}
+			const batch = this.toolBatchReady;
+			if (this.toolFlush) clearTimeout(this.toolFlush);
+			this.toolFlush = setTimeout(() => this.flushTools(), TOOL_BATCH_MS);
+			this.toolFlush.unref?.();
+			await batch;
+			if (this.closed) return { content: [{ type: 'text', text: 'The conversation was closed.' }], isError: true };
 			const output = await this.options.callTool(toolUseId, name);
 			if (!steer) return output;
 			// The bridge delivers results before the user's words, so wait a tick for them.

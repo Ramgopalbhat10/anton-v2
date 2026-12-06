@@ -303,3 +303,37 @@ test('a provider hands each call’s count of what it sent to the clearing of th
 	assert.match(resultText(sent[1], 'c0'), /^\[Cleared/);
 	assert.equal(resultText(sent[0], 'c0'), '0'.repeat(16_000));
 });
+
+test('after a restart a recent non-user timestamp still counts as warm, and once expired as cold', () => {
+	const DAY = 24 * 60 * MINUTE;
+	const timed = conversation(28, 16_000); // about 112K tokens (between 50% and 85%)
+	timed.messages.forEach((message) => (message.timestamp = DAY));
+	timed.messages.push({ role: 'user', content: 'Continue', timestamp: DAY + MINUTE });
+
+	assert.equal(pruneContext('restarted-warm', timed, POINT, DAY + MINUTE).cleared, 0, 'within cache lifetime after restart');
+	resetPruning();
+	assert.ok(pruneContext('restarted-cold', timed, POINT, DAY + 7 * MINUTE).cleared > 0, 'past cache lifetime clears at 50%');
+});
+
+test('a pruned image result warns that the image was dropped without suggesting read_full_result for small text', () => {
+	const context = conversation(30, 16_000);
+	const imgMsg: Message = {
+		role: 'toolResult',
+		toolCallId: 'img-0',
+		toolName: 'screenshot',
+		content: [
+			{ type: 'text', text: 'shot.png, an image:' },
+			{ type: 'image', data: 'abc', mimeType: 'image/png' },
+		],
+		isError: false,
+		timestamp: 0,
+	};
+	const callMsg = { role: 'assistant', content: [{ type: 'toolCall', id: 'img-0', name: 'screenshot', arguments: {} }], timestamp: 0 } as unknown as Message;
+	context.messages = [context.messages[0], callMsg, imgMsg, ...context.messages.slice(1)];
+
+	const pruned = pruneContext('img-prune', context, POINT, 0);
+	const stubbed = resultText(pruned.context, 'img-0');
+	assert.match(stubbed, /included an image\. Call the tool again if you need to see it again\.\]$/);
+	assert.doesNotMatch(stubbed, /read_full_result/);
+	assert.match(readFullResult('task', 'img-0', 0), /^No result "img-0" is kept/);
+});

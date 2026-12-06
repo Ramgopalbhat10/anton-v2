@@ -251,6 +251,19 @@ export type PatchState = Map<string, string | null>;
 export async function planPatch(files: FilePatch[], read: (path: string) => Promise<string>, key: (path: string) => string = (path) => path): Promise<{ after: PatchState; before: Map<string, string | null> }> {
 	const after: PatchState = new Map();
 	const before = new Map<string, string | null>();
+	const needed = new Map<string, string>();
+	for (const file of files) {
+		needed.set(key(file.path), file.path);
+		if (file.kind === 'update' && file.moveTo) {
+			const toKey = key(file.moveTo);
+			if (!needed.has(toKey)) needed.set(toKey, file.moveTo);
+		}
+	}
+	await Promise.all(
+		[...needed].map(async ([at, path]) => {
+			before.set(at, await read(path).catch(() => null));
+		}),
+	);
 	const current = async (path: string): Promise<string | null> => {
 		const at = key(path);
 		if (after.has(at)) return after.get(at)!;

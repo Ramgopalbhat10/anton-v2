@@ -130,3 +130,56 @@ test('a write that fails part way puts back the files already written', async ()
 	await assert.rejects(tool.execute('call', { input: patch('*** Add File: c.txt', '+c', '*** Update File: a.txt', '@@', '-a', '+A', '*** Update File: b.txt', '@@', '-b', '+B') }), /^Error: disk full\nNo file was changed\.$/);
 	assert.deepEqual(disk, { '/r/a.txt': 'a\n', '/r/b.txt': 'b\n' });
 });
+
+test('multi-file patches write files concurrently and wait for in-flight writes to settle before rolling back', async () => {
+	const disk: Record<string, string> = { '/r/a.txt': 'a\n', '/r/b.txt': 'b\n', '/r/c.txt': 'c\n' };
+	const at = (file: string) => (file.startsWith('/') ? file : `/r/${file}`);
+	let inFlight = 0;
+	let maxInFlight = 0;
+	let slowSettled = false;
+	const sandbox = {
+		cwd: '/r',
+		resolvePath: at,
+		readFile: async (file: string) => disk[at(file)],
+		writeFile: async (file: string, content: string) => {
+			if (at(file) === '/r/b.txt' && content === 'B\n') throw new Error('boom');
+			if (at(file) === '/r/a.txt' && content === 'A\n') {
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				await new Promise((resolve) => setTimeout(resolve, 25));
+				inFlight--;
+				slowSettled = true;
+			}
+			disk[at(file)] = content;
+		},
+		rm: async (file: string) => void delete disk[at(file)],
+	} as never;
+	const tool = sandboxTools(sight, 'patch')(sandbox, { subagents: {} }).find((each) => each.name === 'apply_patch')!;
+	await assert.rejects(
+		tool.execute('call', { input: patch('*** Update File: a.txt', '@@', '-a', '+A', '*** Update File: b.txt', '@@', '-b', '+B', '*** Update File: c.txt', '@@', '-c', '+C') }),
+		/^Error: boom\nNo file was changed\.$/,
+	);
+	assert.equal(slowSettled, true, 'in-flight write settled before rollback completed');
+	assert.deepEqual(disk, { '/r/a.txt': 'a\n', '/r/b.txt': 'b\n', '/r/c.txt': 'c\n' });
+
+	// Now verify concurrent non-failing writes actually overlap in time.
+	const slowDisk: Record<string, string> = { '/r/a.txt': 'a\n', '/r/b.txt': 'b\n' };
+	inFlight = 0;
+	maxInFlight = 0;
+	const slowSandbox = {
+		cwd: '/r',
+		resolvePath: at,
+		readFile: async (file: string) => slowDisk[at(file)],
+		writeFile: async (file: string, content: string) => {
+			inFlight++;
+			maxInFlight = Math.max(maxInFlight, inFlight);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			inFlight--;
+			slowDisk[at(file)] = content;
+		},
+		rm: async (file: string) => void delete slowDisk[at(file)],
+	} as never;
+	const slowTool = sandboxTools(sight, 'patch')(slowSandbox, { subagents: {} }).find((each) => each.name === 'apply_patch')!;
+	await slowTool.execute('call', { input: patch('*** Update File: a.txt', '@@', '-a', '+A', '*** Update File: b.txt', '@@', '-b', '+B') });
+	assert.equal(maxInFlight, 2);
+});

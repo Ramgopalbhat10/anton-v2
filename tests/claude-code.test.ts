@@ -13,7 +13,7 @@ import type { AgentRuntime, AgentRuntimeStatus, ModelInfo, RuntimeContent, Runti
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-claude-code-'));
 process.env.ANTON_DATA_DIR = dir;
 
-const { childEnv, isExtraUsageNotice, startSignIn, statusFrom, toModels, toRuntimeEvents, toWindows, windowOf } = await import('../src/providers/claude-code/runtime.ts');
+const { childEnv, isExtraUsageNotice, mcpToolDefinitions, READ_ONLY_TOOLS, startSignIn, statusFrom, toModels, toRuntimeEvents, toWindows, windowOf } = await import('../src/providers/claude-code/runtime.ts');
 const { claudeCodeProvider, closeClaudeCodeConversations, continuation, fingerprint, IDLE_MS, runtimeProvider, sweepIdle, transcript } = await import('../src/flue/claude-code-models.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const subscriptions = await import('../src/services/models/subscriptions.ts');
@@ -849,4 +849,20 @@ test('after a restart the Claude plan’s saved models are offered before Claude
 	await subscriptions.listingsSettledForTests();
 	assert.deepEqual(await listModels(), [], 'signed out, once Claude Code says so');
 	subscriptions.resetSubscriptionsForTests();
+});
+
+test('Anton marks read-only MCP tools with readOnlyHint and leaves side-effecting tools unmarked', () => {
+	const readOnly = ['read', 'web_search', 'web_fetch', 'read_full_result', 'read_review_comments', 'check_preview', 'read_project_file', 'agent_runs', 'connector_tools', 'read_attachment', 'read_skill_resource'];
+	const sideEffect = ['bash', 'edit', 'write', 'apply_patch', 'check_job', 'update_todos', 'remember', 'ask', 'propose_plan', 'activate_skill'];
+	const defs = mcpToolDefinitions(
+		[...readOnly, ...sideEffect].map((name) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } })),
+	);
+	for (const name of readOnly) {
+		assert.equal(READ_ONLY_TOOLS.has(name), true, name);
+		assert.deepEqual(defs.find((def) => def.name === name)?.annotations, { readOnlyHint: true }, name);
+	}
+	for (const name of sideEffect) {
+		assert.equal(READ_ONLY_TOOLS.has(name), false, name);
+		assert.equal(defs.find((def) => def.name === name)?.annotations, undefined, name);
+	}
 });

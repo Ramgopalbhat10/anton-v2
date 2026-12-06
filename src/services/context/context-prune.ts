@@ -79,10 +79,15 @@ const textOf = (message: Message) =>
 				.map((part) => part.text ?? '')
 				.join('\n\n');
 
-function stub(toolName: string, toolCallId: string, chars: number, canRead: boolean): string {
-	const size = `this ${toolName} result ran to ${chars.toLocaleString('en-US')} characters.`;
+const hasImage = (message: Message): boolean => Array.isArray(message.content) && (message.content as Part[]).some((part) => part.type === 'image');
+
+function stub(toolName: string, toolCallId: string, chars: number, canRead: boolean, image = false): string {
+	if (image && chars < MIN_CHARS) {
+		return `[Cleared to keep the conversation small: this ${toolName} result included an image. Call the tool again if you need to see it again.]`;
+	}
+	const size = `this ${toolName} result ran to ${chars.toLocaleString('en-US')} characters${image ? ' (and included an image, which was dropped)' : ''}.`;
 	return canRead
-		? `[Cleared to keep the conversation small: ${size} Call ${MORE_TOOL} with id "${toolCallId}" and offset 0 if you need it again.]`
+		? `[Cleared to keep the conversation small: ${size} Call ${MORE_TOOL} with id "${toolCallId}" and offset 0 if you need ${image ? 'the text' : 'it'} again.]`
 		: `[Cleared to keep the conversation small: ${size} Call the tool again if you need it.]`;
 }
 
@@ -94,14 +99,20 @@ export function compactionPoint(model: Pick<Model<Api>, 'contextWindow' | 'maxTo
 
 const markOf = (message: Message | undefined) => (message ? `${message.role}:${message.timestamp}:${message.role === 'toolResult' ? message.toolCallId : ''}` : '');
 
-/** Read off its messages, since what this file remembers is lost in a restart. */
-function pickedUpStale(messages: Message[], now: number): boolean {
+/** Latest assistant or tool timestamp (0 when untimed or absent). */
+function lastActivityAt(messages: Message[]): number {
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
 		if (message.role === 'user') continue;
-		return message.timestamp > 0 && now - message.timestamp >= STALE_MS;
+		return message.timestamp > 0 ? message.timestamp : 0;
 	}
-	return false;
+	return 0;
+}
+
+/** Read off its messages, since what this file remembers is lost in a restart. */
+function pickedUpStale(messages: Message[], now: number): boolean {
+	const last = lastActivityAt(messages);
+	return last > 0 && now - last >= STALE_MS;
 }
 
 export type Pruned = { context: Context; cleared: number; tokens: number; call: number };
@@ -113,7 +124,9 @@ export function pruneContext(key: string, context: Context, point: number, now =
 	conversations.delete(key);
 	conversations.set(key, state);
 	if (conversations.size > KEEP_CONVERSATIONS) conversations.delete(conversations.keys().next().value!);
-	const cold = state.lastAt === null || now - state.lastAt >= (model.cacheMs ?? DEFAULT_CACHE_MS);
+	const cacheMs = model.cacheMs ?? DEFAULT_CACHE_MS;
+	const priorAt = state.lastAt ?? (lastActivityAt(context.messages) || null);
+	const cold = priorAt === null || now - priorAt >= cacheMs;
 	state.lastAt = now;
 
 	const canRead = Boolean(context.tools?.some((tool) => tool.name === MORE_TOOL));
@@ -122,8 +135,9 @@ export function pruneContext(key: string, context: Context, point: number, now =
 		let made = stubs.get(message.toolCallId);
 		if (!made) {
 			const text = textOf(message);
-			keepCleared(message.toolCallId, text);
-			made = { ...message, content: [{ type: 'text', text: stub(message.toolName, message.toolCallId, text.length, canRead) }] };
+			const image = hasImage(message);
+			if (!image || text.length >= MIN_CHARS) keepCleared(message.toolCallId, text);
+			made = { ...message, content: [{ type: 'text', text: stub(message.toolName, message.toolCallId, text.length, canRead, image) }] };
 			stubs.set(message.toolCallId, made);
 		}
 		return made;

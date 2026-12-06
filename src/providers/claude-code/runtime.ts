@@ -38,7 +38,24 @@ const GATEWAY = 'claude-code';
 const SERVER = 'anton';
 const TOOL_PREFIX = `mcp__${SERVER}__`;
 /** Anton's tools that only read: Flue has run every call of a step by the time Claude Code asks for their results. */
-const READ_ONLY_TOOLS = new Set(['read', 'grep', 'glob', 'read_file', 'search_code', 'list_files']);
+export const READ_ONLY_TOOLS = new Set([
+	'read',
+	'grep',
+	'glob',
+	'read_file',
+	'search_code',
+	'list_files',
+	'read_full_result',
+	'read_attachment',
+	'read_review_comments',
+	'read_project_file',
+	'agent_runs',
+	'connector_tools',
+	'web_search',
+	'web_fetch',
+	'check_preview',
+	'read_skill_resource',
+]);
 /** Claude Code stamps each tools/call with the tool_use block it came from, which pairs the call with its result. */
 const TOOL_USE_ID_META = 'claudecode/toolUseId';
 const STATUS_TTL_MS = 5 * 60_000;
@@ -410,19 +427,23 @@ export function statusFrom(account: Account, version: string | null): AgentRunti
 	return { ...base, signedIn, problem: null };
 }
 
+export function mcpToolDefinitions(tools: RuntimeConversationOptions['tools']) {
+	return tools.map((tool) => ({
+		name: tool.name,
+		description: tool.description,
+		inputSchema: { ...tool.inputSchema, type: 'object' as const },
+		// Every tool up front: Claude Code has no tool search here to find a deferred one.
+		_meta: { 'anthropic/alwaysLoad': true },
+		// Claude Code calls an MCP tool alongside others only when it is marked read-only; the rest wait on each other.
+		...(READ_ONLY_TOOLS.has(tool.name) ? { annotations: { readOnlyHint: true } } : {}),
+	}));
+}
+
 function toolServer(options: RuntimeConversationOptions) {
 	const server = new McpServer({ name: SERVER, version: '1.0.0' }, { capabilities: { tools: {} } });
 	const names = new Set(options.tools.map((tool) => tool.name));
 	server.server.setRequestHandler(ListToolsRequestSchema, () => ({
-		tools: options.tools.map((tool) => ({
-			name: tool.name,
-			description: tool.description,
-			inputSchema: { ...tool.inputSchema, type: 'object' as const },
-			// Every tool up front: Claude Code has no tool search here to find a deferred one.
-			_meta: { 'anthropic/alwaysLoad': true },
-			// Claude Code calls an MCP tool alongside others only when it is marked read-only; the rest wait on each other.
-			...(READ_ONLY_TOOLS.has(tool.name) ? { annotations: { readOnlyHint: true } } : {}),
-		})),
+		tools: mcpToolDefinitions(options.tools),
 	}));
 	server.server.setRequestHandler(CallToolRequestSchema, async (request) => {
 		const name = request.params.name;

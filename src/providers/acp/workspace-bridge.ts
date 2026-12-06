@@ -192,8 +192,12 @@ export class WorkspaceBridge {
 		let start = line && line > 1 ? Math.floor(line) : 1;
 		for (let page = 0; page < MAX_CHUNKS; page++) {
 			const want = limit ? Math.min(PAGE, limit - lines.length) : PAGE;
-			const text = await this.call('read', { path: target, ...(start > 1 ? { offset: start } : {}), limit: want });
-			const { body, next } = unnumber(text, start, path);
+			this.need('read');
+			const output = await this.run('read', { path: target, ...(start > 1 ? { offset: start } : {}), limit: want });
+			if (output.isError) throw new Error(textOf(output) || 'read failed');
+			// Sidecar notices may ride as extra text blocks; unnumber parses only the file content block.
+			const primary = output.content.find((part) => part.type === 'text')?.text ?? '';
+			const { body, next } = unnumber(primary, start, path);
 			lines.push(...body);
 			if (next === null || (limit && lines.length >= limit)) return { content: lines.join('\n') };
 			start = next;
@@ -238,16 +242,20 @@ export class WorkspaceBridge {
 			terminal.busy = true;
 			try {
 				const output = await this.run('bash', { command: script, timeout: seconds + 30 });
-				const text = textOf(output);
+				const texts = output.content.flatMap((part) => (part.type === 'text' ? [part.text] : []));
+				const text = texts[0] ?? '';
+				const extra = texts.slice(1).join('\n\n');
 				const at = text.lastIndexOf(STILL_RUNNING);
 				if (at >= 0 && !output.isError) {
-					terminal.partial = (text.slice(0, at) + text.slice(at + STILL_RUNNING.length)).replace(/\n+$/, '').replace(/^\n+/, '');
+					const partial = (text.slice(0, at) + text.slice(at + STILL_RUNNING.length)).replace(/\n+$/, '').replace(/^\n+/, '');
+					terminal.partial = [partial, extra].filter(Boolean).join('\n\n');
 					terminal.polledAt = Date.now();
 					return;
 				}
 				const exit = EXIT.exec(text);
 				const body = exit ? text.slice(0, exit.index) : text;
-				terminal.result = { output: body === '(no output)' ? '' : body, exitCode: exit ? Number(exit[1]) : output.isError ? 1 : 0 };
+				const base = body === '(no output)' ? '' : body;
+				terminal.result = { output: [base, extra].filter(Boolean).join('\n\n'), exitCode: exit ? Number(exit[1]) : output.isError ? 1 : 0 };
 			} catch (error) {
 				terminal.result = { output: error instanceof Error ? error.message : String(error), exitCode: 1 };
 			} finally {

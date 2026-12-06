@@ -809,7 +809,7 @@ test('an agent that reports only its turn total still gets it, and a turn ending
 });
 
 test('ping and tools/list still answer while a tools/call is parked', async () => {
-	let release: (output: RuntimeToolOutput) => void = () => undefined;
+	let release: ((output: RuntimeToolOutput) => void) | null = null;
 	const { acp, mcp, conv } = rig(() => new Promise((resolve) => (release = resolve)));
 	conv.send([{ type: 'text', text: 'hi' }]);
 	await answer(acp, 'initialize', { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
@@ -818,17 +818,17 @@ test('ping and tools/list still answer while a tools/call is parked', async () =
 	await until(() => parse(acp.sent).some((m) => m.method === 'session/prompt'), 'session/prompt');
 	const parked = mcpCall(mcp, 'bash', { command: 'sleep 600' });
 	await until(() => parse(mcp.sent).some((m) => m.id === 101), 'tools/list before the call');
-	await sleep(20);
+	await until(() => release !== null, 'tools/call to park');
 	mcp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: 200, method: 'ping' }));
 	mcp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: 201, method: 'tools/list', params: {} }));
 	await until(() => parse(mcp.sent).some((m) => m.id === 200) && parse(mcp.sent).some((m) => m.id === 201), 'ping and tools/list during the call');
-	release({ content: [{ type: 'text', text: 'done' }], isError: false });
+	release!({ content: [{ type: 'text', text: 'done' }], isError: false });
 	await parked;
 	conv.close();
 });
 
 test('a message sent while the agent waits on a tool goes back with that tool\'s result', async () => {
-	let release: (output: RuntimeToolOutput) => void = () => undefined;
+	let release: ((output: RuntimeToolOutput) => void) | null = null;
 	const { acp, mcp, conv } = rig(() => new Promise((resolve) => (release = resolve)));
 	conv.send([{ type: 'text', text: 'push the fix' }]);
 	await answer(acp, 'initialize', { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
@@ -836,9 +836,9 @@ test('a message sent while the agent waits on a tool goes back with that tool\'s
 	await answer(acp, 'session/new', { sessionId: 's', configOptions: [] });
 	await until(() => parse(acp.sent).some((m) => m.method === 'session/prompt'), 'session/prompt');
 	const parked = mcpCall(mcp, 'bash', { command: 'git status' });
-	await sleep(30);
+	await until(() => release !== null, 'tools/call to park');
 	// The bridge's order: the result first, then the user's words, in one go.
-	release({ content: [{ type: 'text', text: 'clean' }], isError: false });
+	release!({ content: [{ type: 'text', text: 'clean' }], isError: false });
 	conv.send([{ type: 'text', text: "Don't use GitHub directly" }]);
 	const reply = (await parked).result as { content: { type: string; text: string }[] };
 	assert.equal(reply.content[0]?.text, 'clean');
@@ -1071,5 +1071,40 @@ test('a call without arguments, and no record to take them from, tells Devin the
 	assert.deepEqual(names, []);
 	assert.equal(seen.filter((e) => e.type === 'block_start' && e.block.type === 'tool_use').length, 0);
 	assert.ok(!seen.some((e) => e.type === 'block_delta' && /Calling bash from anton/.test(e.thinking ?? '')), 'Anton\'s own tool is not echoed as a native one');
+	conv.close();
+});
+
+test('concurrent MCP tool calls batch into a single assistant step before running', async () => {
+	const delivered = new Map<string, RuntimeToolOutput>();
+	const { acp, mcp, conv, seen } = rig(
+		async (id, name) => {
+			await until(() => delivered.has(id), `result for ${name}`);
+			return delivered.get(id)!;
+		},
+		'swe-2-high',
+		devinAgent,
+		null,
+		[READ_PATH],
+	);
+	await started(acp, conv);
+	mcp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: 100, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agent', version: '0' } } }));
+	await until(() => parse(mcp.sent).some((m) => m.id === 100), 'mcp init');
+	mcp.incoming.push(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+
+	// Fire two read calls back-to-back in the same tick.
+	mcp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read', arguments: { path: 'a.ts' } } }));
+	mcp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read', arguments: { path: 'b.ts' } } }));
+
+	await until(() => seen.some((e) => e.type === 'message_stop'), 'batched tool step to close');
+	const starts = seen.filter((e) => e.type === 'message_start');
+	const stops = seen.filter((e) => e.type === 'message_stop');
+	const toolUses = seen.filter((e): e is Extract<RuntimeEvent, { type: 'block_start' }> => e.type === 'block_start' && e.block.type === 'tool_use');
+	assert.equal(starts.length, 1, 'both calls share one synthetic message');
+	assert.equal(stops.length, 1, 'one message_stop closes the batch');
+	assert.equal(toolUses.length, 2);
+
+	delivered.set((toolUses[0]!.block as { id: string }).id, { content: [{ type: 'text', text: 'A' }], isError: false });
+	delivered.set((toolUses[1]!.block as { id: string }).id, { content: [{ type: 'text', text: 'B' }], isError: false });
+	await until(() => parse(mcp.sent).some((m) => m.id === 1) && parse(mcp.sent).some((m) => m.id === 2), 'both MCP results returned');
 	conv.close();
 });

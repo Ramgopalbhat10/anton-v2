@@ -81,7 +81,7 @@ function localMachine(root: string): Machine {
 		id: `local:${path.basename(root)}`,
 		root,
 		exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
-			return runProcess('bash', ['-lc', command], { ...options, cwd: options.cwd ?? root, env: shellEnv(options.env) });
+			return runProcess('bash', [options.plain ? '-c' : '-lc', command], { ...options, cwd: options.cwd ?? root, env: shellEnv(options.env) });
 		},
 		// Files are this computer's own, read and written as `cat` would, from the folder commands run in.
 		async readFile(file) {
