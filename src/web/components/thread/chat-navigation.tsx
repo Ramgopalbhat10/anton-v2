@@ -52,12 +52,24 @@ export const ChatNavigation = memo(function ChatNavigation({ rows, onNavigate }:
 			tooltip.style.top = `${item.top + item.height / 2 - nav.getBoundingClientRect().top}px`;
 			tooltip.style.visibility = item.bottom <= viewport.top || item.top >= viewport.bottom ? 'hidden' : '';
 		};
+		let frame = 0;
+		const schedule = () => {
+			if (frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				place();
+			});
+		};
 		place();
-		scroller.addEventListener('scroll', place);
+		scroller.addEventListener('scroll', schedule, { passive: true });
 		const resize = new ResizeObserver(place);
 		resize.observe(scroller);
 		resize.observe(button);
-		return () => { scroller.removeEventListener('scroll', place); resize.disconnect(); };
+		return () => {
+			if (frame) cancelAnimationFrame(frame);
+			scroller.removeEventListener('scroll', schedule);
+			resize.disconnect();
+		};
 	}, [active, selectedIndex]);
 
 	if (!turns.length) return null;

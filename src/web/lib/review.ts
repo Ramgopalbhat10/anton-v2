@@ -26,7 +26,10 @@ export function useReviewComments(sessionId: string) {
 	}, [comments, sessionId]);
 	const add = useCallback((comment: ReviewComment) => setComments((current) => [...current, comment]), []);
 	const remove = useCallback((comment: ReviewComment) => setComments((current) => current.filter((item) => item !== comment)), []);
-	const removeAll = useCallback((sent: ReviewComment[]) => setComments((current) => current.filter((item) => !sent.includes(item))), []);
+	const removeAll = useCallback((sent: ReviewComment[]) => {
+		const sentSet = new Set(sent);
+		setComments((current) => current.filter((item) => !sentSet.has(item)));
+	}, []);
 	const clear = useCallback(() => setComments([]), []);
 	return { comments, add, remove, removeAll, clear };
 }

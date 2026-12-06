@@ -553,7 +553,12 @@ export function Library({ library }: { library: LibrarySource }) {
 	const picker = useRef<HTMLInputElement>(null);
 	const add = useMutation({
 		mutationFn: async (files: File[]) => {
-			for (const file of files) await library.upload(file);
+			let next = 0;
+			await Promise.all(
+				Array.from({ length: Math.min(4, files.length) }, async () => {
+					while (next < files.length) await library.upload(files[next++]!);
+				}),
+			);
 		},
 		onSuccess: (_, files) => setNotice(`Added ${files.length === 1 ? files[0].name : `${files.length} files`} to ${library.addedTo}`),
 		onError: (error) => setNotice(error.message),

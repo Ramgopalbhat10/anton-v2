@@ -2,7 +2,7 @@ import { unrouted } from '../../../core/model-route';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { BookOpen, ChevronRight, Coins, FolderGit2, Gauge, Layers, type IconComponent, Plus, ScrollText, Settings2, Trash2, Waypoints, X } from '@/lib/icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Caption, ShareRow, StatRow } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
@@ -171,13 +171,9 @@ function TextBlock({
 	placeholder: string;
 }) {
 	const save = useSave(space);
-	const [text, setText] = useState(space[field]);
-	const [base, setBase] = useState(space[field]);
+	const [draft, setDraft] = useState<string | null>(null);
 	// What the coordinator remembered since the page loaded shows up, unless you are editing.
-	useEffect(() => {
-		if (text === base) setText(space[field]);
-		setBase(space[field]);
-	}, [space[field]]);
+	const text = draft ?? space[field];
 	return (
 		<Block
 			title={title}
@@ -187,13 +183,19 @@ function TextBlock({
 			footer={
 				<>
 					<SaveState pending={save.isPending} success={save.isSuccess} error={save.error} />
-					<Btn size="sm" disabled={save.isPending || text === space[field]} onClick={() => save.mutate({ [field]: text })}>
+					<Btn size="sm" disabled={save.isPending || text === space[field]} onClick={() => save.mutate({ [field]: text }, { onSuccess: () => setDraft(null) })}>
 						{save.isPending ? 'Saving…' : 'Save'}
 					</Btn>
 				</>
 			}
 		>
-			<textarea value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder={placeholder} className={`${AREA} text-body leading-[19px]`} />
+			<textarea
+				value={text}
+				onChange={(event) => setDraft(event.target.value === space[field] ? null : event.target.value)}
+				rows={6}
+				placeholder={placeholder}
+				className={`${AREA} text-body leading-[19px]`}
+			/>
 		</Block>
 	);
 }
@@ -201,7 +203,8 @@ function TextBlock({
 function Repositories({ space }: { space: Space }) {
 	const save = useSave(space);
 	const projects = useProjects();
-	const others = (projects.data?.projects ?? []).filter((project) => !space.repoIds.includes(project.id));
+	const repoIdSet = new Set(space.repoIds);
+	const others = (projects.data?.projects ?? []).filter((project) => !repoIdSet.has(project.id));
 	return (
 		<Block
 			title="Repositories"

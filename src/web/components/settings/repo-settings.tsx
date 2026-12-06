@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { BookOpen, Box, Plus, Trash2, Workflow, X } from '@/lib/icons';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Automations } from '@/components/settings/automations';
 import { Block, FIELD as WELL_FIELD, PageHeading, ReviewRulesLink, SaveState, SubBlock } from '@/components/settings/parts';
 import { Btn, EmptyState, IconBtn, Spinner, Switch } from '@/components/kit/signal';
@@ -89,7 +89,7 @@ function SettingsForm({ project }: { project: Project }) {
 	const [variables, setVariables] = useState(() => storedVariables(project.envKeys));
 	const [setupScript, setSetupScript] = useState(project.setupScript);
 	const [checkCommand, setCheckCommand] = useState(project.checkCommand ?? '');
-	const [ports, setPorts] = useState(project.previewPorts.join(', '));
+	const [ports, setPorts] = useState(() => project.previewPorts.join(', '));
 	const [baseImage, setBaseImage] = useState(project.baseImage ?? '');
 	const [fullVm, setFullVm] = useState(project.fullVm);
 	const [followUps, setFollowUps] = useState(project.followUps);
@@ -214,17 +214,16 @@ function SettingsForm({ project }: { project: Project }) {
 /** The repo's notes, saved on their own: the agent adds to them while the settings form is open. */
 function MemoryEditor({ project }: { project: Project }) {
 	const queryClient = useQueryClient();
-	const [memory, setMemory] = useState(project.memory);
-	const [base, setBase] = useState(project.memory);
+	const [draft, setDraft] = useState<string | null>(null);
 	// Notes the agent added since the page loaded show up, unless you are editing.
-	useEffect(() => {
-		if (memory === base) setMemory(project.memory);
-		setBase(project.memory);
-	}, [project.memory]);
+	const memory = draft ?? project.memory;
 	const save = useMutation({
 		mutationFn: () => api.saveMemory(project.id, memory),
 		onSuccess: (saved) => {
-			setMemory(saved.memory);
+			queryClient.setQueryData<{ projects: Project[] }>(['projects'], (current) =>
+				current && { ...current, projects: current.projects.map((item) => (item.id === project.id ? { ...item, memory: saved.memory } : item)) },
+			);
+			setDraft(null);
 			void queryClient.invalidateQueries({ queryKey: ['projects'] });
 		},
 	});
@@ -245,7 +244,7 @@ function MemoryEditor({ project }: { project: Project }) {
 		>
 			<textarea
 				value={memory}
-				onChange={(event) => setMemory(event.target.value)}
+				onChange={(event) => setDraft(event.target.value === project.memory ? null : event.target.value)}
 				rows={6}
 				placeholder="- Run the tests with npm test; they need Docker."
 				className={`${AREA} text-body leading-[19px]`}

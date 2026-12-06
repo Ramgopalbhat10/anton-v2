@@ -62,7 +62,7 @@ function SealedForm({ editing, onDone }: { editing: SealedSecret | null; onDone:
 	const queryClient = useQueryClient();
 	const [name, setName] = useState(editing?.name ?? '');
 	const [value, setValue] = useState('');
-	const [hosts, setHosts] = useState(editing?.hosts.join(', ') ?? '');
+	const [hosts, setHosts] = useState(() => editing?.hosts.join(', ') ?? '');
 	const [proxy, setProxy] = useState('');
 	const [proxyRemoved, setProxyRemoved] = useState(false);
 	const [readsDirect, setReadsDirect] = useState(editing?.readsDirect ?? false);

@@ -24,8 +24,8 @@ const TAIL_FROM = 5;
 /** Without `limits` it holds its place, disabled, until they load; give it a new `key` then, so it starts from them. */
 function Caps({ limits, failed, onRetry }: { limits: Limits | null; failed?: Error | null; onRetry?: () => void }) {
 	const queryClient = useQueryClient();
-	const [daily, setDaily] = useState(toInput(limits?.dailyUsd ?? null));
-	const [task, setTask] = useState(toInput(limits?.taskUsd ?? null));
+	const [daily, setDaily] = useState(() => toInput(limits?.dailyUsd ?? null));
+	const [task, setTask] = useState(() => toInput(limits?.taskUsd ?? null));
 	const loading = limits === null;
 	const save = useMutation({
 		mutationFn: () => api.setLimits({ dailyUsd: fromInput(daily), taskUsd: fromInput(task) }),
@@ -200,11 +200,12 @@ function stacked(entries: Array<{ day: string; name: string; value: number }>): 
 		.sort((a, b) => b[1] - a[1])
 		.map(([name]) => name);
 	const top = ranked.slice(0, CHART_SERIES);
+	const topSet = new Set(top);
 	const named = ranked.length > CHART_SERIES ? [...top, 'Other models'] : top;
 	const merged = new Map<string, StackRow>();
 	for (const entry of entries) {
 		if (entry.value <= 0) continue;
-		const series = top.includes(entry.name) ? entry.name : 'Other models';
+		const series = topSet.has(entry.name) ? entry.name : 'Other models';
 		const key = `${entry.day} ${series}`;
 		const row = merged.get(key) ?? { day: entry.day, series, value: 0 };
 		row.value += entry.value;
@@ -381,7 +382,8 @@ function Breakdown({
 	// The first few rows always show; past them, rows under 1% of the tokens fold into one, unless that would hide a single row.
 	const folded = ranked.filter((row, index) => index >= TAIL_FROM && totalTokens > 0 && row.tokens / totalTokens < 0.01);
 	const tail = folded.length > 1 ? folded : [];
-	const shown = ranked.filter((row) => !tail.includes(row));
+	const tailSet = new Set(tail);
+	const shown = ranked.filter((row) => !tailSet.has(row));
 	return (
 		<Card
 			icon={icon}

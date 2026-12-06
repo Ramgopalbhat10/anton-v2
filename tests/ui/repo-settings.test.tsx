@@ -38,6 +38,7 @@ function open(path: string) {
 			<RouterProvider router={router} />
 		</QueryClientProvider>,
 	);
+	return client;
 }
 
 describe('Repository settings', () => {
@@ -65,5 +66,22 @@ describe('Repository settings', () => {
 		api.projects.mockResolvedValue({ projects: [{ ...project, checkCommand: 'npx tsc --noEmit' }] });
 		open('/settings/repos/p1');
 		expect(((await screen.findByLabelText('Check command')) as HTMLInputElement).value).toBe('npx tsc --noEmit');
+	});
+
+	it('reflects live memory updates when unedited and preserves unsaved edits', async () => {
+		api.projects.mockResolvedValue({ projects: [{ ...project, memory: 'Initial note' }] });
+		const client = open('/settings/repos/p1');
+		const box = (await screen.findByPlaceholderText(/- Run the tests with npm test/)) as HTMLTextAreaElement;
+		expect(box.value).toBe('Initial note');
+
+		api.projects.mockResolvedValue({ projects: [{ ...project, memory: 'Initial note\n- Learned by agent' }] });
+		await client.invalidateQueries({ queryKey: ['projects'] });
+		await waitFor(() => expect(box.value).toBe('Initial note\n- Learned by agent'));
+
+		fireEvent.change(box, { target: { value: 'Unsaved local note' } });
+		api.projects.mockResolvedValue({ projects: [{ ...project, memory: 'Server update while editing' }] });
+		await client.invalidateQueries({ queryKey: ['projects'] });
+		await waitFor(() => expect(api.projects).toHaveBeenCalledTimes(3));
+		expect(box.value).toBe('Unsaved local note');
 	});
 });

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { FileDiff, Folder, Search } from '@/lib/icons';
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EditorBar, EditorPane } from '@/components/content/editor-pane';
 import { FileIcon, FileIcons } from '@/components/marks/file-icons';
 import { PanelTab, PanelTabs } from '@/components/kit/instrument';
@@ -92,9 +92,11 @@ export function FilesTab({ sessionId }: { sessionId: string }) {
 	const [selected, setSelected] = useState<string | null>(null);
 	const [opened, setOpened] = useState<string[]>([]);
 	const openedRef = useRef(opened);
-	openedRef.current = opened;
 	const selectedRef = useRef(selected);
-	selectedRef.current = selected;
+	useLayoutEffect(() => {
+		openedRef.current = opened;
+		selectedRef.current = selected;
+	}, [opened, selected]);
 	const viewerId = useId();
 	const open = useCallback((path: string) => {
 		setOpened((current) => (current.includes(path) ? current : [...current, path]));

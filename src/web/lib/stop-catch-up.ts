@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { stoppingNow } from '@/lib/now-text';
 import { clearStopped, markStopAnswered, markStopped } from '@/lib/stopped';
 import { readTaskAgain, showStopped } from '@/lib/working';
@@ -15,7 +15,9 @@ export const CATCH_UP_MS = [1_000, 5_000] as const;
 export function useStopCatchUp(sessionId: string, refresh: () => void) {
 	const queryClient = useQueryClient();
 	const refreshNow = useRef(refresh);
-	refreshNow.current = refresh;
+	useLayoutEffect(() => {
+		refreshNow.current = refresh;
+	}, [refresh]);
 	const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 	useEffect(() => {
 		const pending = timers.current;
