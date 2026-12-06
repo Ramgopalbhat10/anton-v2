@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, Check, Pin, Search, SlidersHorizontal, X, Zap } from '@/lib/icons';
-import { type KeyboardEvent, memo, type MutableRefObject, type PointerEvent, type ReactNode, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, memo, type MutableRefObject, type PointerEvent, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Count, StatusDot } from '@/components/kit/instrument';
 import { EmptyLine, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -121,7 +121,7 @@ const ModelRow = memo(function ModelRow({
 			onClick={() => onPick(model)}
 			onMouseMove={active ? undefined : () => onHover(index)}
 			title={about(model)}
-			className={cn(COLUMNS, 'group/row h-8 w-full cursor-default rounded-control text-left outline-none data-active:bg-(--bg-hover)')}
+			className={cn(COLUMNS, 'cv-row group/row h-8 w-full cursor-default rounded-control text-left outline-none data-active:bg-(--bg-hover)')}
 		>
 			<ModelMark model={model} />
 			<span className="flex min-w-0 items-center gap-1">
@@ -573,8 +573,9 @@ export function ModelPickerBody({
 	}, [open, models.isPending, plans.isPending, activeSource, source]);
 	const ofVendor = useCallback((model: ModelInfo) => activeVendors.size === 0 || activeVendors.has(model.vendor), [activeVendors]);
 	const inSource = useMemo(() => fromSource.filter(ofVendor), [fromSource, ofVendor]);
-	const browsing = !query && filters.size === 0;
-	const matching = useMemo(() => visibleModels(inSource, query, filters, sort), [inSource, query, filters, sort]);
+	const deferredQuery = useDeferredValue(query);
+	const browsing = !deferredQuery && filters.size === 0;
+	const matching = useMemo(() => visibleModels(inSource, deferredQuery, filters, sort), [inSource, deferredQuery, filters, sort]);
 	const pinnedIds = models.data?.pinned ?? EMPTY_IDS;
 	const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
 	const sections = useMemo(() => sectionsFor(all.filter(ofVendor), matching, browsing, activeSource, pinnedIds), [all, ofVendor, matching, browsing, activeSource, pinnedIds]);

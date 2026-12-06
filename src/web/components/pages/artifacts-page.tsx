@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { ArrowUpRight, Check, CheckSquare, ChevronDown, ChevronLeft, Download, ExternalLink, FolderUp, Link2, Maximize2, MoreVertical, Sparkles, Trash2, Upload, X } from '@/lib/icons';
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyButton } from '@/components/content/code-block';
 import { frameUrl } from '@/components/content/html-frame';
 import { LibraryArt } from '@/components/marks/illustrations';
@@ -639,17 +639,18 @@ export function ArtifactsPage() {
 	const query = search.q ?? '';
 	const type = search.type;
 	const [sort, setSort] = useState<SortId>('newest');
-	const found = useMemo(() => (query ? all.filter((artifact) => matches(artifact, query)) : all), [all, query]);
+	const deferredQuery = useDeferredValue(query);
+	const found = useMemo(() => (deferredQuery ? all.filter((artifact) => matches(artifact, deferredQuery)) : all), [all, deferredQuery]);
 	const counts = useMemo(() => {
 		const byCategory = new Map<Category, number>();
 		for (const artifact of found) byCategory.set(categoryOf(artifact.path), (byCategory.get(categoryOf(artifact.path)) ?? 0) + 1);
 		return byCategory;
 	}, [found]);
 	const shown = useMemo(() => sortArtifacts(type ? found.filter((artifact) => categoryOf(artifact.path) === type) : found, sort), [found, type, sort]);
-	const apps = shown.filter((artifact) => categoryOf(artifact.path) === 'app');
-	const files = shown.filter((artifact) => categoryOf(artifact.path) !== 'app');
+	const apps = useMemo(() => shown.filter((artifact) => categoryOf(artifact.path) === 'app'), [shown]);
+	const files = useMemo(() => shown.filter((artifact) => categoryOf(artifact.path) !== 'app'), [shown]);
 	const [selecting, setSelecting] = useState(false);
-	const [keys, setKeys] = useState<Set<string>>(new Set());
+	const [keys, setKeys] = useState<Set<string>>(() => new Set());
 	const [busy, setBusy] = useState(false);
 	const selected = all.filter((item) => keys.has(artifactKey(item)));
 	useEffect(() => {

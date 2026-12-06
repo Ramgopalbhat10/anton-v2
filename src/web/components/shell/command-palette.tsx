@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { CircleCheck, FolderKanban, GitPullRequest, type IconComponent, Plus, Search, Settings, Shapes, Inbox, ListTodo } from '@/lib/icons';
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { SECTION_LIST } from '@/components/settings/section-list';
 import { Badge, Icon, Kbd, SectionLabel } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -64,8 +64,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 		};
 	}, [onClose]);
 
+	const deferredQuery = useDeferredValue(query);
 	const groups = useMemo<Group[]>(() => {
-		const needle = query.trim().toLowerCase();
+		const needle = deferredQuery.trim().toLowerCase();
 		const spaceName = new Map((spaces.data?.spaces ?? []).map((space) => [space.id, space.name]));
 		const actions: Entry[] = [
 			{
@@ -142,7 +143,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 			{ label: 'Pages', entries: pages },
 			{ label: 'Settings', entries: settings },
 		].filter((group) => group.entries.length > 0);
-	}, [sessions.data, spaces.data, query, navigate, onClose]);
+	}, [sessions.data, spaces.data, deferredQuery, navigate, onClose]);
 
 	const flat = groups.flatMap((group) => group.entries);
 	const count = flat.length + 1;

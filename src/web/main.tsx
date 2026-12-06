@@ -29,6 +29,8 @@ import { taskQueries } from '@/lib/task-queries';
 import { appQueryClient } from '@/lib/task-sync';
 import './styles.css';
 
+import { preloadProjectSidebar } from '@/components/projects/project-sidebar';
+
 const OutputViewerHost = lazy(() => import('@/components/content/output-viewer').then((module) => ({ default: module.OutputViewerHost })));
 
 function OutputViewerGate() {
@@ -131,6 +133,7 @@ const projectRoute = createRoute({
 		new: search.new === true || search.new === 'true' ? true : undefined,
 	}),
 	loader: ({ params }) => {
+		void preloadProjectSidebar();
 		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
 		void queryClient.prefetchQuery({ queryKey: ['space-todos', params.spaceId], queryFn: () => api.spaceTodos(params.spaceId), staleTime: 15_000 });
 	},
@@ -144,6 +147,7 @@ const threadRoute = createRoute({
 	remountDeps: ({ params }) => params.threadId,
 	validateSearch: (search: Record<string, unknown>): { panel?: PanelName } => ({ panel: panels.find((panel) => panel.name === search.panel)?.name }),
 	loader: ({ params }) => {
+		void preloadProjectSidebar();
 		void queryClient.prefetchQuery({ ...taskQueries.session(params.threadId), staleTime: 15_000 });
 		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
 	},

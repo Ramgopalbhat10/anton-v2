@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChartColumn, FolderGit2, GitPullRequest, Link2, MessageSquare, RefreshCw, ShieldCheck, SlidersHorizontal } from '@/lib/icons';
-import { type FormEvent, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { BranchArt } from '@/components/marks/illustrations';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
@@ -242,9 +242,10 @@ export function ReviewsPage() {
 	const items = useMemo(() => reviews.data?.reviews ?? [], [reviews.data]);
 	const viewer = reviews.data?.viewer ?? null;
 
+	const deferredSearch = useDeferredValue(search);
 	const repos = useMemo(() => [...new Set(items.map((item) => item.repo))].sort(), [items]);
 	const filtered = useMemo(() => {
-		const words = search.trim().toLowerCase();
+		const words = deferredSearch.trim().toLowerCase();
 		return items.filter((item) => {
 			if (repo && item.repo !== repo) return false;
 			if (whose === 'asked' && !item.reasons.includes('requested')) return false;
@@ -252,7 +253,7 @@ export function ReviewsPage() {
 			if (!words) return true;
 			return `${item.title} #${item.number} ${item.repo} ${item.author ?? ''}`.toLowerCase().includes(words);
 		});
-	}, [items, repo, whose, search]);
+	}, [items, repo, whose, deferredSearch]);
 
 	const sections = useMemo(() => {
 		const visible = filtered.filter((item) => (tab === 'done' ? isDone(item) : !isDone(item)));
@@ -268,7 +269,7 @@ export function ReviewsPage() {
 	}, [flat, linked]);
 
 	const counts = useMemo(() => ({ open: filtered.filter((item) => !isDone(item)).length, done: filtered.filter(isDone).length }), [filtered]);
-	const asked = items.filter((item) => !isDone(item) && item.reasons.includes('requested')).length;
+	const asked = useMemo(() => items.filter((item) => !isDone(item) && item.reasons.includes('requested')).length, [items]);
 	// A pasted pull request the list also has opens as the list's row, with what Anton knows of it.
 	const current = items.find((item) => item.url === selected) ?? (linked?.url === selected ? linked : null);
 
