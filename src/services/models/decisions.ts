@@ -23,18 +23,24 @@ export type Tally = { decisions: number; cost: number; actions: Array<{ what: st
 
 export const newTally = (): Tally => ({ decisions: 0, cost: 0, actions: [] });
 
-/** Null when there is no decision model or it fails, so the caller does what it did without one. */
-export async function decide(id: string, state: Record<string, unknown>, questions: Record<string, Question>, tally?: Tally): Promise<Record<string, Answer> | null> {
-	if (!hasDecisionModel()) return null;
+/** Null when there is no decision model, the signal aborted, or it fails, so the caller does what it did without one. */
+export async function decide(
+	id: string,
+	state: Record<string, unknown>,
+	questions: Record<string, Question>,
+	tally?: Tally,
+	signal?: AbortSignal,
+): Promise<Record<string, Answer> | null> {
+	if (!hasDecisionModel() || signal?.aborted) return null;
 	try {
-		const decision = await consult(id, state, questions);
+		const decision = await consult(id, state, questions, signal);
 		if (tally) {
 			tally.decisions += 1;
 			tally.cost += decision.cost;
 		}
 		return decision.answers;
 	} catch (error) {
-		logProblem('warn', 'The decision model could not answer', error, id);
+		if (!signal?.aborted) logProblem('warn', 'The decision model could not answer', error, id);
 		return null;
 	}
 }

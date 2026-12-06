@@ -288,15 +288,29 @@ export async function checkpointDiffFilesView(id: string, at: string, input: { p
 	return { oldText: decodeDiffText(oldBytes), newText: decodeDiffText(newBytes) };
 }
 
-const cachedChanges = new AsyncLocalStorage<Map<string, Promise<ChangesView>>>();
+const cachedChanges = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
 
-/** Shares one `changesView` lookup per `(id, scope)` across read-only finish checks; rejects are never kept. */
+/** Shares one `changesView` / `settleFetchedBase` lookup per key across read-only finish checks; rejects are never kept. */
 export function withCachedChangesView<T>(fn: () => Promise<T>): Promise<T> {
 	return cachedChanges.run(new Map(), fn);
 }
 
 export function clearCachedChangesView(): void {
 	cachedChanges.getStore()?.clear();
+}
+
+export function memoizeInChangesView<T>(key: string, fn: () => Promise<T>): Promise<T> {
+	const store = cachedChanges.getStore();
+	if (!store) return fn();
+	let pending = store.get(key) as Promise<T> | undefined;
+	if (!pending) {
+		pending = fn();
+		void pending.catch(() => {
+			if (store.get(key) === pending) store.delete(key);
+		});
+		store.set(key, pending);
+	}
+	return pending;
 }
 
 async function computeChangesView(id: string, scope: ChangesScope): Promise<ChangesView> {
@@ -311,19 +325,8 @@ async function computeChangesView(id: string, scope: ChangesScope): Promise<Chan
 	return { ...header, pushedSha: ctx.pushedSha, patch, log: markPushed(ctx.checkpoint?.log ?? [], ctx.pushedSha) };
 }
 
-export async function changesView(id: string, scope: ChangesScope = 'unpushed'): Promise<ChangesView> {
-	const store = cachedChanges.getStore();
-	if (!store) return computeChangesView(id, scope);
-	const key = `${id}\0${scope}`;
-	let pending = store.get(key);
-	if (!pending) {
-		pending = computeChangesView(id, scope);
-		void pending.catch(() => {
-			if (store.get(key) === pending) store.delete(key);
-		});
-		store.set(key, pending);
-	}
-	return pending;
+export function changesView(id: string, scope: ChangesScope = 'unpushed'): Promise<ChangesView> {
+	return memoizeInChangesView(`changes\0${id}\0${scope}`, () => computeChangesView(id, scope));
 }
 
 function library(checkpoint: Checkpoint | null, saved: SavedOutput[]): OutputsView['outputs'] {

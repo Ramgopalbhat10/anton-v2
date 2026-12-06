@@ -139,7 +139,7 @@ export async function readTaskFile(id: string, input: ReadInput, deps: Partial<D
 	try {
 		bytes = await readMachineFile(machine, place.machine);
 	} catch {
-		const kind = text((await machine.exec(`if test -d ${quote(place.machine)}; then echo folder; elif test -e ${quote(place.machine)}; then echo other; fi`)).stdout).trim();
+		const kind = text((await machine.exec(`if test -d ${quote(place.machine)}; then echo folder; elif test -e ${quote(place.machine)}; then echo other; fi`, { plain: true })).stdout).trim();
 		if (kind === 'folder') return `${where} is a folder. List its files with glob.`;
 		return kind ? `${where} could not be read.` : `${where} does not exist. List files to find the right path.`;
 	}

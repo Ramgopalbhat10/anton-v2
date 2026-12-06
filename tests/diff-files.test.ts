@@ -285,3 +285,96 @@ test('withCachedChangesView reuses one git diff across repeated reads until clea
 
 	await sessions.stopSession(session.id);
 });
+
+test('git.changes computes files, patch, log, pushed flags, and scratch ignores in a single exec without mutating .git/index', async () => {
+	const { changes, SCRATCH_BASE } = await import('../src/services/git/git.ts');
+	const { settleFetchedBase } = await import('../src/services/git/base-merge.ts');
+
+	const session = await sessions.createSession({ projectId: project.id, title: 'Single exec changes' });
+	const rawMachine = await machineFor(session.id);
+	const repo = `${rawMachine.root}/repo`;
+
+	// Empty diff uses a single exec call.
+	let execCount = 0;
+	const countedMachine = {
+		...rawMachine,
+		exec: async (...args: Parameters<typeof rawMachine.exec>) => {
+			execCount += 1;
+			return rawMachine.exec(...args);
+		},
+	};
+	const empty = await changes(countedMachine, session.baseSha);
+	assert.equal(execCount, 1);
+	assert.deepEqual(empty, { patch: '', files: [], log: [] });
+
+	// Tracked modification, untracked file, committed history, and pushed marker all resolve in one exec.
+	writeFileSync(path.join(repo, 'README.md'), 'line 1\ncommitted\nline 3\n');
+	git(repo, 'config', 'user.email', 'test@example.com');
+	git(repo, 'config', 'user.name', 'Test');
+	git(repo, 'config', 'commit.gpgsign', 'false');
+	git(repo, 'add', 'README.md');
+	git(repo, 'commit', '-q', '-m', 'first commit');
+	const firstSha = git(repo, 'rev-parse', 'HEAD');
+	writeFileSync(path.join(repo, 'untracked.txt'), 'new file\n');
+
+	execCount = 0;
+	const full = await changes(countedMachine, session.baseSha, null, firstSha);
+	assert.equal(execCount, 1);
+	assert.deepEqual(
+		full.files.map((file) => [file.path, file.status]),
+		[
+			['README.md', 'M'],
+			['untracked.txt', 'A'],
+		],
+	);
+	assert.match(full.patch, /\+committed/);
+	assert.match(full.patch, /\+new file/);
+	assert.equal(full.log.length, 1);
+	assert.equal(full.log[0].sha, firstSha);
+	assert.equal(full.log[0].pushed, true);
+	// Agent's own index must not stage untracked.txt.
+	assert.equal(git(repo, 'diff', '--cached', '--name-only'), '');
+
+	// `since` excludes already-pushed commits from patch & files.
+	execCount = 0;
+	const unpushed = await changes(countedMachine, session.baseSha, firstSha, firstSha);
+	assert.equal(execCount, 1);
+	assert.deepEqual(
+		unpushed.files.map((file) => [file.path, file.status]),
+		[['untracked.txt', 'A']],
+	);
+	assert.doesNotMatch(unpushed.patch, /README\.md/);
+
+	// settleFetchedBase is memoized within withCachedChangesView and refreshes after clearCachedChangesView.
+	execCount = 0;
+	await withCachedChangesView(async () => {
+		await settleFetchedBase(session.id, countedMachine);
+		await settleFetchedBase(session.id, countedMachine);
+		assert.equal(execCount, 1);
+		clearCachedChangesView();
+		await settleFetchedBase(session.id, countedMachine);
+		assert.equal(execCount, 2);
+	});
+
+	await sessions.stopSession(session.id);
+
+	// SCRATCH_BASE ignores node_modules inside the same single exec on a scratch chat sandbox.
+	const chatSession = await sessions.createSession({ title: 'Scratch single exec' });
+	const chatMachine = await machineFor(chatSession.id);
+	const chatRepo = `${chatMachine.root}/repo`;
+	mkdirSync(path.join(chatRepo, 'node_modules', 'pkg'), { recursive: true });
+	writeFileSync(path.join(chatRepo, 'node_modules', 'pkg', 'index.js'), 'ignored\n');
+	writeFileSync(path.join(chatRepo, 'note.txt'), 'kept\n');
+	let scratchExecs = 0;
+	const countedChat = {
+		...chatMachine,
+		exec: async (...args: Parameters<typeof chatMachine.exec>) => {
+			scratchExecs += 1;
+			return chatMachine.exec(...args);
+		},
+	};
+	const scratch = await changes(countedChat, SCRATCH_BASE);
+	assert.equal(scratchExecs, 1);
+	assert.deepEqual(scratch.files.map((file) => file.path), ['note.txt']);
+	await sessions.stopSession(chatSession.id);
+});

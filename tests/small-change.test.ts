@@ -64,3 +64,31 @@ test('a small diff covers the request only when the decision model is sure it do
 	providers(false);
 	assert.equal(await coversRequest('t', 'Make it pb-1.', hunk(1)), false);
 });
+
+test('aborted signals skip decision calls and forward abort signals through decide()', async () => {
+	const received: Array<AbortSignal | undefined> = [];
+	providers(false);
+	const customDecisions: DecisionModel = {
+		name: 'test',
+		decide: async (_state, questions, signal) => {
+			received.push(signal);
+			return { answers: Object.fromEntries(Object.keys(questions).map((key) => [key, { yes: 0.01 }])), inputTokens: 1, cost: 0 };
+		},
+	};
+	setProviders({
+		sandbox: {} as never,
+		store: {} as never,
+		git: {} as never,
+		models: { name: 'openrouter', list: async () => [] },
+		decisions: customDecisions,
+	} as never);
+
+	const alreadyAborted = AbortSignal.abort();
+	assert.equal(await cosmeticChange('t', hunk(1), alreadyAborted), false);
+	assert.equal(await coversRequest('t', 'Make it pb-1.', hunk(1), alreadyAborted), false);
+	assert.equal(received.length, 0);
+
+	const controller = new AbortController();
+	assert.equal(await cosmeticChange('t', hunk(1), controller.signal), true);
+	assert.equal(received[0], controller.signal);
+});

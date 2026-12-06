@@ -326,3 +326,49 @@ test('nextFollowUp contains multiline and truncated check summaries and Setext/t
 	assert.ok(answersPrComments(message));
 	assert.deepEqual(commentIdsIn(message), ['line-1', 'line-2', 'line-3', 'line-4', 'line-5']);
 });
+
+test('aborted prePushReview returns null without invoking checks or recording bugsAsked', async () => {
+	const { gate } = await import('../src/services/replies/gate-state.ts');
+	startPrePushReview('aborted-pr');
+	queue('aborted-pr');
+
+	const controller = new AbortController();
+	controller.abort();
+	let cosmeticCalls = 0;
+	assert.equal(
+		await prePushReview(
+			'aborted-pr',
+			{
+				...deps(CODE),
+				cosmetic: async () => {
+					cosmeticCalls += 1;
+					return false;
+				},
+			},
+			controller.signal,
+		),
+		null,
+	);
+	assert.equal(cosmeticCalls, 0);
+	assert.equal(gate('aborted-pr').bugsAsked, false);
+
+	const midAbort = new AbortController();
+	let seenSignal: AbortSignal | undefined;
+	assert.equal(
+		await prePushReview(
+			'aborted-pr',
+			{
+				...deps(CODE),
+				cosmetic: async (_id, _patch, signal) => {
+					seenSignal = signal;
+					midAbort.abort();
+					return false;
+				},
+			},
+			midAbort.signal,
+		),
+		null,
+	);
+	assert.equal(seenSignal, midAbort.signal);
+	assert.equal(gate('aborted-pr').bugsAsked, false);
+});

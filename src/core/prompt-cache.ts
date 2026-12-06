@@ -3,15 +3,30 @@ import { cacheShare, cacheVerdict, type CacheVerdict, type ModelSpan, type Trace
 
 const MINUTE = 60_000;
 
-/** pi-ai asks for short retention unless given `cacheRetention: 'long'`, which Anton never sets; the ChatGPT plan drops `prompt_cache_retention`. */
+export const CACHE_RETENTION_MODES = ['auto', 'short', 'long'] as const;
+export type CacheRetentionMode = (typeof CACHE_RETENTION_MODES)[number];
+export const asCacheRetentionMode = (value: string): CacheRetentionMode => (value === 'short' || value === 'long' ? value : 'auto');
+
+/** Anthropic prompt caching stays warm 5 minutes by default, or 1 hour when `ttl: '1h'` is requested. */
 export const CACHE_LIFETIMES = {
-	// Five minutes from the last read, each hit restarting it; pi-ai sends `cache_control` with no `ttl`.
 	anthropic: 5 * MINUTE,
 	// OpenAI keeps a prefix five to ten minutes idle, at times an hour off-peak: ten, so a shorter gap is not treated as cold.
 	openai: 10 * MINUTE,
 };
+export const ANTHROPIC_LONG_CACHE_MS = 60 * MINUTE;
 /** The shortest of the common ones. */
 export const DEFAULT_CACHE_MS = 5 * MINUTE;
+
+type LongCacheCompat = { supportsLongCacheRetention?: boolean; cacheControlFormat?: string };
+
+/** Only Claude models on Anthropic-caching endpoints (direct Anthropic/Vercel/OpenCode Go or OpenRouter Anthropic) honour `ttl: '1h'`. */
+export function supportsAnthropicLongCache(model: { api?: string; provider?: string; id?: string; compat?: object } | null | undefined): boolean {
+	if (!model?.id || !/claude/i.test(model.id)) return false;
+	const compat = model.compat as LongCacheCompat | undefined;
+	if (compat?.supportsLongCacheRetention === false) return false;
+	if (model.api === 'anthropic-messages') return true;
+	return model.api === 'openai-completions' && model.provider === 'openrouter' && (model.id.startsWith('anthropic/') || compat?.cacheControlFormat === 'anthropic');
+}
 
 /** By the model's maker: a gateway passes OpenAI's and Anthropic's models on to them, and the cache is theirs. */
 export function cacheLifetime(model: string): number {

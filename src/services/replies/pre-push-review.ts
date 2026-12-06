@@ -30,7 +30,7 @@ type Deps = {
 	reviews: () => Promise<boolean>;
 	/** Settings › General › Fix on its own: the severities the agent fixes in this reply; the rest stay open for the user. */
 	fixing: () => Promise<Severity[]>;
-	cosmetic: (id: string, patch: string) => Promise<boolean>;
+	cosmetic: (id: string, patch: string, signal?: AbortSignal) => Promise<boolean>;
 };
 
 /** Null without a running machine, which is never started for this. */
@@ -88,14 +88,17 @@ export const bugReviewMessage = (from: string, pushed: boolean, fix: Severity[] 
 	].join('\n');
 
 /** Null unless the reply is about to push a change no such review has read; asked once a reply. */
-export async function prePushReview(id: string, deps: Deps = defaults): Promise<string | null> {
+export async function prePushReview(id: string, deps: Deps = defaults, signal?: AbortSignal): Promise<string | null> {
+	if (signal?.aborted) return null;
 	await loadGate(id);
+	if (signal?.aborted) return null;
 	const { pullRequest, bugsAsked, bugsReviewed, request } = gate(id);
 	if (!pullRequest) return null;
 	// Prod, Nov 2026: a fix for PR comments that is also reviewed here draws two sets of findings a round; the PR's re-review covers it.
 	if (answersPrComments(request)) return null;
-	if (!(await deps.reviews())) return null;
+	if (!(await deps.reviews()) || signal?.aborted) return null;
 	const change = await deps.change(id);
+	if (signal?.aborted) return null;
 	const patch = change?.patch.trim();
 	if (!change || !patch) return null;
 	const digest = createHash('sha256').update(patch).digest('hex');
@@ -111,15 +114,19 @@ export async function prePushReview(id: string, deps: Deps = defaults): Promise<
 	const paths = patchFiles(patch).map((file) => file.path);
 	if (paths.length && paths.every((file) => PROSE.test(file))) return null;
 	// A few lines of styling or copy: the pull request's reviewer still reads it, off the reply's path.
-	if (await deps.cosmetic(id, patch)) {
+	const cosmetic = await deps.cosmetic(id, patch, signal);
+	if (signal?.aborted) return null;
+	if (cosmetic) {
 		changeGate(id, (state) => {
 			state.bugsReviewed = digest;
 		});
 		return null;
 	}
+	const fix = await deps.fixing();
+	if (signal?.aborted) return null;
 	changeGate(id, (state) => {
 		state.bugsAsked = true;
 		state.bugsReviewed = digest;
 	});
-	return bugReviewMessage(change.from, change.pushed, await deps.fixing());
+	return bugReviewMessage(change.from, change.pushed, fix);
 }

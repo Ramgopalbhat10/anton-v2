@@ -3,7 +3,18 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createClient } from '@libsql/client';
 import { missesText, providerUsage, runConversations, traceConversations } from '../scripts/cache-misses.ts';
-import { CACHE_LIFETIMES, type CacheCall, cacheLifetime, cacheMisses, callsFromTraces, DEFAULT_CACHE_MS, missClass, missSummary } from '../src/core/prompt-cache.ts';
+import {
+	ANTHROPIC_LONG_CACHE_MS,
+	CACHE_LIFETIMES,
+	type CacheCall,
+	cacheLifetime,
+	cacheMisses,
+	callsFromTraces,
+	DEFAULT_CACHE_MS,
+	missClass,
+	missSummary,
+	supportsAnthropicLongCache,
+} from '../src/core/prompt-cache.ts';
 import type { ModelSpan, Trace } from '../src/core/trace.ts';
 
 const SECOND = 1_000;
@@ -36,6 +47,30 @@ test('a provider’s cache lasts by its maker: OpenAI’s ten minutes, Anthropic
 	assert.equal(cacheLifetime('vercel/anthropic/claude-haiku-5.5'), CACHE_LIFETIMES.anthropic);
 	assert.equal(cacheLifetime('openrouter/~deepseek/deepseek-flash-latest'), DEFAULT_CACHE_MS);
 	assert.equal(DEFAULT_CACHE_MS, 5 * MINUTE);
+	assert.equal(ANTHROPIC_LONG_CACHE_MS, 60 * MINUTE);
+});
+
+test('supportsAnthropicLongCache enables 1h caching only for Claude on Anthropic-caching transports', () => {
+	assert.equal(supportsAnthropicLongCache({ provider: 'vercel', id: 'anthropic/claude-sonnet-5.5', api: 'anthropic-messages' }), true);
+	assert.equal(supportsAnthropicLongCache({ provider: 'opencode-go', id: 'claude-sonnet-4-6', api: 'anthropic-messages' }), true);
+	assert.equal(supportsAnthropicLongCache({ provider: 'openrouter', id: 'anthropic/claude-sonnet-5.5', api: 'openai-completions' }), true);
+	assert.equal(supportsAnthropicLongCache({ provider: 'openrouter', id: '~anthropic/claude-sonnet-5.5', api: 'openai-completions' }), false);
+	assert.equal(
+		supportsAnthropicLongCache({ provider: 'openrouter', id: '~anthropic/claude-sonnet-5.5', api: 'openai-completions', compat: { cacheControlFormat: 'anthropic' } }),
+		true,
+	);
+	assert.equal(
+		supportsAnthropicLongCache({ provider: 'vercel', id: 'anthropic/claude-sonnet-5.5', api: 'anthropic-messages', compat: { supportsLongCacheRetention: false } }),
+		false,
+	);
+
+	assert.equal(supportsAnthropicLongCache({ provider: 'opencode-go', id: 'minimax-m3', api: 'anthropic-messages' }), false);
+	assert.equal(supportsAnthropicLongCache({ provider: 'opencode-go', id: 'qwen3.8', api: 'anthropic-messages' }), false);
+	assert.equal(supportsAnthropicLongCache({ provider: 'openrouter', id: '~deepseek/deepseek-flash-latest', api: 'openai-completions' }), false);
+	assert.equal(supportsAnthropicLongCache({ provider: 'openrouter', id: 'openai/gpt-5.5', api: 'openai-completions' }), false);
+	assert.equal(supportsAnthropicLongCache({ provider: 'openai', id: 'gpt-6.1-terra', api: 'openai-responses' }), false);
+	assert.equal(supportsAnthropicLongCache({ provider: 'claude-code', id: 'claude-opus-5-5', api: 'claude-code' }), false);
+	assert.equal(supportsAnthropicLongCache(null), false);
 });
 
 test('a call misses when it reads under half of what the call before it sent, and the miss is told by its cause', () => {

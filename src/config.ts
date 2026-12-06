@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { asCacheRetentionMode } from './core/prompt-cache.ts';
 import { asToolProfileSetting } from './core/tool-profile.ts';
 import { loadSavedEnv } from './saved-env.ts';
 
@@ -111,6 +112,8 @@ export const config = {
 	replyTimeoutMs: Math.max(1, Number(read('ANTON_REPLY_TIMEOUT_HOURS', '4')) || 4) * 3_600_000,
 	/** `auto` gives OpenAI's models `apply_patch` and the rest `edit` and `write`; `patch` or `edit` gives every model that one. */
 	toolProfile: asToolProfileSetting(read('ANTON_TOOL_PROFILE', 'auto')),
+	/** `auto` promotes large Anthropic Claude conversations to 1h cache retention after an idle gap past 5 minutes. */
+	cacheRetention: asCacheRetentionMode(read('ANTON_CACHE_RETENTION', read('PI_CACHE_RETENTION') === 'long' ? 'long' : 'auto')),
 	browserPackage: 'playwright@1.63.0',
 	warmImageDays: Number(read('ANTON_WARM_IMAGE_DAYS', '7')),
 	/** A repository task's sandbox starts as its agent starts a reply, not when the agent asks for it. `0` turns it off. */

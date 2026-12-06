@@ -57,7 +57,7 @@ export const SYMLINK_MODE = '120000';
 async function saveFile(store: ObjectStore, machine: Machine, change: FileChange): Promise<SavedFile> {
 	if (change.status === 'D') return { ...change, blob: null };
 	const path = `${repoDir(machine)}/${change.path}`;
-	const bytes = change.mode === SYMLINK_MODE ? (await machine.exec(`readlink -n -- ${quote(path)}`)).stdout : await readMachineFile(machine, path);
+	const bytes = change.mode === SYMLINK_MODE ? (await machine.exec(`readlink -n -- ${quote(path)}`, { plain: true })).stdout : await readMachineFile(machine, path);
 	return { ...change, blob: bytes.length <= MAX_FILE_BYTES ? await saveBlob(store, bytes) : null };
 }
 
@@ -136,16 +136,23 @@ async function writeCheckpoint(id: string, machine: Machine): Promise<Checkpoint
 	const session = await getSessionRecord(id);
 	if (!session) throw new Error(`Session ${id} not found`);
 	const { store } = getProviders();
-	const previous = await readCheckpoint(id);
-	const pushedSha = session.pushedSha && (await hasCommit(machine, session.pushedSha)) ? session.pushedSha : null;
-	const [whole, since] = await Promise.all([changes(machine, session.baseSha), pushedSha ? changes(machine, session.baseSha, pushedSha) : null]);
+	const [previous, hasPushed] = await Promise.all([
+		readCheckpoint(id),
+		session.pushedSha ? hasCommit(machine, session.pushedSha) : Promise.resolve(false),
+	]);
+	const pushedSha = hasPushed ? session.pushedSha : null;
+	const [[whole, files], since, outputs] = await Promise.all([
+		changes(machine, session.baseSha).then(async (result) => [result, await Promise.all(result.files.map((change) => saveFile(store, machine, change)))] as const),
+		pushedSha ? changes(machine, session.baseSha, pushedSha) : null,
+		syncOutputs(id, store, machine, previous?.outputs ?? []),
+	]);
 	const checkpoint: Checkpoint = {
 		at: new Date().toISOString(),
 		baseSha: session.baseSha,
 		branch: session.branch,
-		files: await Promise.all(whole.files.map((change) => saveFile(store, machine, change))),
+		files,
 		log: (since ?? whole).log,
-		outputs: await syncOutputs(id, store, machine, previous?.outputs ?? []),
+		outputs,
 		stats: statsOf(whole.patch),
 		unpushed: since
 			? { pushedSha, files: since.files.map(({ path, status }) => ({ path, status })), stats: statsOf(since.patch) }

@@ -94,7 +94,7 @@ export function undoneByRule(text: string, open: number, reminded: boolean, work
 	return INCOMPLETE.test(text) || (reminded && open > 0);
 }
 
-async function undoneByModel(id: string, request: string | undefined, text: string, open: string[], reviewed: Reviewed | null): Promise<boolean | null> {
+async function undoneByModel(id: string, request: string | undefined, text: string, open: string[], reviewed: Reviewed | null, signal?: AbortSignal): Promise<boolean | null> {
 	const answers = await decide(
 		id,
 		{
@@ -117,6 +117,8 @@ async function undoneByModel(id: string, request: string | undefined, text: stri
 						: ''),
 			},
 		},
+		undefined,
+		signal,
 	);
 	const yes = yesOf(answers?.undone);
 	return yes === null ? null : yes >= UNDONE;
@@ -152,7 +154,7 @@ export async function completionGate(id: string, calls: readonly Call[], context
 		const steps = wrote ? open : [];
 		if (!text && !steps.length) return null;
 		const worked = calls.some((call) => WORK_TOOLS.has(call.tool));
-		const verdict = (await undoneByModel(id, d.request(id), text, steps, d.reviewed(id))) ?? undoneByRule(text, steps.length, d.reminded(id), worked);
+		const verdict = (await undoneByModel(id, d.request(id), text, steps, d.reviewed(id), signal)) ?? undoneByRule(text, steps.length, d.reminded(id), worked);
 		if (!verdict || signal?.aborted) return null;
 		const mark = chat ? `calls:${calls.filter((call) => SANDBOX_TOOLS.has(call.tool)).length}` : `diff:${createHash('sha256').update((await d.patch(id))?.trim() ?? '').digest('hex')}`;
 		// A round that changed nothing will not be followed by one that does.
