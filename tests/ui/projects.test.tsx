@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/api/sessions';
 import type { Space } from '@/lib/api/spaces';
@@ -36,11 +36,12 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 const { ThreadChip, ThreadRow, ThreadPeek, nextSteps } = await import('@/components/projects/thread-card');
 const { InlineLinks, Markdown } = await import('@/components/content/markdown');
-const { ProjectSidebarBody, ProjectSwitcher } = await import('@/components/projects/project-sidebar');
+const { ProjectSidebarBody, ProjectSwitcher } = await import('@/components/projects/project-sidebar-body');
 const { parseReports, groupByState } = await import('@/lib/spaces');
 const { StateSplit, countKinds, activity, ProjectPulse, BurnCard, ticks, tickLabel } = await import('@/components/projects/project-viz');
 const { ProjectRoutines } = await import('@/components/projects/project-panel');
-const { IconPicker, ProjectIcon, parseIcon, suggestIcon } = await import('@/components/marks/project-icon');
+const { ProjectIcon, parseIcon } = await import('@/components/marks/project-icon');
+const { IconPicker, suggestIcon } = await import('@/components/marks/project-icon-picker');
 const { NewThreadForm, ProjectFeed } = await import('@/components/projects/project-feed');
 const { OutputViewerHost } = await import('@/components/content/output-viewer');
 const { ProjectReposChip } = await import('@/components/projects/project-page');
@@ -1013,6 +1014,38 @@ describe('threads', () => {
 		expect(within(prRow()).getByLabelText('Pull request #12 open · checks pass')).toBeTruthy();
 		expect(within(waitingRow()).getByText('Billing or invoices?')).toBeTruthy();
 		expect(JSON.parse(localStorage.getItem('anton.sidebarView') ?? '{}')).toMatchObject({ compact: false });
+	});
+
+	it('clears the thread search query when switching spaces without a reset effect', async () => {
+		const space2: Space = { ...space, id: 'space_2', name: 'Docs' };
+		const docsThread = thread({ id: 'docs_1', spaceId: 'space_2', projectId: 'space_2', title: 'Write migration guide', threadState: 'working' });
+		api.spaces.mockResolvedValue({ spaces: [space, space2] });
+		api.sessions.mockResolvedValue({ sessions: [...threads, docsThread] });
+
+		function SidebarHarness() {
+			const [spaceId, setSpaceId] = useState('space_1');
+			return (
+				<>
+					<button type="button" onClick={() => setSpaceId('space_2')}>Switch space</button>
+					<ProjectSidebarBody spaceId={spaceId} onNavigate={() => {}} />
+				</>
+			);
+		}
+
+		withRouter(() => <SidebarHarness />);
+		await screen.findByText('Pick a name');
+
+		await userEvent.click(screen.getByRole('button', { name: 'Search threads' }));
+		const searchInput = screen.getByPlaceholderText('Search threads') as HTMLInputElement;
+		await userEvent.type(searchInput, 'Pick');
+		expect(searchInput.value).toBe('Pick');
+		await waitFor(() => expect(screen.queryByText('Add the endpoint')).toBeNull());
+		expect(screen.getByText('Pick a name')).toBeTruthy();
+
+		await userEvent.click(screen.getByRole('button', { name: 'Switch space' }));
+		expect(await screen.findByText('Write migration guide')).toBeTruthy();
+		expect(screen.queryByText('No thread matches.')).toBeNull();
+		expect((screen.getByPlaceholderText('Search threads') as HTMLInputElement).value).toBe('');
 	});
 
 	it('switches projects from one line whose menu also leads back out, closing the phone sheet', async () => {

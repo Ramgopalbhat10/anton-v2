@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Caption, ShareRow, StatRow } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
-import { IconPicker } from '@/components/marks/project-icon';
+import { IconPicker } from '@/components/marks/project-icon-picker';
 import { SpaceMark } from '@/components/projects/project-sidebar';
 import { AREA } from '@/components/settings/repo-settings';
 import { Block, FIELD, HelperModel, HELPERS, PageHeading, SaveState, Select, SettingRow, SubBlock } from '@/components/settings/parts';

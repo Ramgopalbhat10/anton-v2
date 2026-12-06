@@ -22,7 +22,7 @@ const PAUSE_AFTER_MS = 5 * 60_000;
 function useScreenAwake(on: boolean, agentBusy: boolean): [boolean, () => void] {
 	const shown = useWindowShown();
 	const [paused, setPaused] = useState(false);
-	const lastSeen = useRef(Date.now());
+	const lastSeen = useRef<number | null>(null);
 	const busy = useRef(agentBusy);
 	useLayoutEffect(() => {
 		busy.current = agentBusy;
@@ -53,7 +53,7 @@ function useScreenAwake(on: boolean, agentBusy: boolean): [boolean, () => void] 
 		if (!on || paused) return;
 		const timer = setInterval(() => {
 			if (busy.current) lastSeen.current = Date.now();
-			else if (Date.now() - lastSeen.current > PAUSE_AFTER_MS) setPaused(true);
+			else if (lastSeen.current !== null && Date.now() - lastSeen.current > PAUSE_AFTER_MS) setPaused(true);
 		}, 15_000);
 		return () => clearInterval(timer);
 	}, [on, paused]);

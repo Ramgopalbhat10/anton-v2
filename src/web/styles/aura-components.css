@@ -731,6 +731,7 @@
 .cv-row {
 	content-visibility: auto;
 	contain-intrinsic-size: auto 36px;
+	overflow-clip-margin: 4px;
 }
 
 .cv-row-tall {

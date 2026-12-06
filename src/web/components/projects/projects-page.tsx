@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Dialog } from 'radix-ui';
 import { ProjectArt } from '@/components/marks/illustrations';
 import { Caption } from '@/components/kit/instrument';
-import { IconPicker, suggestIcon } from '@/components/marks/project-icon';
+import { IconPicker, suggestIcon } from '@/components/marks/project-icon-picker';
 import { SpaceMark } from '@/components/projects/project-sidebar';
 import { activity, ActivityStrip } from '@/components/projects/project-viz';
 import { AREA } from '@/components/settings/repo-settings';
