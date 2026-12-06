@@ -60,6 +60,7 @@ describe('General settings', () => {
 			backgroundReasoning: { webDigest: 'low', vision: 'low', compaction: 'low', replyCheck: 'low', reviewBrief: 'low', secondOpinion: 'low' } };
 		page(settings, [gateway, { ...gateway, id: 'openai/plan', name: 'Plan', subscription: 'ChatGPT' }]);
 		await userEvent.click((await screen.findAllByRole('button', { name: /^Model and reasoning/ }))[callers.indexOf(caller)]);
+		await screen.findByRole('listbox', { name: 'Models' });
 		if (caller === 'title') {
 			expect(screen.queryByRole('option', { name: /Plan/ })).toBeNull();
 			expect(screen.queryByRole('radiogroup', { name: 'Reasoning effort' })).toBeNull();
@@ -104,7 +105,7 @@ describe('General settings', () => {
 			{ ...base, id: `${base.id}[1m][fast]`, contextLength: 1_000_000, variant: { of: base.id, context: '1m', fast: true } },
 		]);
 		await userEvent.click((await screen.findAllByRole('button', { name: /^Model and reasoning/ }))[2]);
-		await userEvent.click(screen.getByRole('radio', { name: /1M/ }));
+		await userEvent.click(await screen.findByRole('radio', { name: /1M/ }));
 		await userEvent.click(screen.getByRole('switch', { name: 'Fast mode' }));
 		await userEvent.keyboard('{Escape}');
 		await userEvent.click(screen.getByRole('button', { name: 'Save' }));

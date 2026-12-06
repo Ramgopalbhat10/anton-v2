@@ -170,13 +170,3 @@ function SortMenu({ route, onChange }: RouteProps) {
 		</Menu>
 	);
 }
-
-export function RouteBadge({ model, route, size }: { model: ModelInfo; route: ModelRoute; size: number }) {
-	const listed = useEndpoints(model, Boolean(route.provider)).data?.endpoints ?? [];
-	const name = route.provider ? (listed.find((endpoint) => endpoint.slug === route.provider)?.name ?? route.provider) : '';
-	return (
-		<span className="flex shrink-0 items-center text-(--accent-text)" title={routeLabel(route, listed)}>
-			{route.provider ? <HostMark slug={route.provider} name={name} size={size} /> : <Icon icon={ROUTE_SORT[route.sort!].icon} size={11} />}
-		</span>
-	);
-}

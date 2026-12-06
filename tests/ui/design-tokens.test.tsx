@@ -37,6 +37,7 @@ describe('design tokens', () => {
 			'components/marks/brand-marks.tsx',
 			'components/marks/file-icons.tsx',
 			'components/marks/illustrations.tsx',
+			'components/marks/logo.tsx',
 			'components/marks/mascot.tsx',
 			'components/content/mermaid-diagram.tsx',
 			'components/marks/project-icon.tsx',

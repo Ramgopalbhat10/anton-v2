@@ -120,7 +120,7 @@ describe('Project settings', () => {
 		page(space({ coordinatorModel: id, coordinatorReasoning: 'low', threadModel: id, threadReasoning: 'high', agentModels }));
 		const callers = ['coordinator', 'thread', 'explorer', 'tester', 'browser', 'computer', 'reviewer'];
 		await userEvent.click((await screen.findAllByRole('button', { name: /^Model and reasoning/ }))[callers.indexOf(caller)]);
-		await userEvent.click(screen.getAllByRole('button', { name: 'Sort providers: default' })[0]);
+		await userEvent.click((await screen.findAllByRole('button', { name: 'Sort providers: default' }))[0]);
 		await userEvent.click(screen.getByRole('menuitem', { name: /Price/ }));
 		await userEvent.keyboard('{Escape}');
 		expect(api.editSpace).not.toHaveBeenCalled();

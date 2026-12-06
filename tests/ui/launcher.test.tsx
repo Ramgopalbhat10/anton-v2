@@ -109,7 +109,7 @@ describe('new task composer', () => {
 			[['commands'], { commands: [] }],
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-		await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
+		await userEvent.click(await screen.findByRole('button', { name: 'Sort providers: default' }));
 		await userEvent.click(screen.getByRole('menuitem', { name: /Throughput/ }));
 		await userEvent.keyboard('{Escape}');
 		await userEvent.type(screen.getByRole('textbox'), 'Hello');
@@ -124,7 +124,7 @@ describe('new task composer', () => {
 			[['general-settings'], { reasoning: null, planMode: false }], [['commands'], { commands: [] }],
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-		expect(screen.getByRole('button', { name: 'Sort providers: Price' })).toBeTruthy();
+		expect(await screen.findByRole('button', { name: 'Sort providers: Price' })).toBeTruthy();
 		await userEvent.click(screen.getByRole('option', { name: /Plan/ }));
 		await userEvent.keyboard('{Escape}');
 		await userEvent.type(screen.getByRole('textbox'), 'Hello');
