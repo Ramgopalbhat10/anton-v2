@@ -124,7 +124,9 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 		}
 	}
 
-	const current = active && tabs.includes(active) ? active : null;
+	const pinnedSet = new Set(pinned);
+	const tabSet = new Set(tabs);
+	const current = active && tabSet.has(active) ? active : null;
 	const fixedPanel = current === 'Terminal' || current === 'Preview' || current === 'Browser' || current === 'Files' || current === 'Changes';
 	const scrollingFlexPanel = current === 'PR' || current === 'History';
 	const View = current ? VIEWS[current] : null;
@@ -158,7 +160,7 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 						<MenuContent align="end" className="w-[224px]">
 							<MenuLabel>Add a panel</MenuLabel>
 							{panels.map((panel) => {
-								const isPinned = pinned.includes(panel.name);
+								const isPinned = pinnedSet.has(panel.name);
 								return (
 									<div key={panel.name} className="group/row flex items-center gap-0.5">
 										<MenuPrimitive.Item
@@ -171,7 +173,7 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 												<Icon icon={panel.icon} size={13} />
 											</span>
 											<span className="min-w-0 flex-1 truncate text-body text-(--text)">{panel.name}</span>
-											{tabs.includes(panel.name) ? (
+											{tabSet.has(panel.name) ? (
 												<span className="inline-flex shrink-0 text-(--accent-text)">
 													<Icon icon={Check} size={12} />
 												</span>

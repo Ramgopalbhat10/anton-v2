@@ -2,7 +2,7 @@ import { type UseFlueAgentResult, useFlueAgent } from '@flue/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Check, ChevronRight, FileDiff, GitBranch, PanelRight } from '@/lib/icons';
-import { memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReadNotificationsOf } from '@/components/shell/notifications';
 import { MenuButton } from '@/components/kit/nav';
 import { Badge, DiffStat, Icon, IconBtn } from '@/components/kit/signal';
@@ -138,8 +138,8 @@ const TaskHeader = memo(function TaskHeader({
 export type TaskPanels = { tabs: PanelName[]; active: PanelName | null; open: boolean };
 
 export function startingPanels(): TaskPanels {
-	const pinned = readPinnedPanels();
-	const tabs = panels.map((panel) => panel.name).filter((name) => pinned.includes(name));
+	const pinned = new Set(readPinnedPanels());
+	const tabs = panels.map((panel) => panel.name).filter((name) => pinned.has(name));
 	return { tabs, active: tabs[0] ?? null, open: true };
 }
 
@@ -149,9 +149,11 @@ export function usePanelChange(
 	onPanelsChange: (next: TaskPanels) => void,
 ): (next: Partial<TaskPanels> | ((current: TaskPanels) => Partial<TaskPanels>)) => void {
 	const latest = useRef(panels);
-	latest.current = panels;
 	const report = useRef(onPanelsChange);
-	report.current = onPanelsChange;
+	useLayoutEffect(() => {
+		latest.current = panels;
+		report.current = onPanelsChange;
+	}, [panels, onPanelsChange]);
 	return useCallback((next: Partial<TaskPanels> | ((current: TaskPanels) => Partial<TaskPanels>)) => {
 		latest.current = { ...latest.current, ...(typeof next === 'function' ? next(latest.current) : next) };
 		report.current(latest.current);

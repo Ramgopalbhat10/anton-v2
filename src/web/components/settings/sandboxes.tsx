@@ -29,7 +29,7 @@ const parseDomains = (text: string) => [...new Set(text.split(/[\s,]+/).map((lin
 function Form({ view }: { view: SandboxView }) {
 	const queryClient = useQueryClient();
 	const [draft, setDraft] = useState(view.settings);
-	const [domains, setDomains] = useState(view.settings.allowedDomains.join('\n'));
+	const [domains, setDomains] = useState(() => view.settings.allowedDomains.join('\n'));
 	const change = (patch: Partial<SandboxSettings>) => setDraft((current) => ({ ...current, ...patch }));
 	const save = useMutation({
 		mutationFn: async () => {

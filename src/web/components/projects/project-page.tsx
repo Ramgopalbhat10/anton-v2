@@ -294,6 +294,11 @@ export function ProjectReposChip({ repos }: { repos: Space['repos'] }) {
 	return <MultiRepoChip first={first} rest={rest} />;
 }
 
+function eligibleTodo(id: string, saves: ReturnType<typeof useTodoSaves>, activeHandoffs: ReadonlySet<string>) {
+	const todo = saves.todos.find((item) => item.id === id);
+	return todo && !activeHandoffs.has(id) && !saves.isStartingThread(id) && canStartTodo(todo, saves.stateOf(todo)) ? todo : undefined;
+}
+
 export function ProjectPage() {
 	const { spaceId } = useParams({ from: '/projects/$spaceId' });
 	const search = useSearch({ from: '/projects/$spaceId' });
@@ -309,9 +314,26 @@ export function ProjectPage() {
 	const [handoffs, setHandoffs] = useState<TodoHandoff[]>([]);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const hasConversation = useRef(false);
-	hasConversation.current = agent.messages.some((message) => !message.id.startsWith('local:') || Boolean(message.submissionId));
-	const handingOff = useMemo(() => new Set(handoffs.filter((entry) => entry.state !== 'failed').map((entry) => entry.todo.id)), [handoffs]);
+	const conversationExists = agent.messages.some((message) => !message.id.startsWith('local:') || Boolean(message.submissionId));
+	const resolvedHandoffs = useMemo(() => {
+		const settlements = agent.settlements;
+		if (!settlements.length) return handoffs;
+		const byId = new Map(settlements.map((item) => [item.submissionId, item]));
+		let changed = false;
+		const next = handoffs.flatMap((entry): TodoHandoff[] => {
+			const settled = entry.state === 'accepted' ? byId.get(entry.submissionId) : undefined;
+			if (!settled) return [entry];
+			changed = true;
+			if (settled.outcome === 'completed') return [];
+			const reason = settled.error;
+			const detail = reason && typeof reason === 'object' && 'message' in reason ? reason.message : reason;
+			return [{ todo: entry.todo, state: 'failed', error: typeof detail === 'string' ? detail.trim() : '', settlement: { submissionId: settled.submissionId, outcome: settled.outcome } }];
+		});
+		return changed ? next : handoffs;
+	}, [agent.settlements, handoffs]);
+	const handingOff = useMemo(() => new Set(resolvedHandoffs.filter((entry) => entry.state !== 'failed').map((entry) => entry.todo.id)), [resolvedHandoffs]);
 	const [saved, setDock] = useState(() => readDock(spaceId));
+	const dockRef = useRef(saved);
 	// On a phone the dock covers the board, so it shows only once you open it here; the saved choice is the wide screen's.
 	const onePane = useOnePane();
 	const [paneOpen, setPaneOpen] = useState(false);
@@ -348,12 +370,11 @@ export function ProjectPage() {
 				const { open: _open, ...rest } = next;
 				next = rest;
 			}
-			setDock((current) => {
-				const updated = { ...current, ...next };
-				saveDock(spaceId, updated);
-				if (!updated.open) setExpanded(false);
-				return updated;
-			});
+			const updated = { ...dockRef.current, ...next };
+			dockRef.current = updated;
+			setDock(updated);
+			saveDock(spaceId, updated);
+			if (!updated.open) setExpanded(false);
 		},
 		[spaceId, onePane],
 	);
@@ -361,18 +382,17 @@ export function ProjectPage() {
 	const focusCoordinator = useCallback(() => heading.current?.focus({ preventScroll: true }), []);
 	const refreshCoordinator = agent.refresh;
 	const todoSavesRef = useRef(todoSaves);
-	todoSavesRef.current = todoSaves;
 	const handingOffRef = useRef(handingOff);
-	handingOffRef.current = handingOff;
-	const eligibleTodo = useCallback((id: string) => {
-		const saves = todoSavesRef.current;
-		const todo = saves.todos.find((item) => item.id === id);
-		return todo && !handingOffRef.current.has(id) && !saves.isStartingThread(id) && canStartTodo(todo, saves.stateOf(todo)) ? todo : undefined;
-	}, []);
-	const canRetryHandoff = useCallback((id: string) => Boolean(eligibleTodo(id)), [eligibleTodo]);
+	useLayoutEffect(() => {
+		dockRef.current = saved;
+		hasConversation.current = conversationExists;
+		todoSavesRef.current = todoSaves;
+		handingOffRef.current = handingOff;
+	}, [saved, conversationExists, todoSaves, handingOff]);
+	const canRetryHandoff = useCallback((id: string) => Boolean(eligibleTodo(id, todoSaves, handingOff)), [todoSaves, handingOff]);
 	const handTodo = useCallback(
 		(id: string, focus = false) => {
-			const todo = eligibleTodo(id);
+			const todo = eligibleTodo(id, todoSavesRef.current, handingOffRef.current);
 			// The board's mutation enters the cache before observers redraw with its pending state.
 			if (!todo || queryClient.isMutating({ mutationKey: [...todoThreadStartKey(spaceId), id], exact: true })) return;
 			if (focus) focusCoordinator();
@@ -392,25 +412,9 @@ export function ProjectPage() {
 				update({ todo, state: 'failed', error: error instanceof Error ? error.message : String(error) });
 			}).finally(() => void queryClient.invalidateQueries({ queryKey: key }));
 		},
-		[eligibleTodo, spaceId, queryClient, focusCoordinator, openCoordinator, refreshCoordinator],
+		[spaceId, queryClient, focusCoordinator, openCoordinator, refreshCoordinator],
 	);
 	const retryHandoff = useCallback((id: string) => handTodo(id, true), [handTodo]);
-
-	const settlements = agent.settlements;
-	useEffect(() => {
-		if (!settlements.length || !handoffs.some((entry) => entry.state === 'accepted' && settlements.some((item) => item.submissionId === entry.submissionId))) return;
-		const byId = new Map(settlements.map((item) => [item.submissionId, item]));
-		setHandoffs((all) => {
-			return all.flatMap((entry): TodoHandoff[] => {
-				const settled = entry.state === 'accepted' ? byId.get(entry.submissionId) : undefined;
-				if (!settled) return [entry];
-				if (settled.outcome === 'completed') return [];
-				const reason = settled.error;
-				const detail = reason && typeof reason === 'object' && 'message' in reason ? reason.message : reason;
-				return [{ todo: entry.todo, state: 'failed', error: typeof detail === 'string' ? detail.trim() : '', settlement: { submissionId: settled.submissionId, outcome: settled.outcome } }];
-			});
-		});
-	}, [settlements, handoffs]);
 
 	// A first message from the New project dialog goes to the coordinator once, then leaves the address.
 	useEffect(() => {
@@ -584,7 +588,7 @@ export function ProjectPage() {
 					/>
 					<IconBtn icon={PanelRight} size="sm" label="Hide the coordinator" onClick={() => changeDock({ open: false })} />
 				</div>
-				<ProjectFeed space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={handoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
+				<ProjectFeed space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={resolvedHandoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
 				</div>
 			</aside>
 			) : null}

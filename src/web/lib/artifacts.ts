@@ -30,13 +30,13 @@ export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 /** A picked folder as one .zip named for it, paths under the folder's name as zipping by hand gives, since Artifacts holds files, not folders. `skill`: it holds a SKILL.md. */
 export async function zipFolder(files: File[]): Promise<{ file: File; skill: boolean }> {
 	const { zipSync } = await import('fflate');
-	const entries: Record<string, Uint8Array> = {};
-	for (const file of files) {
-		const path = file.webkitRelativePath || file.name;
+	const included = files
+		.map((file) => [file.webkitRelativePath || file.name, file] as const)
 		// Hidden files and folders (.git, .DS_Store) are not part of a skill.
-		if (path.split('/').some((part) => part.startsWith('.'))) continue;
-		entries[path] = new Uint8Array(await file.arrayBuffer());
-	}
+		.filter(([path]) => !path.split('/').some((part) => part.startsWith('.')));
+	const buffers = await Promise.all(included.map(async ([path, file]) => [path, new Uint8Array(await file.arrayBuffer())] as const));
+	const entries: Record<string, Uint8Array> = {};
+	for (const [path, data] of buffers) entries[path] = data;
 	const paths = Object.keys(entries);
 	const top = paths[0]?.includes('/') ? paths[0].split('/')[0] : 'folder';
 	const zipped = zipSync(entries);

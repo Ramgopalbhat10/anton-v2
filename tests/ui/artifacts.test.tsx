@@ -20,7 +20,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 const { ArtifactsPage, ArtifactView } = await import('@/components/pages/artifacts-page');
-const { CATEGORIES } = await import('@/lib/artifacts');
+const { CATEGORIES, zipFolder } = await import('@/lib/artifacts');
 
 const now = Date.now();
 const artifact = (patch: Partial<Artifact>): Artifact => ({
@@ -344,5 +344,52 @@ describe('Artifacts', () => {
 		expect(await screen.findByRole('heading', { name: 'Findings' })).toBeTruthy();
 		await userEvent.click(screen.getByRole('radio', { name: 'Code' }));
 		expect(await screen.findByText(/# Findings/)).toBeTruthy();
+	});
+
+	it('zips included folder files concurrently while skipping dotfiles', async () => {
+		const encoder = new TextEncoder();
+		const makeFile = (rel: string, text: string) => {
+			const file = new File([text], rel.split('/').pop() ?? rel, { type: 'text/plain' });
+			Object.defineProperty(file, 'webkitRelativePath', { value: rel });
+			return file;
+		};
+		const skillFile = makeFile('my-skill/SKILL.md', '# Skill');
+		const docFile = makeFile('my-skill/notes.txt', 'hello');
+		const gitFile = makeFile('my-skill/.git/config', '[core]');
+		const dsFile = makeFile('my-skill/.DS_Store', 'junk');
+
+		let resolveSkill!: (buf: ArrayBuffer) => void;
+		let resolveDoc!: (buf: ArrayBuffer) => void;
+		const started: string[] = [];
+		skillFile.arrayBuffer = () => {
+			started.push('SKILL.md');
+			return new Promise<ArrayBuffer>((resolve) => {
+				resolveSkill = resolve;
+			});
+		};
+		docFile.arrayBuffer = () => {
+			started.push('notes.txt');
+			return new Promise<ArrayBuffer>((resolve) => {
+				resolveDoc = resolve;
+			});
+		};
+		const gitSpy = vi.spyOn(gitFile, 'arrayBuffer');
+		const dsSpy = vi.spyOn(dsFile, 'arrayBuffer');
+
+		const pending = zipFolder([gitFile, skillFile, dsFile, docFile]);
+		await waitFor(() => expect(started).toEqual(['SKILL.md', 'notes.txt']));
+		expect(gitSpy).not.toHaveBeenCalled();
+		expect(dsSpy).not.toHaveBeenCalled();
+
+		resolveDoc(encoder.encode('hello').buffer);
+		resolveSkill(encoder.encode('# Skill').buffer);
+		const zipped = await pending;
+		expect(zipped.file.name).toBe('my-skill.zip');
+		expect(zipped.skill).toBe(true);
+		const { unzipSync } = await import('fflate');
+		const archive = unzipSync(new Uint8Array(await zipped.file.arrayBuffer()));
+		expect(Object.keys(archive).sort()).toEqual(['my-skill/SKILL.md', 'my-skill/notes.txt']);
+		expect(new TextDecoder().decode(archive['my-skill/SKILL.md'])).toBe('# Skill');
+		expect(new TextDecoder().decode(archive['my-skill/notes.txt'])).toBe('hello');
 	});
 });

@@ -215,6 +215,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 	const background = useQuery({ queryKey: ['background-models'], queryFn: api.backgroundModelDefaults, staleTime: 5 * 60_000 });
 	// A server from before these were set one by one sends neither.
 	const fixing = settings.fixSeverities ?? ['critical', 'high', 'medium'];
+	const fixingSet = new Set(fixing);
 	const nameOf = (id: string) => models.data?.models.find((info) => info.id === unrouted(id))?.name ?? unrouted(id).replace(/^openrouter\//, '');
 	return (
 		<div className="flex flex-col gap-6">
@@ -418,7 +419,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 				>
 					<div role="group" aria-label="Severities the agent fixes" className="flex flex-wrap justify-end gap-1">
 						{SEVERITY_CHOICES.map((choice) => {
-							const on = fixing.includes(choice.value);
+							const on = fixingSet.has(choice.value);
 							return (
 								<FilterChip
 									key={choice.value}
@@ -427,7 +428,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 									on={on}
 									mark={<SeverityBars severity={choice.value} muted={!on} size={10} decorative />}
 									onToggle={() =>
-										edit({ fixSeverities: SEVERITY_CHOICES.map((item) => item.value).filter((value) => (value === choice.value ? !on : fixing.includes(value))) })
+										edit({ fixSeverities: SEVERITY_CHOICES.map((item) => item.value).filter((value) => (value === choice.value ? !on : fixingSet.has(value))) })
 									}
 								/>
 							);

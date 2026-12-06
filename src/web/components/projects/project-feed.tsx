@@ -3,7 +3,7 @@ import { type FlueConversationMessage, type FlueConversationPart, type UseFlueAg
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, Bookmark, Check, ChevronRight, CircleAlert, FolderGit2, ListPlus, ListTodo, Plus, Send, Square, Waypoints } from '@/lib/icons';
-import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachButton, AttachmentTray, SentAttachments, useAttachments } from '@/components/composer/attachments';
 import { besidePictures, SentImages, sentPictures } from '@/components/thread/sent-images';
@@ -329,12 +329,14 @@ function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: S
 	const { data } = useQuery({ queryKey: ['sessions'], queryFn: api.sessions });
 	const start = useMutation({
 		mutationFn: async (indexes: number[]) => {
-			for (const index of indexes) {
-				const suggestion = suggestions[index];
-				const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo });
-				rememberOpeningThread(queryClient, thread);
-				setStarted((current) => ({ ...current, [index]: thread.id }));
-			}
+			await Promise.all(
+				indexes.map(async (index) => {
+					const suggestion = suggestions[index];
+					const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo });
+					rememberOpeningThread(queryClient, thread);
+					setStarted((current) => ({ ...current, [index]: thread.id }));
+				}),
+			);
 		},
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['sessions'] }),
 	});
@@ -809,7 +811,9 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	const blocked = budget.data?.blocked ?? null;
 	const [notice, setNotice] = useState<string | null>(null);
 	const draftRef = useRef(draft);
-	draftRef.current = draft;
+	useLayoutEffect(() => {
+		draftRef.current = draft;
+	}, [draft]);
 	const attachments = useAttachments();
 	const { addImages } = attachments;
 	const inbox = useInbox(space.id);

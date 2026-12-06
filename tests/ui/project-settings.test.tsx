@@ -94,11 +94,13 @@ function page(current: Space) {
 		createRoute({ getParentRoute: () => root, path: '/projects/$spaceId/settings', component: () => null }),
 	]);
 	const router = createRouter({ routeTree: tree, history: createMemoryHistory({ initialEntries: ['/projects/space_1'] }) });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={client}>
 			<RouterProvider router={router} />
 		</QueryClientProvider>,
 	);
+	return client;
 }
 
 describe('Project settings', () => {
@@ -163,5 +165,22 @@ describe('Project settings', () => {
 		fireEvent.click(await screen.findByRole('switch', { name: 'Explorer uses its own model' }));
 		fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
 		await waitFor(() => expect(api.editSpace).toHaveBeenCalledWith('space_1', expect.objectContaining({ agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null } })));
+	});
+
+	it('reflects live notes updates when unedited and preserves unsaved edits', async () => {
+		const initial = space({ instructions: 'Initial guide' });
+		const client = page(initial);
+		fireEvent.click(await screen.findByRole('button', { name: 'Instructions' }));
+		const box = (await screen.findByDisplayValue('Initial guide')) as HTMLTextAreaElement;
+
+		api.space.mockResolvedValue({ ...initial, instructions: 'Updated guide from coordinator' });
+		await client.invalidateQueries({ queryKey: ['space', 'space_1'] });
+		await waitFor(() => expect(box.value).toBe('Updated guide from coordinator'));
+
+		fireEvent.change(box, { target: { value: 'Unsaved draft instructions' } });
+		api.space.mockResolvedValue({ ...initial, instructions: 'Another remote edit' });
+		await client.invalidateQueries({ queryKey: ['space', 'space_1'] });
+		await waitFor(() => expect(api.space).toHaveBeenCalledTimes(3));
+		expect(box.value).toBe('Unsaved draft instructions');
 	});
 });
