@@ -4,6 +4,7 @@ import { quote, run } from '../../core/shell.ts';
 import { getProject } from '../../db/projects.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
+import { memoizeInChangesView } from '../artifacts/files.ts';
 import { repoDir, workingPatchCommand } from './git.ts';
 import { bringCommit, hasCommit, OFFLINE_GIT } from './host-commits.ts';
 import { logProblem } from '../../core/log.ts';
@@ -75,7 +76,7 @@ export async function mergeBaseBranch(id: string): Promise<string> {
 /** From then on the task's changes are measured from that base, so its diff and reviews leave out what the base already had. */
 export async function settleMergedBase(id: string, machine: Machine): Promise<void> {
 	const cwd = repoDir(machine);
-	const pending = await machine.exec(`cat ${PENDING}`, { cwd });
+	const pending = await machine.exec(`cat ${PENDING}`, { cwd, plain: true });
 	const sha = new TextDecoder().decode(pending.stdout).trim();
 	if (pending.exitCode !== 0 || !sha) return;
 	if ((await machine.exec(`git merge-base --is-ancestor ${sha} HEAD`, { cwd, env: OFFLINE_GIT })).exitCode !== 0) return;
@@ -91,27 +92,29 @@ const SHA = /^[0-9a-f]{40}$/;
  * the agent's machine, says whether the shared commit is on the base branch. Never throws.
  */
 export async function settleFetchedBase(id: string, machine: Machine): Promise<void> {
-	try {
-		const session = await getSessionRecord(id);
-		if (!session?.projectId || session.review || !SHA.test(session.baseSha)) return;
-		const refs = [`refs/remotes/origin/${session.baseBranch}`, 'FETCH_HEAD'];
-		const found = await machine.exec(
-			`best=${session.baseSha}; for ref in ${refs.map(quote).join(' ')}; do shared=$(git merge-base HEAD "$ref" 2>/dev/null) || continue; ` +
-				'[ "$shared" != "$best" ] && git merge-base --is-ancestor "$best" "$shared" 2>/dev/null && best=$shared; done; printf %s "$best"',
-			{ cwd: repoDir(machine), env: OFFLINE_GIT },
-		);
-		const shared = new TextDecoder().decode(found.stdout).trim();
-		if (found.exitCode !== 0 || !SHA.test(shared) || shared === session.baseSha) return;
-		const project = await getProject(session.projectId);
-		if (!project) return;
-		const { git } = getProviders();
-		const head = await git.branchHead(project.repoFullName, session.baseBranch);
-		if (!head) return;
-		if (head !== shared && (await git.mergeBase(project.repoFullName, head, shared)) !== shared) return;
-		await updateSession(id, { baseSha: shared });
-	} catch (error) {
-		logProblem('warn', 'Could not tell whether the task branch took in a newer base', error, id);
-	}
+	return memoizeInChangesView(`base\0${id}`, async () => {
+		try {
+			const session = await getSessionRecord(id);
+			if (!session?.projectId || session.review || !SHA.test(session.baseSha)) return;
+			const refs = [`refs/remotes/origin/${session.baseBranch}`, 'FETCH_HEAD'];
+			const found = await machine.exec(
+				`best=${session.baseSha}; for ref in ${refs.map(quote).join(' ')}; do shared=$(git merge-base HEAD "$ref" 2>/dev/null) || continue; ` +
+					'[ "$shared" != "$best" ] && git merge-base --is-ancestor "$best" "$shared" 2>/dev/null && best=$shared; done; printf %s "$best"',
+				{ cwd: repoDir(machine), env: OFFLINE_GIT },
+			);
+			const shared = new TextDecoder().decode(found.stdout).trim();
+			if (found.exitCode !== 0 || !SHA.test(shared) || shared === session.baseSha) return;
+			const project = await getProject(session.projectId);
+			if (!project) return;
+			const { git } = getProviders();
+			const head = await git.branchHead(project.repoFullName, session.baseBranch);
+			if (!head) return;
+			if (head !== shared && (await git.mergeBase(project.repoFullName, head, shared)) !== shared) return;
+			await updateSession(id, { baseSha: shared });
+		} catch (error) {
+			logProblem('warn', 'Could not tell whether the task branch took in a newer base', error, id);
+		}
+	});
 }
 
 export function nextBranch(branch: string): string {

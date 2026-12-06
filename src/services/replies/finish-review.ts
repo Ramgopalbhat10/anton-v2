@@ -308,7 +308,7 @@ type Call = { tool: string };
 type Deps = {
 	patch: (id: string) => Promise<string | null>;
 	chat?: (id: string) => Promise<boolean>;
-	covers?: (id: string, request: string, patch: string) => Promise<boolean>;
+	covers?: (id: string, request: string, patch: string, signal?: AbortSignal) => Promise<boolean>;
 	/** The model that checks the change when the text port cannot run the task's own (Settings › Background models › Reply check). */
 	checker?: () => string | null;
 	/** The checks that passed since the last file change. */
@@ -377,9 +377,10 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 			state.review.reviewed = [...state.review.reviewed.filter((kept) => kept !== digest), digest].slice(-KEEP_REVIEWED);
 		};
 		if (!writer || !checker) {
-			if (review.selfChecked) return null;
+			if (review.selfChecked || signal?.aborted) return null;
 			// The agent's own check is a whole round of its conversation; a small diff the decision model is sure of skips it.
-			const covered = (await deps.covers?.(id, request, patch)) ?? false;
+			const covered = (await deps.covers?.(id, request, patch, signal)) ?? false;
+			if (signal?.aborted) return null;
 			changeGate(id, (state) => {
 				state.review.selfChecked = true;
 				remember(state);

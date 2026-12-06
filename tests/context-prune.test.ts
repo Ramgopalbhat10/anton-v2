@@ -337,3 +337,105 @@ test('a pruned image result warns that the image was dropped without suggesting 
 	assert.doesNotMatch(stubbed, /read_full_result/);
 	assert.match(readFullResult('task', 'img-0', 0), /^No result "img-0" is kept/);
 });
+
+test('adaptive 1h cache retention waits on short hops and small conversations, cold-prunes first on >=5m gap, and keeps cache warm for 60m', () => {
+	const auto = { cacheMs: 5 * MINUTE, longCache: 'auto' as const };
+	const small = pruneContext('auto-small', conversation(2, 16_000), POINT, 0, auto);
+	assert.equal(small.cacheRetention, undefined, 'small conversation starts short');
+	assert.equal(pruneContext('auto-small', conversation(3, 16_000), POINT, 6 * MINUTE, auto).cacheRetention, undefined, 'under 20K tokens stays short after 6m gap');
+
+	// Large (>50% of 200K = 100K) conversation running rapidly stays short while gaps < 5m.
+	assert.equal(pruneContext('auto-large', conversation(2, 1_000), POINT, 0, auto).cacheRetention, undefined);
+	const rapid = pruneContext('auto-large', conversation(29, 16_000), POINT, MINUTE, auto);
+	assert.equal(rapid.cleared, 0, 'warm under 85% keeps results intact');
+	assert.equal(rapid.cacheRetention, undefined, 'short gap stays on 5m retention');
+
+	// After a 6-minute idle gap, it cold-prunes old results down to <= 30% FIRST, then promotes to 1h since >= 20K tokens remain.
+	const afterGap = pruneContext('auto-large', conversation(29, 16_000), POINT, 7 * MINUTE, auto);
+	assert.ok(afterGap.cleared > 0, 'cold prune runs before writing the 1h cache');
+	assert.ok(afterGap.tokens >= 20_000 && afterGap.tokens <= POINT * 0.3);
+	assert.equal(afterGap.cacheRetention, 'long', 'promotes to 1h once an idle gap exceeded 5m past 20K tokens');
+
+	// A 20-minute gap while promoted is now treated as warm (only clears past 85%), unlike a 5m cache.
+	const twentyMinLater = pruneContext('auto-large', conversation(38, 16_000), POINT, 27 * MINUTE, auto);
+	assert.equal(twentyMinLater.cleared, afterGap.cleared, '20m gap stays warm under 1h retention');
+	assert.equal(twentyMinLater.cacheRetention, 'long');
+
+	// Past 60 minutes idle, it treats the cache as cold and clears at 50% (142K > 100K? Add results to exceed 50%).
+	const seventyMinLater = pruneContext('auto-large', conversation(52, 16_000), POINT, 97 * MINUTE, auto);
+	assert.ok(seventyMinLater.cleared > twentyMinLater.cleared, 'past 60m clears as cold');
+
+	// Explicit 'long' sets cacheRetention immediately; explicit 'short' never promotes.
+	assert.equal(pruneContext('explicit-long', conversation(2, 1_000), POINT, 0, { longCache: 'long' }).cacheRetention, 'long');
+	pruneContext('explicit-short', conversation(8, 16_000), POINT, 0, { longCache: 'short' });
+	assert.equal(pruneContext('explicit-short', conversation(8, 16_000), POINT, 10 * MINUTE, { longCache: 'short' }).cacheRetention, undefined);
+
+	// Switching a promoted session to a model without longCache clears long retention immediately.
+	const switched = pruneContext('auto-large', conversation(52, 16_000), POINT, 110 * MINUTE, { cacheMs: 10 * MINUTE });
+	assert.equal(switched.cacheRetention, undefined);
+});
+
+test('1h warm pruning prices cache writes at 2x input cost before clearing mid-cache', () => {
+	const sonnet = { input: 3, cacheRead: 0.3, cacheWrite: 3.75 };
+	const seed = conversation(2, 1_000);
+	const mid = conversation(30, 16_000); // ~120K tokens (60% of 200K)
+	let now = 0;
+	for (let i = 0; i < 11; i++) {
+		now += 10_000;
+		pruneContext('warm-5m', seed, POINT, now, { price: sonnet, cacheMs: 5 * MINUTE });
+		pruneContext('warm-1h', seed, POINT, now, { price: sonnet, cacheMs: 5 * MINUTE, longCache: 'long' });
+	}
+	now += 10_000;
+	const fiveMin = pruneContext('warm-5m', mid, POINT, now, { price: sonnet, cacheMs: 5 * MINUTE });
+	const oneHour = pruneContext('warm-1h', mid, POINT, now, { price: sonnet, cacheMs: 5 * MINUTE, longCache: 'long' });
+	assert.ok(fiveMin.cleared > 0, '5m cache pays back its 1.25x write miss by call 12');
+	assert.equal(oneHour.cleared, 0, '1h cache does not clear early when 2x write miss does not pay back by call 12');
+});
+
+test('withPruning forwards adaptive cacheRetention for Anthropic Claude and strips prompt_cache_retention on OpenRouter Anthropic', async () => {
+	const { withPruning, pruneModel } = await import('../src/flue/pruned-models.ts');
+	const { config } = await import('../src/config.ts');
+	const prevRetention = config.cacheRetention;
+	config.cacheRetention = 'auto';
+	try {
+		const calls: Array<{ options: Record<string, unknown> | undefined }> = [];
+		const provider = withPruning({
+			id: 'openrouter',
+			getModels: () => [],
+			stream: () => undefined,
+			streamSimple: (_m: unknown, _c: Context, options?: Record<string, unknown>) => {
+				calls.push({ options });
+				return {};
+			},
+		} as never);
+		const claudeOpenRouter = { provider: 'openrouter', id: 'anthropic/claude-sonnet-5.5', api: 'openai-completions', contextWindow: 200_000, maxTokens: 16_000 } as never;
+		const nonClaudeOpenRouter = { provider: 'openrouter', id: 'openai/gpt-5.5', api: 'openai-completions', contextWindow: 200_000, maxTokens: 16_000 } as never;
+
+		assert.equal(pruneModel(claudeOpenRouter, 'auto').longCache, 'auto');
+		assert.equal(pruneModel(nonClaudeOpenRouter, 'auto').longCache, undefined);
+
+		const timed = conversation(8, 16_000); // ~32K tokens
+		const old = Date.now() - 10 * MINUTE;
+		timed.messages.forEach((message) => (message.timestamp = old));
+		timed.messages.push({ role: 'user', content: 'Continue', timestamp: Date.now() });
+
+		// Respect explicit caller override (e.g. 'none') and leave cacheRetention untouched.
+		provider.streamSimple(claudeOpenRouter, timed, { sessionId: 'or-override', cacheRetention: 'none' } as never);
+		assert.equal(calls[0].options?.cacheRetention, 'none');
+
+		// Promoted session gets cacheRetention: 'long' AND OpenRouter onPayload strips prompt_cache_retention.
+		provider.streamSimple(claudeOpenRouter, timed, { sessionId: 'or-auto' });
+		assert.equal(calls[1].options?.cacheRetention, 'long');
+		const onPayload = calls[1].options?.onPayload as (payload: unknown, model: unknown) => Promise<Record<string, unknown>>;
+		assert.equal(typeof onPayload, 'function');
+		const sanitized = await onPayload({ model: 'anthropic/claude-sonnet-5.5', prompt_cache_retention: '24h', messages: [] }, claudeOpenRouter);
+		assert.equal('prompt_cache_retention' in sanitized, false);
+		assert.equal(sanitized.model, 'anthropic/claude-sonnet-5.5');
+
+		// Non-Claude model never gets long cache retention promoted.
+		provider.streamSimple(nonClaudeOpenRouter, timed, { sessionId: 'or-openai' });
+		assert.equal(calls[2].options?.cacheRetention, undefined);
+	} finally {
+		config.cacheRetention = prevRetention;
+	}
+});

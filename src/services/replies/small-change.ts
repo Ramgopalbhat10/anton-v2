@@ -32,10 +32,10 @@ const BEHAVIOUR =
 	'Yes if it changes logic, data, state, events, control flow, interfaces, types, configuration, dependencies or the build, or removes or adds an element other code or tests rely on. ' +
 	'No only if it changes nothing but styling, layout values, CSS classes or copy, and tests that check those.';
 
-/** A small diff of styling or copy alone, as the decision model is sure; false without one. */
-export async function cosmeticChange(id: string, patch: string): Promise<boolean> {
-	if (!isSmallChange(patch)) return false;
-	const answers = await decide(id, { diff: patch }, { behaviour: { type: 'yes-no', instructions: BEHAVIOUR } });
+/** A small diff of styling or copy alone, as the decision model is sure; false without one or when aborted. */
+export async function cosmeticChange(id: string, patch: string, signal?: AbortSignal): Promise<boolean> {
+	if (signal?.aborted || !isSmallChange(patch)) return false;
+	const answers = await decide(id, { diff: patch }, { behaviour: { type: 'yes-no', instructions: BEHAVIOUR } }, undefined, signal);
 	return (yesOf(answers?.behaviour) ?? 1) <= UNSURE;
 }
 
@@ -43,9 +43,9 @@ const COVERS =
 	'Does this diff do everything the request asks for, each part of it, with nothing it names missing or done differently? ' +
 	'Judge only what a diff can show: a request to run commands, report or explain is not missing from it.';
 
-/** A small diff the decision model is sure does all the request asks; false without one. */
-export async function coversRequest(id: string, request: string, patch: string): Promise<boolean> {
-	if (!isSmallChange(patch)) return false;
-	const answers = await decide(id, { request: request.slice(0, MAX_REQUEST_CHARS), diff: patch }, { covers: { type: 'yes-no', instructions: COVERS } });
+/** A small diff the decision model is sure does all the request asks; false without one or when aborted. */
+export async function coversRequest(id: string, request: string, patch: string, signal?: AbortSignal): Promise<boolean> {
+	if (signal?.aborted || !isSmallChange(patch)) return false;
+	const answers = await decide(id, { request: request.slice(0, MAX_REQUEST_CHARS), diff: patch }, { covers: { type: 'yes-no', instructions: COVERS } }, undefined, signal);
 	return 1 - (yesOf(answers?.covers) ?? 0) <= UNSURE;
 }

@@ -310,7 +310,7 @@ export function Coder({ id }: AgentProps) {
 					return false;
 				}
 				// Once the change is done, before its push: what it could break, read with fresh eyes.
-				const bugs = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await prePushReview(id) : null;
+				const bugs = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await prePushReview(id, undefined, signal) : null;
 				if (bugs) {
 					await sendBack('bugs', bugs);
 					return false;

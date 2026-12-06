@@ -218,3 +218,19 @@ test('a reply the finish review sent back is judged with the reviewer’s points
 	assert.equal(asked[1].state.reviewerPoints, undefined);
 	assert.doesNotMatch(asked[1].instructions, /reviewerPoints/);
 });
+
+test('completionGate forwards AbortSignal to the decision model and returns null if aborted mid-call', async () => {
+	const controller = new AbortController();
+	let receivedSignal: AbortSignal | undefined;
+	providers({
+		name: 'jev',
+		async decide(_state, _questions, signal) {
+			receivedSignal = signal;
+			controller.abort();
+			return { answers: { undone: { yes: 0.9 } }, inputTokens: 10, cost: 0 };
+		},
+	});
+	startCompletionGate('sig-mid');
+	assert.equal(await completionGate('sig-mid', pebbleCalls, { ...repo, signal: controller.signal }, pebble()), null);
+	assert.equal(receivedSignal, controller.signal);
+});

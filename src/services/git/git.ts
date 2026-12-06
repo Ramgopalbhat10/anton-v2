@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { CommitData, CommitSource, GitHost, Machine, Signature, TreeChange } from '../../core/ports.ts';
 import { quote, run } from '../../core/shell.ts';
 
@@ -51,19 +52,46 @@ export async function checkoutTaskBranch(machine: Machine, branch: string, sha: 
 	await run(machine, `(${fetch}) && { ${forget}git checkout -f -B ${quote(branch)} ${quote(sha)} && git clean -fd; }`, { cwd: repoDir(machine), env: auth });
 }
 
+export function parseChangesOutput(out: string, nonce: string, hasMarkSince: boolean): Changes {
+	const patchMarker = `\n${nonce}:PATCH\n`;
+	const logMarker = `\n${nonce}:LOG\n`;
+	const pushedMarker = `\n${nonce}:PUSHED\n`;
+	const patchAt = out.indexOf(patchMarker);
+	if (patchAt < 0) throw new Error('Unexpected changes output: missing PATCH marker');
+	const patchStart = patchAt + patchMarker.length;
+	const logAt = out.indexOf(logMarker, patchStart);
+	if (logAt < 0) throw new Error('Unexpected changes output: missing LOG marker');
+	const logStart = logAt + logMarker.length;
+	const pushedAt = out.indexOf(pushedMarker, logStart);
+	if (pushedAt < 0) throw new Error('Unexpected changes output: missing PUSHED marker');
+	const names = out.slice(0, patchAt);
+	const patch = out.slice(patchStart, logAt);
+	const log = out.slice(logStart, pushedAt);
+	const pushed = out.slice(pushedAt + pushedMarker.length);
+	const host = hasMarkSince ? new Set(pushed.split('\n').filter(Boolean)) : null;
+	return { patch, files: parseRaw(names), log: parseLog(log).map((entry) => (host ? { ...entry, pushed: host.has(entry.sha) } : entry)) };
+}
+
 /** With `since` (the last commit pushed) the diff starts there, so it holds only work the host lacks. */
 export async function changes(machine: Machine, baseSha: string, since: string | null = null, markSince: string | null = since): Promise<Changes> {
 	const cwd = repoDir(machine);
-	if (baseSha === SCRATCH_BASE) await run(machine, IGNORE_IN_SCRATCH, { cwd });
 	const from = since ?? baseSha;
-	const [names, patch, log, pushed] = await Promise.all([
-		run(machine, withScratchIndex(`git diff --cached --no-renames --raw -z ${from}`), { cwd }),
-		run(machine, withScratchIndex(`${PATCH} ${from}`), { cwd }),
-		run(machine, `git log --format='%H%x09%s%x09%cI' ${baseSha}..HEAD`, { cwd }),
-		markSince ? run(machine, `git rev-list ${baseSha}..${markSince}`, { cwd }) : null,
-	]);
-	const host = pushed === null ? null : new Set(pushed.split('\n').filter(Boolean));
-	return { patch, files: parseRaw(names), log: parseLog(log).map((entry) => (host ? { ...entry, pushed: host.has(entry.sha) } : entry)) };
+	const nonce = `__anton_changes_${randomBytes(8).toString('hex')}__`;
+	const script = [
+		...(baseSha === SCRATCH_BASE ? [`${IGNORE_IN_SCRATCH} || exit $?`] : []),
+		'export GIT_INDEX_FILE="$(mktemp)" || exit $?',
+		'trap \'rm -f "$GIT_INDEX_FILE"\' EXIT',
+		'if [ -f .git/index ]; then cp .git/index "$GIT_INDEX_FILE" || exit $?; else rm -f "$GIT_INDEX_FILE"; fi',
+		'git add -A >/dev/null 2>&1 || exit $?',
+		`git diff --cached --no-renames --raw -z ${quote(from)} || exit $?`,
+		`printf '\\n%s:PATCH\\n' ${quote(nonce)}`,
+		`${PATCH} ${quote(from)} || exit $?`,
+		`printf '\\n%s:LOG\\n' ${quote(nonce)}`,
+		`git log --format='%H%x09%s%x09%cI' ${quote(`${baseSha}..HEAD`)} || exit $?`,
+		`printf '\\n%s:PUSHED\\n' ${quote(nonce)}`,
+		...(markSince ? [`git rev-list ${quote(`${baseSha}..${markSince}`)} || exit $?`] : []),
+	].join('\n');
+	return parseChangesOutput(await run(machine, script, { cwd }), nonce, Boolean(markSince));
 }
 
 export const workingPatchCommand = (from: string) => `(${withScratchIndex(`${PATCH} ${from}`)})`;

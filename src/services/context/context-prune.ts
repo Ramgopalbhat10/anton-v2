@@ -1,5 +1,5 @@
 import type { Context, Message, Model, Api } from '@earendil-works/pi-ai';
-import { DEFAULT_CACHE_MS } from '../../core/prompt-cache.ts';
+import { ANTHROPIC_LONG_CACHE_MS, CACHE_LIFETIMES, type CacheRetentionMode, DEFAULT_CACHE_MS } from '../../core/prompt-cache.ts';
 import { compactionReserve } from './context-usage.ts';
 import { compactionCeiling } from '../models/general.ts';
 import { keepCleared, MORE_TOOL } from './tool-results.ts';
@@ -29,10 +29,12 @@ const STALE_MS = 3 * 60 * 60_000;
 const KEEP_CONVERSATIONS = 200;
 /** About what providers charge for a screenshot. */
 const IMAGE_TOKENS = 1_600;
+/** Below this token size, paying 2x for 1h Anthropic cache writes rarely amortizes a missed 5m prefix. */
+export const LONG_CACHE_MIN_TOKENS = 20_000;
 
 /** `mark` is the last message, `fixed` the system prompt and tools' size, `tokens` what the provider counted. */
 type Sent = { call: number; messages: number; mark: string; fixed: number; tokens: number | null };
-type State = { cleared: Set<string>; lastAt: number | null; calls: number; sent: Sent | null };
+type State = { cleared: Set<string>; lastAt: number | null; calls: number; sent: Sent | null; longCache: boolean };
 const conversations = new Map<string, State>();
 
 /** The runtime's rule of thumb for a size it does not measure. */
@@ -42,7 +44,7 @@ type Part = { type: string; text?: string; thinking?: string; arguments?: unknow
 
 export type Price = { input: number; cacheRead: number; cacheWrite: number };
 /** `cacheMs`: how long the provider's cache lasts after its last use (`cacheLifetime` in src/core/prompt-cache.ts; five minutes when not given). */
-export type PruneModel = { price?: Price; dropThinking?: boolean; cacheMs?: number };
+export type PruneModel = { price?: Price; dropThinking?: boolean; cacheMs?: number; longCache?: CacheRetentionMode };
 
 const missPrice = (price: Price) => Math.max(price.input, price.cacheWrite || 0) - price.cacheRead;
 const priced = (price: Price | undefined): price is Price => Boolean(price && price.cacheRead > 0 && price.input > price.cacheRead);
@@ -115,16 +117,19 @@ function pickedUpStale(messages: Message[], now: number): boolean {
 	return last > 0 && now - last >= STALE_MS;
 }
 
-export type Pruned = { context: Context; cleared: number; tokens: number; call: number };
+export type Pruned = { context: Context; cleared: number; tokens: number; call: number; cacheRetention?: 'long' };
 
 /** `key` is the runtime's session id for the conversation. */
 export function pruneContext(key: string, context: Context, point: number, now = Date.now(), model: PruneModel = {}): Pruned {
-	const state = conversations.get(key) ?? { cleared: new Set<string>(), lastAt: null, calls: 0, sent: null };
+	const state = conversations.get(key) ?? { cleared: new Set<string>(), lastAt: null, calls: 0, sent: null, longCache: false };
 	state.calls += 1;
 	conversations.delete(key);
 	conversations.set(key, state);
 	if (conversations.size > KEEP_CONVERSATIONS) conversations.delete(conversations.keys().next().value!);
-	const cacheMs = model.cacheMs ?? DEFAULT_CACHE_MS;
+	if (model.longCache === 'long') state.longCache = true;
+	else if (!model.longCache || model.longCache === 'short') state.longCache = false;
+	const baseCacheMs = model.cacheMs ?? DEFAULT_CACHE_MS;
+	const cacheMs = state.longCache ? Math.max(baseCacheMs, ANTHROPIC_LONG_CACHE_MS) : baseCacheMs;
 	const priorAt = state.lastAt ?? (lastActivityAt(context.messages) || null);
 	const cold = priorAt === null || now - priorAt >= cacheMs;
 	state.lastAt = now;
@@ -159,8 +164,9 @@ export function pruneContext(key: string, context: Context, point: number, now =
 	if (counted !== null && model.dropThinking) context.messages.forEach((message, index) => message.role === 'toolResult' && state.cleared.has(message.toolCallId) && (dropped = index));
 
 	const { price } = model;
+	const effectivePrice = state.longCache && priced(price) ? { ...price, cacheWrite: Math.max(price.cacheWrite, price.input * 2) } : price;
 	const stale = pickedUpStale(context.messages, now);
-	const due = stale || (cold ? tokens > point * START : tokens > point * URGENT || (priced(price) && tokens > point * warmShare(price) && paysBack(state.calls, tokens, point, price)));
+	const due = stale || (cold ? tokens > point * START : tokens > point * URGENT || (priced(effectivePrice) && tokens > point * warmShare(effectivePrice) && paysBack(state.calls, tokens, point, effectivePrice)));
 	if (point > 0 && due) {
 		// The newest results are kept, the one that crosses the line too.
 		let recent = 0;
@@ -181,23 +187,32 @@ export function pruneContext(key: string, context: Context, point: number, now =
 		}
 	}
 
-	if (!state.cleared.size) return { context, cleared: 0, tokens, call: state.calls };
-	// Old reasoning goes up to the newest cleared result, which moves only with a batch, so the calls between send the same start.
-	let edge = -1;
-	if (model.dropThinking) context.messages.forEach((message, index) => message.role === 'toolResult' && state.cleared.has(message.toolCallId) && (edge = index));
-	const messages = context.messages.map((message, index) => {
-		if (message.role === 'toolResult' && state.cleared.has(message.toolCallId)) return stubFor(message);
-		if (index < edge && message.role === 'assistant' && Array.isArray(message.content)) {
-			const kept = (message.content as Part[]).filter((part) => part.type !== 'thinking');
-			if (kept.length && kept.length < message.content.length) {
-				const without = { ...message, content: kept } as Message;
-				if (index >= dropped) tokens -= messageTokens(message) - messageTokens(without);
-				return without;
+	let outContext = context;
+	let cleared = 0;
+	if (state.cleared.size) {
+		// Old reasoning goes up to the newest cleared result, which moves only with a batch, so the calls between send the same start.
+		let edge = -1;
+		if (model.dropThinking) context.messages.forEach((message, index) => message.role === 'toolResult' && state.cleared.has(message.toolCallId) && (edge = index));
+		const messages = context.messages.map((message, index) => {
+			if (message.role === 'toolResult' && state.cleared.has(message.toolCallId)) return stubFor(message);
+			if (index < edge && message.role === 'assistant' && Array.isArray(message.content)) {
+				const kept = (message.content as Part[]).filter((part) => part.type !== 'thinking');
+				if (kept.length && kept.length < message.content.length) {
+					const without = { ...message, content: kept } as Message;
+					if (index >= dropped) tokens -= messageTokens(message) - messageTokens(without);
+					return without;
+				}
 			}
-		}
-		return message;
-	});
-	return { context: { ...context, messages }, cleared: stubs.size, tokens, call: state.calls };
+			return message;
+		});
+		outContext = { ...context, messages };
+		cleared = stubs.size;
+	}
+	// Cold gaps past 5 minutes trigger promotion AFTER any cold-cache pruning has already shrunk the prefix.
+	if (model.longCache === 'auto' && !state.longCache && priorAt !== null && now - priorAt >= CACHE_LIFETIMES.anthropic && tokens >= LONG_CACHE_MIN_TOKENS) {
+		state.longCache = true;
+	}
+	return { context: outContext, cleared, tokens, call: state.calls, ...(state.longCache ? { cacheRetention: 'long' as const } : {}) };
 }
 
 /** Each one replaces the one before (`useProjectState` in src/agents/coordinator.ts). */
