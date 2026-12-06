@@ -1,6 +1,6 @@
 import { FileDiff, Files, GitBranch, PanelLeftOpen, X } from '@/lib/icons';
 import type { IconComponent } from '@/lib/icons';
-import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { ResizeHandle, useStoredState } from '@/components/kit/split-pane';
 import { Icon, IconBtn } from '@/components/kit/signal';
 import { cn } from '@/lib/utils';
@@ -73,8 +73,9 @@ export function EditorPane({
 }) {
 	const [sideWidth, setSideWidth] = useStoredState(`anton.${name}.tree-width`, SIDE_DEFAULT);
 	const [sideHidden, setSideHidden] = useStoredState(`anton.${name}.tree-hidden`, false);
-	const [sideTurn, setSideTurn] = useState(false);
-	useEffect(() => setSideTurn(false), [opened]);
+	const [sideTurnFor, setSideTurnFor] = useState<string | null>(null);
+	if (sideTurnFor !== null && sideTurnFor !== opened) setSideTurnFor(null);
+	const sideTurn = opened !== null && sideTurnFor === opened;
 	const row = useRef<HTMLDivElement>(null);
 	const [rowWidth, setRowWidth] = useState(0);
 	useLayoutEffect(() => {
@@ -97,7 +98,7 @@ export function EditorPane({
 			size="xs"
 			label="Show the file tree"
 			aria-pressed={false}
-			onClick={() => (narrow ? setSideTurn(true) : setSideHidden(false))}
+			onClick={() => (narrow ? setSideTurnFor(opened) : setSideHidden(false))}
 			className="shrink-0"
 		/>
 	);

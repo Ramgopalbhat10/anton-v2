@@ -38,7 +38,8 @@ const LIST_FORMAT = new Intl.ListFormat('en', { type: 'conjunction' });
 const EMPTY_IDS: string[] = [];
 
 export function EffortRange({ levels, preferred, className }: { levels: Reasoning[]; preferred: Reasoning; className?: string }) {
-	const scale = REASONING_LEVELS.filter((level) => level !== 'minimal' || levels.includes('minimal'));
+	const levelSet = new Set(levels);
+	const scale = REASONING_LEVELS.filter((level) => level !== 'minimal' || levelSet.has('minimal'));
 	const on = levels.filter((level) => level !== 'off');
 	if (!on.length) return <span className={cn('in-caption tracking-normal normal-case', className)}>no reasoning</span>;
 	return (
@@ -50,7 +51,7 @@ export function EffortRange({ levels, preferred, className }: { levels: Reasonin
 						className="w-[3px] rounded-mark"
 						style={{
 							height: `${25 + (index / (scale.length - 1)) * 75}%`,
-							background: level === preferred ? 'var(--accent)' : levels.includes(level) ? 'var(--text-3)' : 'var(--bg-active)',
+							background: level === preferred ? 'var(--accent)' : levelSet.has(level) ? 'var(--text-3)' : 'var(--bg-active)',
 						}}
 					/>
 				))}

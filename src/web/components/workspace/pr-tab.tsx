@@ -20,6 +20,7 @@ import { taskQueries } from '@/lib/task-queries';
 
 const STATE_LABEL: Record<PullRequestState, string> = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' };
 const STATE_ICON = PR_ICON;
+const EMPTY_FOREIGN: ForeignDiffComment[] = [];
 
 export function StatePill({ state, size = 'md' }: { state: PullRequestState | null; size?: 'sm' | 'md' }) {
 	return (
@@ -128,7 +129,7 @@ export function threadsOf(pull: PullRequestDetail): ForeignDiffComment[] {
 	}));
 }
 
-function PullChanges({ sessionId, number, bounded = false, foreign = [] }: { sessionId: string; number: number; bounded?: boolean; foreign?: ForeignDiffComment[] }) {
+function PullChanges({ sessionId, number, bounded = false, foreign = EMPTY_FOREIGN }: { sessionId: string; number: number; bounded?: boolean; foreign?: ForeignDiffComment[] }) {
 	const queryClient = useQueryClient();
 	const diff = useQuery({ queryKey: ['pull', sessionId, number, 'diff'], queryFn: () => api.pullDiff(sessionId, number), staleTime: 60_000 });
 	const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
@@ -155,9 +156,8 @@ export function Discussion({ pull, onJump }: { pull: PullRequestDetail; onJump?:
 		list.push(entry);
 		repliesOf.set(entry.replyTo, list);
 	}
-	const roots = pull.discussion.filter((entry) => !entry.replyTo || !pull.discussion.some((other) => other.id === entry.replyTo));
-	const orphanReplies = pull.discussion.filter((entry) => entry.replyTo && !roots.includes(entry) && !pull.discussion.some((other) => other.id === entry.replyTo));
-	const timeline = [...roots, ...orphanReplies].sort((a, b) => a.at.localeCompare(b.at));
+	const ids = new Set(pull.discussion.map((entry) => entry.id));
+	const timeline = pull.discussion.filter((entry) => !entry.replyTo || !ids.has(entry.replyTo)).sort((a, b) => a.at.localeCompare(b.at));
 	// A thread reads as one connected conversation: replies share the starter's avatar column on a spine,
 	// with compact headers — repeating "commented on path:line" per reply dissolved the grouping.
 	const header = (entry: DiscussionEntry, compact: boolean) => (
@@ -447,15 +447,13 @@ export function PullView({ sessionId, item, pulls, onSelect, ownWork, page = fal
 	);
 }
 
+const EMPTY_PULLS: PullRequestItem[] = [];
+
 export function PrTab({ sessionId }: { sessionId: string }) {
 	const pulls = useQuery(taskQueries.pulls(sessionId));
 	const session = useQuery(taskQueries.session(sessionId)).data;
 	const [chosen, setChosen] = useState<number | null>(null);
-	const list = pulls.data?.pulls ?? [];
-	// A newer pull request opening while you look at the panel takes its place, unless you picked one.
-	useEffect(() => {
-		if (chosen !== null && !list.some((pull) => pull.number === chosen)) setChosen(null);
-	}, [list, chosen]);
+	const list = pulls.data?.pulls ?? EMPTY_PULLS;
 	if (pulls.isError) return <EmptyState title="Pull requests unavailable" body={pulls.error.message} />;
 	if (!pulls.data) return <Loading>Loading pull requests</Loading>;
 	if (list.length === 0) {

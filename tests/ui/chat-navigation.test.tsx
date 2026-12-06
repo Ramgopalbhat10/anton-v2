@@ -18,6 +18,28 @@ function mockRailBounds(buttons: HTMLElement[], height: number) {
 	};
 }
 
+function mockFrames() {
+	let nextId = 1;
+	const pending = new Map<number, FrameRequestCallback>();
+	vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+		const id = nextId++;
+		pending.set(id, cb);
+		return id;
+	});
+	vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+		pending.delete(id);
+	});
+	return {
+		pending,
+		flush: () => {
+			for (const [id, cb] of [...pending.entries()]) {
+				pending.delete(id);
+				cb(performance.now());
+			}
+		},
+	};
+}
+
 describe('chat navigation', () => {
 	it('previews only the bounded input in two lines and navigates', () => {
 		const rows = [row('u1', 'user', 'Question ' + 'x'.repeat(220)), row('a1', 'assistant', 'A private response'), row('u2', 'user', 'Next')];
@@ -40,31 +62,40 @@ describe('chat navigation', () => {
 	});
 
 	it('keeps the preview beside its item when the rail scrolls', () => {
-		const rows = Array.from({ length: 6 }, (_, index) => row(`u${index}`, 'user', `Message ${index}`));
-		render(<ChatNavigation rows={rows} onNavigate={vi.fn()} />);
-		const buttons = screen.getAllByRole('button', { name: /Go to input/ });
-		const [first, second, , fourth] = buttons;
-		const scroll = mockRailBounds(buttons, 40);
+		const frames = mockFrames();
+		try {
+			const rows = Array.from({ length: 6 }, (_, index) => row(`u${index}`, 'user', `Message ${index}`));
+			render(<ChatNavigation rows={rows} onNavigate={vi.fn()} />);
+			const buttons = screen.getAllByRole('button', { name: /Go to input/ });
+			const [first, second, , fourth] = buttons;
+			const scrollRail = mockRailBounds(buttons, 40);
+			const scroll = (top: number) => {
+				scrollRail(top);
+				frames.flush();
+			};
 
-		fireEvent.mouseEnter(first);
-		const tooltip = screen.getByRole('tooltip');
-		expect(tooltip.style.top).toBe('10px');
-		fireEvent.mouseEnter(second);
-		expect(tooltip.style.top).toBe('22px');
-		expect(second.getAttribute('aria-describedby')).toBe(tooltip.id);
+			fireEvent.mouseEnter(first);
+			const tooltip = screen.getByRole('tooltip');
+			expect(tooltip.style.top).toBe('10px');
+			fireEvent.mouseEnter(second);
+			expect(tooltip.style.top).toBe('22px');
+			expect(second.getAttribute('aria-describedby')).toBe(tooltip.id);
 
-		scroll(12);
-		expect(tooltip.style.top).toBe('10px');
-		scroll(27);
-		expect(tooltip.style.visibility).toBe('');
-		scroll(28);
-		expect(tooltip.style.visibility).toBe('hidden');
+			scroll(12);
+			expect(tooltip.style.top).toBe('10px');
+			scroll(27);
+			expect(tooltip.style.visibility).toBe('');
+			scroll(28);
+			expect(tooltip.style.visibility).toBe('hidden');
 
-		fireEvent.focus(fourth);
-		scroll(1);
-		expect(tooltip.style.visibility).toBe('');
-		scroll(0);
-		expect(tooltip.style.visibility).toBe('hidden');
+			fireEvent.focus(fourth);
+			scroll(1);
+			expect(tooltip.style.visibility).toBe('');
+			scroll(0);
+			expect(tooltip.style.visibility).toBe('hidden');
+		} finally {
+			vi.restoreAllMocks();
+		}
 	});
 
 	it('lets touch users reveal and dismiss the overlay', () => {
@@ -109,4 +140,36 @@ describe('chat navigation', () => {
 		expect(trigger.getAttribute('aria-expanded')).toBe('false');
 	});
 
+	it('coalesces scroll updates to one animation frame and cancels pending frame on unmount', () => {
+		const frames = mockFrames();
+		try {
+			const rows = Array.from({ length: 6 }, (_, index) => row(`u${index}`, 'user', `Message ${index}`));
+			const view = render(<ChatNavigation rows={rows} onNavigate={vi.fn()} />);
+			const buttons = screen.getAllByRole('button', { name: /Go to input/ });
+			const scroll = mockRailBounds(buttons, 40);
+
+			fireEvent.mouseEnter(buttons[1]);
+			const tooltip = screen.getByRole('tooltip');
+			expect(tooltip.style.top).toBe('22px');
+
+			scroll(4);
+			scroll(8);
+			scroll(12);
+			expect(window.requestAnimationFrame).toHaveBeenCalledTimes(1);
+			expect(frames.pending.size).toBe(1);
+			expect(tooltip.style.top).toBe('22px');
+
+			frames.flush();
+			expect(tooltip.style.top).toBe('10px');
+
+			scroll(16);
+			expect(frames.pending.size).toBe(1);
+			const [pendingId] = [...frames.pending.keys()];
+			view.unmount();
+			expect(window.cancelAnimationFrame).toHaveBeenCalledWith(pendingId);
+			expect(frames.pending.size).toBe(0);
+		} finally {
+			vi.restoreAllMocks();
+		}
+	});
 });

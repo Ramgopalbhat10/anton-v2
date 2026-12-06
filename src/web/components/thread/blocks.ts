@@ -64,11 +64,15 @@ function pathsOf(part: ToolPart): string[] {
 
 export function changedPaths(parts: FlueConversationPart[]): string[] {
 	const paths: string[] = [];
+	const seen = new Set<string>();
 	for (const part of parts) {
 		if (part.type !== 'dynamic-tool' || part.state !== 'output-available') continue;
 		for (const named of pathsOf(part)) {
 			const path = named.replace(/^\.\//, '');
-			if (path && !paths.includes(path)) paths.push(path);
+			if (path && !seen.has(path)) {
+				seen.add(path);
+				paths.push(path);
+			}
 		}
 	}
 	return paths;
@@ -109,10 +113,14 @@ export function replyOutputs(parts: FlueConversationPart[], kept: Set<string> | 
 	}
 	const linked = new Set(named.filter((entry) => entry.linked).map((entry) => entry.path));
 	const paths: string[] = [];
+	const seen = new Set<string>();
 	for (const { path } of named) {
-		if (!path || path.startsWith('uploads/') || drawn.has(path) || paths.includes(path)) continue;
+		if (!path || path.startsWith('uploads/') || drawn.has(path) || seen.has(path)) continue;
 		// One you deleted keeps its card, which says so.
-		if (linked.has(path) || !kept || kept.has(path) || deleted.has(path)) paths.push(path);
+		if (linked.has(path) || !kept || kept.has(path) || deleted.has(path)) {
+			seen.add(path);
+			paths.push(path);
+		}
 	}
 	return paths;
 }

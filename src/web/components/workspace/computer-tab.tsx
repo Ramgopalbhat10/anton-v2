@@ -1,7 +1,7 @@
 import RFB from '@novnc/novnc';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Globe, Hand, Monitor, Pause, PencilLine, Power, RotateCw } from '@/lib/icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useWindowShown } from '@/components/workspace/browser-tab';
 import { Sketch } from '@/components/content/sketch';
 import { Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
@@ -24,7 +24,9 @@ function useScreenAwake(on: boolean, agentBusy: boolean): [boolean, () => void] 
 	const [paused, setPaused] = useState(false);
 	const lastSeen = useRef(Date.now());
 	const busy = useRef(agentBusy);
-	busy.current = agentBusy;
+	useLayoutEffect(() => {
+		busy.current = agentBusy;
+	}, [agentBusy]);
 	const wake = useCallback(() => {
 		lastSeen.current = Date.now();
 		setPaused(false);
@@ -65,7 +67,9 @@ function Screen({ sessionId, viewOnly, onLink }: { sessionId: string; viewOnly: 
 	const target = useRef<HTMLDivElement>(null);
 	const client = useRef<RFB | null>(null);
 	const readOnly = useRef(viewOnly);
-	readOnly.current = viewOnly;
+	useLayoutEffect(() => {
+		readOnly.current = viewOnly;
+	}, [viewOnly]);
 	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let cancelled = false;

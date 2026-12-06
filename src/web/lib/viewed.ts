@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /*
  * Files and walkthrough chapters you marked as read in a pull request, kept in this browser. Each mark holds a hash of
@@ -34,16 +34,24 @@ function write(key: string, marks: Record<string, string>) {
 
 export function useViewed(key: string) {
 	const [marks, setMarks] = useState(() => read(key));
-	useEffect(() => setMarks(read(key)), [key]);
+	const marksRef = useRef(marks);
+	useLayoutEffect(() => {
+		marksRef.current = marks;
+	}, [marks]);
+	useEffect(() => {
+		const loaded = read(key);
+		marksRef.current = loaded;
+		setMarks(loaded);
+	}, [key]);
 	const set = useCallback(
-		(id: string, content: string, on: boolean) =>
-			setMarks((current) => {
-				const next = { ...current };
-				if (on) next[id] = contentHash(content);
-				else delete next[id];
-				write(key, next);
-				return next;
-			}),
+		(id: string, content: string, on: boolean) => {
+			const next = { ...marksRef.current };
+			if (on) next[id] = contentHash(content);
+			else delete next[id];
+			marksRef.current = next;
+			setMarks(next);
+			write(key, next);
+		},
 		[key],
 	);
 	const state = useCallback((id: string, content: string): ViewedState => (marks[id] === undefined ? 'unseen' : marks[id] === contentHash(content) ? 'viewed' : 'changed'), [marks]);

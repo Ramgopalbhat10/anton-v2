@@ -35,13 +35,14 @@ const COLUMNS: Array<{ id: string; label: string; glyph: GlyphKind; kinds: Glyph
 ];
 
 const KIND_ORDER = COLUMNS.flatMap((column) => column.kinds);
+const KIND_RANK = new Map(KIND_ORDER.map((kind, index) => [kind, index]));
 
 function columnThreads(threads: Session[], kinds: GlyphKind[]): Session[] {
-	const rank = (thread: Session) => KIND_ORDER.indexOf(glyphKind(thread));
+	const kindSet = new Set(kinds);
 	return threads
-		.filter((thread) => kinds.includes(glyphKind(thread)))
+		.filter((thread) => kindSet.has(glyphKind(thread)))
 		.sort((a, b) => {
-			const r = rank(a) - rank(b);
+			const r = (KIND_RANK.get(glyphKind(a)) ?? -1) - (KIND_RANK.get(glyphKind(b)) ?? -1);
 			if (r !== 0) return r;
 			const ta = threadActiveAt(a);
 			const tb = threadActiveAt(b);
@@ -93,13 +94,17 @@ type Repos = Space['repos'];
 const repoName = (repo: Repos[number]) => repo.repoFullName.split('/').pop()!;
 
 /** The to-do's tagged repositories that are still in the project, in the project's order. */
-const taggedRepos = (repos: Repos, tagged: string[]) => repos.filter((repo) => tagged.includes(repo.id));
+const taggedRepos = (repos: Repos, tagged: string[]) => {
+	const taggedSet = new Set(tagged);
+	return repos.filter((repo) => taggedSet.has(repo.id));
+};
 
 /** Optional: with none tagged, Anton picks the repository from the to-do's words when a thread starts. */
 function TodoRepoPicker({ repos, value, onChange }: { repos: Repos; value: string[]; onChange: (repos: string[]) => void }) {
+	const valueSet = new Set(value);
 	const chosen = taggedRepos(repos, value);
 	const label = chosen.length === 0 ? 'Anton picks' : chosen.length === 1 ? repoName(chosen[0]!) : `${chosen.length} repositories`;
-	const toggle = (id: string) => onChange(value.includes(id) ? value.filter((other) => other !== id) : repos.map((repo) => repo.id).filter((other) => other === id || value.includes(other)));
+	const toggle = (id: string) => onChange(valueSet.has(id) ? value.filter((other) => other !== id) : repos.map((repo) => repo.id).filter((other) => other === id || valueSet.has(other)));
 	return (
 		<Menu>
 			<MenuTrigger asChild>
@@ -110,21 +115,24 @@ function TodoRepoPicker({ repos, value, onChange }: { repos: Repos; value: strin
 					Let Anton pick
 				</MenuItem>
 				<MenuSeparator />
-				{repos.map((repo) => (
-					<MenuItem
-						key={repo.id}
-						role="menuitemcheckbox"
-						aria-checked={value.includes(repo.id)}
-						checked={value.includes(repo.id)}
-						onSelect={(event) => {
-							// Several can be tagged, so the menu stays open.
-							event.preventDefault();
-							toggle(repo.id);
-						}}
-					>
-						{repo.repoFullName}
-					</MenuItem>
-				))}
+				{repos.map((repo) => {
+					const checked = valueSet.has(repo.id);
+					return (
+						<MenuItem
+							key={repo.id}
+							role="menuitemcheckbox"
+							aria-checked={checked}
+							checked={checked}
+							onSelect={(event) => {
+								// Several can be tagged, so the menu stays open.
+								event.preventDefault();
+								toggle(repo.id);
+							}}
+						>
+							{repo.repoFullName}
+						</MenuItem>
+					);
+				})}
 			</MenuContent>
 		</Menu>
 	);

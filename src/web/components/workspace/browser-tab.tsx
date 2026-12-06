@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppWindow, ArrowLeft, ArrowRight, Globe, Lock, Pause, PencilLine, Power, RotateCw, SquareDashedMousePointer } from '@/lib/icons';
-import { type FormEvent, type PointerEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type FormEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Sketch } from '@/components/content/sketch';
 import { Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -208,7 +208,9 @@ function PickLayer({ sessionId, viewport, onPicked, onCancel }: { sessionId: str
 	const [picking, setPicking] = useState(false);
 	// The latest handler, so the effect below runs once, not with every render of the panel.
 	const cancel = useRef(onCancel);
-	cancel.current = onCancel;
+	useLayoutEffect(() => {
+		cancel.current = onCancel;
+	}, [onCancel]);
 
 	const toPage = (event: PointerEvent<HTMLDivElement>) => {
 		const box = event.currentTarget.getBoundingClientRect();

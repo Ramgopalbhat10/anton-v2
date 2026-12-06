@@ -90,10 +90,11 @@ function byRepository(daily: InsightDay[], pick: (entry: InsightDay) => number):
 	for (const entry of daily) totals.set(entry.repo, (totals.get(entry.repo) ?? 0) + pick(entry));
 	const ranked = [...totals.entries()].filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]).map(([repo]) => repo);
 	const top = ranked.slice(0, CHART_SERIES);
+	const topSet = new Set(top);
 	const other = 'Other repositories';
 	const merged = new Map<string, StackRow>();
 	for (const entry of daily) {
-		const name = top.includes(entry.repo) ? entry.repo : other;
+		const name = topSet.has(entry.repo) ? entry.repo : other;
 		const row = merged.get(`${entry.day} ${name}`) ?? { day: entry.day, series: name, value: 0 };
 		row.value += pick(entry);
 		merged.set(`${entry.day} ${name}`, row);

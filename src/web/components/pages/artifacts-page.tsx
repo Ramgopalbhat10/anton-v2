@@ -352,11 +352,6 @@ function ArtifactSheet({ artifact, onClose }: { artifact: Artifact; onClose: () 
 	const [confirming, setConfirming] = useState(false);
 	const [copied, setCopied] = useState(false);
 	const remove = useDeleteArtifact(artifact, onClose);
-	const key = artifactKey(artifact);
-	useEffect(() => {
-		setConfirming(false);
-		setCopied(false);
-	}, [key]);
 	useEffect(() => {
 		if (!copied) return;
 		const timer = setTimeout(() => setCopied(false), 1600);
@@ -375,7 +370,7 @@ function ArtifactSheet({ artifact, onClose }: { artifact: Artifact; onClose: () 
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<Link {...view} tabIndex={-1} aria-hidden className="block outline-none">
-					<Thumb key={key} artifact={artifact} />
+					<Thumb artifact={artifact} />
 				</Link>
 				<div className="flex flex-col gap-3 p-3.5">
 					<dl className="m-0 flex flex-col gap-3">
@@ -452,7 +447,12 @@ function AddFiles() {
 	const queryClient = useQueryClient();
 	const add = useMutation({
 		mutationFn: async (files: File[]) => {
-			for (const file of files) await api.addArtifact(file);
+			let next = 0;
+			await Promise.all(
+				Array.from({ length: Math.min(4, files.length) }, async () => {
+					while (next < files.length) await api.addArtifact(files[next++]!);
+				}),
+			);
 			return null;
 		},
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['artifacts'] }),
@@ -731,7 +731,7 @@ export function ArtifactsPage() {
 				</>
 			)}
 			</div>
-			{picked ? <ArtifactSheet artifact={picked} onClose={() => setPickedKey(null)} /> : null}
+			{picked ? <ArtifactSheet key={artifactKey(picked)} artifact={picked} onClose={() => setPickedKey(null)} /> : null}
 			</div>
 		</div>
 	);
