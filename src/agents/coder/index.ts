@@ -32,6 +32,7 @@ import {
 } from '../../services/tasks/agent-runner.ts';
 import { directServer, hasScriptTools, type ScriptScope } from '../../services/sandbox/code-mode.ts';
 import { startTodoReply, todoReminder } from '../../services/replies/todos.ts';
+import { clearCachedChangesView, withCachedChangesView } from '../../services/artifacts/files.ts';
 import { imagesAvailable } from '../../services/artifacts/images.ts';
 import { repoInstructionsFor } from '../../services/settings/plugins.ts';
 import { onPlan, planOf } from '../../services/models/subscriptions.ts';
@@ -51,7 +52,7 @@ import { checkReply, stallReminder, startStallCheck } from '../../services/repli
 import { startAwaitingRun } from '../../services/replies/asks.ts';
 import { finishReview, isRequest, noteJoined, noteRequest, startFinishReview } from '../../services/replies/finish-review.ts';
 import { startPassedChecks } from '../../services/replies/passed-checks.ts';
-import { openedThisReply, pushGate, startPushGate } from '../../services/replies/push-gate.ts';
+import { openedThisReply, pushGate, startPushGate, takePushedCheckpoint } from '../../services/replies/push-gate.ts';
 import { prePushReview, startPrePushReview } from '../../services/replies/pre-push-review.ts';
 import { reviewAnswersGate, startReviewAnswers } from '../../services/git/review-answers.ts';
 import { takePinned } from '../../services/replies/compaction-pin.ts';
@@ -142,11 +143,12 @@ function inBackground(id: string, work: Promise<unknown>): void {
 const checkpoints = new Map<string, Promise<void>>();
 
 function queueCheckpoint(id: string): void {
+	const skipCheckpoint = takePushedCheckpoint(id);
 	const next = (checkpoints.get(id) ?? Promise.resolve()).then(async () => {
 		try {
 			const machine = await liveMachine(id);
 			if (machine) {
-				await saveCheckpoint(id, machine);
+				if (!skipCheckpoint) await saveCheckpoint(id, machine);
 				await saveSpaceFiles(machine, id).catch((error: unknown) => logProblem('warn', 'Could not save the project files', error, id));
 			}
 		} catch (error) {
@@ -274,56 +276,61 @@ export function Coder({ id }: AgentProps) {
 				if (pinned) append({ kind: 'signal', type: 'reminder', body: pinned });
 				append({ kind: 'signal', type: 'reminder', body });
 			};
-			const reminder = signal.aborted ? null : await todoReminder(id, response.toolCalls);
-			if (reminder) {
-				await sendBack('todo', reminder);
-				return;
-			}
-			const stalled = signal.aborted ? null : stallReminder(id, response.toolCalls);
-			if (stalled) {
-				await sendBack('stall', stalled);
-				return;
-			}
-			// Before the review, so the review reads the change as the job's result left it.
-			const jobs = signal.aborted ? null : await jobsGate(id, response.toolCalls, { signal });
-			if (jobs) {
-				await sendBack('jobs', jobs);
-				return;
-			}
-			const broken = signal.aborted ? null : await checkGate(id, response.toolCalls, { signal });
-			if (broken) {
-				await sendBack('check', broken);
-				return;
-			}
-			// A task that started its workspace during this reply has one now, though this render began without it.
-			const missed = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await finishReview(id, response.toolCalls, signal) : null;
-			if (missed) {
-				await sendBack('review', missed);
-				return;
-			}
-			const undone = !planning && !review && !signal.aborted ? await completionGate(id, response.toolCalls, { chat, workspace: workspace || hasWorkspace(id), signal }) : null;
-			if (undone) {
-				await sendBack('completion', undone);
-				return;
-			}
-			// Once the change is done, before its push: what it could break, read with fresh eyes.
-			const bugs = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await prePushReview(id) : null;
-			if (bugs) {
-				await sendBack('bugs', bugs);
-				return;
-			}
-			// A reply to review comments answers each where it was made, so the next review hears the author's side.
-			const unanswered = !planning && !review && !signal.aborted ? await reviewAnswersGate(id) : null;
-			if (unanswered) {
-				await sendBack('answers', unanswered);
-				return;
-			}
-			// Last, so the one push carries every fix the checks above asked for.
-			const unpushed = signal.aborted ? null : await pushGate(id);
-			if (unpushed) {
-				await sendBack('push', unpushed);
-				return;
-			}
+			const finished = await withCachedChangesView(async (): Promise<boolean> => {
+				const reminder = signal.aborted ? null : await todoReminder(id, response.toolCalls);
+				if (reminder) {
+					await sendBack('todo', reminder);
+					return false;
+				}
+				const stalled = signal.aborted ? null : stallReminder(id, response.toolCalls);
+				if (stalled) {
+					await sendBack('stall', stalled);
+					return false;
+				}
+				// Before the review, so the review reads the change as the job's result left it.
+				const jobs = signal.aborted ? null : await jobsGate(id, response.toolCalls, { signal });
+				if (jobs) {
+					await sendBack('jobs', jobs);
+					return false;
+				}
+				const broken = signal.aborted ? null : await checkGate(id, response.toolCalls, { signal });
+				if (broken) {
+					await sendBack('check', broken);
+					return false;
+				}
+				// A task that started its workspace during this reply has one now, though this render began without it.
+				const missed = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await finishReview(id, response.toolCalls, signal) : null;
+				if (missed) {
+					await sendBack('review', missed);
+					return false;
+				}
+				const undone = !planning && !review && !signal.aborted ? await completionGate(id, response.toolCalls, { chat, workspace: workspace || hasWorkspace(id), signal }) : null;
+				if (undone) {
+					await sendBack('completion', undone);
+					return false;
+				}
+				// Once the change is done, before its push: what it could break, read with fresh eyes.
+				const bugs = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await prePushReview(id) : null;
+				if (bugs) {
+					await sendBack('bugs', bugs);
+					return false;
+				}
+				// A reply to review comments answers each where it was made, so the next review hears the author's side.
+				const unanswered = !planning && !review && !signal.aborted ? await reviewAnswersGate(id) : null;
+				if (unanswered) {
+					await sendBack('answers', unanswered);
+					return false;
+				}
+				clearCachedChangesView();
+				// Last, so the one push carries every fix the checks above asked for.
+				const unpushed = signal.aborted ? null : await pushGate(id);
+				if (unpushed) {
+					await sendBack('push', unpushed);
+					return false;
+				}
+				return true;
+			});
+			if (!finished) return;
 			// The checkpoint lists and diffs the whole sandbox, so the reply ends without waiting for it.
 			queueCheckpoint(id);
 			// What the reply leaves is judged by the decision model, which takes seconds, so the reply settles first.

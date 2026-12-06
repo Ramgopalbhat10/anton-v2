@@ -106,7 +106,7 @@ function fakeModal(files: Record<string, Uint8Array>, failure?: Error) {
 	return { sandbox: sandbox as unknown as Sandbox, calls, files };
 }
 
-test('a Modal machine reads through a plain shell and writes through a login shell, unless ANTON_SANDBOX_FILE_API turns the file API on', async () => {
+test('a Modal machine reads and writes through a plain shell, unless ANTON_SANDBOX_FILE_API turns the file API on', async () => {
 	const off = fakeModal({ '/workspace/a.txt': new TextEncoder().encode('hello') });
 	const machineOff = modalMachine(off.sandbox);
 	assert.equal(machineOff.readFile, undefined);
@@ -114,7 +114,7 @@ test('a Modal machine reads through a plain shell and writes through a login she
 	assert.equal(new TextDecoder().decode(await readMachineFile(machineOff, '/workspace/a.txt')), 'hello');
 	await writeMachineFile(machineOff, '/workspace/b.txt', every);
 	sameBytes(off.files['/workspace/b.txt'], every);
-	assert.deepEqual(off.calls, ["exec bash -c wc -c < '/workspace/a.txt' >&2 && cat -- '/workspace/a.txt'", "exec bash -lc cat > '/workspace/b.txt'"]);
+	assert.deepEqual(off.calls, ["exec bash -c wc -c < '/workspace/a.txt' >&2 && cat -- '/workspace/a.txt'", "exec bash -c cat > '/workspace/b.txt'"]);
 
 	const on = fakeModal({ '/workspace/a.txt': new TextEncoder().encode('hello') });
 	const machineOn = modalMachine(on.sandbox, true);

@@ -89,7 +89,7 @@ const { recordPullRequest } = await import('../src/db/pull-requests.ts');
 const sessions = await import('../src/services/tasks/sessions.ts');
 const { machineFor } = await import('../src/services/sandbox/workspace.ts');
 const { saveCheckpoint } = await import('../src/services/git/checkpoints.ts');
-const { MAX_DIFF_CONTEXT_BYTES, checkpointDiffFilesView, diffFilesView } = await import('../src/services/artifacts/files.ts');
+const { MAX_DIFF_CONTEXT_BYTES, changesView, checkpointDiffFilesView, clearCachedChangesView, diffFilesView, withCachedChangesView } = await import('../src/services/artifacts/files.ts');
 const { pullRequestDiffFiles } = await import('../src/services/git/pull-requests.ts');
 
 const project = await addProject('acme/demo');
@@ -262,4 +262,26 @@ test('pullRequestDiffFiles compares the 3-dot merge-base against the PR head com
 		newText: null,
 	});
 	assert.equal(started.length, startsBefore, 'pullRequestDiffFiles never starts a sandbox');
+});
+
+test('withCachedChangesView reuses one git diff across repeated reads until cleared', async () => {
+	const session = await sessions.createSession({ projectId: project.id, title: 'Cached branch view' });
+	const machine = await machineFor(session.id);
+	const repo = `${machine.root}/repo`;
+	writeFileSync(path.join(repo, 'README.md'), 'cached first\n');
+
+	await withCachedChangesView(async () => {
+		const first = await changesView(session.id, 'branch');
+		writeFileSync(path.join(repo, 'README.md'), 'modified after first read\n');
+		const second = await changesView(session.id, 'branch');
+		assert.equal(second, first, 'returns exact cached result while scope is warm');
+		assert.match(second.patch, /\+cached first/);
+
+		clearCachedChangesView();
+		const fresh = await changesView(session.id, 'branch');
+		assert.notEqual(fresh, first);
+		assert.match(fresh.patch, /\+modified after first read/);
+	});
+
+	await sessions.stopSession(session.id);
 });

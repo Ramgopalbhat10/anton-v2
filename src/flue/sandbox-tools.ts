@@ -216,15 +216,26 @@ const APPLY_PATCH_DESCRIPTION = [
 /** When a write fails, puts back the files already written and says whether it could. */
 async function writePatched(sandbox: Sandbox, after: PatchState, before: Map<string, string | null>): Promise<void> {
 	const done: string[] = [];
-	const order = [...after].sort(([, a], [, b]) => Number(a === null) - Number(b === null));
-	try {
-		for (const [path, content] of order) {
-			if (content === null) await sandbox.rm(path);
-			else await sandbox.writeFile(path, content);
-			done.push(path);
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+	const writes: Array<[string, string]> = [];
+	const deletes: string[] = [];
+	for (const [path, content] of after) {
+		if (content === null) deletes.push(path);
+		else writes.push([path, content]);
+	}
+	const runBatch = async <T>(items: T[], fn: (item: T) => Promise<void>, pathOf: (item: T) => string): Promise<PromiseRejectedResult | undefined> => {
+		const results = await Promise.allSettled(
+			items.map(async (item) => {
+				await fn(item);
+				done.push(pathOf(item));
+			}),
+		);
+		return results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+	};
+	const failed =
+		(await runBatch(writes, ([path, content]) => sandbox.writeFile(path, content), ([path]) => path)) ??
+		(deletes.length ? await runBatch(deletes, (path) => sandbox.rm(path), (path) => path) : undefined);
+	if (failed) {
+		const message = failed.reason instanceof Error ? failed.reason.message : String(failed.reason);
 		const stuck: string[] = [];
 		for (const path of done.reverse()) {
 			const was = before.get(path) ?? null;

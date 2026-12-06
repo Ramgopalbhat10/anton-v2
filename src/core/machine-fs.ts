@@ -44,14 +44,14 @@ export async function readMachineFile(machine: Machine, path: string): Promise<U
 
 export async function writeMachineFile(machine: Machine, path: string, content: Uint8Array): Promise<void> {
 	if (await machine.writeFile?.(path, content)) return;
-	const result = await machine.exec(`cat > ${quote(path)}`, { stdin: content });
+	const result = await machine.exec(`cat > ${quote(path)}`, { stdin: content, plain: true });
 	if (result.exitCode !== 0) throw new CommandError(`write ${path}`, result);
 }
 
 export type MachineFileInfo = { path: string; size: number; mtimeMs: number };
 
 export async function listMachineFiles(machine: Machine, dir: string): Promise<MachineFileInfo[]> {
-	const result = await machine.exec(`test -d ${quote(dir)} && cd ${quote(dir)} && find . -type f -printf '%P\\t%s\\t%T@\\n'`);
+	const result = await machine.exec(`test -d ${quote(dir)} && cd ${quote(dir)} && find . -type f -printf '%P\\t%s\\t%T@\\n'`, { plain: true });
 	if (result.exitCode !== 0) return [];
 	return new TextDecoder()
 		.decode(result.stdout)

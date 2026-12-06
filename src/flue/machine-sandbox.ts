@@ -27,7 +27,7 @@ export function machineSandbox(
 	}
 
 	async function check(command: string): Promise<string> {
-		const result = await machine.exec(command);
+		const result = await machine.exec(command, { plain: true });
 		if (result.exitCode !== 0) throw new CommandError(command, result);
 		return text(result.stdout);
 	}
@@ -56,7 +56,7 @@ export function machineSandbox(
 			};
 		},
 		readdir: async (path) => (await check(`ls -A1 -- ${quote(path)}`)).split('\n').filter(Boolean),
-		exists: async (path) => (await machine.exec(`test -e ${quote(path)}`)).exitCode === 0,
+		exists: async (path) => (await machine.exec(`test -e ${quote(path)}`, { plain: true })).exitCode === 0,
 		async mkdir(path, options) {
 			writable();
 			await check(`mkdir ${options?.recursive ? '-p ' : ''}-- ${quote(path)}`);

@@ -33,6 +33,8 @@ const defaults: Deps = {
 
 /** What the reply in hand pushed, for its message's pull request card. */
 const opened = new Map<string, Opened>();
+/** Replies whose `openPullRequest` call already ran `saveCheckpoint` right before ending. */
+const checkpointed = new Set<string>();
 
 export async function queuePullRequest(id: string, input: QueuedPullRequest, deps: Deps = defaults): Promise<string> {
 	await deps.prepare(id, input);
@@ -51,6 +53,7 @@ export async function queuePullRequest(id: string, input: QueuedPullRequest, dep
 
 export function startPushGate(id: string): void {
 	opened.delete(id);
+	checkpointed.delete(id);
 	changeGate(id, (state) => {
 		state.pushTries = 0;
 	});
@@ -63,6 +66,7 @@ export async function pushGate(id: string, deps: Deps = defaults): Promise<strin
 	if (!queued) return null;
 	try {
 		const url = await deps.open(id, queued);
+		checkpointed.add(id);
 		const failedBefore = gate(id).pushFailed;
 		changeGate(id, (state) => {
 			state.pullRequest = undefined;
@@ -97,3 +101,4 @@ export async function pushGate(id: string, deps: Deps = defaults): Promise<strin
 }
 
 export const openedThisReply = (id: string): Opened | undefined => opened.get(id);
+export const takePushedCheckpoint = (id: string): boolean => checkpointed.delete(id);

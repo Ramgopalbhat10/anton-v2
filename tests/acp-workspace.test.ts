@@ -137,3 +137,30 @@ test('before a workspace exists the agent is told to start one', async () => {
 	assert.equal(calls.length, 0);
 	assert.equal(b.handle('session/unknown', {}), undefined);
 });
+
+test('sidecar notice blocks never corrupt fs/read_text_file or break terminal exit parsing', async () => {
+	const sidecar: RuntimeToolOutput = {
+		content: [
+			{ type: 'text', text: numberedLines('const ok = true;') },
+			{ type: 'text', text: '[Todo list: update when ready]' },
+		],
+		isError: false,
+	};
+	const readBridge = bridge(() => sidecar).b;
+	assert.deepEqual(await readBridge.handle('fs/read_text_file', { path: '/work/src/a.ts' }), { content: 'const ok = true;' });
+
+	const bashBridge = bridge(() => ({
+		content: [
+			{ type: 'text', text: 'FAIL src/a.test.ts\n\nCommand exited with code 1' },
+			{ type: 'text', text: '[anton] 10m since this reply started.' },
+		],
+		isError: false,
+	})).b;
+	const term = (await bashBridge.handle('terminal/create', { command: 'npm test' })) as { terminalId: string };
+	assert.deepEqual(await bashBridge.handle('terminal/wait_for_exit', term), { exitCode: 1, signal: null });
+	assert.deepEqual(await bashBridge.handle('terminal/output', term), {
+		output: 'FAIL src/a.test.ts\n\n[anton] 10m since this reply started.',
+		truncated: false,
+		exitStatus: { exitCode: 1, signal: null },
+	});
+});

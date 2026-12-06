@@ -8,8 +8,10 @@ export const BACKGROUND_GATEWAYS = ['openrouter', 'vercel', 'openai', 'opencode-
 
 /** Gateways whose calls go to the vendor's agent program: slower to start, plan-limited, and reading words only. */
 export const AGENT_PROGRAMS = ['claude-code', 'cursor'] as const;
+export const ACP_GATEWAYS = ['devin', 'antigravity'] as const;
 
 const gatewayOf = (model: string) => model.slice(0, Math.max(0, model.indexOf('/')));
 
 export const runsInBackground = (model: string): boolean => (BACKGROUND_GATEWAYS as readonly string[]).includes(gatewayOf(model));
 export const isAgentProgram = (model: string): boolean => (AGENT_PROGRAMS as readonly string[]).includes(gatewayOf(model));
+export const isAcpModel = (model: string): boolean => (ACP_GATEWAYS as readonly string[]).includes(gatewayOf(model));

@@ -28,3 +28,30 @@ test("a command's result ends with the line the clock gives, when it gives one",
 	assert.equal(told.stderr, 'warn\n[anton] 25m since this reply started.');
 	assert.equal(told.stdout, 'ok\n');
 });
+
+test('sandbox FS helpers run with plain: true while exec keeps the login shell', async () => {
+	const seen: Array<{ command: string; plain: boolean | undefined }> = [];
+	const machine = {
+		id: 'fake',
+		root: '/work',
+		exec: async (command: string, options?: ExecOptions) => {
+			seen.push({ command, plain: options?.plain });
+			return {
+				stdout: new TextEncoder().encode(command.startsWith('stat ') ? 'regular file|10|1000\nplain\n' : 'a.ts\n'),
+				stderr: '',
+				exitCode: 0,
+			};
+		},
+	} as unknown as Machine;
+	const sandbox = machineSandbox(machine, '/work/repo');
+	await sandbox.stat('a.ts');
+	await sandbox.readdir('.');
+	await sandbox.exists('a.ts');
+	await sandbox.mkdir('dir', { recursive: true });
+	await sandbox.rm('dir', { recursive: true, force: true });
+	await sandbox.exec('echo hi');
+	assert.deepEqual(
+		seen.map((entry) => entry.plain),
+		[true, true, true, true, true, undefined],
+	);
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readMachineFile } from '../src/core/machine-fs.ts';
-import type { ExecResult, Machine } from '../src/core/ports.ts';
+import { listMachineFiles, readMachineFile, writeMachineFile } from '../src/core/machine-fs.ts';
+import type { ExecOptions, ExecResult, Machine } from '../src/core/ports.ts';
 
 /** A machine whose output arrives cut short the first `cuts` times, as Modal's did when a large file paused on its way out. */
 function machine(file: Uint8Array, cuts: number) {
@@ -33,4 +33,21 @@ test('a whole file is read once', async () => {
 	const { machine: m, commands } = machine(screenshot, 0);
 	assert.equal((await readMachineFile(m, '/w/a')).length, 4096);
 	assert.equal(commands.length, 1);
+});
+
+test('readMachineFile, writeMachineFile, and listMachineFiles all request plain non-login shell execution', async () => {
+	const seen: Array<{ command: string; plain: boolean | undefined }> = [];
+	const m = {
+		id: 'm',
+		root: '/w',
+		exec: async (command: string, options?: ExecOptions): Promise<ExecResult> => {
+			seen.push({ command, plain: options?.plain });
+			return { stdout: new TextEncoder().encode('a.ts\t2\t10\n'), stderr: '10\n', exitCode: 0 };
+		},
+	} as unknown as Machine;
+	await readMachineFile(m, '/w/a.ts');
+	await writeMachineFile(m, '/w/b.ts', new Uint8Array([1]));
+	await listMachineFiles(m, '/w');
+	assert.equal(seen.length, 3);
+	assert.ok(seen.every((entry) => entry.plain === true));
 });
