@@ -26,14 +26,14 @@ import {
 	Sun,
 	X,
 } from '@/lib/icons';
-import { memo, type ReactNode, useMemo, useState } from 'react';
+import { lazy, memo, type ReactNode, Suspense, useDeferredValue, useMemo, useState } from 'react';
 import { Avatar, Icon, IconBtn, Kbd, Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, SearchField } from '@/components/kit/signal';
 import { Disclosure } from '@/components/kit/disclosure';
 import { Count, toneFill, usedTone } from '@/components/kit/instrument';
 import { Logo } from '@/components/marks/logo';
 import { prTone } from '@/components/marks/pr-status';
 import { loudUnread, useNotifications } from '@/components/shell/notifications';
-import { GroupHeading, ProjectSidebarBody, ProjectSwitcher, ProjectsSection } from '@/components/projects/project-sidebar';
+import { GroupHeading, preloadProjectSidebar, ProjectsSection } from '@/components/projects/project-sidebar';
 import { optimisticStopSandboxes, TaskMenu, TitleInput, useFork, usePin } from '@/components/shell/task-actions';
 import { TaskCues } from '@/components/shell/task-cues';
 import { TaskPeek } from '@/components/shell/task-peek';
@@ -62,6 +62,11 @@ import { openSettings } from '@/lib/settings-modal';
 import { toggleTheme, useTheme } from '@/lib/theme';
 import { isStarting } from '@/lib/starting';
 import { cn } from '@/lib/utils';
+
+const EMPTY_SESSIONS: Session[] = [];
+
+const ProjectSwitcher = lazy(() => preloadProjectSidebar().then((module) => ({ default: module.ProjectSwitcher })));
+const ProjectSidebarBody = lazy(() => preloadProjectSidebar().then((module) => ({ default: module.ProjectSidebarBody })));
 
 const NAV_ROW =
 	'sg-nav-pin group/nav relative flex h-7 shrink-0 items-center gap-2 rounded-control px-2 text-body font-medium text-(--text-2) outline-none hover:bg-(--bg-hover) hover:text-(--text) focus-visible:shadow-(--focus) data-[status=active]:bg-(--bg-active) data-[status=active]:text-(--text)';
@@ -385,7 +390,7 @@ const TaskRow = memo(function TaskRow({ session, place, view, active, onNavigate
 				data-open={menuOpen || undefined}
 				onPointerEnter={armed ? undefined : () => setArmed(true)}
 				onFocus={armed ? undefined : () => setArmed(true)}
-				className={cn('group relative flex items-center rounded-control hover:bg-(--bg-hover)', view.compact ? 'h-7' : 'h-10', arriving && 'in-row-enter')}
+				className={cn('cv-row group relative flex items-center rounded-control hover:bg-(--bg-hover)', view.compact ? 'h-7' : 'h-10', arriving && 'in-row-enter')}
 			>
 				{active ? <div className="absolute inset-0 rounded-control bg-(--bg-active)" /> : null}
 				{renaming ? (
@@ -528,15 +533,16 @@ export function ChatSidebar({
 	const name = profile.data?.name ?? 'You';
 	const sessionsQuery = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: SAFETY_NET_MS });
 	const [query, setQuery] = useState('');
+	const deferredQuery = useDeferredValue(query);
 	const [view, setView] = useState(readView);
 	const changeView = (next: TaskView) => {
 		setView(next);
 		saveView(next);
 	};
-	const sessions = sessionsQuery.data?.sessions ?? [];
+	const sessions = sessionsQuery.data?.sessions ?? EMPTY_SESSIONS;
 	const unread = loudUnread(useNotifications().data?.unread);
 	const openPulls = useMemo(() => (inProject ? 0 : sessions.filter((session) => session.pullRequest?.state === 'open' || session.pullRequest?.state === 'draft').length), [inProject, sessions]);
-	const { pinned, running, recent } = useMemo(() => (inProject ? { pinned: [], running: [], recent: [] } : sections(sessions, view, query)), [inProject, sessions, view, query]);
+	const { pinned, running, recent } = useMemo(() => (inProject ? { pinned: [], running: [], recent: [] } : sections(sessions, view, deferredQuery)), [inProject, sessions, view, deferredQuery]);
 	// Recent draws a page of rows at a time, so a long history costs what it shows; the Tasks page lists them all.
 	const [recentShown, setRecentShown] = useState(RECENT_PAGE);
 	const narrowed = filterCount(view.filters) > 0 || query.trim() !== '';
@@ -586,7 +592,11 @@ export function ChatSidebar({
 				</div>
 			</div>
 
-			{params.spaceId ? <ProjectSwitcher spaceId={params.spaceId} collapsed={collapsed} onNavigate={onNavigate} /> : null}
+			{params.spaceId ? (
+				<Suspense fallback={null}>
+					<ProjectSwitcher spaceId={params.spaceId} collapsed={collapsed} onNavigate={onNavigate} />
+				</Suspense>
+			) : null}
 			<Link
 				{...(params.spaceId ? { to: '/projects/$spaceId' as const, params: { spaceId: params.spaceId }, search: { new: true } } : { to: '/' as const })}
 				onClick={onNavigate}
@@ -603,14 +613,16 @@ export function ChatSidebar({
 			</Link>
 
 			{params.spaceId ? (
-				<ProjectSidebarBody
-					spaceId={params.spaceId}
-					threadId={params.threadId}
-					collapsed={collapsed}
-					compact={view.compact}
-					onCompactChange={(compact) => changeView({ ...view, compact })}
-					onNavigate={onNavigate}
-				/>
+				<Suspense fallback={null}>
+					<ProjectSidebarBody
+						spaceId={params.spaceId}
+						threadId={params.threadId}
+						collapsed={collapsed}
+						compact={view.compact}
+						onCompactChange={(compact) => changeView({ ...view, compact })}
+						onNavigate={onNavigate}
+					/>
+				</Suspense>
 			) : null}
 			<nav aria-label="Pages" className={cn('flex shrink-0 flex-col gap-px', inProject && 'hidden')}>
 				<Link to="/inbox" onClick={onNavigate} aria-label={unread ? `Inbox, ${unread} unread` : 'Inbox'} title={tip('Inbox')} className={NAV_ROW}>

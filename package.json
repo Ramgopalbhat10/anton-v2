@@ -13,6 +13,7 @@
 		"start": "node src/server.ts",
 		"start:backup": "scripts/start-with-backup.sh",
 		"check:types": "tsc --noEmit && tsc --noEmit -p src/web/tsconfig.json",
+		"check:bundle": "node --experimental-strip-types scripts/check-bundle-budget.ts",
 		"lint:hooks": "oxlint -c .oxlintrc.json src/web",
 		"test": "node --experimental-strip-types --test --test-concurrency=8 tests/*.test.ts",
 		"test:ui": "vitest run",

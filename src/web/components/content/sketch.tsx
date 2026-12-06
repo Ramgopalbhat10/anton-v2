@@ -201,9 +201,7 @@ export function Sketch({
 		if (!drawing) return;
 		const point = at(event);
 		if (drawing.tool !== 'pen') return setDrawing({ ...drawing, to: point });
-		// The stroke in progress is ours alone until it is added, so its points grow in place rather than being copied on every move.
-		drawing.points.push(point);
-		setDrawing({ ...drawing });
+		setDrawing({ ...drawing, points: [...drawing.points, point] });
 	}
 
 	function onPointerUp() {

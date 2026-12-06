@@ -27,7 +27,7 @@ export const useWindowShown = () => useSyncExternalStore(onVisibility, () => doc
 function useLiveViewAwake(on: boolean, agentBusy: boolean, url: string | undefined): [boolean, () => void] {
 	const shown = useWindowShown();
 	const [paused, setPaused] = useState(false);
-	const lastSeen = useRef(Date.now());
+	const lastSeen = useRef<number | null>(null);
 	const wake = useCallback(() => {
 		lastSeen.current = Date.now();
 		setPaused(false);
@@ -56,7 +56,7 @@ function useLiveViewAwake(on: boolean, agentBusy: boolean, url: string | undefin
 			// Working inside the live view reaches only it, not Anton's page: its having the focus counts as you being there.
 			const inView = document.hasFocus() && document.activeElement instanceof HTMLIFrameElement && document.activeElement.title === 'Browser';
 			if (inView) lastSeen.current = Date.now();
-			else if (Date.now() - lastSeen.current > PAUSE_AFTER_MS) setPaused(true);
+			else if (lastSeen.current !== null && Date.now() - lastSeen.current > PAUSE_AFTER_MS) setPaused(true);
 		}, 15_000);
 		return () => clearInterval(timer);
 	}, [on, paused]);
