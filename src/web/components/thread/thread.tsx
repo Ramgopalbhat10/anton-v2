@@ -3,7 +3,7 @@ import type { WindowedAgent } from '@/lib/conversation-window';
 import { OlderTurnsRow } from '@/components/thread/older-turns';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock } from '@/lib/icons';
-import { type ComponentProps, createContext, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, createContext, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { field } from '@/components/thread/tool-describe';
 import { Composer } from '@/components/composer/composer';
 import { ErrorBoundary } from '@/components/kit/error-boundary';
@@ -447,7 +447,9 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	// Stop also drops messages still waiting for the agent's next step, unread; they go back to the composer.
 	const waiting = useRef<{ texts: string[]; until: number } | null>(null);
 	const latest = useRef(messages);
-	latest.current = messages;
+	useLayoutEffect(() => {
+		latest.current = messages;
+	}, [messages]);
 	const catchUp = useStopCatchUp(sessionId, agent.refresh);
 	const onStop = useCallback(async () => {
 		const shown = latest.current;

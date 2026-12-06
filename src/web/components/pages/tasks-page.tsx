@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronRight, Cpu, FolderGit2, GitPullRequest, Plus, Search, X } from '@/lib/icons';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { TasksArt } from '@/components/marks/illustrations';
 import { useModelName } from '@/lib/models';
 import { MenuButton } from '@/components/kit/nav';
@@ -54,11 +54,12 @@ export function TasksPage() {
 	const [repo, setRepo] = useState<string | null>(null);
 	const [model, setModel] = useState<string | null>(null);
 	const [pr, setPr] = useState<string | null>(null);
-	const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+	const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
 	const [cursor, setCursor] = useState(-1);
 
+	const deferredQuery = useDeferredValue(query);
 	const all = useMemo(() => sessions.data?.sessions ?? [], [sessions.data]);
-	const searched = useMemo(() => all.filter((session) => matches(session, query)), [all, query]);
+	const searched = useMemo(() => all.filter((session) => matches(session, deferredQuery)), [all, deferredQuery]);
 	const kindCounts = useMemo(() => KINDS.map((entry) => searched.filter(entry.test).length), [searched]);
 	const kinded = useMemo(() => searched.filter(KINDS.find((entry) => entry.id === kind)!.test), [searched, kind]);
 	const filtered = useMemo(

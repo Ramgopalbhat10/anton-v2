@@ -24,7 +24,7 @@ import {
 	Wallet,
 	X,
 } from '@/lib/icons';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, optimisticReadNotifications, useNotifications } from '@/components/shell/notifications';
 import { Markdown } from '@/components/content/markdown';
 import { StatusDot } from '@/components/kit/instrument';
@@ -110,15 +110,16 @@ export function InboxPage() {
 	const onePane = useOnePane();
 	const dragScroll = useDragScroll();
 	const [filters, setFilters] = useState(readFilters);
+	const filtersRef = useRef(filters);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [cursor, setCursor] = useState(-1);
 
-	const change = (next: Partial<Filters>) =>
-		setFilters((current) => {
-			const updated = { ...current, ...next };
-			saveFilters(updated);
-			return updated;
-		});
+	const change = useCallback((next: Partial<Filters>) => {
+		const updated = { ...filtersRef.current, ...next };
+		filtersRef.current = updated;
+		setFilters(updated);
+		saveFilters(updated);
+	}, []);
 
 	const read = useMutation({
 		mutationFn: (which: Parameters<typeof api.readNotifications>[0]) => api.readNotifications(which),
@@ -136,25 +137,31 @@ export function InboxPage() {
 		() => [...(data?.notifications ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
 		[data?.notifications],
 	);
-	const unreadCount = all.filter((notification) => !notification.read).length;
+	const unreadCount = useMemo(() => all.filter((notification) => !notification.read).length, [all]);
 
-	const inPlace = (notification: AppNotification) =>
-		filters.place === 'all' || (filters.place === 'tasks' ? !notification.spaceId : `space:${notification.spaceId}` === filters.place);
-	const placed = all.filter(inPlace);
-	const shown = placed.filter(
-		(notification) => (!filters.unreadOnly || !notification.read) && (filters.categories.length === 0 || filters.categories.includes(notification.category)),
+	const placed = useMemo(
+		() => all.filter((notification) => filters.place === 'all' || (filters.place === 'tasks' ? !notification.spaceId : `space:${notification.spaceId}` === filters.place)),
+		[all, filters.place],
+	);
+	const categorySet = useMemo(() => new Set(filters.categories), [filters.categories]);
+	const shown = useMemo(
+		() => placed.filter((notification) => (!filters.unreadOnly || !notification.read) && (categorySet.size === 0 || categorySet.has(notification.category))),
+		[placed, filters.unreadOnly, categorySet],
 	);
 	// Each chip counts what it would show among the rows the other filters leave.
 	const countFor = (category: NotificationCategory) =>
 		placed.filter((notification) => notification.category === category && (!filters.unreadOnly || !notification.read)).length;
 
-	const groups: Array<{ label: string; rows: AppNotification[] }> = [];
-	for (const notification of shown) {
-		const label = dayGroup(notification.createdAt);
-		const last = groups[groups.length - 1];
-		if (last?.label === label) last.rows.push(notification);
-		else groups.push({ label, rows: [notification] });
-	}
+	const groups = useMemo(() => {
+		const grouped: Array<{ label: string; rows: AppNotification[] }> = [];
+		for (const notification of shown) {
+			const label = dayGroup(notification.createdAt);
+			const last = grouped[grouped.length - 1];
+			if (last?.label === label) last.rows.push(notification);
+			else grouped.push({ label, rows: [notification] });
+		}
+		return grouped;
+	}, [shown]);
 
 	const placeLabel =
 		filters.place === 'all' ? 'Everywhere' : filters.place === 'tasks' ? 'Tasks' : (spaceName.get(filters.place.slice('space:'.length)) ?? 'Project');
@@ -180,9 +187,12 @@ export function InboxPage() {
 	);
 
 	const shownRef = useRef(shown);
-	shownRef.current = shown;
 	const pickedRef = useRef(picked);
-	pickedRef.current = picked;
+	useLayoutEffect(() => {
+		filtersRef.current = filters;
+		shownRef.current = shown;
+		pickedRef.current = picked;
+	}, [filters, shown, picked]);
 
 	const pick = useCallback(
 		(notification: AppNotification) => {

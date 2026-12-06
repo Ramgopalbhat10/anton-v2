@@ -372,7 +372,9 @@ export function ConnectionsPage() {
 	});
 	const needed = slots.filter(({ slot }) => slot.required);
 	const optional = slots.filter(({ slot }) => !slot.required);
-	const count = (states: State[]) => slots.filter(({ state }) => states.includes(state)).length;
+	const byState = new Map<State, number>();
+	for (const entry of slots) byState.set(entry.state, (byState.get(entry.state) ?? 0) + 1);
+	const count = (states: State[]) => states.reduce((total, state) => total + (byState.get(state) ?? 0), 0);
 	const failing = count(['failing']);
 	const left = needed.filter(({ state }) => state === 'off').length;
 	const parts: Part[] = [

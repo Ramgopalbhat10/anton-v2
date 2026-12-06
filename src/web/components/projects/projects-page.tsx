@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Dialog } from 'radix-ui';
 import { ProjectArt } from '@/components/marks/illustrations';
 import { Caption } from '@/components/kit/instrument';
-import { IconPicker, suggestIcon } from '@/components/marks/project-icon';
+import { IconPicker, suggestIcon } from '@/components/marks/project-icon-picker';
 import { SpaceMark } from '@/components/projects/project-sidebar';
 import { activity, ActivityStrip } from '@/components/projects/project-viz';
 import { AREA } from '@/components/settings/repo-settings';
@@ -156,6 +156,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
 		},
 	});
 	const toggle = (id: string) => setRepoIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+	const repoIdSet = new Set(repoIds);
 	return (
 		<Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
 			<Dialog.Portal>
@@ -184,7 +185,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
 						<div className="flex flex-col gap-1">
 							{projects.isPending ? <Spinner size={12} /> : null}
 							{(projects.data?.projects ?? []).map((project) => {
-								const on = repoIds.includes(project.id);
+								const on = repoIdSet.has(project.id);
 								return (
 									<button
 										key={project.id}

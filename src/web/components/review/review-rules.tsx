@@ -66,7 +66,7 @@ export const listOf = (text: string) => [...new Set(text.split(/[\n,]/).map((ent
 
 /** A list typed as text: kept as typed while focused, read back as a list on every change. */
 function ListField({ label, value, placeholder, rows = 1, onChange }: { label: string; value: string[]; placeholder: string; rows?: number; onChange: (next: string[]) => void }) {
-	const [text, setText] = useState(value.join(rows > 1 ? '\n' : ', '));
+	const [text, setText] = useState(() => value.join(rows > 1 ? '\n' : ', '));
 	const props = {
 		value: text,
 		'aria-label': label,

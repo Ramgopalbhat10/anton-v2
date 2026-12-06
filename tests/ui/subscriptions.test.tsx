@@ -74,9 +74,11 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 
 const { SubscriptionsPage } = await import('@/components/settings/subscriptions');
-const { ModelPicker } = await import('@/components/composer/model-picker');
+const { ModelPicker, preloadModelPicker } = await import('@/components/composer/model-picker');
+await preloadModelPicker();
 const { sourcesOf, visibleModels } = await import('@/lib/model-catalog');
-const { hostLogo, logoFor, scopeSvgIds, vendorSlug } = await import('@/lib/provider-logos');
+const { hostLogo, logoFor } = await import('@/lib/provider-logos');
+const { scopeSvgIds, vendorSlug } = await import('@/lib/logo-registry');
 
 function page() {
 	api.generalSettings.mockResolvedValue(general);

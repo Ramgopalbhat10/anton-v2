@@ -1,7 +1,7 @@
 import { type CSSProperties, useId, useMemo } from 'react';
 import type { ModelInfo } from '@/lib/api/plans';
 import { vendorHue } from '@/lib/model-catalog';
-import { logoFor, scopeSvgIds, vendorSlug } from '@/lib/provider-logos';
+import { scopeSvgIds, useModelLogo, vendorSlug } from '@/lib/logo-registry';
 import { cn } from '@/lib/utils';
 
 /** Renders an inlined provider SVG with render-unique internal IDs so masks/filters/gradients never collide across rows. */
@@ -13,7 +13,7 @@ export function ProviderSvg({ svg, className, style }: { svg: string; className?
 
 /** Its logo when the set has one, else two letters in the vendor's hue; a model on your plan gets a lit corner. */
 export function ModelMark({ model, size = 16 }: { model: ModelInfo; size?: number }) {
-	const logo = logoFor(model);
+	const logo = useModelLogo(model);
 	const hue = vendorHue(model.vendor);
 	return (
 		<span
@@ -38,7 +38,7 @@ export function ModelMark({ model, size = 16 }: { model: ModelInfo; size?: numbe
 }
 
 export function ModelLogo({ model, size = 16, title }: { model: string; size?: number; title?: string }) {
-	const logo = logoFor({ id: model });
+	const logo = useModelLogo({ id: model });
 	const vendor = vendorSlug({ id: model });
 	const hue = vendorHue(vendor);
 	return (

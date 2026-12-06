@@ -84,7 +84,9 @@ export function useSuggestions({
 	const selectedCaret = useRef<number | null>(null);
 	// The caller passes a fresh `box` each render; the caret is placed only after a pick changes the text.
 	const boxRef = useRef(box);
-	boxRef.current = box;
+	useLayoutEffect(() => {
+		boxRef.current = box;
+	});
 	useLayoutEffect(() => {
 		if (selectedCaret.current === null) return;
 		const element = boxRef.current();

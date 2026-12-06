@@ -1,5 +1,5 @@
 import { File as FileGlyph, FileArchive, FileCode, FileImage, FileSpreadsheet, FileText, type IconComponent, Paperclip, Presentation, X } from '@/lib/icons';
-import { type ClipboardEvent, type DragEvent, useCallback, useMemo, useRef, useState } from 'react';
+import { type ClipboardEvent, type DragEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import type { AttachmentRef } from '../../../core/attachments';
 import { uniqueUploadNames } from '../../../core/upload-name';
@@ -79,7 +79,9 @@ export function useAttachments({ imagesAsFiles = false, overflowImagesAsFiles = 
 	/** Pictures still being read, which the tray holds a place for. */
 	const [reading, setReading] = useState(0);
 	const latest = useRef({ images, files });
-	latest.current = { images, files };
+	useLayoutEffect(() => {
+		latest.current = { images, files };
+	}, [images, files]);
 	const inFlight = useRef(0);
 	const waveRef = useRef(0);
 	const setNotice = useCallback((next: string | null) => {

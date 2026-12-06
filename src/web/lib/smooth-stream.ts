@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /** Target time (ms) for the catch-up cursor to absorb an incoming burst while streaming. */
 const CATCH_UP_MS = 65;
@@ -47,12 +47,14 @@ export function useSmoothText(text: string, streaming: boolean, minIntervalMs: I
 	const lastTimeRef = useRef(0);
 	const finishAtRef = useRef<number | null>(null);
 
-	if (streaming) {
-		hadStreamingRef.current = true;
-		finishAtRef.current = null;
-	}
-	streamingRef.current = streaming;
-	minIntervalRef.current = minIntervalMs;
+	useLayoutEffect(() => {
+		if (streaming) {
+			hadStreamingRef.current = true;
+			finishAtRef.current = null;
+		}
+		streamingRef.current = streaming;
+		minIntervalRef.current = minIntervalMs;
+	}, [streaming, minIntervalMs]);
 
 	const needsMotionCheck = streaming || (hadStreamingRef.current && shown.length < text.length);
 	const reduced = needsMotionCheck ? reducedMotion() : false;

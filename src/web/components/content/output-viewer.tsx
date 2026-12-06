@@ -194,10 +194,6 @@ function ImageStage({ item }: { item: ViewerItem }) {
 	const [actual, setActual] = useState(false);
 	const [broken, setBroken] = useState(false);
 	const deleted = useDeletedOutput(item.sessionId, item.path);
-	useEffect(() => {
-		setActual(false);
-		setBroken(false);
-	}, [item.sessionId, item.path, item.src]);
 	if (deleted) return <DeletedArtifact path={item.path} variant="stage" />;
 	if (broken)
 		return (
@@ -288,13 +284,13 @@ function MarkupStage({ item, composer, onDone }: { item: ViewerItem; composer: s
 function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean }) {
 	const item = viewer.items[viewer.index];
 	const image = isImageItem(item);
-	const [marking, setMarking] = useState(false);
+	const [markingViewer, setMarkingViewer] = useState<ViewerState | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const many = viewer.items.length > 1;
 	const info = categoryInfo(categoryOf(item.path));
 	const deleted = useDeletedOutput(item.sessionId, item.path);
+	const marking = !deleted && markingViewer === viewer;
 
-	useEffect(() => setMarking(false), [item.sessionId, item.path, item.src, deleted]);
 	useEffect(() => {
 		if (!notice) return;
 		const timer = setTimeout(() => setNotice(null), 3000);
@@ -308,7 +304,7 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 			if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
 			if (event.key === 'Escape') {
 				event.stopPropagation();
-				if (marking) setMarking(false);
+				if (marking) setMarkingViewer(null);
 				else closeViewer();
 			} else if (!marking && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
 				if (event.target instanceof Element && event.target.closest('.sg-source-scroll')) return;
@@ -349,7 +345,7 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 					</span>
 				) : null}
 				{image && viewer.composer && !deleted ? (
-					<Btn size="sm" variant={marking ? 'secondary' : 'ghost'} icon={PencilLine} aria-label={marking ? 'Drawing' : 'Mark up'} onClick={() => setMarking((current) => !current)} className="shrink-0">
+					<Btn size="sm" variant={marking ? 'secondary' : 'ghost'} icon={PencilLine} aria-label={marking ? 'Drawing' : 'Mark up'} onClick={() => setMarkingViewer((current) => (current === viewer ? null : viewer))} className="shrink-0">
 						<span className="hidden @min-[600px]/viewer:inline">{marking ? 'Drawing' : 'Mark up'}</span>
 					</Btn>
 				) : null}
@@ -380,12 +376,12 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 						item={item}
 						composer={viewer.composer}
 						onDone={(added) => {
-							setMarking(false);
+							setMarkingViewer(null);
 							if (added) setNotice('Added your drawing to the message');
 						}}
 					/>
 				) : image ? (
-					<ImageStage item={item} />
+					<ImageStage key={keyOf(item)} item={item} />
 				) : (
 					<OutputPreview key={keyOf(item)} item={item} />
 				)}

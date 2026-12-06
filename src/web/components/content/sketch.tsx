@@ -1,5 +1,5 @@
 import { ArrowUpRight, Circle, Minus, Pencil, Redo2, Square, Trash2, Type, Undo2 } from '@/lib/icons';
-import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Btn, IconBtn } from '@/components/kit/signal';
 import { cn } from '@/lib/utils';
 
@@ -157,7 +157,9 @@ export function Sketch({
 
 	// Keys read the latest state through a ref, so the listener is added once rather than on every render.
 	const keys = useRef({ typing, onClose, undo, redo });
-	keys.current = { typing, onClose, undo, redo };
+	useLayoutEffect(() => {
+		keys.current = { typing, onClose, undo, redo };
+	});
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			const current = keys.current;
@@ -199,9 +201,7 @@ export function Sketch({
 		if (!drawing) return;
 		const point = at(event);
 		if (drawing.tool !== 'pen') return setDrawing({ ...drawing, to: point });
-		// The stroke in progress is ours alone until it is added, so its points grow in place rather than being copied on every move.
-		drawing.points.push(point);
-		setDrawing({ ...drawing });
+		setDrawing({ ...drawing, points: [...drawing.points, point] });
 	}
 
 	function onPointerUp() {

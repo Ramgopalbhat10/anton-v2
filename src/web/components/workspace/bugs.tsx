@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, FileCode, Flag, FlaskConical, Github, Scale, Shield, ShieldCheck, Undo2, Wrench, MessageSquareText } from '@/lib/icons';
-import { type KeyboardEvent, useContext, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/content/markdown';
 import { Caption, Chip, Pips, Segmented, SegmentedItem, StatusDot, type Tone } from '@/components/kit/instrument';
 import { Btn, Icon, IconBtn, Kbd } from '@/components/kit/signal';
-import { Logo } from '@/components/marks/illustrations';
+import { Logo } from '@/components/marks/logo';
 import { api } from '@/lib/api';
 import type { Finding, FindingStatus, Severity } from '@/lib/api/findings';
 import { addToComposer } from '@/lib/composer-inbox';
@@ -753,7 +753,9 @@ export function useFixQueueSender(sessionId: string, idle: boolean, asking: bool
 		});
 	};
 	const sendRef = useRef(send);
-	sendRef.current = send;
+	useLayoutEffect(() => {
+		sendRef.current = send;
+	});
 	const ready = Boolean(findings) && queue.length > 0;
 	const empty = ready && items.length === 0;
 	useEffect(() => {

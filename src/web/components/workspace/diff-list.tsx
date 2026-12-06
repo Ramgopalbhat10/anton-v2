@@ -8,7 +8,7 @@ import type {
 import { type DiffLineAnnotation, FileDiff as PierreFileDiff, useVirtualizer } from '@pierre/diffs/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquare, MoreHorizontal, Plus, SlidersHorizontal, Undo2, X } from '@/lib/icons';
-import { Fragment, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure } from '@/components/kit/disclosure';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { FileIcon, FileIcons } from '@/components/marks/file-icons';
@@ -47,6 +47,7 @@ const SPLIT_MIN_WIDTH = 720;
 const TOOLBAR_COMPACT_WIDTH = 460;
 const TOOLBAR_TIGHT_WIDTH = 380;
 const STICKY_HEADER_HEIGHT = 32;
+const EMPTY_FOREIGN: never[] = [];
 
 /** The element that scrolls an element vertically: a bounded diff's own scroller, or the page's main view. */
 function scrollerOf(element: Element): Element {
@@ -323,7 +324,7 @@ function findMountedLineElement(shadow: ShadowRoot, target: DiffCommentTarget, d
 function DiffLines({
 	file,
 	commenting,
-	foreign = [],
+	foreign = EMPTY_FOREIGN,
 	narrow,
 	loadDiffFiles,
 	onJumpFile,
@@ -341,7 +342,9 @@ function DiffLines({
 	const [draft, setDraft] = useState<{ side: ReviewComment['side']; line: number; endLine?: number } | null>(null);
 	const [draftText, setDraftText] = useState('');
 	const draftRef = useRef(draft);
-	draftRef.current = draft;
+	useLayoutEffect(() => {
+		draftRef.current = draft;
+	}, [draft]);
 	const diffContainerRef = useRef<HTMLDivElement>(null);
 	const diffInstanceRef = useRef<PierreFileDiffClass<DraftAnnotationGroup> | null>(null);
 	const renderedRef = useRef<(() => void) | null>(null);

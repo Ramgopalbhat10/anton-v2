@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { CircleCheck, FolderKanban, GitPullRequest, type IconComponent, Plus, Search, Settings, Shapes, Inbox, ListTodo } from '@/lib/icons';
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { SECTION_LIST } from '@/components/settings/section-list';
 import { Badge, Icon, Kbd, SectionLabel } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -36,9 +36,13 @@ const PAGES = [
 ] as const;
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+	return open ? <CommandPaletteDialog onClose={onClose} /> : null;
+}
+
+function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 	const navigate = useNavigate();
 	const create = useCreateChat();
-	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, enabled: open });
+	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions });
 	const projects = useProjects();
 	// The repo the last task used; none when it was a chat, or there are no repos, so a prompt starts a chat.
 	const project = chooseProject(projects.data?.projects ?? []);
@@ -48,11 +52,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 	const input = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
-		if (!open) {
-			setQuery('');
-			setIndex(0);
-			return;
-		}
 		// A menu closing underneath can hand focus back to its trigger; take it after.
 		const frame = requestAnimationFrame(() => input.current?.focus());
 		function onKey(event: KeyboardEvent) {
@@ -63,10 +62,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 			cancelAnimationFrame(frame);
 			window.removeEventListener('keydown', onKey);
 		};
-	}, [open, onClose]);
+	}, [onClose]);
 
+	const deferredQuery = useDeferredValue(query);
 	const groups = useMemo<Group[]>(() => {
-		const needle = query.trim().toLowerCase();
+		const needle = deferredQuery.trim().toLowerCase();
 		const spaceName = new Map((spaces.data?.spaces ?? []).map((space) => [space.id, space.name]));
 		const actions: Entry[] = [
 			{
@@ -143,9 +143,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 			{ label: 'Pages', entries: pages },
 			{ label: 'Settings', entries: settings },
 		].filter((group) => group.entries.length > 0);
-	}, [sessions.data, spaces.data, query, navigate, onClose]);
-
-	if (!open) return null;
+	}, [sessions.data, spaces.data, deferredQuery, navigate, onClose]);
 
 	const flat = groups.flatMap((group) => group.entries);
 	const count = flat.length + 1;

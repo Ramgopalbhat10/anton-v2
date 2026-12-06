@@ -4,7 +4,7 @@ import { type CSSProperties, type ReactNode, useCallback, useLayoutEffect, useMe
 import { HoverPeek } from '@/components/kit/hover-peek';
 import { ModelLogo, ProviderSvg } from '@/components/marks/model-marks';
 import { useModels } from '@/lib/models';
-import { Logo } from '@/components/marks/illustrations';
+import { Logo } from '@/components/marks/logo';
 import { Caption, Chip, Count, Status, type Tone } from '@/components/kit/instrument';
 import { Icon } from '@/components/kit/signal';
 import { AgentTile } from '@/components/thread/subagents';

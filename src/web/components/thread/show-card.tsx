@@ -596,10 +596,15 @@ function SendButton({ node }: { node: Extract<UiNode, { type: "button" }> }) {
 
 function Form({ node }: { node: Extract<UiNode, { type: "form" }> }) {
   const state = useContext(ShowState);
-  if (!state) return null;
   const sent =
+    state !== null &&
     state.answer !== null &&
     state.answer.startsWith(`Submitted "${node.title}"`);
+  const formState = useMemo(
+    () => (state ? { ...state, sent: sent || state.answer !== null } : null),
+    [state, sent],
+  );
+  if (!state || !formState) return null;
   return (
     <form
       className="flex min-w-0 flex-col gap-3 rounded-control border border-(--line) p-3"
@@ -612,9 +617,7 @@ function Form({ node }: { node: Extract<UiNode, { type: "form" }> }) {
       <span className="text-body font-medium text-(--text)">
         {node.title}
       </span>
-      <ShowState.Provider
-        value={{ ...state, sent: sent || state.answer !== null }}
-      >
+      <ShowState.Provider value={formState}>
         <Nodes nodes={node.children} />
       </ShowState.Provider>
       <div className="flex items-center gap-2">
