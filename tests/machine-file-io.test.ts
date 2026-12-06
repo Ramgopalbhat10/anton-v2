@@ -147,3 +147,43 @@ test('a machine without its own file access reads and writes through the shell e
 	await writeMachineFile(fake, '/w/y', every);
 	assert.deepEqual(commands, ["wc -c < '/w/x' >&2 && cat -- '/w/x'", "cat > '/w/y'"]);
 });
+
+test('modalMachine coalesces previewUrl tunnel lookups and retries after empty or failed results', async () => {
+	let tunnelCalls = 0;
+	let answer: () => Promise<Record<number, { url: string }>> = async () => ({
+		3000: { url: 'https://3000.example.test' },
+		5173: { url: 'https://5173.example.test' },
+	});
+	const machine = modalMachine({
+		sandboxId: 'sb-tunnels',
+		async tunnels() {
+			tunnelCalls += 1;
+			return answer();
+		},
+	} as unknown as Sandbox);
+
+	const ports = await Promise.all([machine.previewUrl(3000), machine.previewUrl(5173), machine.previewUrl(4321), machine.previewUrl(8080)]);
+	assert.deepEqual(ports, ['https://3000.example.test', 'https://5173.example.test', null, null]);
+	assert.equal(tunnelCalls, 1, 'four concurrent port lookups share one tunnels() RPC');
+	assert.equal(await machine.previewUrl(3000), 'https://3000.example.test');
+	assert.equal(tunnelCalls, 1, 'subsequent port lookups reuse the settled tunnels map');
+
+	// Empty or rejected results are not cached, so the next lookup retries.
+	tunnelCalls = 0;
+	answer = async () => {
+		throw new Error('temporary rpc failure');
+	};
+	const retryMachine = modalMachine({
+		sandboxId: 'sb-retry',
+		async tunnels() {
+			tunnelCalls += 1;
+			return answer();
+		},
+	} as unknown as Sandbox);
+	assert.equal(await retryMachine.previewUrl(3000), null);
+	answer = async () => ({});
+	assert.equal(await retryMachine.previewUrl(3000), null);
+	answer = async () => ({ 3000: { url: 'https://recovered.example.test' } });
+	assert.equal(await retryMachine.previewUrl(3000), 'https://recovered.example.test');
+	assert.equal(tunnelCalls, 3);
+});

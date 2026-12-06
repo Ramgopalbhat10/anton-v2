@@ -60,6 +60,6 @@ export async function downloadInto(machine: Machine, files: Download[]): Promise
 	const rest = files.filter((file) => !done.has(file.target));
 	if (!rest.length) return [];
 	const folders = [...new Set(rest.map((file) => file.target.slice(0, file.target.lastIndexOf('/'))))].filter(Boolean);
-	if (folders.length) await machine.exec(`mkdir -p ${folders.map(quote).join(' ')}`);
+	if (folders.length) await machine.exec(`mkdir -p ${folders.map(quote).join(' ')}`, { plain: true });
 	return copyThrough(machine, rest);
 }

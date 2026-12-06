@@ -275,7 +275,7 @@ async function watch(id: string, job: Job, machine: Machine, d: Deps): Promise<v
 		const left = Math.max(1, Math.ceil((job.startedAt + job.timeoutMs - d.now()) / 1000) + KILL_GRACE_S + 5);
 		let problem: unknown = null;
 		try {
-			const result = await machine.exec(inspectScript(d.dir, job.number, left, false), { timeoutMs: (left + 30) * 1000 });
+			const result = await machine.exec(inspectScript(d.dir, job.number, left, false), { timeoutMs: (left + 30) * 1000, plain: true });
 			settle(job, parseInspect(text(result.stdout)), d.now());
 			if (job.status !== 'running') return;
 			if (d.now() >= job.startedAt + job.timeoutMs + KILL_GRACE_S * 1000) {
@@ -313,7 +313,7 @@ async function kill(machine: Machine, dir: string, number: number, why: 'stopped
 			'kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null',
 			'for i in $(seq 30); do [ -e "$b.exit" ] && break; sleep 0.1; done',
 		].join('\n'),
-		{ timeoutMs: 60_000 },
+		{ timeoutMs: 60_000, plain: true },
 	);
 }
 
@@ -326,7 +326,7 @@ export async function startJob(id: string, command: string, timeoutS: number | u
 	const [machine, secrets] = await Promise.all([d.machine(id), d.secrets(id)]);
 	const own = jobsOf(id);
 	const first = Math.max(0, ...own.jobs.keys()) + 1;
-	const result = await machine.exec(startScript(d.dir, first, id, d.cwd(machine), command, Math.ceil(timeoutMs / 1000)), { timeoutMs: 60_000 });
+	const result = await machine.exec(startScript(d.dir, first, id, d.cwd(machine), command, Math.ceil(timeoutMs / 1000)), { timeoutMs: 60_000, plain: true });
 	const number = Number(text(result.stdout).trim().split('\n').pop());
 	if (result.exitCode !== 0 || !Number.isInteger(number) || number < 1) {
 		throw new Error(`The job did not start: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
@@ -402,7 +402,7 @@ export async function checkJob(id: string, number: number, options: CheckOptions
 	}
 	const wait = options.stop ? 0 : Math.min(Math.max(0, options.wait ?? 0), MAX_WAIT_S);
 	const inspect = async (seconds: number, digest: boolean) =>
-		parseInspect(text((await machine.exec(inspectScript(d.dir, number, seconds, digest), { timeoutMs: (seconds + 60) * 1000, signal: options.signal })).stdout));
+		parseInspect(text((await machine.exec(inspectScript(d.dir, number, seconds, digest), { timeoutMs: (seconds + 60) * 1000, signal: options.signal, plain: true })).stdout));
 	// A number this server does not know is read first, so a stop never reaches another task's job (local tasks share /tmp).
 	const before = known ? null : await inspect(0, false);
 	if (before && (before.none || before.info?.task !== id)) return `No job ${number} in this task.`;
@@ -518,7 +518,7 @@ async function readDigest(id: string, job: Job, d: Deps): Promise<string> {
 	const machine = await d.live(id).catch(() => null);
 	if (!machine) return `Its log, ${job.log}, cannot be read: the sandbox is not running.`;
 	try {
-		const result = await machine.exec(inspectScript(d.dir, job.number, 0, true), { timeoutMs: 60_000 });
+		const result = await machine.exec(inspectScript(d.dir, job.number, 0, true), { timeoutMs: 60_000, plain: true });
 		return digestOf(parseInspect(text(result.stdout)), job.log, job.hide);
 	} catch (error) {
 		logProblem('warn', 'Could not read a background job’s log', error, id);

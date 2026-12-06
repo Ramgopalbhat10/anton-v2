@@ -65,7 +65,7 @@ export async function removeSpaceFile(spaceId: string, rawPath: string): Promise
 	const path = safeRelativePath(rawPath);
 	await getProviders().store.remove(`${prefix(spaceId)}${path}`);
 	for (const machine of await liveThreadMachines(spaceId)) {
-		await machine.exec(`rm -f ${quote(`${machine.root}/${PROJECT_FILES}/${path}`)}`).catch(() => undefined);
+		await machine.exec(`rm -f ${quote(`${machine.root}/${PROJECT_FILES}/${path}`)}`, { plain: true }).catch(() => undefined);
 	}
 	announce({ kind: 'space', id: spaceId, what: 'files' });
 }
@@ -76,7 +76,7 @@ export async function readSpaceFile(spaceId: string, rawPath: string): Promise<U
 
 async function writeInto(machine: Machine, path: string, bytes: Uint8Array): Promise<void> {
 	const target = `${machine.root}/${PROJECT_FILES}/${path}`;
-	await machine.exec(`mkdir -p ${quote(target.slice(0, target.lastIndexOf('/')))}`);
+	await machine.exec(`mkdir -p ${quote(target.slice(0, target.lastIndexOf('/')))}`, { plain: true });
 	await writeMachineFile(machine, target, bytes);
 }
 
@@ -105,7 +105,7 @@ type Seen = Record<string, { size: number; mtimeMs: number; libraryAt: number }>
 const seenFile = (machine: Machine) => `${machine.root}/.anton-project-files.json`;
 
 async function readSeen(machine: Machine): Promise<Seen> {
-	const result = await machine.exec(`cat ${quote(seenFile(machine))} 2>/dev/null`);
+	const result = await machine.exec(`cat ${quote(seenFile(machine))} 2>/dev/null`, { plain: true });
 	if (result.exitCode !== 0) return {};
 	try {
 		return JSON.parse(new TextDecoder().decode(result.stdout)) as Seen;

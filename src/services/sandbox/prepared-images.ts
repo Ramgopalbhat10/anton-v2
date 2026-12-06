@@ -42,7 +42,8 @@ export function buildPreparedImage(projectId: string, force = false): Promise<st
 			acquired = await sandbox.acquire(request);
 		}
 		try {
-			const machine = withEnv(acquired.machine, { ...(await previewEnv(acquired.machine, project)), ...(await envFor(project)) });
+			const [ports, variables] = await Promise.all([previewEnv(acquired.machine, project), envFor(project)]);
+			const machine = withEnv(acquired.machine, { ...ports, ...variables });
 			await setUpMachine(machine, project, { marker: IMAGE_MARKER, branch: project.defaultBranch, sha }, acquired.origin === 'image' ? 'image' : 'clone');
 			const image = await sandbox.snapshot(acquired.machine);
 			await setWarmImage(project.id, image, project.baseImage);

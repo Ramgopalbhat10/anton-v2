@@ -65,7 +65,7 @@ export function dockerSandboxProvider(options: DockerOptions): SandboxProvider {
 			}
 			await create(key, image ?? baseImage ?? options.baseImage, ports, resources);
 			const ready = acquired(key, image ? 'image' : 'base');
-			if (!image) await ready.machine.exec(TOOLCHAIN, { timeoutMs: 300_000 });
+			if (!image) await ready.machine.exec(TOOLCHAIN, { timeoutMs: 300_000, plain: true });
 			return ready;
 		},
 		async find(key) {

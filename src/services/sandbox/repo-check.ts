@@ -361,7 +361,7 @@ export async function stopRepoCheck(id: string): Promise<void> {
 	if (!own.run) return;
 	own.stopping = true;
 	const machine = own.machine;
-	if (machine) await machine.exec(killScript(deps.dir, fileName(id)), { timeoutMs: 30_000 }).catch((error: unknown) => logProblem('warn', "Could not stop the repository's check", error, id));
+	if (machine) await machine.exec(killScript(deps.dir, fileName(id)), { timeoutMs: 30_000, plain: true }).catch((error: unknown) => logProblem('warn', "Could not stop the repository's check", error, id));
 	await own.run;
 }
 

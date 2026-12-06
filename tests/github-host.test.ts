@@ -516,3 +516,94 @@ test('your review posts as one GitHub review: the verdict as its event, ranges w
 		],
 	});
 });
+
+test('pushCommits uploads unique blobs in bounded parallel batches, preserves tree order, and deduplicates across commits', async () => {
+	let inFlight = 0;
+	let maxInFlight = 0;
+	const uploadedContent: string[] = [];
+	const treeBodies: Array<{ tree: Array<{ path: string; sha: string | null }> }> = [];
+	const blobReads: string[] = [];
+	let commitCount = 0;
+	globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
+		const route = `${init.method ?? 'GET'} ${String(input).slice(API.length)}`;
+		const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+		if (route.startsWith('GET /repos/acme/demo/git/commits/')) return reply({ message: 'Not Found' }, 404);
+		if (route === 'POST /repos/acme/demo/git/blobs') {
+			inFlight += 1;
+			maxInFlight = Math.max(maxInFlight, inFlight);
+			const body = JSON.parse(String(init.body)) as { content: string };
+			uploadedContent.push(Buffer.from(body.content, 'base64').toString('utf8'));
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			inFlight -= 1;
+			return reply({ sha: `blob-${uploadedContent.length}` }, 201);
+		}
+		if (route === 'POST /repos/acme/demo/git/trees') {
+			const parsed = JSON.parse(String(init.body)) as { tree: Array<{ path: string; sha: string | null }> };
+			treeBodies.push(parsed);
+			return reply({ sha: `tree-${treeBodies.length}` }, 201);
+		}
+		if (route === 'POST /repos/acme/demo/git/commits') {
+			commitCount += 1;
+			return reply({ sha: commitCount === 1 ? 'c1' : 'c2' }, 201);
+		}
+		if (route === 'GET /repos/acme/demo/git/ref/heads/anton/batch') return reply({ object: { sha: 'base' } });
+		if (route === 'PATCH /repos/acme/demo/git/refs/heads/anton/batch') return reply({}, 200);
+		return reply({ message: `unexpected ${route}` }, 500);
+	}) as typeof fetch;
+
+	const shas = Array.from({ length: 10 }, (_, index) => `b${index}`);
+	const source = {
+		async commit(sha: string) {
+			const who = { name: 'Agent', email: 'a@example.test', date: '2026-10-03T06:20:01+05:30' };
+			if (sha === 'c1') {
+				return {
+					sha: 'c1',
+					tree: 'tree-1',
+					parents: ['base'],
+					parentTree: 'tree-0',
+					author: who,
+					committer: who,
+					message: 'c1\n',
+					changes: [
+						...shas.map((blobSha, i) => ({ path: `f${i}.txt`, mode: '100644', sha: blobSha })),
+						{ path: 'dup-in-commit.txt', mode: '100644', sha: 'b0' },
+					],
+				};
+			}
+			return {
+				sha: 'c2',
+				tree: 'tree-2',
+				parents: ['c1'],
+				parentTree: 'tree-1',
+				author: who,
+				committer: who,
+				message: 'c2\n',
+				changes: [
+					{ path: 'reused-across-commit.txt', mode: '100644', sha: 'b1' },
+					{ path: 'new-in-c2.txt', mode: '100644', sha: 'b10' },
+				],
+			};
+		},
+		async blob(sha: string) {
+			blobReads.push(sha);
+			return new TextEncoder().encode(`content:${sha}`);
+		},
+	};
+
+	await githubHost({ token: 't', apiUrl: API }).pushCommits({ repo: 'acme/demo', branch: 'anton/batch', head: 'c2', commits: ['c1', 'c2'], source });
+	assert.equal(blobReads.length, 11, '11 unique blobs (b0..b10) read once each');
+	assert.equal(uploadedContent.length, 11, '11 unique blobs uploaded once each across both commits');
+	assert.ok(maxInFlight >= 2 && maxInFlight <= 6, `concurrency ${maxInFlight} bounded in [2, 6]`);
+	assert.deepEqual(
+		treeBodies[0].tree.map((entry) => [entry.path, entry.sha]),
+		[...shas.map((sha, i) => [`f${i}.txt`, sha]), ['dup-in-commit.txt', 'b0']],
+		'tree entry order is preserved',
+	);
+	assert.deepEqual(
+		treeBodies[1].tree.map((entry) => [entry.path, entry.sha]),
+		[
+			['reused-across-commit.txt', 'b1'],
+			['new-in-c2.txt', 'b10'],
+		],
+	);
+});

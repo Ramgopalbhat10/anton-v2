@@ -378,3 +378,43 @@ test('git.changes computes files, patch, log, pushed flags, and scratch ignores 
 	assert.deepEqual(scratch.files.map((file) => file.path), ['note.txt']);
 	await sessions.stopSession(chatSession.id);
 });
+
+test('commitAll and unpushedCommits each complete in a single exec call', async () => {
+	const { commitAll, unpushedCommits } = await import('../src/services/git/git.ts');
+	const session = await sessions.createSession({ projectId: project.id, title: 'Commit and unpushed execs' });
+	const rawMachine = await machineFor(session.id);
+	const repo = `${rawMachine.root}/repo`;
+	let execCount = 0;
+	const countedMachine = {
+		...rawMachine,
+		exec: async (...args: Parameters<typeof rawMachine.exec>) => {
+			execCount += 1;
+			return rawMachine.exec(...args);
+		},
+	};
+	writeFileSync(path.join(repo, 'README.md'), 'line 1\nchanged\nline 3\n');
+	git(repo, 'config', 'user.email', 'test@example.com');
+	git(repo, 'config', 'user.name', 'Test');
+	git(repo, 'config', 'commit.gpgsign', 'false');
+
+	execCount = 0;
+	assert.equal(await commitAll(countedMachine, { baseSha: session.baseSha, message: 'commit 1' }), 1);
+	assert.equal(execCount, 1);
+	const firstSha = git(repo, 'rev-parse', 'HEAD');
+
+	writeFileSync(path.join(repo, 'README.md'), 'line 1\nchanged twice\nline 3\n');
+	execCount = 0;
+	assert.equal(await commitAll(countedMachine, { baseSha: session.baseSha, message: 'commit 2' }), 2);
+	assert.equal(execCount, 1);
+	const secondSha = git(repo, 'rev-parse', 'HEAD');
+
+	execCount = 0;
+	assert.deepEqual(await unpushedCommits(countedMachine, session.baseSha, firstSha), [secondSha]);
+	assert.equal(execCount, 1);
+
+	execCount = 0;
+	assert.deepEqual(await unpushedCommits(countedMachine, session.baseSha, '0'.repeat(40)), [firstSha, secondSha]);
+	assert.equal(execCount, 1);
+
+	await sessions.stopSession(session.id);
+});

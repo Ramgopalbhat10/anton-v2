@@ -14,7 +14,7 @@ export type RestoreResult = { at: string; skipped: string[] };
 async function resetToBase(machine: Machine, baseSha: string, files: FileChange[]): Promise<void> {
 	const added = files.filter((file) => file.status === 'A').map((file) => file.path);
 	const existing = files.filter((file) => file.status !== 'A').map((file) => file.path);
-	await eachBatch(machine, 'rm -f', added);
+	await eachBatch(machine, 'rm -f', added, true);
 	// Only the working tree, so the agent's index is untouched. The base was checked out at setup, so its files are all here.
 	await eachBatch(machine, `git restore --source=${baseSha} --worktree`, existing);
 }
