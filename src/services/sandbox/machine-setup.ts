@@ -61,7 +61,7 @@ async function finishSetup(machine: Machine, project: Project, marker: string): 
 export async function setUpMachine(machine: Machine, project: Project | null, target: SetupTarget, from: SetupFrom): Promise<boolean> {
 	if (!project || from === 'scratch') {
 		await initScratch(machine);
-		await run(machine, `printf %s ${quote(target.marker)} > ${quote(readyFile(machine))}`);
+		await run(machine, `printf %s ${quote(target.marker)} > ${quote(readyFile(machine))}`, { plain: true });
 		return false;
 	}
 	const { git } = getProviders();
@@ -71,7 +71,7 @@ export async function setUpMachine(machine: Machine, project: Project | null, ta
 }
 
 export async function readMarker(machine: Machine): Promise<string | null> {
-	const marker = await machine.exec(`cat ${quote(readyFile(machine))}`);
+	const marker = await machine.exec(`cat ${quote(readyFile(machine))}`, { plain: true });
 	return marker.exitCode === 0 ? text(marker.stdout).trim() : null;
 }
 

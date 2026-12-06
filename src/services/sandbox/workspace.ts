@@ -120,15 +120,13 @@ async function provisionWith(id: string, signal: AbortSignal): Promise<Machine> 
 		return null;
 	});
 	const { acquired, readiness } = spare ? { acquired: spare.acquired, readiness: { state: 'spare', marker: spare.marker } as const } : await acquireReady(session, project);
-	const ports = await previewEnv(acquired.machine, project);
-	// A review task's repo may be added only by pasting a link and its install scripts are its owner's code: it gets the repo's
-	// own variables only, never the shared ones, and a pull request whose author cannot push to the repo gets none.
-	const variables = session.review ? (project?.env ?? {}) : await envFor(project);
+	const [ports, variables] = await Promise.all([
+		previewEnv(acquired.machine, project),
+		session.review ? Promise.resolve(project?.env ?? {}) : envFor(project),
+		updateSession(id, { machineState: acquired.state }).then(() => clearFailure(id, 'setup')),
+	]);
 	const setupMachine = withEnv(acquired.machine, { ...ports, ...variables });
 	const machine = session.review && !session.review.trusted ? withEnv(acquired.machine, ports) : setupMachine;
-	await updateSession(id, { machineState: acquired.state });
-	// A reply's failure stays: only its next reply clears it.
-	await clearFailure(id, 'setup');
 	const acquiredAt = Date.now();
 	// Beside the repo, so copied while it is set up.
 	const files = Promise.all([

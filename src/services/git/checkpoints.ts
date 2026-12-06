@@ -201,30 +201,30 @@ async function writeCopy(from: string, to: string): Promise<Checkpoint | null> {
 	return copy;
 }
 
-export async function eachBatch(machine: Machine, command: string, paths: string[]): Promise<void> {
+export async function eachBatch(machine: Machine, command: string, paths: string[], plain = false): Promise<void> {
 	for (let start = 0; start < paths.length; start += 200) {
 		const batch = paths.slice(start, start + 200).map(quote).join(' ');
-		await run(machine, `${command} -- ${batch}`, { cwd: repoDir(machine) });
+		await run(machine, `${command} -- ${batch}`, { cwd: repoDir(machine), ...(plain ? { plain: true } : {}) });
 	}
 }
 
 /** Whatever is at the path goes first, so a write never follows a symlink out of place. */
 async function writeFile(machine: Machine, path: string, file: SavedFile, bytes: Uint8Array): Promise<void> {
 	const dir = path.slice(0, path.lastIndexOf('/'));
-	await run(machine, `mkdir -p ${quote(dir)} && { if [ -d ${quote(path)} ] && [ ! -L ${quote(path)} ]; then rmdir ${quote(path)}; else rm -f ${quote(path)}; fi; }`);
+	await run(machine, `mkdir -p ${quote(dir)} && { if [ -d ${quote(path)} ] && [ ! -L ${quote(path)} ]; then rmdir ${quote(path)}; else rm -f ${quote(path)}; fi; }`, { plain: true });
 	if (file.mode === SYMLINK_MODE) {
-		await run(machine, `ln -s -- "$(cat)" ${quote(path)}`, { stdin: bytes });
+		await run(machine, `ln -s -- "$(cat)" ${quote(path)}`, { stdin: bytes, plain: true });
 		return;
 	}
 	await writeMachineFile(machine, path, bytes);
-	if (file.mode === '100755') await run(machine, `chmod +x ${quote(path)}`);
+	if (file.mode === '100755') await run(machine, `chmod +x ${quote(path)}`, { plain: true });
 }
 
 const APPLY_CONCURRENCY = 8;
 
 export async function applyFiles(machine: Machine, files: SavedFile[]): Promise<string[]> {
 	const root = repoDir(machine);
-	await eachBatch(machine, 'rm -f', files.filter((file) => file.status === 'D').map((file) => file.path));
+	await eachBatch(machine, 'rm -f', files.filter((file) => file.status === 'D').map((file) => file.path), true);
 	const toWrite = files.filter((item) => item.status !== 'D');
 	const skipped: string[] = [];
 	let nextIndex = 0;

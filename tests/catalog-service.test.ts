@@ -329,3 +329,16 @@ test('marketplaces whose paths differ only in case keep their own catalogs', asy
 	assert.deepEqual(await names('acme/cased/skills', true), ['lower']);
 	assert.deepEqual(await names('ACME/cased/skills'), ['lower'], 'the repository name is not case-sensitive');
 });
+
+test('snapshotFiles unpacks multi-directory repositories with >32 files intact and sorted', async () => {
+	const files: Record<string, string> = {};
+	for (let i = 0; i < 45; i += 1) files[`dir${i % 5}/sub${i % 3}/file-${String(i).padStart(2, '0')}.txt`] = `payload-${i}`;
+	repos['acme/many'] = repository('many', files);
+	const sha = git(repos['acme/many'], 'rev-parse', 'HEAD');
+	const { snapshotFiles } = await import('../src/services/sandbox/repo-snapshot.ts');
+	const snap = await snapshotFiles('acme/many', sha);
+	assert.equal(snap.paths.length, 45);
+	assert.deepEqual(snap.paths, [...snap.paths].sort((a, b) => (a < b ? -1 : 1)));
+	assert.equal(new TextDecoder().decode((await snap.read('dir0/sub0/file-00.txt'))!), 'payload-0');
+	assert.equal(new TextDecoder().decode((await snap.read('dir4/sub2/file-44.txt'))!), 'payload-44');
+});

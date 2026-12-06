@@ -28,7 +28,7 @@ export async function copySkillFiles(machine: Machine, skills: MountedSkill[]): 
 	if (withFiles.length === 0) return;
 	const root = skillsDir(machine);
 	const mark = fingerprint(withFiles);
-	const current = await machine.exec(`cat ${quote(`${root}/${MARKER}`)} 2>/dev/null`);
+	const current = await machine.exec(`cat ${quote(`${root}/${MARKER}`)} 2>/dev/null`, { plain: true });
 	if (text(current.stdout).trim() === mark) return;
 	// Written beside the folder and moved into place at the end, so a command never sees half a copy.
 	const next = `${root}.next`;
@@ -44,6 +44,7 @@ export async function copySkillFiles(machine: Machine, skills: MountedSkill[]): 
 	const result = await machine.exec(`cat > ${quote(script)} && bash ${quote(script)}; status=$?; rm -f ${quote(script)}; exit $status`, {
 		stdin: new TextEncoder().encode(lines.join('\n')),
 		timeoutMs: COPY_MS,
+		plain: true,
 	});
 	if (result.exitCode !== 0) throw new CommandError('copy the skills into the sandbox', result);
 }

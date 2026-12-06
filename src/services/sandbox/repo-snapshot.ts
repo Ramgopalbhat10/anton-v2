@@ -26,34 +26,66 @@ const root = () => path.join(config.dataDir, 'snapshots');
 const INDEX = 'index.json';
 const loaded = new Map<string, Promise<Snapshot>>();
 
+const UNPACK_CONCURRENCY = 32;
+
 /** Keeps only regular files under the size limit and never follows a link. */
 async function unpack(repo: string, sha: string, dir: string): Promise<Entry[]> {
 	const archive = await getProviders().git.archive(repo, sha);
 	const entries: Entry[] = [];
+	const dirs = new Map<string, Promise<unknown>>();
+	const ensureDir = (parent: string) => {
+		let ready = dirs.get(parent);
+		if (!ready) {
+			ready = mkdir(parent, { recursive: true });
+			dirs.set(parent, ready);
+		}
+		return ready;
+	};
 	let total = 0;
-	for await (const entry of readTar(archive.pipeThrough(new DecompressionStream('gzip')), MAX_FILE_BYTES)) {
-		// Entries sit under one top-level folder named after the commit.
-		const inner = entry.path.split('/').slice(1).join('/');
-		if (!inner || (entry.kind !== 'file' && entry.kind !== 'symlink')) continue;
-		let relative: string;
-		try {
-			relative = safeRelativePath(inner);
-		} catch {
-			continue;
+	let firstError: unknown;
+	const pending = new Set<Promise<void>>();
+	const schedule = (work: Promise<void>) => {
+		const tracked = work
+			.catch((error: unknown) => {
+				if (firstError === undefined) firstError = error;
+			})
+			.finally(() => {
+				pending.delete(tracked);
+			});
+		pending.add(tracked);
+	};
+	try {
+		for await (const entry of readTar(archive.pipeThrough(new DecompressionStream('gzip')), MAX_FILE_BYTES)) {
+			if (firstError !== undefined) throw firstError;
+			// Entries sit under one top-level folder named after the commit.
+			const inner = entry.path.split('/').slice(1).join('/');
+			if (!inner || (entry.kind !== 'file' && entry.kind !== 'symlink')) continue;
+			let relative: string;
+			try {
+				relative = safeRelativePath(inner);
+			} catch {
+				continue;
+			}
+			if (entry.kind === 'symlink') {
+				entries.push({ path: relative, size: 0, kind: 'symlink', stored: false, target: entry.target ?? '' });
+				continue;
+			}
+			total += entry.size;
+			if (total > MAX_TOTAL_BYTES) throw new Error('This repository is too large to read without a workspace.');
+			const stored = entry.content !== null;
+			if (entry.content) {
+				const target = path.join(dir, 'files', relative);
+				const content = entry.content;
+				schedule(ensureDir(path.dirname(target)).then(() => writeFile(target, content)));
+				if (pending.size >= UNPACK_CONCURRENCY) await Promise.race(pending);
+			}
+			entries.push({ path: relative, size: entry.size, kind: 'file', stored });
 		}
-		if (entry.kind === 'symlink') {
-			entries.push({ path: relative, size: 0, kind: 'symlink', stored: false, target: entry.target ?? '' });
-			continue;
-		}
-		total += entry.size;
-		if (total > MAX_TOTAL_BYTES) throw new Error('This repository is too large to read without a workspace.');
-		const stored = entry.content !== null;
-		if (entry.content) {
-			const target = path.join(dir, 'files', relative);
-			await mkdir(path.dirname(target), { recursive: true });
-			await writeFile(target, entry.content);
-		}
-		entries.push({ path: relative, size: entry.size, kind: 'file', stored });
+		await Promise.all(pending);
+		if (firstError !== undefined) throw firstError;
+	} catch (error) {
+		await Promise.all(pending);
+		throw error;
 	}
 	return entries.sort((a, b) => (a.path < b.path ? -1 : 1));
 }

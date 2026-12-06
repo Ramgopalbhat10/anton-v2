@@ -93,7 +93,7 @@ export async function digestResult<T>(
 	const writer = getProviders().text;
 	const model = backgroundModel('webDigest')!;
 	if (text === null || Buffer.byteLength(text) <= limitFor(toolName) || !objective || !writer?.runs(model)) return cut();
-	const task = models.find((info) => info.id === modelFor(conversation).model);
+	const task = models.find((info) => info.id === unrouted(modelFor(conversation).model));
 	if (!digestPays(task, models.find((info) => info.id === unrouted(model)), text.length, Math.min(text.length, limitFor(toolName)) - DIGEST_CHARS)) return cut();
 	try {
 		const effort = textEffort(backgroundReasoning('webDigest'));

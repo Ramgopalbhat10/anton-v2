@@ -89,7 +89,8 @@ async function startSpare(project: Project, taskId: string, branch: string | und
 		await sandbox().stop(acquired.state);
 		return null;
 	}
-	const machine = withEnv(acquired.machine, { ...(await previewEnv(acquired.machine, project)), ...(await envFor(project)) });
+	const [ports, variables] = await Promise.all([previewEnv(acquired.machine, project), envFor(project)]);
+	const machine = withEnv(acquired.machine, { ...ports, ...variables });
 	const marker = spareMarker(taskId, sha);
 	await setUpMachine(machine, project, { marker, branch: base, sha }, acquired.origin === 'image' ? 'image' : 'clone');
 	return { acquired, marker };

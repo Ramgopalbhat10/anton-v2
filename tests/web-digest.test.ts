@@ -112,3 +112,17 @@ test('a digest is written only when it costs less than the tokens it saves on th
 	const gemini = priced(config.model, 0.825, 4.125, 0.083, 0.042);
 	assert.equal(digestPays(gemini, flashLite, 40_000, 22_000), true, 'a cache write listed below input counts as input');
 });
+
+test('routed task model ids resolve pricing for web digest', async () => {
+	const { forgetModelChoice, primeIncognitoModel } = await import('../src/services/tasks/sessions.ts');
+	await primeIncognitoModel('routed-task', { model: `${config.model}#via=anthropic` });
+	try {
+		const long = page(60_000);
+		start('r1', { objective: 'What changed in Flue 2.1' });
+		const digested = await digestResult('routed-task', 'r1', FETCH, result(long), false, MODELS);
+		assert.match(textOf(digested), /^Flue 2\.1 adds interceptors/);
+		assert.equal(prompts.length, 1);
+	} finally {
+		forgetModelChoice('routed-task');
+	}
+});

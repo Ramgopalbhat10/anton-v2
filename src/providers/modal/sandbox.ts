@@ -213,6 +213,23 @@ function fileApi(sandbox: Sandbox): Pick<Machine, 'readFile' | 'writeFile'> {
 }
 
 export function modalMachine(sandbox: Sandbox, files = false): Machine {
+	let tunnelsPromise: Promise<Record<number, { url: string }>> | undefined;
+	const getTunnels = () => {
+		if (!tunnelsPromise) {
+			const pending = (async () => await sandbox.tunnels(10_000))().then(
+				(found) => {
+					if (Object.keys(found).length === 0 && tunnelsPromise === pending) tunnelsPromise = undefined;
+					return found;
+				},
+				() => {
+					if (tunnelsPromise === pending) tunnelsPromise = undefined;
+					return {} as Record<number, { url: string }>;
+				},
+			);
+			tunnelsPromise = pending;
+		}
+		return tunnelsPromise;
+	};
 	return {
 		id: sandbox.sandboxId,
 		root: ROOT,
@@ -246,8 +263,7 @@ export function modalMachine(sandbox: Sandbox, files = false): Machine {
 			}
 		},
 		async previewUrl(port) {
-			const tunnels = await sandbox.tunnels(10_000).catch(() => ({}) as Record<number, { url: string }>);
-			return tunnels[port]?.url ?? null;
+			return (await getTunnels())[port]?.url ?? null;
 		},
 		// A connect token, unlike a preview tunnel, refuses anyone without it; it rides in the query, since a socket cannot send headers.
 		async socketUrl(port) {
