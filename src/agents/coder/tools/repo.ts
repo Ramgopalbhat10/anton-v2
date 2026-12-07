@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { MAX_TODO_REPOS } from '../../../core/space-todos.ts';
 import { setThreadRepos } from '../../../services/projects/thread-repos.ts';
 import { startTodoThreadsIn } from '../../../services/projects/todos.ts';
+import { isPlanning } from '../../../services/tasks/agent-runner.ts';
 
 /** For a thread in a project: the repository it works in, once the user picked or confirmed it. */
 export function useSetRepo(id: string) {
@@ -21,6 +22,7 @@ export function useSetRepo(id: string) {
 				),
 			}),
 			async run({ data }) {
+				if (isPlanning(id)) throw new Error('Plan mode is on: a plan stays on its repository until approved.');
 				const result = await setThreadRepos(id, data.repos, async (todoId, repos, from, sourceThreadId) =>
 					(await startTodoThreadsIn(todoId, repos, from, sourceThreadId)).map(({ id: threadId, title }) => ({ id: threadId, title })),
 				);

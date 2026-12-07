@@ -52,7 +52,7 @@ import { checkReply, stallReminder, startStallCheck } from '../../services/repli
 import { startAwaitingRun } from '../../services/replies/asks.ts';
 import { finishReview, isRequest, noteJoined, noteRequest, startFinishReview } from '../../services/replies/finish-review.ts';
 import { startPassedChecks } from '../../services/replies/passed-checks.ts';
-import { openedThisReply, pushGate, startPushGate, takePushedCheckpoint } from '../../services/replies/push-gate.ts';
+import { openedThisReply, pushGate, startPushGate } from '../../services/replies/push-gate.ts';
 import { prePushReview, startPrePushReview } from '../../services/replies/pre-push-review.ts';
 import { reviewAnswersGate, startReviewAnswers } from '../../services/git/review-answers.ts';
 import { takePinned } from '../../services/replies/compaction-pin.ts';
@@ -143,12 +143,11 @@ function inBackground(id: string, work: Promise<unknown>): void {
 const checkpoints = new Map<string, Promise<void>>();
 
 function queueCheckpoint(id: string): void {
-	const skipCheckpoint = takePushedCheckpoint(id);
 	const next = (checkpoints.get(id) ?? Promise.resolve()).then(async () => {
 		try {
 			const machine = await liveMachine(id);
 			if (machine) {
-				if (!skipCheckpoint) await saveCheckpoint(id, machine);
+				await saveCheckpoint(id, machine);
 				await saveSpaceFiles(machine, id).catch((error: unknown) => logProblem('warn', 'Could not save the project files', error, id));
 			}
 		} catch (error) {
@@ -180,16 +179,17 @@ export function Coder({ id }: AgentProps) {
 	const profile = toolProfileFor(model, config.toolProfile);
 	const prompts = PROMPTS[profile];
 	const [started, setStarted] = usePersistentState('workspace', false);
+	const [planned, setPlanned] = usePersistentState('planned', false);
 	const workspace = started || hasWorkspace(id);
 	const incognito = isIncognitoId(id);
 	const chat = isChat(id) || incognito;
 	const planning = isPlanning(id);
 	const review = reviewTaskFor(id);
-	// One system prompt and one tool list from the first model call to the last.
-	const repoTask = !chat && !planning && !review;
+	// One system prompt and one tool list from the first model call to the last (including Plan -> Execute).
+	const repoTask = !chat && !review;
 	// A repository task gets its sandbox on first use, so its prompt and tools offer it from the start.
 	const sandboxed = repoTask || workspace;
-	watchRepoCheck(id, repoTask && !runsOnHost(id));
+	watchRepoCheck(id, repoTask && !planning && !runsOnHost(id));
 	if (repoTask) useTaskWorkspace(id, profile);
 	else if (workspace) useWorkspace(id, chat, review, profile);
 	else if (!incognito) {
@@ -197,7 +197,7 @@ export function Coder({ id }: AgentProps) {
 		useSnapshotExplorer(id, chat);
 		if (!planning) useStartWorkspace(id, chat, () => setStarted(true));
 	}
-	if (planning) useProposePlan(id);
+	if (planning || planned) useProposePlan(id);
 	// Code mode's repo tools read what the task's own tools read; for a chat or plan, the snapshots until it has a workspace.
 	const scope: ScriptScope = repoTask ? { repo: 'task', mcp: true } : { repo: !workspace && !incognito, mcp: true };
 	const scripts = agentSettingsNow().codeMode && hasScriptTools(id, scope);
@@ -212,8 +212,8 @@ export function Coder({ id }: AgentProps) {
 	useTool(fullResultTool(id));
 	const visual = agentSettingsNow().visualReplies;
 	useAsk(id);
-	// A plan or review stays on the repository it reads.
-	if (project && !planning && !review && !incognito) useSetRepo(id);
+	// A review stays on the repository it reads.
+	if (project && !review && !incognito) useSetRepo(id);
 	const drawing = imagesAvailable() && !incognito;
 	if (drawing) useGenerateImage(id);
 	if (visual !== 'off' && !incognito) {
@@ -253,6 +253,10 @@ export function Coder({ id }: AgentProps) {
 		useAgentStart(async ({ append }) => {
 			const pinned = await takePinned(id, { request: !(delivery.kind === 'user' && isRequest(id, delivery.body)) });
 			if (pinned) append({ kind: 'signal', type: 'reminder', body: pinned });
+			if (isPlanning(id)) {
+				if (!planned) setPlanned(true);
+				append({ kind: 'signal', type: 'reminder', body: PLAN_PROMPT });
+			}
 		});
 		// The checkpoint uses only a running machine: a task stopped or deleted mid-response is never started again for it.
 		useAgentFinish(async ({ response, append, signal }) => {
@@ -376,7 +380,7 @@ export function Coder({ id }: AgentProps) {
 			startReplyClock(id);
 			if (!workspace && !hasWorkspace(id)) void prewarmFor(id, opening.kind === 'user' ? opening.body : null);
 			// Its machine may have stopped since the last reply: start it now, behind the first model call.
-			else if (repoTask) void machineFor(id).catch((error: unknown) => logProblem('warn', 'The sandbox did not start ahead of the agent', error, id));
+			else if (repoTask && !planning) void machineFor(id).catch((error: unknown) => logProblem('warn', 'The sandbox did not start ahead of the agent', error, id));
 			return { startedAt: Date.now() };
 		});
 		useResponseFinish(({ response, metadata }) => {
@@ -408,12 +412,12 @@ export function Coder({ id }: AgentProps) {
 
 	if (chat) {
 		const prompt = workspace ? prompts.chatWorkspace : CHAT_PROMPT;
-		return `${planning ? `${prompt} ${PLAN_PROMPT}` : prompt} ${browsing ? `${BROWSER_HINT} ` : ''}${workspace ? `${COMPUTER_HINT} ` : ''}${scriptHint}${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${visual !== 'off' ? `${APP_HINT} ` : ''}${skillHint(id, workspace)} ${workspace && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(workspace, Boolean(project))}${projectPrompt(project, workspace, true)}`;
+		return `${prompt} ${browsing ? `${BROWSER_HINT} ` : ''}${workspace ? `${COMPUTER_HINT} ` : ''}${scriptHint}${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${visual !== 'off' ? `${APP_HINT} ` : ''}${skillHint(id, workspace)} ${workspace && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(workspace, Boolean(project))}${projectPrompt(project, workspace, true)}`;
 	}
 	const prompt = repoTask ? prompts.task : workspace ? prompts.workspace : READ_ONLY_PROMPT;
 	// At the task's base commit; a plan's or review's sandbox has the runtime read them from its files.
 	const instructions = workspace && !repoTask ? '' : repoInstructionsPrompt(repoInstructionsFor(id));
-	return `${planning ? `${prompt} ${PLAN_PROMPT}` : prompt} ${review ? `${reviewPrompt(review)} ` : ''}${browsing ? `${BROWSER_HINT} ` : ''}${sandboxed ? `${COMPUTER_HINT} ` : ''}${scriptHint}${MENTION_HINT} ${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${REMEMBER_HINT} ${skillHint(id, sandboxed)} ${sandboxed && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(sandboxed, Boolean(project))}${instructions}${memoryPrompt(memoryFor(id))}${projectPrompt(project, sandboxed)}`;
+	return `${prompt} ${review ? `${reviewPrompt(review)} ` : ''}${browsing ? `${BROWSER_HINT} ` : ''}${sandboxed ? `${COMPUTER_HINT} ` : ''}${scriptHint}${MENTION_HINT} ${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${REMEMBER_HINT} ${skillHint(id, sandboxed)} ${sandboxed && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(sandboxed, Boolean(project))}${instructions}${memoryPrompt(memoryFor(id))}${projectPrompt(project, sandboxed)}`;
 }
 
 Coder.durability = { timeoutMs: config.replyTimeoutMs };

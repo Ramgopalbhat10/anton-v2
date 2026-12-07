@@ -1,5 +1,6 @@
 import { isIncognitoId } from '../../core/incognito.ts';
 import { onMainCoder } from '../context/context-usage.ts';
+import { isPlanning } from '../tasks/agent-runner.ts';
 import { requestLines, requestFor } from './finish-review.ts';
 import { changeGate, gate } from './gate-state.ts';
 import { type Todo, todosFor } from './todos.ts';
@@ -26,11 +27,12 @@ const CUT = '[The request goes on past this point; only its start is repeated he
 
 const item = (todo: Todo, index: number) => `${index + 1}. ${todo.content} (${todo.status}${todo.evidence ? `; evidence: ${todo.evidence}` : ''})`;
 
-export function pinnedMessage(request: string | undefined, todos: readonly Todo[] | undefined): string | null {
+export function pinnedMessage(request: string | undefined, todos: readonly Todo[] | undefined, planning = false): string | null {
 	const parts: string[] = [];
 	if (request?.trim()) parts.push(['The request you are working on:', ...requestLines(request, CUT)].join('\n'));
 	if (todos?.length) parts.push(['Your todo list as saved, numbered as update_todos counts items in changes:', ...todos.map(item)].join('\n'));
 	if (!parts.length) return null;
+	if (planning) parts.push('Plan mode is still on: investigate without changing files, and present your plan with propose_plan.');
 	return [
 		'The conversation was just compacted: its older turns are now a summary. What follows is not summarized but exact, as it is kept.',
 		...parts,
@@ -45,5 +47,5 @@ export async function takePinned(id: string, { request = true }: { request?: boo
 		delete state.compacted;
 	});
 	const list = await todosFor(id).catch(() => null);
-	return pinnedMessage(request ? requestFor(id) : undefined, list?.todos);
+	return pinnedMessage(request ? requestFor(id) : undefined, list?.todos, isPlanning(id));
 }

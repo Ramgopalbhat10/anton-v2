@@ -1,7 +1,8 @@
 import { defineTool, useTool } from '@flue/runtime';
 import * as v from 'valibot';
+import { PLAN_WRITE_REFUSAL } from '../../../flue/task-sandbox.ts';
 import { queuePullRequest } from '../../../services/replies/push-gate.ts';
-import { noteWorkspace } from '../../../services/tasks/agent-runner.ts';
+import { isPlanning, noteWorkspace } from '../../../services/tasks/agent-runner.ts';
 import { mergeBaseBranch } from '../../../services/git/base-merge.ts';
 import { answerReviewComment, readReviewThreads } from '../../../services/git/review-answers.ts';
 import { VERDICTS } from '../../../core/review-follow-up.ts';
@@ -18,6 +19,7 @@ export function useOpenPullRequest(id: string) {
 				body: v.pipe(v.string(), v.description('What changed and why, in markdown')),
 			}),
 			async run({ data }) {
+				if (isPlanning(id)) throw new Error(PLAN_WRITE_REFUSAL);
 				return { output: await queuePullRequest(id, data) };
 			},
 		}),
@@ -33,6 +35,7 @@ export function useMergeBaseBranch(id: string) {
 				'Commit your own changes first. Conflicts are left in the files for you to resolve, git add and commit; then call open_pull_request.',
 			input: v.object({}),
 			async run() {
+				if (isPlanning(id)) throw new Error(PLAN_WRITE_REFUSAL);
 				// It changes the files, so the task's reads come from its sandbox from now on.
 				noteWorkspace(id);
 				return { output: await mergeBaseBranch(id) };

@@ -262,3 +262,43 @@ test("a model pi knows is priced from OpenRouter's live list, keeping pi's wire 
 	assert.deepEqual(model.cost, live.price);
 	assert.equal(model.contextWindow, 1_050_000, "pi's own entry, not the live one's");
 });
+
+test('OpenRouter requests send x-session-id affinity headers and OpenAI models also set prompt_cache_key without 24h retention', async () => {
+	const models = createModels();
+	const openaiLive = { ...routed, id: 'openrouter/openai/gpt-5.6-luna' };
+	const otherLive = { ...routed, id: 'openrouter/lab/model' };
+	models.setProvider(liveOpenRouterProvider(() => [openaiLive, otherLive], async () => 'sk-or-key'));
+	const bodies: Array<Record<string, unknown>> = [];
+	const seen = stubFetch({
+		[`${API}/chat/completions`]: async (request) => {
+			bodies.push(await request.json() as Record<string, unknown>);
+			const chunk = (body: object) => `data: ${JSON.stringify(body)}\n\n`;
+			return new Response(
+				[
+					chunk({ id: 'c1', object: 'chat.completion.chunk', created: 0, model: String(bodies.at(-1)?.model ?? ''), choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' } }] }),
+					chunk({ id: 'c1', object: 'chat.completion.chunk', created: 0, model: String(bodies.at(-1)?.model ?? ''), choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+					'data: [DONE]\n\n',
+				].join(''),
+				{ headers: { 'Content-Type': 'text/event-stream' } },
+			);
+		},
+	});
+	const context = { systemPrompt: 'Be brief.', messages: [{ role: 'user' as const, content: 'hi', timestamp: 0 }] };
+	const openaiModel = models.getModel('openrouter', 'openai/gpt-5.6-luna')!;
+	const otherModel = models.getModel('openrouter', 'lab/model')!;
+	const longSession = `sess-${'x'.repeat(80)}`;
+
+	await models.completeSimple(openaiModel, context, { sessionId: longSession });
+	await models.completeSimple(otherModel, context, { sessionId: 'sess-123' });
+	await models.completeSimple(openaiModel, context, { sessionId: 'sess-123', cacheRetention: 'none' });
+
+	assert.equal(seen[0].headers.get('x-session-id'), longSession);
+	assert.equal(bodies[0].prompt_cache_key, Array.from(longSession).slice(0, 64).join(''));
+	assert.equal('prompt_cache_retention' in bodies[0], false);
+
+	assert.equal(seen[1].headers.get('x-session-id'), 'sess-123');
+	assert.equal('prompt_cache_key' in bodies[1], false);
+
+	assert.equal(seen[2].headers.get('x-session-id'), null);
+	assert.equal('prompt_cache_key' in bodies[2], false);
+});

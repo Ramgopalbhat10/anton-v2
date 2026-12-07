@@ -2,6 +2,8 @@ import { defineSubagent, defineTool, useSubagent, useTool } from '@flue/runtime'
 import * as v from 'valibot';
 import { newTally } from '../../../services/models/decisions.ts';
 import { mayBeIrreversible } from '../../../services/browser/browser-autopilot.ts';
+import { hasWorkspace, isPlanning } from '../../../services/tasks/agent-runner.ts';
+import { PLAN_SANDBOX_REFUSAL } from '../../../flue/task-sandbox.ts';
 import { machineFor } from '../../../services/sandbox/workspace.ts';
 import {
 	act,
@@ -54,6 +56,7 @@ function computerTool(id: string) {
 			screenshot: v.optional(v.pipe(v.string(), v.description('Save a screenshot after the step, under this short name'))),
 		}),
 		async run({ data, toolCallId, signal }) {
+			if (isPlanning(id) && !hasWorkspace(id)) return { output: PLAN_SANDBOX_REFUSAL };
 			const { target, to, question, confirm, screenshot, ...step } = data;
 			let givenUp = false;
 			const controller = new AbortController();

@@ -5,6 +5,8 @@ import { decide, hasDecisionModel, newTally, type Tally, yesOf } from '../../../
 import { autopilot, IRREVERSIBLE, MAX_ACTIONS, mayBeIrreversible, outcomeNote } from '../../../services/browser/browser-autopilot.ts';
 import { codeReport, RUN_MS } from '../../../services/browser/browser-run.ts';
 import { browserPrompt, browserToolDescription } from '../../../services/browser/browser-tool-text.ts';
+import { hasWorkspace, isPlanning } from '../../../services/tasks/agent-runner.ts';
+import { PLAN_SANDBOX_REFUSAL } from '../../../flue/task-sandbox.ts';
 import { machineFor } from '../../../services/sandbox/workspace.ts';
 import { browseOnComputer } from '../../../services/browser/computer.ts';
 import { agentBrowse, askTheUser, dropAgentDriver } from '../../../services/browser/live-browser.ts';
@@ -62,6 +64,9 @@ function browserTool(id: string, places: BrowserPlace[]) {
 			const opens = rest.action === 'open' || (rest.action === 'do' && Boolean(rest.url));
 			const local = opens && isLocalAddress(rest.url);
 			const place: BrowserPlace = chosen ?? (local && places.includes('sandbox') ? 'sandbox' : opens ? places[0] : (lastPlace.get(id) ?? places[0]));
+			if (place === 'sandbox' && isPlanning(id) && !hasWorkspace(id)) {
+				return { output: PLAN_SANDBOX_REFUSAL };
+			}
 			if (place === 'panel' && local) {
 				return { output: { problem: `The Browser panel cannot reach the sandbox's ${rest.url}. ${places.includes('sandbox') ? 'Use "in": "sandbox" for it.' : 'The sandbox is not running; ask the coding agent to start it and run the dev server.'}` } };
 			}

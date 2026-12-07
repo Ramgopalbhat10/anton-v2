@@ -55,3 +55,42 @@ test('sandbox FS helpers run with plain: true while exec keeps the login shell',
 		[true, true, true, true, true, undefined],
 	);
 });
+
+test('taskSandbox refuses mutations and execs while Plan mode is on without waking the machine', async () => {
+	const { PLAN_SANDBOX_REFUSAL, PLAN_WRITE_REFUSAL, taskSandbox } = await import('../src/flue/task-sandbox.ts');
+	let machineCalls = 0;
+	let packagedReads = 0;
+	const fake = {
+		exec: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
+		readFile: async (target: string) => {
+			packagedReads += 1;
+			return `skill:${target}`;
+		},
+		readFileBuffer: async () => new Uint8Array([1, 2]),
+		writeFile: async () => undefined,
+		stat: async () => ({ isFile: true, isDirectory: false, isSymbolicLink: false, size: 0, mtime: new Date() }),
+		exists: async () => false,
+		readdir: async () => [],
+		mkdir: async () => undefined,
+		rm: async () => undefined,
+	};
+	const sandbox = taskSandbox(
+		'/work/repo',
+		async () => {
+			machineCalls += 1;
+			return fake as never;
+		},
+		{ canWrite: () => false, canExec: () => false },
+	);
+	await assert.rejects(() => sandbox.writeFile('src/a.ts', 'x'), new RegExp(PLAN_WRITE_REFUSAL));
+	await assert.rejects(() => sandbox.mkdir('dir'), new RegExp(PLAN_WRITE_REFUSAL));
+	await assert.rejects(() => sandbox.rm('src/a.ts'), new RegExp(PLAN_WRITE_REFUSAL));
+	await assert.rejects(() => sandbox.readFile('src/a.ts'), new RegExp(PLAN_WRITE_REFUSAL));
+	await assert.rejects(() => sandbox.readFileBuffer('src/a.ts'), new RegExp(PLAN_WRITE_REFUSAL));
+	await assert.rejects(() => sandbox.exec('npm test'), new RegExp(PLAN_SANDBOX_REFUSAL));
+	assert.equal(machineCalls, 0);
+
+	assert.equal(await sandbox.readFile('/.flue/packaged-skills/pdf/SKILL.md'), 'skill:/.flue/packaged-skills/pdf/SKILL.md');
+	assert.equal(machineCalls, 1);
+	assert.equal(packagedReads, 1);
+});

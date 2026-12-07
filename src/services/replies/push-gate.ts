@@ -19,7 +19,7 @@ export type Opened = { url: string; title: string };
 
 type Deps = {
 	prepare: (id: string, input: QueuedPullRequest) => Promise<void>;
-	open: (id: string, input: QueuedPullRequest) => Promise<string>;
+	open: (id: string, input: QueuedPullRequest, options?: { checkpoint?: boolean }) => Promise<string>;
 	fail: (id: string, message: string | null) => Promise<void>;
 };
 
@@ -33,8 +33,6 @@ const defaults: Deps = {
 
 /** What the reply in hand pushed, for its message's pull request card. */
 const opened = new Map<string, Opened>();
-/** Replies whose `openPullRequest` call already ran `saveCheckpoint` right before ending. */
-const checkpointed = new Set<string>();
 
 export async function queuePullRequest(id: string, input: QueuedPullRequest, deps: Deps = defaults): Promise<string> {
 	await deps.prepare(id, input);
@@ -53,7 +51,6 @@ export async function queuePullRequest(id: string, input: QueuedPullRequest, dep
 
 export function startPushGate(id: string): void {
 	opened.delete(id);
-	checkpointed.delete(id);
 	changeGate(id, (state) => {
 		state.pushTries = 0;
 	});
@@ -65,8 +62,8 @@ export async function pushGate(id: string, deps: Deps = defaults): Promise<strin
 	const queued = gate(id).pullRequest;
 	if (!queued) return null;
 	try {
-		const url = await deps.open(id, queued);
-		checkpointed.add(id);
+		// Coder's queueCheckpoint runs asynchronously after pushGate so the PR push doesn't block on checkpointing.
+		const url = await deps.open(id, queued, { checkpoint: false });
 		const failedBefore = gate(id).pushFailed;
 		changeGate(id, (state) => {
 			state.pullRequest = undefined;
@@ -101,4 +98,3 @@ export async function pushGate(id: string, deps: Deps = defaults): Promise<strin
 }
 
 export const openedThisReply = (id: string): Opened | undefined => opened.get(id);
-export const takePushedCheckpoint = (id: string): boolean => checkpointed.delete(id);

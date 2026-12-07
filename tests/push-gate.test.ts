@@ -8,7 +8,7 @@ const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-push-gate-'));
 process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-const { openedThisReply, pushGate, queuePullRequest, startPushGate, takePushedCheckpoint } = await import('../src/services/replies/push-gate.ts');
+const { openedThisReply, pushGate, queuePullRequest, startPushGate } = await import('../src/services/replies/push-gate.ts');
 const { gate, loadGate, restartGates } = await import('../src/services/replies/gate-state.ts');
 const { InvalidInputError } = await import('../src/core/errors.ts');
 const { insertSession } = await import('../src/db/sessions.ts');
@@ -19,17 +19,18 @@ for (const id of ['p1', 'p2', 'p3', 'p4'])
 	await insertSession({ id, projectId: project.id, title: 'T', model: 'x', reasoning: null, branch: `anton/${id}`, baseBranch: 'main', baseSha: 'abc', planMode: false });
 
 function fakeHost(failures: Error[] = []) {
-	const calls = { prepared: 0, pushed: [] as Array<{ title: string; body: string }>, failed: [] as Array<string | null> };
+	const calls = { prepared: 0, pushed: [] as Array<{ title: string; body: string }>, openOptions: [] as Array<{ checkpoint?: boolean } | undefined>, failed: [] as Array<string | null> };
 	return {
 		calls,
 		deps: {
 			prepare: async () => {
 				calls.prepared += 1;
 			},
-			open: async (_id: string, input: { title: string; body: string }) => {
+			open: async (_id: string, input: { title: string; body: string }, options?: { checkpoint?: boolean }) => {
 				const failure = failures.shift();
 				if (failure) throw failure;
 				calls.pushed.push(input);
+				calls.openOptions.push(options);
 				return 'https://github.com/acme/demo/pull/9';
 			},
 			fail: async (_id: string, message: string | null) => {
@@ -42,28 +43,19 @@ function fakeHost(failures: Error[] = []) {
 test('open_pull_request only commits; the branch is pushed once, when the reply ends, with the latest title', async () => {
 	const host = fakeHost();
 	startPushGate('p1');
-	assert.equal(takePushedCheckpoint('p1'), false, 'nothing pushed yet');
 	assert.match(await queuePullRequest('p1', { title: 'First', body: 'a' }, host.deps), /when your reply ends/);
 	assert.match(await queuePullRequest('p1', { title: 'Restore the icon', body: 'b' }, host.deps), /title and description replaced/);
 	assert.equal(host.calls.prepared, 2);
 	assert.equal(host.calls.pushed.length, 0, 'nothing is pushed while the reply runs');
 	assert.equal(await pushGate('p1', host.deps), null);
 	assert.deepEqual(host.calls.pushed, [{ title: 'Restore the icon', body: 'b' }]);
+	assert.deepEqual(host.calls.openOptions, [{ checkpoint: false }]);
 	assert.deepEqual(openedThisReply('p1'), { url: 'https://github.com/acme/demo/pull/9', title: 'Restore the icon' });
-	assert.equal(takePushedCheckpoint('p1'), true, 'marked checkpointed once after push');
-	assert.equal(takePushedCheckpoint('p1'), false, 'consumed once');
 	// Ending again pushes nothing more.
 	assert.equal(await pushGate('p1', host.deps), null);
 	assert.equal(host.calls.pushed.length, 1);
-	assert.equal(takePushedCheckpoint('p1'), false);
 	startPushGate('p1');
 	assert.equal(openedThisReply('p1'), undefined);
-
-	// startPushGate clears an unconsumed marker at the start of the next reply.
-	await queuePullRequest('p1', { title: 'Next', body: '' }, host.deps);
-	assert.equal(await pushGate('p1', host.deps), null);
-	startPushGate('p1');
-	assert.equal(takePushedCheckpoint('p1'), false);
 });
 
 test('a reply that queued no pull request pushes nothing', async () => {

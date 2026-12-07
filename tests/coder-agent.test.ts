@@ -259,7 +259,7 @@ test('Coder runs suites as background jobs wherever its prompt names them, and s
 
 test('Coder runs the repository’s check only for a repository task in its sandbox, tells news with a command’s result, and waits for it at the end of a reply', () => {
 	const source = coder('index.ts');
-	assert.match(source, /watchRepoCheck\(id, repoTask && !runsOnHost\(id\)\);/);
+	assert.match(source, /watchRepoCheck\(id, repoTask && !planning && !runsOnHost\(id\)\);/);
 	// After the jobs gate, before the finish review; reset with each reply; a stopped reply stops its check.
 	const gates = source.slice(source.indexOf('useAgentFinish(async'), source.indexOf('queueCheckpoint(id);\n\t\t\t// What the reply leaves'));
 	assert.ok(gates.indexOf('jobsGate(') < gates.indexOf('checkGate('));
@@ -276,4 +276,17 @@ test('a subagent on its own model has its summary written by that model at the e
 	assert.match(helper, /choice\.model\.startsWith\('claude-code\/'\) \? compactionFor\(choice\.model\) : \{ reasoning: COMPACTION_SUMMARY_EFFORT \}/);
 	// A subagent on the task's model takes the task's compaction, as before.
 	assert.match(helper, /if \(!choice\) return subagent;/);
+});
+
+test('Coder keeps system prompt and repo tools stable across Plan -> Execute and delivers PLAN_PROMPT as a turn signal', () => {
+	const source = coder('index.ts');
+	const body = source.slice(source.indexOf('export function Coder'));
+	assert.match(source, /const \[planned, setPlanned\] = usePersistentState\('planned', false\);/);
+	assert.match(source, /const repoTask = !chat && !review;/);
+	assert.match(source, /if \(planning \|\| planned\) useProposePlan\(id\);/);
+	assert.match(source, /if \(project && !review && !incognito\) useSetRepo\(id\);/);
+	assert.match(source, /append\(\{ kind: 'signal', type: 'reminder', body: PLAN_PROMPT \}\);/);
+	const returnPart = body.slice(body.indexOf('if (incognito) {\n\t\treturn'));
+	assert.doesNotMatch(returnPart, /PLAN_PROMPT/, 'PLAN_PROMPT must not sit inside the cached system prompt');
+	assert.match(coder('tools/plan.ts'), /if \(!isPlanning\(id\)\)/);
 });

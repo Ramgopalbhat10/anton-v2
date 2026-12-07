@@ -387,7 +387,14 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 			});
 			return covered ? null : selfCheck(request, passed());
 		}
-		if (review.reviews >= MAX_REVIEWS + review.extra) return null;
+		if (review.reviews >= MAX_REVIEWS + review.extra || signal?.aborted) return null;
+		// A small diff the fast decision model is sure covers the request skips the slower full LLM review.
+		if (await deps.covers?.(id, request, patch, signal)) {
+			if (signal?.aborted) return null;
+			changeGate(id, remember);
+			return null;
+		}
+		if (signal?.aborted) return null;
 		// A file whose diff is not the one the reply found, or that it did not have, is the reply's own; on a task's first reply, every file.
 		const before = review.startFiles;
 		const changed = (path: string) => !before?.[path] || before[path] !== files[path];

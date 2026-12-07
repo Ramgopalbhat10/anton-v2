@@ -425,3 +425,21 @@ test('a Reply check model that fails leaves the agent its own check, once', asyn
 	assert.equal(await finishReview('hf', edit, undefined, { ...deps(`${DIFF}+z\n`), checker: () => 'openrouter/helper' }), null);
 	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: writer });
 });
+
+test('when a writer runs, a small diff that coversRequest approves skips writer.write without consuming a review slot', async () => {
+	asked = [];
+	answer = 'MISSING: fallback';
+	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: writer });
+	noteRequest('fc', 'Make the scroller padding pb-5.');
+	startFinishReview('fc');
+	assert.equal(await finishReview('fc', edit, undefined, { patch: async () => DIFF, covers: async () => true }), null);
+	assert.equal(asked.length, 0, 'fast-path skipped writer.write');
+	// Same diff already remembered.
+	assert.equal(await finishReview('fc', edit, undefined, { patch: async () => DIFF, covers: async () => false }), null);
+	assert.equal(asked.length, 0);
+	// New diff where coversRequest is unsure still gets full MAX_REVIEWS writer calls.
+	for (let n = 1; n <= MAX_REVIEWS; n += 1) {
+		assert.match((await finishReview('fc', edit, undefined, { patch: async () => `${DIFF}+change-${n}\n`, covers: async () => false })) ?? '', /fallback/);
+	}
+	assert.equal(asked.length, MAX_REVIEWS);
+});

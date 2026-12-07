@@ -67,6 +67,12 @@ test('a request is measured in parts: the skills list apart from the rest of the
 	assert.ok(parts.mcpTools > parts.tools, 'two MCP tools against one of its own');
 	assert.ok(parts.messages > 0);
 	assert.deepEqual(measureRequest({ systemPrompt: 'Plain', messages: [] }).skills, 0);
+
+	const withImage = measureRequest({
+		systemPrompt: 'Plain',
+		messages: [{ role: 'user', content: [{ type: 'text', text: 'Look at this' }, { type: 'image', data: 'A'.repeat(400_000), mimeType: 'image/png' }] }],
+	});
+	assert.ok(withImage.messages > 1_600 && withImage.messages < 2_000, `expected IMAGE_TOKENS instead of base64 chars, got ${withImage.messages}`);
 });
 
 test('the parts are scaled to the count the provider gave, in whole tokens that add up exactly', () => {

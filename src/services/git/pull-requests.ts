@@ -35,7 +35,7 @@ export async function preparePullRequest(id: string, input: { title: string }): 
 }
 
 /** Pushes through the host's API with Anton's own credentials, so they never enter the agent's machine. */
-export async function openPullRequest(id: string, input: { title: string; body: string }): Promise<string> {
+export async function openPullRequest(id: string, input: { title: string; body: string }, options: { checkpoint?: boolean } = {}): Promise<string> {
 	let session = await getSessionRecord(id);
 	if (session && !session.projectId) throw new InvalidInputError('A chat has no repository to open a pull request on.');
 	const project = session && (await getProject(session.projectId));
@@ -74,7 +74,7 @@ export async function openPullRequest(id: string, input: { title: string; body: 
 	announce({ kind: 'task', id, what: 'pr-metadata' });
 	// Its checks start now; the card follows them closely rather than on the next slow round.
 	watchPullRequest(id);
-	await saveCheckpoint(id, machine);
+	if (options.checkpoint !== false) await saveCheckpoint(id, machine);
 	reviewAfterPush(id);
 	return url;
 }
