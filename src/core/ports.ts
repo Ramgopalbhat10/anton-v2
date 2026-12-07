@@ -131,9 +131,9 @@ export type CommitData = {
 	changes: TreeChange[];
 };
 
-export type CommitSource = { commit(sha: string): Promise<CommitData>; blob(sha: string): Promise<Uint8Array> };
+export type CommitSource = { commit(sha: string): Promise<CommitData>; blob(sha: string): Promise<Uint8Array>; blobs?(shas: string[]): Promise<Map<string, Uint8Array>> };
 
-export type PushInput = { repo: string; branch: string; head: string; commits: string[]; source: CommitSource };
+export type PushInput = { repo: string; branch: string; head: string; commits: string[]; source: CommitSource; remoteHead?: string | null };
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed';
 

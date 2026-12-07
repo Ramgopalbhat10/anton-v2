@@ -1,5 +1,5 @@
 import { announce } from '../../core/changes.ts';
-import { noteReviewerRun } from '../replies/reviewer-runs.ts';
+import { noteReviewerRun, noteReviewerToolCall } from '../replies/reviewer-runs.ts';
 import { unrouted } from '../../core/model-route.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { logProblem } from '../../core/log.ts';
@@ -147,7 +147,8 @@ export function recordSubagentEvent(event: Event): void {
 	if (!event.instanceId) return;
 	if (event.type === 'task_start' && event.agent === 'reviewer') noteReviewerRun(event.instanceId);
 	if (event.type === 'tool_start' && event.toolName === 'task' && event.toolCallId) {
-		const args = (event.args ?? {}) as { prompt?: unknown; description?: unknown };
+		const args = (event.args ?? {}) as { agent?: unknown; prompt?: unknown; description?: unknown };
+		if (args.agent === 'reviewer') noteReviewerToolCall(event.instanceId, event.toolCallId);
 		if (typeof args.prompt === 'string') {
 			delegating.set(delegation(event.instanceId, args.prompt), { toolCallId: event.toolCallId, description: typeof args.description === 'string' ? args.description : null });
 			// A call that never starts a run (an agent not on offer) is not kept for long.

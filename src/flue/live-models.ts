@@ -138,7 +138,14 @@ function toVercelModel(info: ModelInfo, catalog: readonly VercelModel[]): Vercel
 	const id = info.id.slice('vercel/'.length);
 	const known = catalog.find((model) => model.id === id);
 	const reasoning = info.reasoning.length > 0;
-	if (known) return { ...known, cost: info.price, contextWindow: info.contextLength || known.contextWindow };
+	if (known) {
+		return {
+			...known,
+			cost: info.price,
+			contextWindow: info.contextLength || known.contextWindow,
+			compat: { ...known.compat, sendSessionAffinityHeaders: true },
+		};
+	}
 	// A model newer than pi's catalog borrows the wire quirks of its vendor's latest known model.
 	const sibling = catalog.findLast((model) => model.id.startsWith(`${id.split('/')[0]}/`) && model.reasoning === reasoning);
 	return {
@@ -154,7 +161,7 @@ function toVercelModel(info: ModelInfo, catalog: readonly VercelModel[]): Vercel
 		cost: info.price,
 		contextWindow: info.contextLength,
 		maxTokens: info.maxOutput ?? 32_768,
-		...(sibling?.compat ? { compat: sibling.compat } : {}),
+		compat: { ...sibling?.compat, sendSessionAffinityHeaders: true },
 	};
 }
 

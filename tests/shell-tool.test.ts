@@ -232,3 +232,47 @@ test('bash strips ANSI escapes and CR redraws in tool output while keeping raw b
 	assert.match(long.text, /^ERR\nfinal\n1\n/);
 	assert.match(readFileSync(long.details.output!, 'utf8'), /\x1b\[31mERR\x1b\[0m/);
 });
+
+test('bash cleans ANSI and CR redraws BEFORE deciding whether to truncate at 16KB', async () => {
+	// 1) 40KB raw progress redraws collapsing to ~2KB clean text comes back whole without truncation.
+	const progress = await run(
+		`node -e "for (let i = 1; i <= 50; i++) { for (let p = 0; p < 80; p++) process.stdout.write('\\x1b[33mstep ' + i + ' ' + p + '%\\x1b[0m\\r'); console.log('\\x1b[32mstep ' + i + ' done\\x1b[0m'); }"`,
+	);
+	assert.equal(progress.details.output, undefined, 'cleaned output <= 16KB is not treated as truncated');
+	assert.doesNotMatch(progress.text, /cut here/);
+	assert.doesNotMatch(progress.text, /\x1b\[/);
+	assert.match(progress.text, /^step 1 done\nstep 2 done/);
+	assert.match(progress.text, /step 49 done\nstep 50 done$/);
+
+	// 2) ~55KB raw ANSI output collapsing to ~20KB clean text is truncated on clean boundaries while keeping log path.
+	const mediumClean = await run(
+		`node -e "for (let i = 1; i <= 420; i++) console.log('\\x1b[38;5;196;1mline ' + String(i).padStart(4, '0') + ': ' + 'x'.repeat(40) + '\\x1b[0m');"`,
+	);
+	assert.ok(mediumClean.details.output, 'cleaned output still > 16KB keeps raw log path');
+	assert.match(mediumClean.text, /^line 0001: x{40}\nline 0002:/);
+	assert.match(mediumClean.text, /cut here\. The whole output is in /);
+	assert.match(mediumClean.text, /\nline 0419: x{40}\nline 0420: x{40}$/);
+	assert.doesNotMatch(mediumClean.text, /\x1b\[/);
+
+	// 3) >256KB ANSI output uses expanded raw head/tail window so cleaned head+tail remain substantial.
+	const hugeClean = await run(
+		`node -e "for (let i = 1; i <= 3500; i++) console.log('\\x1b[38;5;196;1m' + 'y'.repeat(65) + ' ' + String(i).padStart(4, '0') + '\\x1b[0m');"`,
+	);
+	assert.ok(hugeClean.details.output);
+	assert.doesNotMatch(hugeClean.text, /\x1b\[/);
+	assert.match(hugeClean.text, /^y{65} 0001\n/);
+	assert.match(hugeClean.text, /\ny{65} 3500$/);
+
+	// 4) Fallback (!ending) cleans ANSI/CR before cutting.
+	const fallback = shellResult(
+		'noisy',
+		{ stdout: `${'\x1b[36maaa\x1b[0m\r\x1b[32mbbb\x1b[0m\n'.repeat(1200)}tail line\n`, stderr: '', exitCode: 0 },
+		{ file: '/tmp/raw.log', nonce: '__missing__' },
+		10,
+		false,
+	);
+	const fallbackText = (fallback.content[0] as { text: string }).text;
+	assert.equal(fallback.details.output, '/tmp/raw.log', 'missing ending keeps run.file reference');
+	assert.doesNotMatch(fallbackText, /aaa|cut here|\x1b\[/);
+	assert.match(fallbackText, /\ntail line$/);
+});

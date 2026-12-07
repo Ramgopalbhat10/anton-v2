@@ -7,10 +7,12 @@ import { skillFolder } from '../services/settings/plugins.ts';
 import { digestResult, WEB_TOOLS } from '../services/context/web-digest.ts';
 import { onMainCoder } from '../services/context/context-usage.ts';
 import { takePinned } from '../services/replies/compaction-pin.ts';
+import { withModelSession } from '../services/context/context-prune.ts';
 import { elapsedNote } from '../services/replies/reply-clock.ts';
 import { todoNudge } from '../services/replies/todos.ts';
 import { jobNotice } from '../services/sandbox/background-jobs.ts';
 import { checkNotice } from '../services/sandbox/repo-check.ts';
+import { claimReviewerToolCall } from '../services/replies/reviewer-runs.ts';
 import { modelFor } from '../services/tasks/sessions.ts';
 
 /** A subagent's runs in a session of its own under a task id, a tool's harness in a scope of its own. */
@@ -29,11 +31,18 @@ const ACP_RAW_FS_TOOLS = new Set(['read', 'write']);
  * subagents' answers alike. A subagent has no `read_full_result`, so its long results keep their start and end.
  */
 export function toolResultCutInterceptor<T>(operation: FlueExecutionOperation, ctx: FlueExecutionContext, next: () => Promise<T>): Promise<T> {
+	if (operation.type === 'model' && ctx.instanceId) return withModelSession(ctx.instanceId, next);
 	if (operation.type !== 'tool') return next();
 	const { toolCallId, toolName } = operation;
 	const subagent = Boolean(ctx.instanceId && ctx.taskId);
 	if (!subagent && !isOwnConversation(ctx)) return next();
 	const deliver = async (): Promise<T> => {
+		if (!subagent && toolName === 'task' && !claimReviewerToolCall(ctx.instanceId!, toolCallId)) {
+			return {
+				content: [{ type: 'text', text: 'The reviewer already ran once in this reply; do not start it again. End your reply so Anton pushes your changes.' }],
+				details: { agent: 'reviewer', skipped: true },
+			} as T;
+		}
 		if (WEB_TOOLS.has(toolName)) return digestResult(ctx.instanceId!, toolCallId, toolName, await next(), subagent) as Promise<T>;
 		// A skill comes whole but for its file list, or in sections to read on from; a subagent's is never cut.
 		// Its files are copied into the sandbox in the background as it starts; a skill in use waits for them.

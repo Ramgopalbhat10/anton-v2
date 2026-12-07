@@ -246,6 +246,12 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS space_todo_handoffs_todo ON space_todo_handoffs (todo_id)`,
 		`CREATE INDEX IF NOT EXISTS space_repos_project ON space_repos (project_id)`,
 	],
+	// 60: context pruning and adaptive 1h prompt-cache state across server restarts.
+	[
+		`CREATE TABLE IF NOT EXISTS prune_state (session_key TEXT PRIMARY KEY, session_id TEXT, state_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS prune_state_updated ON prune_state (updated_at)`,
+		`CREATE INDEX IF NOT EXISTS prune_state_session ON prune_state (session_id)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

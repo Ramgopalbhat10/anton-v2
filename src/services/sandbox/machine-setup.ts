@@ -3,7 +3,7 @@ import { CommandError, quote, run, text } from '../../core/shell.ts';
 import type { Project } from '../../core/types.ts';
 import { DEFAULT_PREVIEW_PORTS } from '../../db/projects.ts';
 import { getProviders } from '../../providers/index.ts';
-import { checkoutTaskBranch, cloneRepo, initScratch, repoDir } from '../git/git.ts';
+import { checkoutTaskBranch, cloneAndCheckoutTaskBranch, initScratch, repoDir } from '../git/git.ts';
 import { logProblem } from '../../core/log.ts';
 import { resourcesFrom, type SandboxSettings } from './sandbox-settings.ts';
 
@@ -67,13 +67,12 @@ async function finishSetup(machine: Machine, project: Project, marker: string): 
 /** The marker goes last, so a machine with it is fully set up. Git credentials are used only here, before any agent or terminal has the machine. */
 export async function setUpMachine(machine: Machine, project: Project | null, target: SetupTarget, from: SetupFrom): Promise<boolean> {
 	if (!project || from === 'scratch') {
-		await initScratch(machine);
-		await run(machine, writeReadyCommand(machine, target.marker), { plain: true });
+		await initScratch(machine, writeReadyCommand(machine, target.marker));
 		return false;
 	}
 	const { git } = getProviders();
-	if (from === 'clone') await cloneRepo(machine, git.cloneUrl(project.repoFullName), git.gitAuthEnv());
-	await checkoutTaskBranch(machine, target.branch, target.sha, git.gitAuthEnv());
+	if (from === 'clone') await cloneAndCheckoutTaskBranch(machine, git.cloneUrl(project.repoFullName), target.branch, target.sha, git.gitAuthEnv());
+	else await checkoutTaskBranch(machine, target.branch, target.sha, git.gitAuthEnv());
 	return finishSetup(machine, project, target.marker);
 }
 

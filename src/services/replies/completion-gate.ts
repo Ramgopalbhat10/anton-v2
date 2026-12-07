@@ -53,11 +53,13 @@ const NEEDS_USER = new RegExp(
 );
 
 type Call = { tool: string };
+export type CompletionEvaluation = { verdict: boolean; steps: number };
 export type GateContext = {
 	chat: boolean;
 	/** A chat without a sandbox only answered and is never sent back. */
 	workspace: boolean;
 	signal?: AbortSignal;
+	evaluation?: Promise<CompletionEvaluation | null>;
 };
 type Deps = {
 	patch: (id: string) => Promise<string | null>;
@@ -135,8 +137,7 @@ export function carryOn(elapsed: number | null, limitMs: number, open: number): 
 	);
 }
 
-/** Never on `ask` or `propose_plan`, an aborted reply, an incognito chat or a chat without a sandbox. Plan mode and review tasks are left out by the caller. */
-export async function completionGate(id: string, calls: readonly Call[], context: GateContext, deps: Partial<Deps> = {}): Promise<string | null> {
+export async function evaluateCompletion(id: string, calls: readonly Call[], context: GateContext, deps: Partial<Deps> = {}): Promise<CompletionEvaluation | null> {
 	const d = { ...defaults, ...deps };
 	const { chat, workspace, signal } = context;
 	if (signal?.aborted || isIncognitoId(id) || (chat && !workspace)) return null;
@@ -156,7 +157,27 @@ export async function completionGate(id: string, calls: readonly Call[], context
 		const worked = calls.some((call) => WORK_TOOLS.has(call.tool));
 		const verdict = (await undoneByModel(id, d.request(id), text, steps, d.reviewed(id), signal)) ?? undoneByRule(text, steps.length, d.reminded(id), worked);
 		if (!verdict || signal?.aborted) return null;
+		return { verdict: true, steps: steps.length };
+	} catch (error) {
+		if (!signal?.aborted) logProblem('warn', 'Could not check whether the reply finished its work', error, id);
+		return null;
+	}
+}
+
+/** Never on `ask` or `propose_plan`, an aborted reply, an incognito chat or a chat without a sandbox. Plan mode and review tasks are left out by the caller. */
+export async function completionGate(id: string, calls: readonly Call[], context: GateContext, deps: Partial<Deps> = {}): Promise<string | null> {
+	const d = { ...defaults, ...deps };
+	const { chat, workspace, signal, evaluation } = context;
+	if (signal?.aborted || isIncognitoId(id) || (chat && !workspace)) return null;
+	if (endsOnUser(id, calls)) return null;
+	const evaluated = evaluation ? await evaluation : await evaluateCompletion(id, calls, context, deps);
+	if (!evaluated?.verdict || signal?.aborted) return null;
+	try {
+		await loadGate(id);
+		const round = gate(id).round;
+		if (round && round.rounds >= MAX_ROUNDS) return null;
 		const mark = chat ? `calls:${calls.filter((call) => SANDBOX_TOOLS.has(call.tool)).length}` : `diff:${createHash('sha256').update((await d.patch(id))?.trim() ?? '').digest('hex')}`;
+		if (signal?.aborted) return null;
 		// A round that changed nothing will not be followed by one that does.
 		if (round && round.mark === mark) return null;
 		const next = { rounds: (round?.rounds ?? 0) + 1, mark, seen: d.messages(id) };
@@ -164,7 +185,7 @@ export async function completionGate(id: string, calls: readonly Call[], context
 			state.round = next;
 		});
 		reopenFinishReview(id);
-		return carryOn(d.elapsed(id), d.limitMs, steps.length);
+		return carryOn(d.elapsed(id), d.limitMs, evaluated.steps);
 	} catch (error) {
 		if (!signal?.aborted) logProblem('warn', 'Could not check whether the reply finished its work', error, id);
 		return null;

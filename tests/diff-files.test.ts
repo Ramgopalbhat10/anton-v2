@@ -514,3 +514,94 @@ test('initScratch, cloneRepo, changes, and commitAndPush use plain: true with si
 		await local.stop(scratchSandbox.state);
 	}
 });
+
+test('commitSource executes 1 command per commit (root, normal, merge) and 1 batch command for text + binary blobs', async () => {
+	const { commitSource, parseBatchBlobs } = await import('../src/services/git/git.ts');
+	const sb = await local.acquire({
+		key: `commit-source-${Date.now()}`,
+		state: null,
+		image: null,
+		baseImage: null,
+		ports: [],
+		resources: { runtime: 'container', cpu: 1, memoryMiB: 512, idleTimeoutMs: 60_000, lifetimeMs: 60_000, regions: [], allowedDomains: [] },
+	});
+	const repo = `${sb.machine.root}/repo`;
+	let execCount = 0;
+	const counted = {
+		...sb.machine,
+		exec: async (...args: Parameters<typeof sb.machine.exec>) => {
+			execCount += 1;
+			return sb.machine.exec(...args);
+		},
+	};
+	try {
+		mkdirSync(repo, { recursive: true });
+		git(repo, 'init', '-q', '-b', 'main');
+		git(repo, 'config', 'user.email', 't@example.com');
+		git(repo, 'config', 'user.name', 'Test');
+		git(repo, 'config', 'commit.gpgsign', 'false');
+
+		// 1) Root commit (no parentTree)
+		writeFileSync(path.join(repo, 'text.txt'), 'hello\nworld\n');
+		const binaryBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0a, 0x0d, 0xff, 0x00, 0x42]);
+		writeFileSync(path.join(repo, 'bin.dat'), binaryBytes);
+		git(repo, 'add', '.');
+		git(repo, 'commit', '-q', '-m', 'root');
+		const rootSha = git(repo, 'rev-parse', 'HEAD');
+
+		// 2) Feature branch commit
+		git(repo, 'checkout', '-q', '-b', 'side');
+		writeFileSync(path.join(repo, 'side.txt'), 'side\n');
+		git(repo, 'add', 'side.txt');
+		git(repo, 'commit', '-q', '-m', 'side commit');
+		const sideSha = git(repo, 'rev-parse', 'HEAD');
+
+		// 3) Advance main & merge side
+		git(repo, 'checkout', '-q', 'main');
+		writeFileSync(path.join(repo, 'main.txt'), 'main\n');
+		git(repo, 'add', 'main.txt');
+		git(repo, 'commit', '-q', '-m', 'main commit');
+		const mainSha = git(repo, 'rev-parse', 'HEAD');
+		git(repo, 'merge', '-q', '--no-ff', 'side', '-m', 'merge side');
+		const mergeSha = git(repo, 'rev-parse', 'HEAD');
+
+		const source = commitSource(counted);
+
+		execCount = 0;
+		const rootData = await source.commit(rootSha);
+		assert.equal(execCount, 1, 'root commit reads in 1 exec');
+		assert.equal(rootData.parentTree, null);
+		assert.deepEqual(
+			rootData.changes.map((c) => c.path).sort(),
+			['bin.dat', 'text.txt'],
+		);
+
+		execCount = 0;
+		const mainData = await source.commit(mainSha);
+		assert.equal(execCount, 1, 'normal commit reads in 1 exec');
+		assert.equal(mainData.parentTree, git(repo, 'rev-parse', `${rootSha}^{tree}`));
+		assert.deepEqual(mainData.changes.map((c) => c.path), ['main.txt']);
+
+		execCount = 0;
+		const mergeData = await source.commit(mergeSha);
+		assert.equal(execCount, 1, 'merge commit reads in 1 exec');
+		assert.deepEqual(mergeData.parents, [mainSha, sideSha]);
+		assert.equal(mergeData.parentTree, git(repo, 'rev-parse', `${mainSha}^{tree}`));
+		assert.deepEqual(mergeData.changes.map((c) => c.path), ['side.txt']);
+
+		const blobShas = rootData.changes.map((c) => c.sha!);
+		execCount = 0;
+		const loaded = await source.blobs!(blobShas);
+		assert.equal(execCount, 1, 'multiple text + binary blobs load in 1 exec');
+		const byPath = Object.fromEntries(rootData.changes.map((c) => [c.path, loaded.get(c.sha!)!]));
+		assert.equal(new TextDecoder().decode(byPath['text.txt']), 'hello\nworld\n');
+		assert.deepEqual(byPath['bin.dat'], binaryBytes);
+
+		assert.throws(
+			() => parseBatchBlobs(new TextEncoder().encode('deadbeef missing\n'), ['deadbeef']),
+			/Could not read deadbeef/,
+		);
+	} finally {
+		await local.stop(sb.state);
+	}
+});

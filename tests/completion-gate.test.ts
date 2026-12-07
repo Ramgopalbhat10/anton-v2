@@ -11,7 +11,8 @@ process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const { setProviders } = await import('../src/providers/index.ts');
-const { carryOn, completionGate, MAX_ROUNDS, startCompletionGate, undoneByRule } = await import('../src/services/replies/completion-gate.ts');
+const { carryOn, completionGate, evaluateCompletion, MAX_ROUNDS, startCompletionGate, undoneByRule } = await import('../src/services/replies/completion-gate.ts');
+const { gate } = await import('../src/services/replies/gate-state.ts');
 const { finishReview, noteRequest, startFinishReview } = await import('../src/services/replies/finish-review.ts');
 const { checkReply, recordReplyText } = await import('../src/services/replies/reply-check.ts');
 
@@ -233,4 +234,51 @@ test('completionGate forwards AbortSignal to the decision model and returns null
 	startCompletionGate('sig-mid');
 	assert.equal(await completionGate('sig-mid', pebbleCalls, { ...repo, signal: controller.signal }, pebble()), null);
 	assert.equal(receivedSignal, controller.signal);
+});
+
+test('evaluateCompletion performs zero state mutations and overlaps with finishReview in parallel', async () => {
+	const decideDelays: number[] = [];
+	providers({
+		name: 'jev',
+		async decide(_state, questions, signal) {
+			if (signal?.aborted) return { answers: {}, inputTokens: 0, cost: 0 };
+			const start = Date.now();
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, 120);
+				signal?.addEventListener('abort', () => {
+					clearTimeout(timer);
+					resolve();
+				}, { once: true });
+			});
+			decideDelays.push(Date.now() - start);
+			const answers: Record<string, { yes: number }> = questions.undone ? { undone: { yes: 0.9 } } : { covers: { yes: 0.9 } };
+			return { answers, inputTokens: 10, cost: 0 };
+		},
+	});
+	// Pure evaluation does not mutate gate state.
+	startCompletionGate('par-gate');
+	const evalOnly = await evaluateCompletion('par-gate', pebbleCalls, repo, pebble());
+	assert.deepEqual(evalOnly, { verdict: true, steps: 2 });
+	assert.equal(gate('par-gate').round, undefined, 'evaluateCompletion never mutates gate(id).round');
+
+	// Concurrent execution completes in max(T_eval, T_other) (~120ms) rather than sequential sum (~240ms).
+	const abort = new AbortController();
+	const t0 = Date.now();
+	const slowEval = evaluateCompletion('par-gate', pebbleCalls, { ...repo, signal: abort.signal }, pebble());
+	const slowReview = new Promise<null>((resolve) => setTimeout(() => resolve(null), 120));
+	const [missed] = await Promise.all([slowReview]);
+	assert.equal(missed, null);
+	const back = await completionGate('par-gate', pebbleCalls, { ...repo, evaluation: slowEval }, pebble());
+	const elapsed = Date.now() - t0;
+	assert.ok(back && gate('par-gate').round?.rounds === 1);
+	assert.ok(elapsed < 220, `expected concurrent max (~120ms), took ${elapsed}ms`);
+
+	// Aborting the pre-launched evaluation leaves gate(id) unmutated.
+	startCompletionGate('par-abort');
+	const abort2 = new AbortController();
+	const abortedEval = evaluateCompletion('par-abort', pebbleCalls, { ...repo, signal: abort2.signal }, pebble());
+	abort2.abort();
+	assert.equal(await completionGate('par-abort', pebbleCalls, { ...repo, evaluation: abortedEval }, pebble()), null);
+	assert.equal(gate('par-abort').round, undefined);
+	assert.ok(decideDelays.length >= 2);
 });

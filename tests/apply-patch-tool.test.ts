@@ -183,3 +183,23 @@ test('multi-file patches write files concurrently and wait for in-flight writes 
 	await slowTool.execute('call', { input: patch('*** Update File: a.txt', '@@', '-a', '+A', '*** Update File: b.txt', '@@', '-b', '+B') });
 	assert.equal(maxInFlight, 2);
 });
+
+test('apply_patch tool failure includes LINE_MARK nearest lines when a nearby context line exists', async () => {
+	const at = (file: string) => (file.startsWith('/') ? file : `/r/${file}`);
+	const disk: Record<string, string> = { '/r/a.txt': 'first()\nkeepLine()\nactualValue()\nlast()\n' };
+	const sandbox = {
+		cwd: '/r',
+		resolvePath: at,
+		readFile: async (file: string) => disk[at(file)],
+		writeFile: async (file: string, content: string) => {
+			disk[at(file)] = content;
+		},
+		rm: async (file: string) => void delete disk[at(file)],
+	} as never;
+	const patchTool = sandboxTools(sight, 'patch')(sandbox, { subagents: {} }).find((each) => each.name === 'apply_patch')!;
+	await assert.rejects(
+		patchTool.execute('call', { input: '*** Begin Patch\n*** Update File: a.txt\n@@\n keepLine()\n-staleValue()\n+updated()\n*** End Patch\n' }),
+		/Closest matching lines in file:\n1→first\(\)\n2→keepLine\(\)\n3→actualValue\(\)\n4→last\(\)/,
+	);
+});
+

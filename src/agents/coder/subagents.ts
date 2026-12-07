@@ -8,7 +8,6 @@ import { useRunScript } from './tools/run-script.ts';
 import { useReportFindings } from './tools/review.ts';
 import { REVIEW_RUBRIC, REVIEW_SCOPE, REVIEW_TESTS, REVIEW_TRUST } from '../../services/git/code-review.ts';
 import { joinedFor, requestFor } from '../../services/replies/finish-review.ts';
-import { reviewerRan } from '../../services/replies/reviewer-runs.ts';
 
 /**
  * Prod, Nov 2026, 106 explorer runs: median 7 steps and 140k tokens, p90 11 steps and 270k; the runs past that read
@@ -179,6 +178,6 @@ export function useTaskSubagents(id: string) {
 			return `${ChangeReviewer(requestFor(id), joinedFor(id))}${repoInstructionsPrompt(repoInstructionsFor(id))}`;
 		},
 	});
-	// Once a reply: past that, what it finds goes to the user rather than into another round.
-	if (!reviewerRan(id)) useSubagent(withSettingsModel(id, reviewer, 'reviewer'));
+	// Keep mounted across the whole reply so removing it never mutates the tool schema and busts the prompt cache; tool-result-cut refuses a second run.
+	useSubagent(withSettingsModel(id, reviewer, 'reviewer'));
 }

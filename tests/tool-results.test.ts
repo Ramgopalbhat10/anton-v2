@@ -18,6 +18,8 @@ const { writeTodos } = await import('../src/services/replies/todos.ts');
 const { noteCompaction } = await import('../src/services/replies/compaction-pin.ts');
 const { CLOCK_AFTER_MS, startReplyClock } = await import('../src/services/replies/reply-clock.ts');
 const { primeIncognitoModel } = await import('../src/services/tasks/sessions.ts');
+const { recordSubagentEvent } = await import('../src/services/tasks/subagent-runs.ts');
+const { startReviewerRuns } = await import('../src/services/replies/reviewer-runs.ts');
 
 const project = await upsertProject('acme/demo', 'main');
 
@@ -161,4 +163,42 @@ test('pending notices ride on non-bash main-Coder tools, and skip ACP raw read/w
 	};
 	assert.equal(grepOut.content.length, 2);
 	assert.match(grepOut.content[1].text, /^\[anton\] \d+m since this reply started/);
+});
+
+test('toolResultCutInterceptor enforces at most one reviewer subagent run per reply without mutating subagent tools', async () => {
+	const id = 'reviewer-guard-task';
+	await insertSession({ id, projectId: project.id, title: 'Reviewer guard', model: 'openrouter/openai/gpt-5', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	await loadGate(id);
+	startReviewerRuns(id);
+
+	let nextCalls = 0;
+	const runTask = (toolCallId: string, agent: string) => {
+		recordSubagentEvent({ type: 'tool_start', instanceId: id, toolName: 'task', toolCallId, args: { agent, prompt: 'Check diff' } });
+		return toolResultCutInterceptor(
+			{ type: 'tool', toolCallId, toolName: 'task' },
+			{ instanceId: id, agentName: 'Coder', session: 'default' },
+			async () => {
+				nextCalls += 1;
+				return result(`${agent} ran`);
+			},
+		);
+	};
+
+	const explorer = (await runTask('t-exp', 'explorer')) as unknown as { content: Array<{ text: string }> };
+	assert.equal(explorer.content[0].text, 'explorer ran');
+	assert.equal(nextCalls, 1);
+
+	const first = (await runTask('t-rev-1', 'reviewer')) as unknown as { content: Array<{ text: string }> };
+	assert.equal(first.content[0].text, 'reviewer ran');
+	assert.equal(nextCalls, 2);
+
+	const second = (await runTask('t-rev-2', 'reviewer')) as unknown as { content: Array<{ text: string }>; details?: { skipped?: boolean } };
+	assert.equal(nextCalls, 2, '2nd reviewer call in the same reply must short-circuit before next()');
+	assert.match(second.content[0].text, /already ran once in this reply/);
+	assert.equal(second.details?.skipped, true);
+
+	startReviewerRuns(id);
+	const nextReply = (await runTask('t-rev-3', 'reviewer')) as unknown as { content: Array<{ text: string }> };
+	assert.equal(nextReply.content[0].text, 'reviewer ran');
+	assert.equal(nextCalls, 3, 'reviewer is allowed again on a new reply');
 });

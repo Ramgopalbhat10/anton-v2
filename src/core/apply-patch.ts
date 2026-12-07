@@ -1,3 +1,5 @@
+const LINE_MARK = '→';
+
 /*
  * The apply_patch format (V4A) that OpenAI's GPT and Codex models are trained to write:
  *
@@ -139,7 +141,7 @@ export function parsePatch(text: string): FilePatch[] {
 }
 
 /** Folds typographic punctuation to ASCII, as Codex does. */
-function plainPunctuation(line: string): string {
+export function plainPunctuation(line: string): string {
 	return line
 		.replace(/[\u2010-\u2015\u2212]/g, '-')
 		.replace(/[\u2018\u2019\u201A\u201B]/g, "'")
@@ -185,6 +187,35 @@ function splitLines(content: string): Lines {
 
 const quoted = (lines: string[]) => (lines.length ? lines.map((line) => `  ${line}`).join('\n') : '  (no lines)');
 
+function nearestLines(lines: string[], want: string[], from: number): string {
+	const needles = want.map((line) => plainPunctuation(line.trim())).filter((norm) => norm.length >= 3 && /[a-zA-Z0-9]/.test(norm));
+	if (!needles.length) return '';
+	const needleSet = new Set(needles);
+	let bestAt = -1;
+	let bestScore = 0;
+	for (let i = 0; i < lines.length; i++) {
+		const norm = plainPunctuation(lines[i].trim());
+		if (!norm || !needleSet.has(norm)) continue;
+		const end = Math.min(lines.length, i + want.length + 2);
+		let score = i >= from ? 0.5 : 0;
+		for (let j = i; j < end; j++) {
+			if (needleSet.has(plainPunctuation(lines[j].trim()))) score++;
+		}
+		if (score > bestScore) {
+			bestScore = score;
+			bestAt = i;
+		}
+	}
+	if (bestAt < 0) return '';
+	const begin = Math.max(0, bestAt - 1);
+	const end = Math.min(lines.length, bestAt + Math.max(want.length, 3) + 1);
+	const numbered = lines
+		.slice(begin, end)
+		.map((line, idx) => `${begin + idx + 1}${LINE_MARK}${line}`)
+		.join('\n');
+	return `\nClosest matching lines in file:\n${numbered}`;
+}
+
 /** A hunk whose lines fit more than one place, with no `@@` header or end-of-file anchor to say which, fails rather than change the first. */
 export function applyHunks(path: string, content: string, hunks: PatchHunk[]): string {
 	const file = splitLines(content);
@@ -216,7 +247,7 @@ export function applyHunks(path: string, content: string, hunks: PatchHunk[]): s
 			if (made[made.length - 1] === '') made = made.slice(0, -1);
 			found = seek(lines, old, start, hunk.endOfFile);
 		}
-		if (!found) throw new PatchError(`${which} does not fit: these lines are not in the file${index ? ' after the hunk before it' : ''}${hunk.headers.length ? ` under "${hunk.headers.join('" then "')}"` : ''}:\n${quoted(old)}`);
+		if (!found) throw new PatchError(`${which} does not fit: these lines are not in the file${index ? ' after the hunk before it' : ''}${hunk.headers.length ? ` under "${hunk.headers.join('" then "')}"` : ''}:\n${quoted(old)}${nearestLines(lines, old, start)}`);
 		if (found.also.length && !hunk.headers.length && !hunk.endOfFile) {
 			const places = [found.at, ...found.also].map((at) => at + 1);
 			throw new PatchError(

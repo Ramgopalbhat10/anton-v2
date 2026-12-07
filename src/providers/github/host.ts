@@ -267,11 +267,11 @@ export function githubHost({ token, apiUrl }: GitHubOptions): GitHost {
 
 	const BLOB_UPLOAD_CONCURRENCY = 6;
 
-	async function uploadBlob(repo: string, sha: string, source: CommitSource, uploaded: Map<string, Promise<void>>): Promise<void> {
+	async function uploadBlob(repo: string, sha: string, source: CommitSource, uploaded: Map<string, Promise<void>>, bytes?: Uint8Array): Promise<void> {
 		let pending = uploaded.get(sha);
 		if (!pending) {
 			pending = (async () => {
-				const content = Buffer.from(await source.blob(sha)).toString('base64');
+				const content = Buffer.from(bytes ?? (await source.blob(sha))).toString('base64');
 				await post(`/repos/${repo}/git/blobs`, { content, encoding: 'base64' }, UPLOAD_TIMEOUT_MS);
 			})();
 			void pending.catch(() => {
@@ -286,13 +286,15 @@ export function githubHost({ token, apiUrl }: GitHubOptions): GitHost {
 		if (commit.changes.length === 0) return commit.tree;
 		const entries = commit.changes.map(({ path, mode, sha }) => ({ path, mode, type: mode === '160000' ? 'commit' : 'blob', sha }));
 		const blobs = [...new Set(commit.changes.filter((change) => change.sha !== null && change.mode !== '160000').map((change) => change.sha!))];
+		const missing = blobs.filter((sha) => !uploaded.has(sha));
+		const prefetched = source.blobs && missing.length > 1 ? await source.blobs(missing) : null;
 		let next = 0;
 		const workers = Math.min(BLOB_UPLOAD_CONCURRENCY, blobs.length);
 		await Promise.all(
 			Array.from({ length: workers }, async () => {
 				while (next < blobs.length) {
 					const sha = blobs[next++]!;
-					await uploadBlob(repo, sha, source, uploaded);
+					await uploadBlob(repo, sha, source, uploaded, prefetched?.get(sha));
 				}
 			}),
 		);
@@ -396,13 +398,25 @@ export function githubHost({ token, apiUrl }: GitHubOptions): GitHost {
 			return stateOf(await json<PullRequest>(`/repos/${repo}/pulls/${number}`));
 		},
 		branchHead,
-		async pushCommits({ repo, branch, head, commits, source }) {
+		async pushCommits({ repo, branch, head, commits, source, remoteHead }) {
+			const exists = new Array<boolean>(commits.length);
+			let checkNext = 0;
+			const checkWorkers = Math.min(BLOB_UPLOAD_CONCURRENCY, commits.length);
+			await Promise.all(
+				Array.from({ length: checkWorkers }, async () => {
+					while (checkNext < commits.length) {
+						const index = checkNext++;
+						exists[index] = await hasCommit(repo, commits[index]!);
+					}
+				}),
+			);
 			const uploaded = new Map<string, Promise<void>>();
-			for (const sha of commits) {
-				if (!(await hasCommit(repo, sha))) await recreate(repo, await source.commit(sha), source, uploaded);
+			for (let index = 0; index < commits.length; index += 1) {
+				if (!exists[index]) await recreate(repo, await source.commit(commits[index]!), source, uploaded);
 			}
 			// Like a forced push: the task's branch is the agent's, so it moves to wherever the agent's work is.
-			if ((await branchHead(repo, branch)) === null) await post(`/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: head });
+			const existingHead = remoteHead !== undefined ? remoteHead : await branchHead(repo, branch);
+			if (existingHead === null) await post(`/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: head });
 			else await json(`/repos/${repo}/git/refs/${refPath(branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: head, force: true }) });
 		},
 		async listIssues(fullName, label) {

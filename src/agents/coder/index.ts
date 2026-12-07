@@ -59,7 +59,7 @@ import { takePinned } from '../../services/replies/compaction-pin.ts';
 import { type GateName, loadGate } from '../../services/replies/gate-state.ts';
 import { noteSendBack, sendBacksOf, settleSendBacks, startSendBacks } from '../../services/replies/send-backs.ts';
 import { startReplyClock } from '../../services/replies/reply-clock.ts';
-import { completionGate, startCompletionGate } from '../../services/replies/completion-gate.ts';
+import { completionGate, evaluateCompletion, startCompletionGate } from '../../services/replies/completion-gate.ts';
 import { jobsGate, startJobsGate, stopReplyJobs } from '../../services/sandbox/background-jobs.ts';
 import { checkGate, startCheckGate, stopRepoCheck, watchRepoCheck } from '../../services/sandbox/repo-check.ts';
 import { whenIdle } from '../../services/tasks/activity.ts';
@@ -302,16 +302,30 @@ export function Coder({ id }: AgentProps) {
 					await sendBack('check', broken);
 					return false;
 				}
-				// A task that started its workspace during this reply has one now, though this render began without it.
-				const missed = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await finishReview(id, response.toolCalls, signal) : null;
-				if (missed) {
-					await sendBack('review', missed);
-					return false;
-				}
-				const undone = !planning && !review && !signal.aborted ? await completionGate(id, response.toolCalls, { chat, workspace: workspace || hasWorkspace(id), signal }) : null;
-				if (undone) {
-					await sendBack('completion', undone);
-					return false;
+				const gateAbort = new AbortController();
+				const onAbort = () => gateAbort.abort();
+				const active = !planning && !review && !signal.aborted;
+				if (active) signal.addEventListener('abort', onAbort, { once: true });
+				let completionCheck: ReturnType<typeof evaluateCompletion> | undefined;
+				try {
+					if (active) {
+						completionCheck = evaluateCompletion(id, response.toolCalls, { chat, workspace: workspace || hasWorkspace(id), signal: gateAbort.signal }).catch(() => null);
+					}
+					// A task that started its workspace during this reply has one now, though this render began without it.
+					const missed = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await finishReview(id, response.toolCalls, signal) : null;
+					if (missed) {
+						gateAbort.abort();
+						await sendBack('review', missed);
+						return false;
+					}
+					const undone = !planning && !review && !signal.aborted ? await completionGate(id, response.toolCalls, { chat, workspace: workspace || hasWorkspace(id), signal, evaluation: completionCheck }) : null;
+					if (undone) {
+						await sendBack('completion', undone);
+						return false;
+					}
+				} finally {
+					gateAbort.abort();
+					signal.removeEventListener('abort', onAbort);
 				}
 				// Once the change is done, before its push: what it could break, read with fresh eyes.
 				const bugs = (workspace || hasWorkspace(id)) && !planning && !review && !signal.aborted ? await prePushReview(id, undefined, signal) : null;
