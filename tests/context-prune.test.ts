@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
-import { beforeEach, test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, test } from 'node:test';
 import type { Context, Message } from '@earendil-works/pi-ai';
-import { compactionPoint, latestStateOnly, noteSent, pruneContext, resetPruning, warmShare } from '../src/services/context/context-prune.ts';
-import { readFullResult } from '../src/services/context/tool-results.ts';
+
+const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-prune-'));
+process.env.ANTON_DATA_DIR = dir;
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const { compactionPoint, flushPruneStates, latestStateOnly, loadPruneStates, noteSent, pruneContext, resetPruning, warmShare, withModelSession } = await import(
+	'../src/services/context/context-prune.ts'
+);
+const { forgetResults, readFullResult, resetClearedResults } = await import('../src/services/context/tool-results.ts');
 
 const MINUTE = 60_000;
 const POINT = 200_000;
@@ -439,4 +449,52 @@ test('withPruning forwards adaptive cacheRetention for Anthropic Claude and stri
 	} finally {
 		config.cacheRetention = prevRetention;
 	}
+});
+
+test('prune_state persists cleared results and 1h cache across restarts, recovers read_full_result, skips incognito, and stays deleted', async () => {
+	const { deleteSessionRecord, insertSession } = await import('../src/db/sessions.ts');
+	const { listPruneStateRows } = await import('../src/db/prune-state.ts');
+	const { upsertProject } = await import('../src/db/projects.ts');
+	const project = await upsertProject('acme/prune-persist', 'main');
+
+	const sessionId = 'sess-prune-1';
+	await insertSession({ id: sessionId, projectId: project.id, title: 'Prune persist', model: 'anthropic/claude-sonnet-4', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+
+	await loadPruneStates();
+	const auto = { cacheMs: 5 * MINUTE, longCache: 'auto' as const };
+	const seed = conversation(29, 16_000);
+	withModelSession(sessionId, () => pruneContext('aff-persist', seed, POINT, 0, auto));
+	// After 6 minutes, prunes old results and promotes 1h cache.
+	const promoted = withModelSession(sessionId, () => pruneContext('aff-persist', seed, POINT, 7 * MINUTE, auto));
+	assert.ok(promoted.cleared > 0);
+	assert.equal(promoted.cacheRetention, 'long');
+
+	// Incognito sessions must never write to SQLite.
+	withModelSession('inco_secret', () => pruneContext('aff-incog', seed, POINT, 0, auto));
+	withModelSession('inco_secret', () => pruneContext('aff-incog', seed, POINT, 7 * MINUTE, auto));
+
+	await flushPruneStates();
+	const rows = await listPruneStateRows();
+	assert.equal(rows.some((row) => row.sessionKey === 'aff-persist' && row.sessionId === sessionId), true);
+	assert.equal(rows.some((row) => row.sessionKey === 'aff-incog' || row.sessionId === 'inco_secret'), false, 'incognito sessions never persist');
+
+	// Simulate full server restart: clear in-memory pruning & tool-results stores, then reload from SQLite.
+	resetPruning();
+	forgetResults('task');
+	resetClearedResults();
+	assert.match(readFullResult('task', 'c0', 0), /^No result "c0" is kept/);
+	const loadedCount = await loadPruneStates();
+	assert.ok(loadedCount >= 1);
+
+	// 20 minutes later (< 1h): stays promoted (long) and keeps previously cleared IDs stubbed + readable via read_full_result!
+	const resumed = pruneContext('aff-persist', conversation(32, 16_000), POINT, 27 * MINUTE, auto);
+	assert.equal(resumed.cacheRetention, 'long');
+	assert.equal(resumed.cleared, promoted.cleared, '20m gap stays warm under restored 1h retention and does not re-prune');
+	assert.match(resultText(resumed.context, 'c0'), /^\[Cleared to keep the conversation small/);
+	assert.equal(readFullResult('task', 'c0', 0), '0'.repeat(16_000), 'reloaded stubs repopulate read_full_result cache');
+
+	// Deleting the session cleans up prune_state and prevents a late save from resurrecting rows.
+	await deleteSessionRecord(sessionId);
+	const afterDelete = await listPruneStateRows();
+	assert.equal(afterDelete.some((row) => row.sessionId === sessionId), false);
 });

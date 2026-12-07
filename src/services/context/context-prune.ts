@@ -1,5 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Context, Message, Model, Api } from '@earendil-works/pi-ai';
+import { isIncognitoId } from '../../core/incognito.ts';
+import { logProblem } from '../../core/log.ts';
 import { ANTHROPIC_LONG_CACHE_MS, CACHE_LIFETIMES, type CacheRetentionMode, DEFAULT_CACHE_MS } from '../../core/prompt-cache.ts';
+import { listPruneStateRows, type PruneStateRow, savePruneStateRow, trimPruneStateRows } from '../../db/prune-state.ts';
 import { compactionReserve } from './context-usage.ts';
 import { compactionCeiling } from '../models/general.ts';
 import { keepCleared, MORE_TOOL } from './tool-results.ts';
@@ -27,6 +31,8 @@ const MIN_CHARS = 2_000;
 /** Picked up with no cache and for something new, so its results are cleared at any size. */
 const STALE_MS = 3 * 60 * 60_000;
 const KEEP_CONVERSATIONS = 200;
+const KEEP_CLEARED_PERSISTED = 500;
+const WRITE_DELAY_MS = 250;
 /** About what providers charge for a screenshot. */
 const IMAGE_TOKENS = 1_600;
 /** Below this token size, paying 2x for 1h Anthropic cache writes rarely amortizes a missed 5m prefix. */
@@ -34,8 +40,30 @@ export const LONG_CACHE_MIN_TOKENS = 20_000;
 
 /** `mark` is the last message, `fixed` the system prompt and tools' size, `tokens` what the provider counted. */
 type Sent = { call: number; messages: number; mark: string; fixed: number; tokens: number | null };
-type State = { cleared: Set<string>; lastAt: number | null; calls: number; sent: Sent | null; longCache: boolean };
+type State = {
+	cleared: Set<string>;
+	lastAt: number | null;
+	calls: number;
+	sent: Sent | null;
+	longCache: boolean;
+	sessionId?: string | null;
+	persisted?: boolean;
+	timer?: ReturnType<typeof setTimeout>;
+};
+type PersistedPruneState = { cleared: string[]; longCache: boolean; lastAt: number | null };
+export type PruneStore = {
+	list: (limit: number) => Promise<PruneStateRow[]>;
+	save: (sessionKey: string, sessionId: string | null, json: string) => Promise<void>;
+	trim?: (keep: number) => Promise<void>;
+};
+const defaultStore: PruneStore = { list: listPruneStateRows, save: savePruneStateRow, trim: trimPruneStateRows };
+let activeStore: PruneStore | null = null;
+const writes = new Map<string, Promise<void>>();
 const conversations = new Map<string, State>();
+
+const activeSession = new AsyncLocalStorage<string>();
+export const withModelSession = <T>(instanceId: string, fn: () => T): T => activeSession.run(instanceId, fn);
+export const activeModelSession = (): string | undefined => activeSession.getStore();
 
 /** The runtime's rule of thumb for a size it does not measure. */
 const tokensOf = (chars: number) => Math.ceil(chars / 4);
@@ -130,18 +158,61 @@ function toolsChars(tools: readonly unknown[] | undefined): number {
 	return length;
 }
 
+function serializeState(state: State): string {
+	const cleared = state.cleared.size > KEEP_CLEARED_PERSISTED ? [...state.cleared].slice(-KEEP_CLEARED_PERSISTED) : [...state.cleared];
+	return JSON.stringify({ cleared, longCache: state.longCache, lastAt: state.lastAt } satisfies PersistedPruneState);
+}
+
+function writeState(key: string, state: State, store: PruneStore): void {
+	state.timer = undefined;
+	if (isIncognitoId(state.sessionId ?? '')) return;
+	state.persisted = true;
+	const json = serializeState(state);
+	const sessionId = state.sessionId ?? null;
+	const next = (writes.get(key) ?? Promise.resolve())
+		.then(() => store.save(key, sessionId, json))
+		.catch((error: unknown) => logProblem('warn', 'Context pruning state was not saved', error, sessionId ?? undefined));
+	writes.set(key, next);
+	void next.then(() => {
+		if (writes.get(key) === next) writes.delete(key);
+	});
+}
+
+function scheduleWrite(key: string, state: State): void {
+	const store = activeStore;
+	if (!store || isIncognitoId(state.sessionId ?? '') || state.timer) return;
+	state.timer = setTimeout(() => {
+		if (conversations.get(key) === state && activeStore === store) writeState(key, state, store);
+	}, WRITE_DELAY_MS);
+	state.timer.unref?.();
+}
+
 /** `key` is the runtime's session id for the conversation. */
 export function pruneContext(key: string, context: Context, point: number, now = Date.now(), model: PruneModel = {}): Pruned {
 	const state = conversations.get(key) ?? { cleared: new Set<string>(), lastAt: null, calls: 0, sent: null, longCache: false };
 	state.calls += 1;
 	conversations.delete(key);
 	conversations.set(key, state);
-	if (conversations.size > KEEP_CONVERSATIONS) conversations.delete(conversations.keys().next().value!);
+	if (conversations.size > KEEP_CONVERSATIONS) {
+		const [oldestKey, oldestState] = conversations.entries().next().value!;
+		conversations.delete(oldestKey);
+		if (oldestState.timer && activeStore) {
+			clearTimeout(oldestState.timer);
+			writeState(oldestKey, oldestState, activeStore);
+		}
+	}
+	const sessionId = activeModelSession() ?? state.sessionId ?? null;
+	const sessionChanged = state.sessionId !== sessionId;
+	state.sessionId = sessionId;
+	const clearedBefore = state.cleared.size;
+	const longBefore = state.longCache;
+
 	if (model.longCache === 'long') state.longCache = true;
 	else if (!model.longCache || model.longCache === 'short') state.longCache = false;
 	const baseCacheMs = model.cacheMs ?? DEFAULT_CACHE_MS;
 	const cacheMs = state.longCache ? Math.max(baseCacheMs, ANTHROPIC_LONG_CACHE_MS) : baseCacheMs;
-	const priorAt = state.lastAt ?? (lastActivityAt(context.messages) || null);
+	const msgAt = lastActivityAt(context.messages);
+	const priorAt = state.lastAt === null ? msgAt || null : state.persisted && state.calls === 1 ? Math.max(state.lastAt, msgAt) : state.lastAt;
 	const cold = priorAt === null || now - priorAt >= cacheMs;
 	state.lastAt = now;
 
@@ -223,6 +294,14 @@ export function pruneContext(key: string, context: Context, point: number, now =
 	if (model.longCache === 'auto' && !state.longCache && priorAt !== null && now - priorAt >= CACHE_LIFETIMES.anthropic && tokens >= LONG_CACHE_MIN_TOKENS) {
 		state.longCache = true;
 	}
+	if (
+		activeStore &&
+		!isIncognitoId(state.sessionId ?? '') &&
+		(state.cleared.size !== clearedBefore || state.longCache !== longBefore || (state.persisted && sessionChanged)) &&
+		(state.persisted || state.cleared.size > 0 || state.longCache)
+	) {
+		scheduleWrite(key, state);
+	}
 	return { context: outContext, cleared, tokens, call: state.calls, ...(state.longCache ? { cacheRetention: 'long' as const } : {}) };
 }
 
@@ -257,6 +336,50 @@ export function noteSent(key: string, call: number, usage: { input?: number; cac
 	if (sent?.call === call && tokens > 0) sent.tokens = tokens;
 }
 
+export async function loadPruneStates(store: PruneStore = defaultStore): Promise<number> {
+	activeStore = store;
+	const rows = await store.list(KEEP_CONVERSATIONS);
+	let loaded = 0;
+	for (const row of [...rows].reverse()) {
+		if (conversations.has(row.sessionKey) || isIncognitoId(row.sessionId ?? '')) continue;
+		try {
+			const parsed = JSON.parse(row.stateJson) as Partial<PersistedPruneState>;
+			const cleared = Array.isArray(parsed.cleared) ? parsed.cleared.filter((entry): entry is string => typeof entry === 'string') : [];
+			conversations.set(row.sessionKey, {
+				cleared: new Set(cleared.slice(-KEEP_CLEARED_PERSISTED)),
+				lastAt: typeof parsed.lastAt === 'number' && Number.isFinite(parsed.lastAt) ? parsed.lastAt : null,
+				calls: 0,
+				sent: null,
+				longCache: Boolean(parsed.longCache),
+				sessionId: row.sessionId,
+				persisted: true,
+			});
+			loaded += 1;
+		} catch (error) {
+			logProblem('warn', 'Context pruning saved state could not be read', error, row.sessionId ?? undefined);
+		}
+	}
+	while (conversations.size > KEEP_CONVERSATIONS) conversations.delete(conversations.keys().next().value!);
+	void store.trim?.(KEEP_CONVERSATIONS * 2).catch(() => undefined);
+	return loaded;
+}
+
+export async function flushPruneStates(): Promise<void> {
+	const store = activeStore;
+	if (store) {
+		for (const [key, state] of conversations) {
+			if (!state.timer) continue;
+			clearTimeout(state.timer);
+			writeState(key, state, store);
+		}
+	}
+	await Promise.all([...writes.values()]);
+}
+
 export function resetPruning(): void {
+	for (const state of conversations.values()) {
+		if (state.timer) clearTimeout(state.timer);
+	}
 	conversations.clear();
+	activeStore = null;
 }

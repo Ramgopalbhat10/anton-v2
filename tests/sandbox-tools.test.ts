@@ -169,3 +169,72 @@ test('a miss shows where the file has the text, or which earlier edit in the cal
 	);
 	await assert.rejects(edit({ path: 'a.tsx', oldText: 'view.rerender(<Page />)  ;', newText: '' }), /Its first line is line 2 of the file, which reads:\n2→view\.rerender\(<Page \/>\);/);
 });
+
+test('edit preserves CRLF endings across single edits, replaceAll, and duplicate line errors', async () => {
+	const files = { 'win.ts': 'const a = 1;\r\nconst b = 2;\r\nconst a = 1;\r\nconst b = 2;\r\n' };
+	const { disk, edit } = editTool(files);
+	await assert.rejects(
+		edit({ path: 'win.ts', oldText: 'const a = 1;\nconst b = 2;', newText: 'x' }),
+		/Found 2 occurrences of the text in win\.ts \(lines 1, 3\)/,
+	);
+	await edit({ path: 'win.ts', oldText: 'const a = 1;\nconst b = 2;', newText: 'const a = 10;\nconst b = 20;', replaceAll: true });
+	assert.equal(disk['win.ts'], 'const a = 10;\r\nconst b = 20;\r\nconst a = 10;\r\nconst b = 20;\r\n');
+
+	const single = { 'one.ts': 'first\r\nsecond\r\nthird\r\n' };
+	const { disk: singleDisk, edit: singleEdit } = editTool(single);
+	await singleEdit({ path: 'one.ts', oldText: 'first\nsecond', newText: 'one\ntwo' });
+	assert.equal(singleDisk['one.ts'], 'one\r\ntwo\r\nthird\r\n');
+});
+
+function textOf(res: { content: Array<{ type: string; text?: string }> }): string {
+	const first = res.content[0];
+	assert.equal(first?.type, 'text');
+	return first.text ?? '';
+}
+
+test('edit normalizes trailing whitespace and typographic punctuation only when unique', async () => {
+	const files = { 'q.ts': '  const label = "hi - bye";   \n  const dup = "x";  \n  const dup = "x";  \n' };
+	const { disk, edit } = editTool(files);
+	const out = await edit({ path: 'q.ts', oldText: '  const label = “hi — bye”;', newText: '  const label = "updated";' });
+	assert.match(textOf(out), /after normalizing trailing whitespace or typographic punctuation/);
+	assert.equal(disk['q.ts'], '  const label = "updated";\n  const dup = "x";  \n  const dup = "x";  \n');
+	await assert.rejects(edit({ path: 'q.ts', oldText: '  const dup = “x”;', newText: '  const dup = "y";' }), /Could not find the exact text/);
+});
+
+test('edit shifts uniform under-indentation and arbitrary over-indentation symmetrically and rejects inconsistent or under-indented newText', async () => {
+	const files = {
+		'under.ts': 'function f() {\n    if (ok) {\n\n        return 1;\n    }\n}\n',
+		'over.ts': '  const x = 1;\n  const y = 2;\n',
+		'ambig.ts': '  item();\n  step();\n  item();\n  step();\n',
+	};
+	const { disk, edit } = editTool(files);
+	const underOut = await edit({
+		path: 'under.ts',
+		oldText: 'if (ok) {\n\n    return 1;\n}',
+		newText: 'if (ok) {\n\n    return 2;\n}',
+	});
+	assert.match(textOf(underOut), /uniform indentation shift/);
+	assert.equal(disk['under.ts'], 'function f() {\n    if (ok) {\n\n        return 2;\n    }\n}\n');
+
+	// Non-uniform delta (lines 1 & 4 have 0 delta, line 3 has +4 extra) must reject cleanly:
+	await assert.rejects(
+		edit({ path: 'under.ts', oldText: 'function f() {\n    if (ok) {\n\n            return 2;\n    }', newText: 'function f() {\n    if (ok) {\n\n            return 3;\n    }' }),
+		/Could not find the exact text/,
+	);
+
+	// Over-indented by 6 spaces (beyond READINGS' fixed 4 spaces):
+	const overOut = await edit({ path: 'over.ts', oldText: '        const x = 1;\n        const y = 2;', newText: '        const x = 3;\n        const y = 4;' });
+	assert.match(textOf(overOut), /uniform indentation shift/);
+	assert.equal(disk['over.ts'], '  const x = 3;\n  const y = 4;\n');
+
+	// Ambiguous or non-uniform indent rejects cleanly:
+	await assert.rejects(edit({ path: 'ambig.ts', oldText: 'item();\nstep();', newText: 'next();\nstep();' }), /Could not find the exact text/);
+	await assert.rejects(edit({ path: 'over.ts', oldText: '        const x = 3;\n        const y = 4;', newText: 'rootLevel();' }), /Could not find the exact text/);
+});
+
+test('edit duplicate error reports all matching 1-based line numbers', async () => {
+	const files = { 'm.ts': 'alpha();\nbeta();\nalpha();\nalpha();\n' };
+	const { edit } = editTool(files);
+	await assert.rejects(edit({ path: 'm.ts', oldText: 'alpha();', newText: 'gamma();' }), /Found 3 occurrences of the text in m\.ts \(lines 1, 3, 4\)/);
+});
+

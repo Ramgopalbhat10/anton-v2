@@ -29,12 +29,13 @@ const SCRATCH_IGNORES = ['node_modules/', '.venv/', 'venv/', '__pycache__/', '*.
 /** Chats begun before it get it at their next look at Changes. */
 const IGNORE_IN_SCRATCH = `mkdir -p .git/info && { grep -qxF 'node_modules/' .git/info/exclude 2>/dev/null || printf '%s\\n' ${SCRATCH_IGNORES.map(quote).join(' ')} >> .git/info/exclude; }`;
 
-export async function initScratch(machine: Machine): Promise<void> {
+export async function initScratch(machine: Machine, after?: string): Promise<void> {
 	const script = [
 		`rm -rf repo && mkdir repo && cd repo && git init -q -b ${SCRATCH_BRANCH}`,
 		AUTHOR.map((setting) => `git config ${setting}`).join(' && '),
 		IGNORE_IN_SCRATCH,
 		"git -c commit.gpgsign=false commit -q --allow-empty -m 'Scratch folder'",
+		...(after ? [after] : []),
 	].join(' && ');
 	await run(machine, script, {
 		cwd: machine.root,
@@ -57,6 +58,18 @@ export async function checkoutTaskBranch(machine: Machine, branch: string, sha: 
 	// The credentials are for the fetch alone: they are gone before checkout runs the repo's filters.
 	const forget = Object.keys(auth).length ? `unset ${Object.keys(auth).join(' ')}; ` : '';
 	await run(machine, `(${fetch}) && { ${forget}git checkout -f -B ${quote(branch)} ${quote(sha)} && git clean -fd; }`, { cwd: repoDir(machine), env: auth, plain: true });
+}
+
+/** Clones and checks out the starting commit in one round trip while dropping auth variables before checkout runs filters. */
+export async function cloneAndCheckoutTaskBranch(machine: Machine, url: string, branch: string, sha: string, auth: Record<string, string>): Promise<void> {
+	const fetch = `git cat-file -e ${quote(`${sha}^{commit}`)} 2>/dev/null || git fetch --filter=blob:none origin ${quote(sha)}`;
+	const forget = Object.keys(auth).length ? `unset ${Object.keys(auth).join(' ')}; ` : '';
+	const script = [
+		`rm -rf repo && git clone --filter=blob:none ${quote(url)} repo`,
+		AUTHOR.map((setting) => `git -C repo config ${setting}`).join(' && '),
+		`(cd repo && (${fetch}) && { ${forget}git checkout -f -B ${quote(branch)} ${quote(sha)} && git clean -fd; })`,
+	].join(' && ');
+	await run(machine, script, { cwd: machine.root, env: auth, plain: true });
 }
 
 export function parseChangesOutput(out: string, nonce: string, hasMarkSince: boolean): Changes {
@@ -153,7 +166,7 @@ export async function commitAndPush(machine: Machine, host: GitHost, input: { re
 	]);
 	if (committed.ahead === 0) return null;
 	const commits = await unpushedCommits(machine, input.baseSha, remoteHead);
-	await host.pushCommits({ repo: input.repo, branch: input.branch, head: committed.head, commits, source: commitSource(machine) });
+	await host.pushCommits({ repo: input.repo, branch: input.branch, head: committed.head, commits, source: commitSource(machine), remoteHead });
 	return committed.head;
 }
 
@@ -167,23 +180,78 @@ export async function unpushedCommits(machine: Machine, baseSha: string, remoteH
 }
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const BATCH_BLOB_LIMIT = 200;
+const LF = 0x0a;
+const batchDecoder = new TextDecoder();
+
+export function parseCommitExecOutput(sha: string, out: string, nonce: string): CommitData {
+	const parentMarker = `\n${nonce}:PARENT_TREE\n`;
+	const changesMarker = `\n${nonce}:CHANGES\n`;
+	const parentAt = out.indexOf(parentMarker);
+	if (parentAt < 0) throw new Error(`Unexpected commit output for ${sha.slice(0, 7)}: missing PARENT_TREE marker`);
+	const parentStart = parentAt + parentMarker.length;
+	const changesAt = out.indexOf(changesMarker, parentStart);
+	if (changesAt < 0) throw new Error(`Unexpected commit output for ${sha.slice(0, 7)}: missing CHANGES marker`);
+	const raw = parseCommit(sha, out.slice(0, parentAt));
+	const parentTree = out.slice(parentStart, changesAt).trim() || null;
+	const changes = parseTreeChanges(out.slice(changesAt + changesMarker.length));
+	return { ...raw, sha, parentTree, changes };
+}
+
+export function parseBatchBlobs(out: Uint8Array, requested: readonly string[]): Map<string, Uint8Array> {
+	const blobs = new Map<string, Uint8Array>();
+	let offset = 0;
+	for (const expected of requested) {
+		const nl = out.indexOf(LF, offset);
+		if (nl < 0) throw new Error(`Could not read ${expected} from the repo: incomplete batch header`);
+		const header = batchDecoder.decode(out.subarray(offset, nl));
+		offset = nl + 1;
+		const parts = header.split(' ');
+		const [sha, kind, rawSize] = parts;
+		if (kind === 'missing' || parts.length < 3 || kind !== 'blob') {
+			throw new Error(`Could not read ${sha || expected} from the repo: ${header}`);
+		}
+		const size = Number(rawSize);
+		if (!Number.isInteger(size) || size < 0 || offset + size > out.length) {
+			throw new Error(`Could not read ${sha} from the repo: incomplete blob data`);
+		}
+		blobs.set(sha, out.slice(offset, offset + size));
+		offset += size;
+		if (offset < out.length && out[offset] === LF) offset += 1;
+	}
+	return blobs;
+}
 
 export function commitSource(machine: Machine): CommitSource {
 	const cwd = repoDir(machine);
 	return {
 		async commit(sha) {
-			const raw = parseCommit(sha, await run(machine, `git cat-file commit ${sha}`, { cwd, plain: true }));
-			const parent = raw.parents[0];
-			const [changes, parentTree] = await Promise.all([
-				run(machine, `git diff-tree -r -z --raw --no-renames --no-commit-id ${parent ?? EMPTY_TREE} ${sha}`, { cwd, plain: true }),
-				parent ? run(machine, `git rev-parse ${parent}^{tree}`, { cwd, plain: true }) : null,
-			]);
-			return { ...raw, sha, parentTree: parentTree?.trim() ?? null, changes: parseTreeChanges(changes) };
+			const nonce = `__anton_commit_${randomBytes(8).toString('hex')}__`;
+			const script = [
+				`git cat-file commit ${quote(sha)} || exit $?`,
+				`printf '\\n%s:PARENT_TREE\\n' ${quote(nonce)}`,
+				`p=$(git rev-parse -q --verify ${quote(`${sha}^1`)} 2>/dev/null) || p=""`,
+				`if [ -n "$p" ]; then git rev-parse "$p^{tree}" || exit $?; fi`,
+				`printf '\\n%s:CHANGES\\n' ${quote(nonce)}`,
+				`git diff-tree -r -z --raw --no-renames --no-commit-id "\${p:-${EMPTY_TREE}}" ${quote(sha)} || exit $?`,
+			].join('\n');
+			return parseCommitExecOutput(sha, await run(machine, script, { cwd, plain: true }), nonce);
 		},
 		async blob(sha) {
 			const result = await machine.exec(`git cat-file blob ${sha}`, { cwd, plain: true });
 			if (result.exitCode !== 0) throw new Error(`Could not read ${sha} from the repo: ${result.stderr.trim()}`);
 			return result.stdout;
+		},
+		async blobs(shas) {
+			const unique = [...new Set(shas)];
+			const outMap = new Map<string, Uint8Array>();
+			for (let start = 0; start < unique.length; start += BATCH_BLOB_LIMIT) {
+				const chunk = unique.slice(start, start + BATCH_BLOB_LIMIT);
+				const result = await machine.exec('git cat-file --batch', { cwd, stdin: new TextEncoder().encode(`${chunk.join('\n')}\n`), plain: true });
+				if (result.exitCode !== 0) throw new Error(`Could not read blobs from the repo: ${result.stderr.trim()}`);
+				for (const [sha, bytes] of parseBatchBlobs(result.stdout, chunk)) outMap.set(sha, bytes);
+			}
+			return outMap;
 		},
 	};
 }

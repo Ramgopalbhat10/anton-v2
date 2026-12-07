@@ -56,3 +56,64 @@ test('setup installs packages only when the dependency files changed, and runs t
 	await assert.rejects(() => setUpMachine(machine, project('echo broken >&2; exit 3'), { marker: 'task-4', branch: 'anton/four', sha: second }, 'image'), /broken/);
 	assert.equal(await readMarker(machine), null);
 });
+
+test('scratch setup finishes in 1 plain exec and clone setup collapses clone+checkout into 1 plain exec with auth unset before checkout', async () => {
+	// Bare origin repo for real clone test.
+	const origin = path.join(dir, 'origin.git');
+	execFileSync('git', ['init', '--bare', '-q', origin]);
+	const seed = path.join(dir, 'seed');
+	execFileSync('git', ['init', '-q', '-b', 'main', seed]);
+	git(seed, 'config', 'user.email', 'test@example.com');
+	git(seed, 'config', 'user.name', 'Test');
+	writeFileSync(path.join(seed, 'README.md'), 'hi\n');
+	git(seed, 'add', '.');
+	git(seed, 'commit', '-q', '-m', 'init');
+	git(seed, 'push', '-q', origin, 'main');
+	const sha = git(seed, 'rev-parse', 'HEAD');
+
+	const prevProviders = (await import('../src/providers/index.ts')).getProviders();
+	setProviders({
+		...prevProviders,
+		git: {
+			cloneUrl: () => origin,
+			gitAuthEnv: () => ({ GIT_SECRET_TOKEN: 'leaked-if-not-unset' }),
+		} as unknown as GitHost,
+	});
+	try {
+		const scratchAcquisition = await local.acquire({ key: 'scratch-single', state: null, image: null, baseImage: null, ports: [], resources: {} as never });
+		const scratchExecs: Array<{ command: string; plain?: boolean }> = [];
+		const scratchMachine = {
+			...scratchAcquisition.machine,
+			exec: async (command: string, options?: Parameters<typeof scratchAcquisition.machine.exec>[1]) => {
+				scratchExecs.push({ command, plain: options?.plain });
+				return scratchAcquisition.machine.exec(command, options);
+			},
+		};
+		await setUpMachine(scratchMachine, null, { marker: 'scratch-ready', branch: 'scratch', sha }, 'scratch');
+		assert.equal(scratchExecs.length, 1, 'scratch setup completes in 1 exec');
+		assert.equal(scratchExecs[0].plain, true);
+		assert.equal(await readMarker(scratchAcquisition.machine), 'scratch-ready');
+
+		const cloneAcquisition = await local.acquire({ key: 'clone-single', state: null, image: null, baseImage: null, ports: [], resources: {} as never });
+		const cloneExecs: Array<{ command: string; plain?: boolean; env?: Record<string, string> }> = [];
+		const cloneMachine = {
+			...cloneAcquisition.machine,
+			exec: async (command: string, options?: Parameters<typeof cloneAcquisition.machine.exec>[1]) => {
+				cloneExecs.push({ command, plain: options?.plain, env: options?.env });
+				return cloneAcquisition.machine.exec(command, options);
+			},
+		};
+		await setUpMachine(
+			cloneMachine,
+			project('test -z "${GIT_SECRET_TOKEN:-}"'),
+			{ marker: 'clone-ready', branch: 'anton/clone', sha },
+			'clone',
+		);
+		assert.equal(cloneExecs.length, 2, 'clone setup takes 1 clone+checkout exec + 1 finishSetup exec');
+		assert.equal(cloneExecs[0].plain, true);
+		assert.match(cloneExecs[0].command, /unset GIT_SECRET_TOKEN; git checkout -f -B/);
+		assert.equal(await readMarker(cloneAcquisition.machine), 'clone-ready');
+	} finally {
+		setProviders(prevProviders);
+	}
+});

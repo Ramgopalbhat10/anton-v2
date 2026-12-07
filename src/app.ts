@@ -24,6 +24,7 @@ import { recordJoinEvent } from './services/tasks/joins.ts';
 import { recordAgentNow } from './services/tasks/agent-now.ts';
 import { recordReplyText } from './services/replies/reply-check.ts';
 import { backfillLatestInputs } from './services/tasks/latest-input.ts';
+import { loadPruneStates } from './services/context/context-prune.ts';
 import { recordContext } from './services/context/context-usage.ts';
 import { type DeliveredImage, primeAllAgents, setAgentDelivery } from './services/tasks/agent-runner.ts';
 import { scheduleHeadlessWork } from './services/automations/headless.ts';
@@ -93,7 +94,7 @@ appDb()
 	// An email or connector call a stopped server was carrying out is never left showing as under way.
 	.then(() => Promise.all([recoverSendingApprovals(), recoverRunningToolApprovals()]))
 	// Background work (titles, web digests, compaction) reads Settings › General's models without waiting on the database.
-	.then(() => generalSettings())
+	.then(() => Promise.all([generalSettings(), loadPruneStates()]))
 	.catch((error: unknown) => logProblem('error', 'Database migration failed', error));
 scheduleCleanup();
 const delivered = (text: string, images?: DeliveredImage[]) => (images?.length ? { kind: 'user' as const, body: text, attachments: images } : text);

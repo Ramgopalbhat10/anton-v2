@@ -1,6 +1,6 @@
 import { Type } from '@earendil-works/pi-ai';
 import { createGlobTool, createGrepTool, createReadTool, createWriteTool, type Sandbox, type SandboxToolFactory } from '@flue/runtime';
-import { changeLine, PatchError, parsePatch, type PatchState, planPatch } from '../core/apply-patch.ts';
+import { changeLine, PatchError, parsePatch, type PatchState, plainPunctuation, planPatch } from '../core/apply-patch.ts';
 import { LINE_MARK, type ToolProfile } from '../core/tool-profile.ts';
 import { createShellTool } from './shell-tool.ts';
 
@@ -104,6 +104,157 @@ function nearest(content: string, oldText: string): string {
 	return `\nIts first line is line ${loose + 1} of the file, which reads:\n${shown.map((line, index) => `${loose + 1 + index}${LINE_MARK}${line}`).join('\n')}`;
 }
 
+const toLf = (text: string) => text.replaceAll('\r\n', '\n');
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const leadingWs = (line: string) => line.match(/^[ \t]*/)![0];
+
+function lineNumberAt(content: string, offset: number): number {
+	let line = 1;
+	for (let i = 0; i < offset; i++) if (content.charCodeAt(i) === 10) line++;
+	return line;
+}
+
+function formatLines(lineNumbers: number[]): string {
+	const shown = lineNumbers.slice(0, 8).join(', ');
+	const extra = lineNumbers.length > 8 ? `, +${lineNumbers.length - 8} more` : '';
+	return `lines ${shown}${extra}`;
+}
+
+function literalMatchLines(content: string, find: string): number[] {
+	const lines: number[] = [];
+	let pos = 0;
+	while (pos <= content.length) {
+		const hit = content.indexOf(find, pos);
+		if (hit < 0) break;
+		lines.push(lineNumberAt(content, hit));
+		pos = hit + find.length;
+	}
+	return lines;
+}
+
+type RawMatch = { start: number; end: number; raw: string; line: number };
+
+function findCrlfMatches(content: string, oldText: string): RawMatch[] {
+	const oldLf = toLf(oldText);
+	if (!oldLf) return [];
+	if (!((content.includes('\r') && oldLf.includes('\n')) || oldLf !== oldText)) return [];
+	const pattern = new RegExp(escapeRegExp(oldLf).replaceAll('\n', '\\r?\\n'), 'g');
+	const matches: RawMatch[] = [];
+	let match: RegExpExecArray | null;
+	while ((match = pattern.exec(content)) !== null) {
+		matches.push({ start: match.index, end: match.index + match[0].length, raw: match[0], line: lineNumberAt(content, match.index) });
+	}
+	return matches;
+}
+
+function applyRawMatches(content: string, matches: RawMatch[], newText: string): string {
+	const newLf = toLf(newText);
+	const defaultCrlf = content.includes('\r\n');
+	let out = '';
+	let cursor = 0;
+	for (const hit of matches) {
+		out += content.slice(cursor, hit.start);
+		const useCrlf = hit.raw.includes('\r\n') || (!hit.raw.includes('\n') && defaultCrlf);
+		out += useCrlf ? newLf.replaceAll('\n', '\r\n') : newLf;
+		cursor = hit.end;
+	}
+	return out + content.slice(cursor);
+}
+
+type SplitLines = { lines: string[]; starts: number[]; ends: number[]; eol: '\r\n' | '\n' };
+
+function splitWithOffsets(text: string): SplitLines {
+	const lines: string[] = [];
+	const starts: number[] = [];
+	const ends: number[] = [];
+	let start = 0;
+	let crlfCount = 0;
+	let lfCount = 0;
+	for (let i = 0; i < text.length; i++) {
+		if (text.charCodeAt(i) === 10) {
+			const hasCr = i > start && text.charCodeAt(i - 1) === 13;
+			if (hasCr) crlfCount++;
+			else lfCount++;
+			lines.push(text.slice(start, hasCr ? i - 1 : i));
+			starts.push(start);
+			ends.push(hasCr ? i - 1 : i);
+			start = i + 1;
+		}
+	}
+	lines.push(text.slice(start));
+	starts.push(start);
+	ends.push(text.length);
+	return { lines, starts, ends, eol: crlfCount > lfCount ? '\r\n' : '\n' };
+}
+
+type LineMatch = { start: number; end: number; line: number; fileLines: string[]; wantLines: string[] };
+
+function matchLines(split: SplitLines, oldText: string, norm: (line: string) => string): LineMatch[] {
+	const oldLf = toLf(oldText);
+	const trailingNl = oldLf.endsWith('\n');
+	const wantLines = (trailingNl ? oldLf.slice(0, -1) : oldLf).split('\n');
+	if (!wantLines.some((line) => line.trim().length > 0)) return [];
+	const wantNorm = wantLines.map(norm);
+	const limit = trailingNl ? split.lines.length - wantLines.length - 1 : split.lines.length - wantLines.length;
+	const matches: LineMatch[] = [];
+	for (let at = 0; at <= limit; at++) {
+		let ok = true;
+		for (let i = 0; i < wantLines.length; i++) {
+			if (norm(split.lines[at + i]) !== wantNorm[i]) {
+				ok = false;
+				break;
+			}
+		}
+		if (!ok) continue;
+		const start = split.starts[at];
+		const end = trailingNl ? split.starts[at + wantLines.length] : split.ends[at + wantLines.length - 1];
+		matches.push({ start, end, line: at + 1, fileLines: split.lines.slice(at, at + wantLines.length), wantLines });
+	}
+	return matches;
+}
+
+function shiftUniformIndent(fileLines: string[], wantLines: string[], newText: string): string | null {
+	let mode: 'add' | 'strip' | null = null;
+	let delta: string | null = null;
+	for (let i = 0; i < wantLines.length; i++) {
+		if (!wantLines[i].trim() && !fileLines[i].trim()) continue;
+		const fileWs = leadingWs(fileLines[i]);
+		const wantWs = leadingWs(wantLines[i]);
+		if (fileWs === wantWs) return null;
+		if (fileWs.endsWith(wantWs)) {
+			const add = fileWs.slice(0, fileWs.length - wantWs.length);
+			if (mode === 'strip' || (delta !== null && delta !== add)) return null;
+			mode = 'add';
+			delta = add;
+		} else if (wantWs.endsWith(fileWs)) {
+			const strip = wantWs.slice(0, wantWs.length - fileWs.length);
+			if (mode === 'add' || (delta !== null && delta !== strip)) return null;
+			mode = 'strip';
+			delta = strip;
+		} else {
+			return null;
+		}
+	}
+	if (!mode || !delta) return null;
+	const newLf = toLf(newText);
+	const trailingNl = newLf.endsWith('\n');
+	const newLines = (trailingNl ? newLf.slice(0, -1) : newLf).split('\n');
+	const shifted: string[] = [];
+	for (const line of newLines) {
+		if (!line.trim()) {
+			shifted.push('');
+			continue;
+		}
+		if (mode === 'add') {
+			shifted.push(`${delta}${line}`);
+		} else {
+			if (!line.startsWith(delta)) return null;
+			shifted.push(line.slice(delta.length));
+		}
+	}
+	return `${shifted.join('\n')}${trailingNl ? '\n' : ''}`;
+}
+
 export function applyChanges(path: string, content: string, changes: Change[]): { content: string; replacements: number; notes: string[] } {
 	// The text after each change, so a miss can tell which earlier change took its text.
 	const after: string[] = [content];
@@ -113,29 +264,85 @@ export function applyChanges(path: string, content: string, changes: Change[]): 
 		const which = changes.length > 1 ? `Edit ${index + 1} of ${changes.length}: ` : '';
 		const unchanged = changes.length > 1 ? ' No changes made.' : '';
 		if (!given.oldText) throw new Error(`${which}oldText must be a non-empty string.`);
-		let change = given;
-		let found = occurrences(content, change.oldText);
-		if (found === 0) {
+		let nextContent: string | null = null;
+		let count = occurrences(content, given.oldText);
+
+		if (count > 1 && !given.replaceAll) {
+			const lineList = formatLines(literalMatchLines(content, given.oldText));
+			throw new Error(`${which}Found ${count} occurrences of the text in ${path} (${lineList}). Provide more surrounding context to make the match unique, or use replaceAll.${unchanged}`);
+		}
+		if (count === 1 || (count > 1 && given.replaceAll)) {
+			nextContent = given.replaceAll ? content.replaceAll(given.oldText, () => given.newText) : content.replace(given.oldText, () => given.newText);
+			count = given.replaceAll ? count : 1;
+		}
+
+		if (nextContent === null) {
+			const crlfMatches = findCrlfMatches(content, given.oldText);
+			if (crlfMatches.length > 1 && !given.replaceAll) {
+				const lineList = formatLines(crlfMatches.map((m) => m.line));
+				throw new Error(`${which}Found ${crlfMatches.length} occurrences of the text in ${path} (${lineList}). Provide more surrounding context to make the match unique, or use replaceAll.${unchanged}`);
+			}
+			if (crlfMatches.length === 1 || (crlfMatches.length > 1 && given.replaceAll)) {
+				const hits = given.replaceAll ? crlfMatches : [crlfMatches[0]];
+				nextContent = applyRawMatches(content, hits, given.newText);
+				count = hits.length;
+			}
+		}
+
+		if (nextContent === null) {
 			for (const reading of READINGS) {
 				const read = reread(given, reading);
-				const count = read ? occurrences(content, read.oldText) : 0;
-				if (read && (count === 1 || (count > 1 && given.replaceAll))) {
-					change = { ...given, ...read };
-					found = count;
+				if (!read) continue;
+				const readCount = occurrences(content, read.oldText);
+				if (readCount === 1 || (readCount > 1 && given.replaceAll)) {
+					nextContent = given.replaceAll ? content.replaceAll(read.oldText, () => read.newText) : content.replace(read.oldText, () => read.newText);
+					count = given.replaceAll ? readCount : 1;
 					notes.push(`${which}its oldText matched only ${reading.why}; newText was shifted the same way. Copy a line's indentation from after the ${LINE_MARK} that follows its number.`);
 					break;
 				}
+				if (readCount === 0) {
+					const crlfRead = findCrlfMatches(content, read.oldText);
+					if (crlfRead.length === 1 || (crlfRead.length > 1 && given.replaceAll)) {
+						const hits = given.replaceAll ? crlfRead : [crlfRead[0]];
+						nextContent = applyRawMatches(content, hits, read.newText);
+						count = hits.length;
+						notes.push(`${which}its oldText matched only ${reading.why}; newText was shifted the same way. Copy a line's indentation from after the ${LINE_MARK} that follows its number.`);
+						break;
+					}
+				}
 			}
 		}
-		if (found === 0) {
+
+		if (nextContent === null) {
+			const split = splitWithOffsets(content);
+			const formatNew = (text: string) => (split.eol === '\r\n' ? toLf(text).replaceAll('\n', '\r\n') : toLf(text));
+			const punctMatches = matchLines(split, given.oldText, (line) => plainPunctuation(line.trimEnd()));
+			if (punctMatches.length === 1) {
+				const hit = punctMatches[0];
+				nextContent = `${content.slice(0, hit.start)}${formatNew(given.newText)}${content.slice(hit.end)}`;
+				count = 1;
+				notes.push(`${which}its oldText matched line ${hit.line} only after normalizing trailing whitespace or typographic punctuation.`);
+			} else {
+				const indentMatches = matchLines(split, given.oldText, (line) => line.trim());
+				const shifted = indentMatches.length === 1 ? shiftUniformIndent(indentMatches[0].fileLines, indentMatches[0].wantLines, given.newText) : null;
+				if (shifted !== null) {
+					const hit = indentMatches[0];
+					nextContent = `${content.slice(0, hit.start)}${formatNew(shifted)}${content.slice(hit.end)}`;
+					count = 1;
+					notes.push(`${which}its oldText matched line ${hit.line} only with a uniform indentation shift; newText was shifted to match.`);
+				}
+			}
+		}
+
+		if (nextContent === null) {
 			const before = occurrences(after[0], given.oldText) > 0 ? after.findIndex((text) => occurrences(text, given.oldText) === 0) - 1 : -1;
 			const why = before >= 0 ? ` The file had this text, but edit ${before + 1} of this call changed it${changes[before].replaceAll ? ' (its replaceAll matched here too)' : ''}: aim this edit at the text edit ${before + 1} leaves.` : `${nearest(content, given.oldText)}`;
 			throw new Error(`${which}Could not find the exact text in ${path}. Make sure your oldText matches exactly, including whitespace and indentation${changes.length > 1 ? ', and the text the edits before it left' : ''}.${why}${unchanged}`);
 		}
-		if (found > 1 && !change.replaceAll) throw new Error(`${which}Found ${found} occurrences of the text in ${path}. Provide more surrounding context to make the match unique, or use replaceAll.${unchanged}`);
-		content = change.replaceAll ? content.replaceAll(change.oldText, () => change.newText) : content.replace(change.oldText, () => change.newText);
+
+		content = nextContent;
 		after.push(content);
-		replacements += change.replaceAll ? found : 1;
+		replacements += count;
 	});
 	return { content, replacements, notes };
 }

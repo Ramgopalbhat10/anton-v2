@@ -171,3 +171,17 @@ test('the thread reads the files a patch names, with the lines it adds and remov
 	]);
 	assert.deepEqual(patchedFiles('not a patch'), []);
 });
+
+test('applyHunks appends LINE_MARK nearest lines when nearby lines exist, and stays quiet when none match', () => {
+	const [file] = parsePatch(patch('*** Update File: f.ts', '@@', ' const keep = 1;', '-const stale = 2;', '+const next = 2;', ''));
+	assert.throws(
+		() => file.kind === 'update' && applyHunks('f.ts', 'const top = 0;\nconst keep = 1;\nconst actual = 3;\n', file.hunks),
+		/these lines are not in the file:\n  const keep = 1;\n  const stale = 2;\nClosest matching lines in file:\n1→const top = 0;\n2→const keep = 1;\n3→const actual = 3;/,
+	);
+	const [miss] = parsePatch(patch('*** Update File: g.ts', '@@', '-completelyAbsentOne', '+x', ''));
+	assert.throws(
+		() => miss.kind === 'update' && applyHunks('g.ts', '{\n}\n', miss.hunks),
+		{ message: /^Hunk 1 of 1 for g\.ts does not fit: these lines are not in the file:\n  completelyAbsentOne$/ },
+	);
+});
+

@@ -302,3 +302,55 @@ test('OpenRouter requests send x-session-id affinity headers and OpenAI models a
 	assert.equal(seen[2].headers.get('x-session-id'), null);
 	assert.equal('prompt_cache_key' in bodies[2], false);
 });
+
+test('Vercel AI Gateway models set sendSessionAffinityHeaders and send x-session-affinity on Anthropic messages calls', async () => {
+	const { liveVercelProvider } = await import('../src/flue/live-models.ts');
+	const models = createModels();
+	const catalogLive: ModelInfo = {
+		id: 'vercel/anthropic/claude-sonnet-4',
+		name: 'Claude Sonnet 4',
+		vendor: 'Anthropic',
+		description: '',
+		createdAt: 0,
+		contextLength: 200_000,
+		maxOutput: 16_000,
+		price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+		reasoning: ['low', 'medium', 'high'],
+		defaultReasoning: 'medium',
+		vision: true,
+	};
+	const dynamicLive: ModelInfo = {
+		id: 'vercel/anthropic/claude-future-9',
+		name: 'Claude Future 9',
+		vendor: 'Anthropic',
+		description: '',
+		createdAt: 0,
+		contextLength: 200_000,
+		maxOutput: 16_000,
+		price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+		reasoning: ['low', 'high'],
+		defaultReasoning: 'low',
+		vision: true,
+	};
+	models.setProvider(liveVercelProvider(() => [catalogLive, dynamicLive], async () => 'vercel-key'));
+
+	for (const id of ['anthropic/claude-sonnet-4', 'anthropic/claude-future-9']) {
+		const model = models.getModel('vercel', id)!;
+		assert.equal((model.compat as { sendSessionAffinityHeaders?: boolean } | undefined)?.sendSessionAffinityHeaders, true, id);
+	}
+
+	const seen = stubFetch({
+		'https://ai-gateway.vercel.sh/v1/messages': async () =>
+			new Response(
+				[
+					'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","model":"anthropic/claude-sonnet-4","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}\n\n',
+					'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
+					'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+				].join(''),
+				{ headers: { 'Content-Type': 'text/event-stream' } },
+			),
+	});
+	const context = { systemPrompt: 'Be brief.', messages: [{ role: 'user' as const, content: 'hi', timestamp: 0 }] };
+	await models.completeSimple(models.getModel('vercel', 'anthropic/claude-future-9')!, context, { sessionId: 'vercel-aff-1' });
+	assert.equal(seen[0].headers.get('x-session-affinity'), 'vercel-aff-1');
+});

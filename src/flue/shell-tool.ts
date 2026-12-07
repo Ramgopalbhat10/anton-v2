@@ -20,6 +20,11 @@ const KILL_GRACE_S = 5;
 /** The machine's own limit, past the command's: the script still prints what the command wrote once it stops it. */
 const BACKSTOP_MS = 30_000;
 
+/** Raw output with ANSI/CR up to this size is sent whole so cleaning happens before deciding whether to cut at 16KB. */
+export const RAW_CLEAN_BYTES = 256 * 1024;
+const RAW_HEAD_BYTES = HEAD_BYTES * 3;
+const RAW_TAIL_BYTES = TAIL_BYTES * 3;
+
 const BashParams = Type.Object({
 	command: Type.String({ description: 'Bash command to execute' }),
 	timeout: Type.Optional(Type.Number({ description: 'Timeout in seconds' })),
@@ -58,7 +63,12 @@ export function shellScript(command: string, seconds: number, run: Run, dir = OU
 		'__anton_stopped=0',
 		`if [ -e ${stop} ]; then __anton_stopped=1; __anton_code=124; rm -f ${stop}; fi`,
 		`__anton_bytes=$(wc -c < ${out}); __anton_lines=$(wc -l < ${out})`,
-		`if [ "$__anton_bytes" -le ${INLINE_BYTES} ]; then cat ${out}; else head -c ${HEAD_BYTES + 1} ${out}; printf '\\n%s\\n' ${run.nonce}; tail -c ${TAIL_BYTES + 1} ${out}; fi`,
+		[
+			`if [ "$__anton_bytes" -le ${INLINE_BYTES} ]; then cat ${out}`,
+			`elif [ "$__anton_bytes" -le ${RAW_CLEAN_BYTES} ] && LC_ALL=C grep -q "$(printf '[\\r\\033]')" ${out}; then cat ${out}`,
+			`elif LC_ALL=C grep -q "$(printf '[\\r\\033]')" ${out}; then head -c ${RAW_HEAD_BYTES + 1} ${out}; printf '\\n%s\\n' ${run.nonce}; tail -c ${RAW_TAIL_BYTES + 1} ${out}`,
+			`else head -c ${HEAD_BYTES + 1} ${out}; printf '\\n%s\\n' ${run.nonce}; tail -c ${TAIL_BYTES + 1} ${out}; fi`,
+		].join('; '),
 		`printf '\\n%s %s %s %s %s\\n' ${run.nonce} "$__anton_code" "$__anton_stopped" "$__anton_bytes" "$__anton_lines"`,
 		// A whole result needs no file; one a process left behind still writes to is emptied before it goes, so it frees its space.
 		`if [ "$__anton_bytes" -le ${INLINE_BYTES} ]; then : > ${out}; rm -f ${out}; fi`,
@@ -78,6 +88,22 @@ export function parseRun(stdout: string, nonce: string): { shown: string; ending
 
 const count = (text: string, char: string) => text.split(char).length - 1;
 
+function sliceHeadBytes(text: string, maxBytes: number): string {
+	const buf = Buffer.from(text);
+	if (buf.length <= maxBytes) return text;
+	let end = maxBytes;
+	while (end > 0 && (buf[end]! & 0xc0) === 0x80) end -= 1;
+	return buf.subarray(0, end).toString('utf8');
+}
+
+function sliceTailBytes(text: string, maxBytes: number): string {
+	const buf = Buffer.from(text);
+	if (buf.length <= maxBytes) return text;
+	let start = buf.length - maxBytes;
+	while (start < buf.length && (buf[start]! & 0xc0) === 0x80) start += 1;
+	return buf.subarray(start).toString('utf8');
+}
+
 function size(bytes: number): string {
 	if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 	return `${(bytes / 1024).toFixed(1)} KB`;
@@ -96,12 +122,12 @@ export function startAndEnd(head: string, tail: string, bytes: number, lines: nu
 	return `${shownHead}\n[${left.toLocaleString('en-US')} lines (${size(leftBytes)}) cut here.${where}]\n${shownTail}`;
 }
 
-export function cutInMemory(output: string): string {
+export function cutInMemory(output: string, file: string | null = null, rawBytes?: number, rawLines?: number): string {
 	const bytes = Buffer.from(output);
 	if (bytes.length <= INLINE_BYTES) return output;
-	const head = bytes.subarray(0, HEAD_BYTES + 1).toString('utf8');
-	const tail = bytes.subarray(bytes.length - TAIL_BYTES - 1).toString('utf8');
-	return startAndEnd(head, tail, bytes.length, count(output, '\n'), null);
+	const head = sliceHeadBytes(output, HEAD_BYTES + 1);
+	const tail = sliceTailBytes(output, TAIL_BYTES + 1);
+	return startAndEnd(head, tail, rawBytes ?? bytes.length, rawLines ?? count(output, '\n'), file);
 }
 
 export function stoppedNote(seconds: number, named: boolean): string {
@@ -135,13 +161,32 @@ export function cleanTerminalOutput(output: string): string {
 export function shellResult(command: string, result: ExecResult, run: Run, seconds: number, named: boolean) {
 	const { shown, ending } = parseRun(result.stdout, run.nonce);
 	const exitCode = ending?.code ?? result.exitCode;
-	const cut = Boolean(ending && ending.bytes > INLINE_BYTES);
+	const rawCut = Boolean(ending && ending.bytes > INLINE_BYTES);
 	let body = shown;
-	if (ending && cut) {
+	let wasCut = false;
+	if (ending && rawCut) {
 		const split = shown.indexOf(`\n${run.nonce}\n`);
-		body = cleanTerminalOutput(split < 0 ? shown : startAndEnd(shown.slice(0, split), shown.slice(split + run.nonce.length + 2), ending.bytes, ending.lines, run.file));
-	} else if (!ending) body = cleanTerminalOutput(cutInMemory(shown));
-	else body = cleanTerminalOutput(shown);
+		if (split < 0) {
+			const cleaned = cleanTerminalOutput(shown);
+			if (Buffer.byteLength(cleaned) <= INLINE_BYTES) {
+				body = cleaned;
+			} else {
+				body = cutInMemory(cleaned, run.file, ending.bytes, ending.lines);
+				wasCut = true;
+			}
+		} else {
+			const head = sliceHeadBytes(cleanTerminalOutput(shown.slice(0, split)), HEAD_BYTES + 1);
+			const tail = sliceTailBytes(cleanTerminalOutput(shown.slice(split + run.nonce.length + 2)), TAIL_BYTES + 1);
+			body = startAndEnd(head, tail, ending.bytes, ending.lines, run.file);
+			wasCut = true;
+		}
+	} else if (!ending) {
+		const cleaned = cleanTerminalOutput(shown);
+		body = cutInMemory(cleaned);
+		wasCut = body !== cleaned;
+	} else {
+		body = cleanTerminalOutput(shown);
+	}
 	// Without its last line the script was stopped by the machine's own limit, which is past the command's.
 	const stopped = ending ? ending.stopped : exitCode === 124;
 	const note = stopped ? stoppedNote(seconds, named) + (ending ? '' : ` What it wrote is in ${run.file}.`) : '';
@@ -151,7 +196,7 @@ export function shellResult(command: string, result: ExecResult, run: Run, secon
 	const output = (body + (note ? `\n${note}` : '') + (stderr ? `\n${stderr}` : '')).trim();
 	return {
 		content: [{ type: 'text' as const, text: exitCode === 0 ? output || '(no output)' : `${output || '(no output)'}\n\nCommand exited with code ${exitCode}` }],
-		details: { command, exitCode, ...(cut || !ending ? { output: run.file } : {}) },
+		details: { command, exitCode, ...(wasCut || !ending ? { output: run.file } : {}) },
 	};
 }
 

@@ -70,9 +70,8 @@ export async function wakeSpare(input: { projectId: string; taskId: string; bran
 }
 
 async function startSpare(project: Project, taskId: string, branch: string | undefined, spare: Spare): Promise<SetUpSpare | null> {
-	const settings = await sandboxSettings();
 	const base = branch || project.defaultBranch;
-	const sha = await getProviders().git.resolveRef(project.repoFullName, base);
+	const [settings, sha] = await Promise.all([sandboxSettings(), getProviders().git.resolveRef(project.repoFullName, base)]);
 	const image = preparedImageFor(project, settings);
 	if (!image) renewPreparedImage(project.id);
 	const request = { ...machineRequest(taskId, project, settings, image), state: null };
@@ -123,7 +122,7 @@ export async function claimSpare(session: SessionRecord): Promise<SetUpSpare | n
 /** False when the base moved since; the task then sets it up as one from an image. */
 export async function finishSpare(machine: Machine, marker: string, session: SessionRecord): Promise<boolean> {
 	if (parseSpareMarker(marker)?.sha !== session.baseSha) return false;
-	await run(machine, `git checkout -q -B ${quote(session.branch)} && ${writeReadyCommand(machine, session.id)}`, { cwd: repoDir(machine) });
+	await run(machine, `git checkout -q -B ${quote(session.branch)} && ${writeReadyCommand(machine, session.id)}`, { cwd: repoDir(machine), plain: true });
 	return true;
 }
 

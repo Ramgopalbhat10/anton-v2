@@ -206,7 +206,7 @@ test('Coder tells a reply how long it may run, the same on every render, and sen
 	const index = coder('index.ts');
 	const finish = index.slice(index.indexOf('useAgentFinish(async'), index.indexOf('queueCheckpoint(id);\n\t\t\t// What the reply leaves'));
 	assert.ok(finish.indexOf('finishReview(') < finish.indexOf('completionGate('));
-	assert.match(finish, /!planning && !review && !signal\.aborted \? await completionGate\(id, response\.toolCalls, \{ chat, workspace: workspace \|\| hasWorkspace\(id\), signal \}\) : null/);
+	assert.match(finish, /!planning && !review && !signal\.aborted \? await completionGate\(id, response\.toolCalls, \{ chat, workspace: workspace \|\| hasWorkspace\(id\), signal(?:, evaluation: completionCheck)? \}\) : null/);
 	assert.match(index, /startCompletionGate\(id\);/);
 });
 
@@ -289,4 +289,7 @@ test('Coder keeps system prompt and repo tools stable across Plan -> Execute and
 	const returnPart = body.slice(body.indexOf('if (incognito) {\n\t\treturn'));
 	assert.doesNotMatch(returnPart, /PLAN_PROMPT/, 'PLAN_PROMPT must not sit inside the cached system prompt');
 	assert.match(coder('tools/plan.ts'), /if \(!isPlanning\(id\)\)/);
+	const subagents = coder('subagents.ts');
+	assert.doesNotMatch(subagents, /if \(!reviewerRan/, 'reviewer must stay mounted unconditionally to preserve prompt cache');
+	assert.match(subagents, /\n\tuseSubagent\(withSettingsModel\(id, reviewer, 'reviewer'\)\);\n/);
 });

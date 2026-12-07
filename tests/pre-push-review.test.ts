@@ -10,7 +10,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 const { changeGate } = await import('../src/services/replies/gate-state.ts');
 const { prePushReview, startPrePushReview } = await import('../src/services/replies/pre-push-review.ts');
-const { reviewerRan } = await import('../src/services/replies/reviewer-runs.ts');
+const { claimReviewerToolCall, reviewerRan, startReviewerRuns } = await import('../src/services/replies/reviewer-runs.ts');
 const { recordSubagentEvent } = await import('../src/services/tasks/subagent-runs.ts');
 
 const CODE = 'diff --git a/src/sort.ts b/src/sort.ts\n+export function sortBy(keys: string[]) {}\n';
@@ -371,4 +371,30 @@ test('aborted prePushReview returns null without invoking checks or recording bu
 	);
 	assert.equal(seenSignal, midAbort.signal);
 	assert.equal(gate('aborted-pr').bugsAsked, false);
+});
+
+test('claimReviewerToolCall allows the first reviewer call, blocks sequential or parallel repeats, and resets per reply', () => {
+	startReviewerRuns('claim-1');
+	recordSubagentEvent({ type: 'tool_start', instanceId: 'claim-1', toolName: 'task', toolCallId: 'exp-1', args: { agent: 'explorer', prompt: 'Read code' } });
+	assert.equal(claimReviewerToolCall('claim-1', 'exp-1'), true);
+	assert.equal(reviewerRan('claim-1'), false);
+
+	// Parallel duplicate calls in the same step: first claims it, second is rejected.
+	recordSubagentEvent({ type: 'tool_start', instanceId: 'claim-1', toolName: 'task', toolCallId: 'rev-a', args: { agent: 'reviewer', prompt: 'Diff 1' } });
+	recordSubagentEvent({ type: 'tool_start', instanceId: 'claim-1', toolName: 'task', toolCallId: 'rev-b', args: { agent: 'reviewer', prompt: 'Diff 2' } });
+	assert.equal(claimReviewerToolCall('claim-1', 'rev-a'), true);
+	assert.equal(reviewerRan('claim-1'), true);
+	assert.equal(claimReviewerToolCall('claim-1', 'rev-b'), false);
+
+	// Sequential retry in the same reply is blocked too.
+	recordSubagentEvent({ type: 'tool_start', instanceId: 'claim-1', toolName: 'task', toolCallId: 'rev-c', args: { agent: 'reviewer', prompt: 'Diff 3' } });
+	assert.equal(claimReviewerToolCall('claim-1', 'rev-c'), false);
+
+	// New reply resets both ran state and pending call entries.
+	recordSubagentEvent({ type: 'tool_start', instanceId: 'claim-1', toolName: 'task', toolCallId: 'rev-stale', args: { agent: 'reviewer', prompt: 'Stale' } });
+	startReviewerRuns('claim-1');
+	assert.equal(claimReviewerToolCall('claim-1', 'rev-stale'), true, 'stale un-executed call from prior reply does not claim the new reply');
+	assert.equal(reviewerRan('claim-1'), false);
+	recordSubagentEvent({ type: 'tool_start', instanceId: 'claim-1', toolName: 'task', toolCallId: 'rev-next', args: { agent: 'reviewer', prompt: 'Diff 4' } });
+	assert.equal(claimReviewerToolCall('claim-1', 'rev-next'), true);
 });

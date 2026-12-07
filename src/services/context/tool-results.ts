@@ -107,6 +107,10 @@ export function forgetResults(conversation: string): void {
 	kept.delete(conversation);
 }
 
+export function resetClearedResults(): void {
+	cleared.clear();
+}
+
 export function fullResultTool(conversation: string) {
 	return defineTool({
 		name: MORE_TOOL,

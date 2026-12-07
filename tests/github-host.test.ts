@@ -607,3 +607,73 @@ test('pushCommits uploads unique blobs in bounded parallel batches, preserves tr
 		],
 	);
 });
+
+test('pushCommits checks commit existence concurrently, prefetches blobs via source.blobs(), and skips redundant branchHead when remoteHead is given', async () => {
+	const routes: string[] = [];
+	let inFlightChecks = 0;
+	let maxCheckConcurrency = 0;
+	globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
+		const route = `${init.method ?? 'GET'} ${String(input).slice(API.length)}`;
+		routes.push(route);
+		const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+		if (route.startsWith('GET /repos/acme/demo/git/commits/')) {
+			inFlightChecks += 1;
+			maxCheckConcurrency = Math.max(maxCheckConcurrency, inFlightChecks);
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			inFlightChecks -= 1;
+			return route.endsWith('/c1') ? reply({ sha: 'c1' }) : reply({ message: 'Not Found' }, 404);
+		}
+		if (route === 'POST /repos/acme/demo/git/blobs') return reply({ sha: 'b' }, 201);
+		if (route === 'POST /repos/acme/demo/git/trees') return reply({ sha: 'tree-2' }, 201);
+		if (route === 'POST /repos/acme/demo/git/commits') {
+			const body = JSON.parse(String(init.body ?? '{}')) as { message?: string };
+			return reply({ sha: (body.message ?? '').trim() }, 201);
+		}
+		if (route === 'POST /repos/acme/demo/git/refs') return reply({}, 201);
+		if (route === 'PATCH /repos/acme/demo/git/refs/heads/anton/fast') return reply({}, 200);
+		return reply({ message: `unexpected ${route}` }, 500);
+	}) as typeof fetch;
+
+	const batchCalls: string[][] = [];
+	const singleBlobCalls: string[] = [];
+	const who = { name: 'Agent', email: 'a@example.test', date: '2026-10-03T06:20:01+05:30' };
+	const source = {
+		async commit(sha: string) {
+			assert.notEqual(sha, 'c1', 'never fetches commit c1 that host already has');
+			return {
+				sha,
+				tree: 'tree-2',
+				parents: ['c1'],
+				parentTree: 'tree-1',
+				author: who,
+				committer: who,
+				message: `${sha}\n`,
+				changes: [
+					{ path: 'a.txt', mode: '100644', sha: `${sha}-a` },
+					{ path: 'b.txt', mode: '100644', sha: `${sha}-b` },
+				],
+			};
+		},
+		async blob(sha: string) {
+			singleBlobCalls.push(sha);
+			return new TextEncoder().encode(sha);
+		},
+		async blobs(shas: string[]) {
+			batchCalls.push(shas);
+			return new Map(shas.map((sha) => [sha, new TextEncoder().encode(`batch:${sha}`)]));
+		},
+	};
+
+	const host = githubHost({ token: 't', apiUrl: API });
+	await host.pushCommits({ repo: 'acme/demo', branch: 'anton/fast', head: 'c3', commits: ['c1', 'c2', 'c3'], source, remoteHead: null });
+	assert.ok(maxCheckConcurrency >= 2, `hasCommit ran concurrently (max=${maxCheckConcurrency})`);
+	assert.equal(batchCalls.length, 2, 'blobs() batched per missing commit');
+	assert.deepEqual(singleBlobCalls, [], 'single blob() not called when blobs() prefetched');
+	assert.equal(routes.some((r) => r.includes('/git/ref/heads/')), false, 'remoteHead: null skips GET ref and posts refs directly');
+	assert.ok(routes.includes('POST /repos/acme/demo/git/refs'));
+
+	routes.length = 0;
+	await host.pushCommits({ repo: 'acme/demo', branch: 'anton/fast', head: 'c2', commits: ['c1', 'c2'], source, remoteHead: 'c1' });
+	assert.equal(routes.some((r) => r.includes('/git/ref/heads/')), false, 'remoteHead: SHA skips GET ref and patches directly');
+	assert.ok(routes.includes('PATCH /repos/acme/demo/git/refs/heads/anton/fast'));
+});

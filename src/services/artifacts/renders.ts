@@ -44,17 +44,16 @@ export const frameCsp = (nonce: string) =>
   ].join("; ");
 
 const NETWORK_GUIDE = {
-  on: "No CDN scripts/fonts/images (use inline SVG/<canvas> and data: URLs). It can call web APIs with fetch(): Anton proxies public http(s) requests (no CORS errors, no localhost/private IPs, no cookies, no XHR/WebSocket/EventSource); prefer keyless APIs, poll with fetch, and show errors.",
-  off: "It has no network: no CDN scripts, fonts, images, or fetch calls. Draw charts with inline SVG/<canvas> and embed images as data: URLs.",
+  on: "No CDN assets (use inline SVG/<canvas>, data: URLs). It can call web APIs with fetch() via Anton's proxy (no CORS; no localhost/private IPs/cookies/XHR/WS/SSE); prefer keyless APIs and show errors.",
+  off: "It has no network (no CDN assets or fetch); use inline SVG/<canvas> and data: URLs.",
 };
 
 export const pageGuide = (network: boolean) => [
-  "Write one self-contained HTML document with inline <style> and <script>.",
+  "Self-contained HTML document with inline <style> and <script>.",
   network ? NETWORK_GUIDE.on : NETWORK_GUIDE.off,
-  "Layout fits the thread width (~700px, 360px on mobile): keep html/body backgrounds transparent, fluid width, no outer padding/card/banner, fixed px chart heights, and content-driven height (no 100vh or height:100%).",
-  "Use Anton's :root CSS vars: --text-primary, --text-secondary, --text-tertiary, --accent, --accent-text, --border, --surface, --surface-inset, --success, --warning, --danger, --data-1..--data-5, --radius, --font-sans, --font-mono.",
-  'External links open in a new tab after confirmation. Call window.anton.send("text") to prefill user input.',
-  "Persist shared state via window.anton.setState(json) (read initial window.anton.state ?? null; subscribe with window.anton.onStateChange(fn)) or localStorage (no cookies); otherwise form inputs auto-sync.",
+  "Layout (~700px wide, 360px mobile): transparent html/body, fluid width, no outer card/padding/100vh/height:100%, fixed px chart heights.",
+  "Use :root CSS vars: --text-primary, --text-secondary, --text-tertiary, --accent, --accent-text, --border, --surface, --surface-inset, --success, --warning, --danger, --data-1..--data-5, --radius, --font-sans, --font-mono.",
+  'External links confirm in new tab. window.anton.send("text") prefills input. Share state via window.anton.setState(json) (read window.anton.state ?? null; subscribe window.anton.onStateChange(fn)) or localStorage; form inputs auto-sync.',
 ].join(" ");
 
 const FALLBACK_THEME: Record<string, string> = {
