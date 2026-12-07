@@ -118,7 +118,8 @@ describe('changing pages while the event stream is up', () => {
 	});
 
 	it('narrows task meta updates to single-row refresh without invalidating full sessions list', () => {
-		expect(staleFor({ kind: 'task', id: 't', what: 'meta' })).toEqual([['session', 't']]);
+		// The project board lists its threads' titles, so it reads them again.
+		expect(staleFor({ kind: 'task', id: 't', what: 'meta' })).toEqual([['session', 't'], ['space']]);
 		expect(rowsFor({ kind: 'task', id: 't', what: 'meta' })).toEqual(['t']);
 	});
 

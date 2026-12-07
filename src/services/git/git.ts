@@ -139,6 +139,7 @@ export async function listFiles(machine: Machine): Promise<string[]> {
 	return out.split('\n').filter(Boolean);
 }
 
+/** Run in a login shell, not `plain`: `git commit` runs the repository's hooks, which may need tools the login profile puts on PATH (nvm, mise). */
 function commitScript(input: { baseSha: string; message: string }, withHead: boolean): string {
 	// Unsigned, as a signature the host cannot reproduce would change the commit's hash.
 	return (
@@ -150,12 +151,12 @@ function commitScript(input: { baseSha: string; message: string }, withHead: boo
 
 /** Commits whatever is uncommitted, in the sandbox only. Returns how many commits the branch has past `baseSha`. */
 export async function commitAll(machine: Machine, input: { baseSha: string; message: string }): Promise<number> {
-	const out = await run(machine, commitScript(input, false), { cwd: repoDir(machine), plain: true });
+	const out = await run(machine, commitScript(input, false), { cwd: repoDir(machine) });
 	return Number(out.trim().split('\n').pop());
 }
 
 async function commitAllWithHead(machine: Machine, input: { baseSha: string; message: string }): Promise<{ ahead: number; head: string }> {
-	const lines = (await run(machine, commitScript(input, true), { cwd: repoDir(machine), plain: true })).trim().split('\n');
+	const lines = (await run(machine, commitScript(input, true), { cwd: repoDir(machine) })).trim().split('\n');
 	return { ahead: Number(lines[lines.length - 2]), head: lines[lines.length - 1] };
 }
 

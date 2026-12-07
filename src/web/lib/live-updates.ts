@@ -64,7 +64,8 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 	if (change.kind === 'task' && change.what === 'settled') return [['settled', change.id]];
 	// Reviews counts each pull request's open findings.
 	if (change.kind === 'task' && change.what === 'findings') return [['findings', change.id], ['reviews']];
-	if (change.kind === 'task' && change.what === 'meta') return [['session', change.id]];
+	// A title or pin shows on the project board too, which reads its threads with the project (`['space', id]`).
+	if (change.kind === 'task' && change.what === 'meta') return [['session', change.id], ['space']];
 	// A model turn ended: the context meter, and what the task and the day have spent, moved. Its tool calls send their own `files`.
 	// The task's row in the list is read again on its own (`rowsFor`): a reply makes a model turn every few seconds.
 	if (change.kind === 'task' && change.what === 'usage') return [['context', change.id], ['session', change.id], ['budget'], ['usage'], ['space-usage']];
