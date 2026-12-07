@@ -139,14 +139,16 @@ async function helperModelsOf(space: Space): Promise<Record<HelperAgent, ModelCh
 /** The parts that do not need each other are read at once, as a message waits for all of them before the agent starts. */
 export async function primeAgent(id: string, { warm = true, session: preloaded }: { warm?: boolean; session?: SessionRecord | null } = {}): Promise<void> {
 	const session = preloaded !== undefined ? preloaded : await getSessionRecord(id);
-	const [setUp, sealed] = await Promise.all([
+	const [setUp, sealed, project, spaceEntry] = await Promise.all([
 		setUpConnectors(),
 		sealedSecretBriefs().catch(() => []),
+		session?.projectId ? getProject(session.projectId) : null,
+		session?.spaceId ? getSpace(session.spaceId).then(async (found) => (found ? ([found, await helperModelsOf(found)] as const) : null)) : null,
 		primeModel(id, session),
 		primeAgentSettings(),
 		primeSkills(id, session),
 	]);
-	const [project, space] = await Promise.all([session && getProject(session.projectId), session?.spaceId ? getSpace(session.spaceId) : null]);
+	const [space, helpers] = spaceEntry ?? [null, null];
 	connectors.set(id, setUp);
 	sealedSecrets.set(id, sealed);
 	// The servers that are on start listing their tools behind the message, so the agent's first look is quick; nothing waits for them.
@@ -155,9 +157,9 @@ export async function primeAgent(id: string, { warm = true, session: preloaded }
 			.catch(() => undefined);
 	if (!memories.has(id)) memories.set(id, project?.memory ?? '');
 	// The project's memory is kept as first read too, for the same reason; its name, goal and instructions follow edits.
-	if (space) {
+	if (space && helpers) {
 		threadProjects.set(id, { id: space.id, name: space.name, goal: space.goal, instructions: space.instructions, memory: threadProjects.get(id)?.id === space.id ? threadProjects.get(id)!.memory : space.memory });
-		threadHelperModels.set(id, await helperModelsOf(space));
+		threadHelperModels.set(id, helpers);
 	} else {
 		threadProjects.delete(id);
 		threadHelperModels.delete(id);

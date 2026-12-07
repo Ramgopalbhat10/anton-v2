@@ -7,25 +7,60 @@ import { changeTools, type ImageSight, imageResult, imageType, text, type Tool }
 import { createShellTool } from './shell-tool.ts';
 
 const DISCOVERED = /(?:^|\/)(?:AGENTS\.md|CLAUDE\.md|\.agents\/skills)$/;
+/** Files of activated skills the runtime serves itself (Flue's packaged-skill overlay). */
+const PACKAGED = '/.flue/packaged-skills/';
+
+export const PLAN_WRITE_REFUSAL = 'Plan mode is on: nothing can be changed until the user approves your plan. Call propose_plan instead.';
+export const PLAN_SANDBOX_REFUSAL =
+	'Plan mode is on: no sandbox is running and commands or changes cannot run until the user approves your plan. Investigate with read, grep and glob, then call propose_plan.';
+
+export type TaskSandboxOptions = {
+	canWrite?: () => boolean;
+	canExec?: () => boolean;
+};
 
 /**
  * Given to the runtime from the first model call, so the tool list and system prompt never change. The runtime reads
  * AGENTS.md, CLAUDE.md, `.agents/skills` and a listing into the prompt when a reply starts; it finds none here, as they
  * would change the prompt, and Anton adds them from the task's base commit instead.
  */
-export function taskSandbox(cwd: string, machine: (work: boolean) => Promise<Sandbox>): Sandbox {
+export function taskSandbox(cwd: string, machine: (work: boolean) => Promise<Sandbox>, options: TaskSandboxOptions = {}): Sandbox {
+	const writable = () => {
+		if (options.canWrite?.() === false) throw new Error(PLAN_WRITE_REFUSAL);
+	};
+	const executable = () => {
+		if (options.canExec?.() === false) throw new Error(PLAN_SANDBOX_REFUSAL);
+	};
 	const driver: SandboxDriver = {
-		exec: async (command, options) => (await untilStopped(machine(true), options?.signal)).exec(command, options),
-		readFile: async (path) => (await machine(false)).readFile(path),
-		readFileBuffer: async (path) => (await machine(false)).readFileBuffer(path),
-		writeFile: async (path, content) => (await machine(true)).writeFile(path, content),
+		exec: async (command, execOptions) => {
+			executable();
+			return (await untilStopped(machine(true), execOptions?.signal)).exec(command, execOptions);
+		},
+		readFile: async (path) => {
+			if (!path.startsWith(PACKAGED) && options.canExec?.() === false) throw new Error(PLAN_WRITE_REFUSAL);
+			return (await machine(false)).readFile(path);
+		},
+		readFileBuffer: async (path) => {
+			if (!path.startsWith(PACKAGED) && options.canExec?.() === false) throw new Error(PLAN_WRITE_REFUSAL);
+			return (await machine(false)).readFileBuffer(path);
+		},
+		writeFile: async (path, content) => {
+			writable();
+			return (await machine(true)).writeFile(path, content);
+		},
 		stat: async (path) => (await machine(false)).stat(path),
 		exists: async (path) => !DISCOVERED.test(path) && (await machine(false)).exists(path),
 		async readdir() {
 			throw new Error('List folders with the glob tool.');
 		},
-		mkdir: async (path, options) => (await machine(true)).mkdir(path, options),
-		rm: async (path, options) => (await machine(true)).rm(path, options),
+		mkdir: async (path, mkdirOptions) => {
+			writable();
+			return (await machine(true)).mkdir(path, mkdirOptions);
+		},
+		rm: async (path, rmOptions) => {
+			writable();
+			return (await machine(true)).rm(path, rmOptions);
+		},
 	};
 	return sandboxFromDriver(driver, cwd);
 }
@@ -38,9 +73,6 @@ export type TaskFiles = {
 };
 
 const REPO = Type.Optional(Type.String({ description: "Another GitHub repository to read instead of this task's, as owner/name, optionally @branch, tag or commit" }));
-
-/** Files of activated skills the runtime serves itself (Flue's packaged-skill overlay). */
-const PACKAGED = '/.flue/packaged-skills/';
 
 /** Files one read may take: its path and as many more. */
 export const MAX_READ_FILES = 8;

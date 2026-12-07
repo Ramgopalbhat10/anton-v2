@@ -56,6 +56,34 @@ function splitSkills(prompt: string): { skills: string; rest: string } {
 	return { skills: prompt.slice(start, end), rest: prompt.slice(0, start) + prompt.slice(end) };
 }
 
+/** About what providers charge for a screenshot (`IMAGE_TOKENS` in context-prune.ts). */
+const IMAGE_TOKENS = 1_600;
+
+function estimateMessages(messages: unknown[]): number {
+	let tokens = 0;
+	for (const message of messages) {
+		if (!message || typeof message !== 'object' || !('content' in message)) {
+			tokens += estimate(JSON.stringify(message) ?? '');
+			continue;
+		}
+		const content = (message as { content: unknown }).content;
+		if (typeof content === 'string') {
+			tokens += estimate(content);
+		} else if (Array.isArray(content)) {
+			for (const part of content as Array<{ type?: string; text?: string; thinking?: string; name?: string; arguments?: unknown }>) {
+				if (part?.type === 'image') tokens += IMAGE_TOKENS;
+				else if (part?.type === 'text') tokens += estimate(part.text ?? '');
+				else if (part?.type === 'thinking') tokens += estimate(part.thinking ?? '');
+				else if (part?.type === 'toolCall') tokens += estimate(part.name ?? '') + estimate(JSON.stringify(part.arguments ?? {}));
+				else tokens += estimate(JSON.stringify(part) ?? '');
+			}
+		} else {
+			tokens += estimate(JSON.stringify(message) ?? '');
+		}
+	}
+	return tokens;
+}
+
 const measuredRequests = new WeakMap<ModelRequestInput, Record<ContextPart, number>>();
 
 export function measureRequest(input: ModelRequestInput): Record<ContextPart, number> {
@@ -70,7 +98,7 @@ export function measureRequest(input: ModelRequestInput): Record<ContextPart, nu
 		skills: estimate(skills),
 		tools: estimate(JSON.stringify(own)),
 		mcpTools: estimate(JSON.stringify(mcp)),
-		messages: estimate(JSON.stringify(input.messages ?? [])),
+		messages: estimateMessages(input.messages ?? []),
 	};
 	measuredRequests.set(input, result);
 	return { ...result };

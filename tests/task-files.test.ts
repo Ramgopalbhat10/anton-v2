@@ -411,7 +411,7 @@ test('reading, searching and listing, and the explorer, never start a machine fo
 	assert.ok(!(await local.running()).has(task));
 });
 
-test('chats and plan mode keep their read-only tools and start_workspace, and no sandbox until they have one', async () => {
+test('chats keep their read-only tools and start_workspace, and no sandbox until they have one', async () => {
 	const flue = await flueInternals();
 	const { Coder } = await import('../src/agents/coder/index.ts');
 	const render = (task: string) => flue.render(Coder, { snapshot: new Map(), store: flue.hookState(new Map()), delivery: { kind: 'user', body: 'hi' }, instanceId: task }) as Rendered;
@@ -421,13 +421,65 @@ test('chats and plan mode keep their read-only tools and start_workspace, and no
 	assert.equal(render(chat).config.sandbox, undefined);
 	for (const tool of ['list_files', 'read_file', 'search_code', 'start_workspace']) assert.ok(chatTools.includes(tool), tool);
 	assert.match(render(chat).config.instructions ?? '', /call start_workspace for a scratch sandbox/);
+});
 
+test('plan mode keeps the repository task prompt and tools identical across approval, and refuses mutations or commands without starting a machine', async () => {
+	const flue = await flueInternals();
+	const { Coder } = await import('../src/agents/coder/index.ts');
 	const plan = (await sessions.createSession({ projectId: project.id, title: 'A plan', planMode: true })).id;
 	await runner.primeAgent(plan, { warm: false });
-	const planned = render(plan).config;
-	const planTools = (planned.tools ?? []).map((tool) => tool.name);
-	assert.equal(planned.sandbox, undefined);
-	for (const tool of ['list_files', 'read_file', 'search_code', 'propose_plan']) assert.ok(planTools.includes(tool), tool);
-	for (const tool of ['start_workspace', 'run_in_background', 'open_pull_request']) assert.ok(!planTools.includes(tool), tool);
-	assert.match(planned.instructions ?? '', /You start read-only, with no sandbox[\s\S]*Plan mode is on/);
+	const store = flue.hookState(new Map());
+	type Signal = { kind: string; type: string; body: string };
+	type RenderOutput = { responseStarts: unknown[]; responseFinishes: unknown[]; agentStarts: Array<{ run: (ctx: { append: (msg: Signal) => void }) => Promise<void> | void }>; agentFinishes: unknown[] };
+	const renderPlan = () => {
+		const output: RenderOutput = { responseStarts: [], responseFinishes: [], agentStarts: [], agentFinishes: [] };
+		const rendered = flue.render(Coder, { snapshot: new Map(), store, output, delivery: { kind: 'signal', type: 'test', body: 'hi' }, instanceId: plan }) as Rendered;
+		return { rendered, output };
+	};
+	const inspect = async ({ config: rendered }: Rendered) => {
+		assert.ok(rendered.sandbox, 'plan mode mounts the static task sandbox');
+		const env = await rendered.sandbox.createSandbox({ id: plan });
+		const prompt = (await flue.discover(env)).recompose(rendered.instructions);
+		const rawAdapter = rendered.sandbox.tools?.(env, { subagents: {} }) ?? [];
+		const adapter = rawAdapter.map((tool) => JSON.stringify([tool.name, tool.description, tool.parameters]));
+		const custom = (rendered.tools ?? []).map((tool) => JSON.stringify([tool.name, tool.description, tool.input ? flue.jsonSchema(tool.input) : null]));
+		const roster = JSON.stringify([(rendered.subagents ?? []).map(({ name, description }) => [name, description]), (rendered.skills ?? []).map(({ name, description }) => [name, description])]);
+		const sandboxTools = rawAdapter as unknown as Array<{ name: string; execute: (id: string, params: unknown) => Promise<{ content: Array<{ type: string; text?: string }> }> }>;
+		return { prompt, adapter, custom, roster, sandboxTools };
+	};
+
+	const beforeRender = renderPlan();
+	const before = await inspect(beforeRender.rendered);
+	assert.deepEqual(before.adapter.map((tool) => JSON.parse(tool)[0]), ['read', 'write', 'edit', 'bash', 'grep', 'glob']);
+	const customNames = before.custom.map((tool) => JSON.parse(tool)[0]);
+	for (const tool of ['propose_plan', 'run_in_background', 'open_pull_request']) assert.ok(customNames.includes(tool), tool);
+	for (const tool of ['start_workspace', 'list_files', 'read_file', 'search_code']) assert.ok(!customNames.includes(tool), tool);
+	assert.doesNotMatch(before.prompt, /Plan mode is on|You start read-only, with no sandbox/);
+
+	const call = async (name: string, params: unknown) => (await before.sandboxTools.find((tool) => tool.name === name)!.execute('call', params)).content.map((part) => part.text ?? part.type).join('');
+	assert.match(await call('read', { path: 'README.md' }), /# demo/);
+	assert.match(await call('grep', { pattern: 'console' }), /src\/app\.ts:2:/);
+	assert.match(await call('glob', { pattern: '*.tsx' }), /button\.tsx/);
+	await assert.rejects(() => call('write', { path: 'new.txt', content: 'hi' }), /Plan mode is on/);
+	await assert.rejects(() => call('edit', { path: 'README.md', oldText: '# demo', newText: '# edited' }), /Plan mode is on/);
+	await assert.rejects(() => call('bash', { command: 'echo hi' }), /Plan mode is on/);
+
+	const planSignals: Signal[] = [];
+	for (const hook of beforeRender.output.agentStarts) await hook.run({ append: (msg) => planSignals.push(msg) });
+	assert.ok(planSignals.some((msg) => msg.kind === 'signal' && msg.type === 'reminder' && /Plan mode is on/.test(msg.body)));
+
+	await sessions.editSession(plan, { planMode: false });
+	await runner.primeAgent(plan, { warm: false });
+	const afterRender = renderPlan();
+	const after = await inspect(afterRender.rendered);
+	assert.equal(after.prompt, before.prompt);
+	assert.deepEqual(after.adapter, before.adapter);
+	assert.deepEqual(after.custom, before.custom);
+	assert.equal(after.roster, before.roster);
+
+	const execSignals: Signal[] = [];
+	for (const hook of afterRender.output.agentStarts) await hook.run({ append: (msg) => execSignals.push(msg) });
+	assert.ok(!execSignals.some((msg) => /Plan mode is on/.test(msg.body)));
+	assert.ok(!started.includes(plan), 'plan investigation and approval transition never started a machine');
+	assert.ok(!(await local.running()).has(plan));
 });

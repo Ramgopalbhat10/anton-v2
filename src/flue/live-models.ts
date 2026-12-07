@@ -7,7 +7,28 @@ import type { ModelInfo } from '../core/ports.ts';
 
 type OpenRouterModel = Model<'openai-completions'>;
 
-const DEFAULT_COMPAT: OpenRouterModel['compat'] = { supportsDeveloperRole: false, thinkingFormat: 'openrouter' };
+const DEFAULT_COMPAT: OpenRouterModel['compat'] = { supportsDeveloperRole: false, thinkingFormat: 'openrouter', sendSessionAffinityHeaders: true };
+
+const clampCacheKey = (key: string) => Array.from(key).slice(0, 64).join('');
+
+function withOpenAiCacheKey(provider: Provider<'openai-completions'>): Provider<'openai-completions'> {
+	const wrap = <T>(send: (model: OpenRouterModel, context: Parameters<Provider<'openai-completions'>['stream']>[1], options: StreamOptions | undefined) => T) =>
+		(model: OpenRouterModel, context: Parameters<Provider<'openai-completions'>['stream']>[1], options: StreamOptions | undefined): T => {
+			const sessionId = options?.sessionId;
+			if (!sessionId || options.cacheRetention === 'none' || !/^~?openai\//.test(parseRouted(model.id).model)) return send(model, context, options);
+			const nextOptions: StreamOptions = {
+				...options,
+				onPayload: async (payload: unknown, sent: Model<Api>) => {
+					const changed = await options.onPayload?.(payload, sent);
+					const body = (changed ?? payload) as Payload | undefined;
+					if (!body || typeof body !== 'object' || body.prompt_cache_key !== undefined) return changed ?? payload;
+					return { ...body, prompt_cache_key: clampCacheKey(sessionId) };
+				},
+			};
+			return send(model, context, nextOptions);
+		};
+	return { ...provider, stream: wrap(provider.stream.bind(provider)), streamSimple: wrap(provider.streamSimple.bind(provider)) };
+}
 
 function toPiModel(info: ModelInfo, catalog: readonly OpenRouterModel[]): OpenRouterModel {
 	const id = info.id.slice('openrouter/'.length);
@@ -27,7 +48,7 @@ function toPiModel(info: ModelInfo, catalog: readonly OpenRouterModel[]): OpenRo
 		cost: info.price,
 		contextWindow: info.contextLength,
 		maxTokens: info.maxOutput ?? 32_768,
-		compat: sibling?.compat ?? DEFAULT_COMPAT,
+		compat: { ...(sibling?.compat ?? DEFAULT_COMPAT), sendSessionAffinityHeaders: true },
 	};
 }
 
@@ -61,13 +82,13 @@ export function liveOpenRouterProvider(live: () => readonly ModelInfo[], key: ()
 			// pi's prices are as of its release and OpenRouter's change, so a known model is priced from the live list.
 			const priced = known.map((model) => {
 				const info = listed.get(model.id);
-				return info ? { ...model, cost: info.price } : model;
+				return { ...(info ? { ...model, cost: info.price } : model), compat: { ...model.compat, sendSessionAffinityHeaders: true } };
 			});
 			memo = { from: current, models: [...priced, ...added.map((info) => toPiModel(info, known))] };
 		}
 		return memo.models;
 	}
-	return withRoutes({ ...base, getModels } as Provider, routes, (payload, route) => ({ ...payload, provider: { ...(payload.provider as object), ...openRouterRouting(route) } }));
+	return withRoutes(withOpenAiCacheKey({ ...base, getModels }) as Provider, routes, (payload, route) => ({ ...payload, provider: { ...(payload.provider as object), ...openRouterRouting(route) } }));
 }
 
 type Payload = Record<string, unknown>;

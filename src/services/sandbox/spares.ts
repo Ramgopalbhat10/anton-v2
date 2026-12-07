@@ -9,7 +9,7 @@ import { getSessionRecord, wasDeleted } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { repoDir } from '../git/git.ts';
 import { logProblem } from '../../core/log.ts';
-import { machineRequest, previewEnv, readMarker, readyFile, setUpMachine } from './machine-setup.ts';
+import { machineRequest, previewEnv, readMarker, setUpMachine, writeReadyCommand } from './machine-setup.ts';
 import { dropLostImage, preparedImageFor, renewPreparedImage } from './prepared-images.ts';
 import { sandboxSettings } from './sandbox-settings.ts';
 import { envFor } from '../secrets/secrets.ts';
@@ -123,7 +123,7 @@ export async function claimSpare(session: SessionRecord): Promise<SetUpSpare | n
 /** False when the base moved since; the task then sets it up as one from an image. */
 export async function finishSpare(machine: Machine, marker: string, session: SessionRecord): Promise<boolean> {
 	if (parseSpareMarker(marker)?.sha !== session.baseSha) return false;
-	await run(machine, `git checkout -q -B ${quote(session.branch)} && printf %s ${quote(session.id)} > ${quote(readyFile(machine))}`, { cwd: repoDir(machine) });
+	await run(machine, `git checkout -q -B ${quote(session.branch)} && ${writeReadyCommand(machine, session.id)}`, { cwd: repoDir(machine) });
 	return true;
 }
 

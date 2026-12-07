@@ -4,11 +4,11 @@ import type { Machine } from '../../core/ports.ts';
 import type { ToolProfile } from '../../core/tool-profile.ts';
 import { machineSandbox } from '../../flue/machine-sandbox.ts';
 import { type ImageSight, sandboxTools } from '../../flue/sandbox-tools.ts';
-import { taskSandbox, taskTools } from '../../flue/task-sandbox.ts';
+import { PLAN_SANDBOX_REFUSAL, PLAN_WRITE_REFUSAL, taskSandbox, taskTools } from '../../flue/task-sandbox.ts';
 import { repoDir } from '../../services/git/git.ts';
 import { takeScreenshot } from '../../services/browser/browser.ts';
 import { modelFor } from '../../services/tasks/sessions.ts';
-import { isPlanning, noteWorkspace, type ReviewTask } from '../../services/tasks/agent-runner.ts';
+import { hasWorkspace, isPlanning, noteWorkspace, type ReviewTask } from '../../services/tasks/agent-runner.ts';
 import { postReviewTool } from '../review-tool.ts';
 import { pluginSkillsFor } from '../../services/settings/plugins.ts';
 import { copySkillFilesSoon } from '../../services/sandbox/skill-files.ts';
@@ -105,7 +105,7 @@ export function useTaskWorkspace(id: string, profile: ToolProfile) {
 				if (work) noteWorkspace(id);
 				return sandbox;
 			};
-			return taskSandbox(await taskRoot(id), machine);
+			return taskSandbox(await taskRoot(id), machine, { canWrite: () => !isPlanning(id), canExec: () => !isPlanning(id) || hasWorkspace(id) });
 		},
 		tools: noting(
 			id,
@@ -155,6 +155,7 @@ function useSandboxChecks(id: string) {
 				height: v.optional(v.pipe(v.number(), v.integer(), v.minValue(320), v.maxValue(2560))),
 			}),
 			async run({ data }) {
+				if (isPlanning(id) && !hasWorkspace(id)) return { output: PLAN_SANDBOX_REFUSAL };
 				return { output: await takeScreenshot(await machineFor(id), data) };
 			},
 		}),
@@ -173,6 +174,7 @@ function useBackgroundJobs(id: string, machine?: (id: string) => Promise<Machine
 				timeout: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.description('Seconds before it is stopped (default 1800)'))),
 			}),
 			async run({ data }) {
+				if (isPlanning(id)) return { output: PLAN_WRITE_REFUSAL };
 				try {
 					return { output: (await startJob(id, data.command, data.timeout, machine ? { machine } : {})).output };
 				} catch (error) {

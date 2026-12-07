@@ -150,4 +150,5 @@ test('the Coder pins the message with every send-back and at the next message’
 	assert.equal((wholeCoder.match(/takePinned\(/g) ?? []).length, 2);
 	// The app notes compactions from the runtime's events.
 	assert.match(readFileSync(new URL('../src/app.ts', import.meta.url), 'utf8'), /noteCompaction\(event as Parameters<typeof noteCompaction>\[0\]\);/);
+	assert.match(pinnedMessage(REQUEST, undefined, true) ?? '', /Plan mode is still on:/);
 });

@@ -15,6 +15,13 @@ export type SetupFrom = 'scratch' | 'image' | 'clone';
 /** Written when setup finishes; a machine without it was interrupted, so setup runs again rather than hand over a half-cloned repo. */
 export const readyFile = (machine: Machine) => `${machine.root}/.anton-ready`;
 
+/** Atomic rename so nothing polling `.anton-ready` (or a crash mid-write) ever reads an empty file. */
+export function writeReadyCommand(machine: Machine, marker: string): string {
+	const ready = readyFile(machine);
+	const tmp = `${quote(ready)}.tmp.$$`;
+	return `printf %s ${quote(marker)} > ${tmp} && mv -f ${tmp} ${quote(ready)}`;
+}
+
 const depsFile = (machine: Machine) => `${machine.root}/.anton-deps`;
 
 const INSTALLERS: Array<[lockfile: string, command: string]> = [
@@ -48,7 +55,7 @@ async function finishSetup(machine: Machine, project: Project, marker: string): 
 	const setupScript = project.setupScript.trim();
 	const ready = quote(readyFile(machine));
 	// The marker an image or an earlier setup left goes first, so a setup that fails here leaves none.
-	const script = [`rm -f ${ready}`, dependencyScript(machine), setupScript ? `bash -lc ${quote(setupScript)} || exit $?` : '', `printf %s ${quote(marker)} > ${ready}`]
+	const script = [`rm -f ${ready}`, dependencyScript(machine), setupScript ? `bash -lc ${quote(setupScript)} || exit $?` : '', writeReadyCommand(machine, marker)]
 		.filter(Boolean)
 		.join('\n');
 	const result = await machine.exec(script, { cwd: repoDir(machine), timeoutMs: 30 * 60_000 });
@@ -61,7 +68,7 @@ async function finishSetup(machine: Machine, project: Project, marker: string): 
 export async function setUpMachine(machine: Machine, project: Project | null, target: SetupTarget, from: SetupFrom): Promise<boolean> {
 	if (!project || from === 'scratch') {
 		await initScratch(machine);
-		await run(machine, `printf %s ${quote(target.marker)} > ${quote(readyFile(machine))}`, { plain: true });
+		await run(machine, writeReadyCommand(machine, target.marker), { plain: true });
 		return false;
 	}
 	const { git } = getProviders();
