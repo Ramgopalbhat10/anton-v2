@@ -22,29 +22,27 @@ export const TODOS_INPUT = v.object({
 		v.pipe(
 			v.array(
 				v.object({
-					content: v.pipe(v.string(), v.minLength(1), v.description('The step, a few words in the imperative, such as "Add the migration"')),
+					content: v.pipe(v.string(), v.minLength(1), v.description('Short imperative step, e.g. "Add migration"')),
 					status: STATUS,
-					evidence: v.optional(
-						v.pipe(v.string(), v.description('For a completed item: how you checked it, the command or check you ran and what it showed, in a short line')),
-					),
+					evidence: v.optional(v.pipe(v.string(), v.description('Verification run and result when completed'))),
 				}),
 			),
 			v.maxLength(MAX_TODOS),
-			v.description('The whole list, every item in order with its status: to write it, or to reword, reorder, add or drop items. For status updates use changes.'),
+			v.description('Full initial/replacement list; use `changes` for status updates'),
 		),
 	),
 	changes: v.optional(
 		v.pipe(
 			v.array(
 				v.object({
-					item: v.pipe(v.number(), v.integer(), v.description("The item's number in your list, counting from 1")),
+					item: v.pipe(v.number(), v.integer(), v.description('1-based item index')),
 					status: STATUS,
-					evidence: v.optional(v.pipe(v.string(), v.description('For an item now completed: how you checked it and what it showed, in a short line. Left out, a completed item keeps the evidence it had.'))),
+					evidence: v.optional(v.pipe(v.string(), v.description('Verification evidence (kept if omitted)'))),
 				}),
 			),
 			v.minLength(1),
 			v.maxLength(MAX_TODOS),
-			v.description('Only the items whose status changed, by number: such as the step just completed, with its evidence, and the next one in_progress.'),
+			v.description('Only changed items by 1-based number'),
 		),
 	),
 });

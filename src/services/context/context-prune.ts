@@ -119,6 +119,17 @@ function pickedUpStale(messages: Message[], now: number): boolean {
 
 export type Pruned = { context: Context; cleared: number; tokens: number; call: number; cacheRetention?: 'long' };
 
+const toolLengths = new WeakMap<readonly unknown[], number>();
+function toolsChars(tools: readonly unknown[] | undefined): number {
+	if (!tools?.length) return 2;
+	let length = toolLengths.get(tools);
+	if (length === undefined) {
+		length = JSON.stringify(tools).length;
+		toolLengths.set(tools, length);
+	}
+	return length;
+}
+
 /** `key` is the runtime's session id for the conversation. */
 export function pruneContext(key: string, context: Context, point: number, now = Date.now(), model: PruneModel = {}): Pruned {
 	const state = conversations.get(key) ?? { cleared: new Set<string>(), lastAt: null, calls: 0, sent: null, longCache: false };
@@ -148,7 +159,7 @@ export function pruneContext(key: string, context: Context, point: number, now =
 		return made;
 	};
 
-	const fixed = tokensOf((context.systemPrompt ?? '').length + JSON.stringify(context.tools ?? []).length);
+	const fixed = tokensOf((context.systemPrompt ?? '').length + toolsChars(context.tools));
 	const sizes = context.messages.map((message) =>
 		message.role === 'toolResult' && state.cleared.has(message.toolCallId) ? messageTokens(stubFor(message)) : messageTokens(message),
 	);

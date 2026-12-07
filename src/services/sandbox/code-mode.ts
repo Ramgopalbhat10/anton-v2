@@ -34,10 +34,10 @@ const SEARCH_RESULTS = 8;
 /** `repo: true` reads the repo's snapshot (a chat, or a plan before its workspace); `'task'` reads wherever read, grep and glob read now. */
 export type ScriptScope = { repo: boolean | 'task'; mcp: boolean };
 
-const REPO = { type: 'string', description: "Another GitHub repository to read (a chat's only one), as owner/name, optionally @branch, tag or commit" };
+const REPO = { type: 'string', description: 'Other repo: owner/name[@ref]' };
 const FILTER = {
-	path: { type: 'string', description: 'Only under this folder, relative to the repo root' },
-	glob: { type: 'string', description: 'Only paths matching this glob, such as **/*.ts' },
+	path: { type: 'string', description: 'Folder prefix' },
+	glob: { type: 'string', description: 'Path glob, e.g. **/*.ts' },
 	repo: REPO,
 };
 
@@ -45,21 +45,21 @@ function repoTools(id: string): CodemodeTool[] {
 	return [
 		{
 			name: 'list_files',
-			description: 'Every file path in the repository, optionally under a folder or matching a glob.',
+			description: 'List repo paths.',
 			inputSchema: { type: 'object', properties: FILTER },
 			outputSchema: { type: 'array', items: { type: 'string' } },
 			execute: (args) => repoPaths(id, (args ?? {}) as { path?: string; glob?: string; repo?: string }),
 		},
 		{
 			name: 'read_file',
-			description: "A file's whole text. Throws when it does not exist, is binary or is too large.",
+			description: 'Read whole file text.',
 			inputSchema: { type: 'object', properties: { path: { type: 'string' }, repo: REPO }, required: ['path'] },
 			outputSchema: { type: 'string' },
 			execute: (args) => repoText(id, (args as { path: string }).path, (args as { repo?: string }).repo),
 		},
 		{
 			name: 'search_code',
-			description: 'Lines matching a JavaScript regular expression, as "path:line: text" lines, the same as the search_code tool.',
+			description: 'Regex search returning path:line: text.',
 			inputSchema: { type: 'object', properties: { pattern: { type: 'string' }, ignoreCase: { type: 'boolean' }, ...FILTER }, required: ['pattern'] },
 			outputSchema: { type: 'string' },
 			execute: (args) => searchRepo(id, args as { pattern: string; ignoreCase?: boolean; path?: string; glob?: string; repo?: string }),
@@ -71,21 +71,21 @@ function taskRepoTools(id: string): CodemodeTool[] {
 	return [
 		{
 			name: 'glob',
-			description: 'Every file path matching a glob, such as **/*.ts, optionally under a folder, from the repository root.',
-			inputSchema: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string', description: 'Only under this folder' }, repo: REPO }, required: ['pattern'] },
+			description: 'List repo paths matching glob.',
+			inputSchema: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string', description: 'Folder prefix' }, repo: REPO }, required: ['pattern'] },
 			outputSchema: { type: 'array', items: { type: 'string' } },
 			execute: (args) => taskPaths(id, args as { pattern: string; path?: string; repo?: string }),
 		},
 		{
 			name: 'read',
-			description: "A file's whole text. Throws when it does not exist, is binary or is too large.",
+			description: 'Read whole file text.',
 			inputSchema: { type: 'object', properties: { path: { type: 'string' }, repo: REPO }, required: ['path'] },
 			outputSchema: { type: 'string' },
 			execute: (args) => taskText(id, (args as { path: string }).path, (args as { repo?: string }).repo),
 		},
 		{
 			name: 'grep',
-			description: 'Lines matching a regular expression, as "path:line: text" lines, the same as the grep tool.',
+			description: 'Regex search returning path:line: text.',
 			inputSchema: {
 				type: 'object',
 				properties: { pattern: { type: 'string' }, ignoreCase: { type: 'boolean' }, context: { type: 'number' }, filesOnly: { type: 'boolean' }, ...FILTER },
@@ -104,8 +104,7 @@ function httpTools(id: string): CodemodeTool[] {
 	return [
 		{
 			name: 'http_request',
-			description:
-				"The http_request tool: one HTTP request from Anton's server with {{secret:NAME}} and {{totp:NAME}} filled in there. Resolves to the same text the tool answers (status, a few headers, the body, secrets hidden); a request that could not be sent throws.",
+			description: 'Send HTTP request with {{secret:NAME}}/{{totp:NAME}} substituted on Anton; resolves to response text (status, headers, body, secrets hidden).',
 			inputSchema: {
 				type: 'object',
 				properties: {
@@ -113,7 +112,7 @@ function httpTools(id: string): CodemodeTool[] {
 					method: { type: 'string', enum: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] },
 					headers: { type: 'object', additionalProperties: { type: 'string' } },
 					body: { type: 'string' },
-					to_file: { type: 'string', description: 'Write the body to this Library path instead of returning it' },
+					to_file: { type: 'string', description: 'Write body to this Library path instead of returning it' },
 					save: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, from: { type: 'string' } }, required: ['name', 'from'] } },
 				},
 				required: ['url'],
@@ -136,9 +135,7 @@ function decideGlobal(id: string): CodemodeTool {
 	return {
 		name: 'decide',
 		description:
-			'Ask a fast decision model typed questions about some state and get probabilities back, in about a fifth of a second for a fraction of a cent. ' +
-			'Use it to judge many items your code cannot judge with a regex: which files or results are relevant, what kind each one is. ' +
-			'Keep state small (under about 100,000 characters) and each question specific. `yes` is the probability of yes. It is weak at arithmetic, counting and dates.',
+			'Fast classifier (~0.2s) returning probabilities for semantic checks regex cannot handle. Keep state <100k chars and questions specific (`yes` is probability; weak at math/dates).',
 		signature: `(state: Record<string, unknown>, questions: ${QUESTIONS_TYPE}): ${ANSWERS_TYPE}`,
 		spread: true,
 		async execute(args, { signal }) {
@@ -213,7 +210,7 @@ async function mcpTools(id: string): Promise<CodemodeTool[]> {
 function searchGlobal(tools: () => CodemodeTool[]): CodemodeTool {
 	return {
 		name: 'search_tools',
-		description: 'Find the tools you can call here by words in their names, descriptions and arguments, best first, each with its full declaration. Use it before calling a tool that is not listed.',
+		description: 'Search available tools by name/description/args, returning full declarations.',
 		signature: '(query: string, limit?: number): Promise<Array<{ name: string; declaration: string }>>',
 		spread: true,
 		execute(args) {
@@ -245,20 +242,14 @@ export function hasScriptTools(id: string, scope: ScriptScope): boolean {
 export function scriptToolDescription(id: string, scope: ScriptScope): string {
 	const globals = [...(hasDecisionModel() ? [decideGlobal(id)] : []), ...(scope.mcp ? [searchGlobal(() => [])] : [])];
 	const declared = renderDeclarations({ tools: [...repoToolsIn(id, scope.repo), ...httpTools(id)], globals });
-	const web = scope.mcp && mcpServersFor(id).some(isWebServer) ? ['The web search tools in your tool list (mcp__web__…) can be called here too, as tools.<that name>(args).'] : [];
+	const web = scope.mcp && mcpServersFor(id).some(isWebServer) ? ['Direct web tools (`mcp__web__…`) are callable as `tools.<name>(args)`.'] : [];
 	const connected = scope.mcp && connectorsFor(id).some((connector) => connector.kind === 'mcp' && connector.codeMode);
 	const connectors = connected
-		? [
-				"The MCP tools of the user's connectors that are on can be called here too, as tools.mcp__<server>__<tool>(args), the names connector_tools gives; they resolve to the tool's structured result when it has one, else its text. search_tools() finds them from a program.",
-			]
+		? ["Active connector MCP tools are callable as `tools.mcp__<server>__<tool>(args)` (use `connector_tools` or `search_tools()` to discover)."]
 		: [];
 	return [
-		'Run a short JavaScript program that calls tools, and get back only what it prints with text() or console.log() and what it returns.',
-		'Use it instead of many separate tool calls when a job needs several reads, searches or lookups, or when results are large and you only need part of them: loop, filter and combine in code.',
-		'The code is the body of an async function: top-level await and return work. There is no file system, network, require, fetch or timers; it can only call what is declared below.',
-		'Run independent calls together with Promise.all. Return something small: paths, short excerpts, counts, a summary.',
-		"In a workspace, a program saved there (a skill's scripts/*.js) runs by path: pass file, as bash would reach it (../skills/<name>/scripts/x.js), instead of code, so it is not written out again. " +
-			'What you pass as args reaches the program as the global `args`, for example { SAVE: [...] }.',
+		'Run an async JS function body (`await`, `return`, `Promise.all`) in a sandboxed VM (no fs/network/require/fetch/timers) using declared tools; return small summaries or `text()`/`console.log()` output instead of many sequential tool calls.',
+		'For workspace script files (`../skills/<name>/scripts/x.js`), pass `file` and optional `args` (exposed as global `args`) instead of inline `code`.',
 		...web,
 		...connectors,
 		declared,

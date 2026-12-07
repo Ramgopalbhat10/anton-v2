@@ -483,3 +483,43 @@ test('plan mode keeps the repository task prompt and tools identical across appr
 	assert.ok(!started.includes(plan), 'plan investigation and approval transition never started a machine');
 	assert.ok(!(await local.running()).has(plan));
 });
+
+test('workspace search and glob pass plain: true and call deps.root once per call', async () => {
+	const execOpts: Array<{ plain?: boolean } | undefined> = [];
+	const tracked: Machine = new Proxy(machine, {
+		get(target, prop) {
+			if (prop === 'exec') {
+				return (command: string, options?: Parameters<Machine['exec']>[1]) => {
+					execOpts.push(options);
+					return target.exec(command, options);
+				};
+			}
+			const value = Reflect.get(target, prop, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+	let rootCalls = 0;
+	const counted = {
+		...inMachine,
+		machine: async () => tracked,
+		root: async () => (rootCalls++, root),
+	};
+
+	await files.readTaskFile(id, { path: 'src/long.txt', offset: 1, limit: 2 }, counted);
+	assert.equal(rootCalls, 1);
+
+	rootCalls = 0;
+	await files.grepTask(id, { pattern: 'changed in the sandbox' }, counted);
+	assert.equal(rootCalls, 1);
+
+	rootCalls = 0;
+	await files.globTask(id, { pattern: '*.ts' }, counted);
+	assert.equal(rootCalls, 1);
+
+	rootCalls = 0;
+	await files.taskPaths(id, { pattern: '*.ts' }, counted);
+	assert.equal(rootCalls, 1);
+
+	assert.equal(execOpts.length, 3);
+	assert.ok(execOpts.every((opts) => opts?.plain === true));
+});
