@@ -37,3 +37,12 @@ test('output that keeps arriving after the shell exits is read in full', async (
 	const result = await machine.exec('(for i in 1 2 3; do sleep 0.6; echo line$i; done) & echo first');
 	assert.deepEqual(new TextDecoder().decode(result.stdout).trim().split('\n'), ['first', 'line1', 'line2', 'line3']);
 });
+
+test('large stdin sent to a fast-exiting command resolves its exit code without uncaught EPIPE', async () => {
+	const { machine } = await localSandboxProvider(dir).acquire({ key: 'stdin-epipe', state: null, image: null, baseImage: null, ports: [], resources: { runtime: 'container', cpu: 1, memoryMiB: 1024, idleTimeoutMs: 60_000, lifetimeMs: 60_000, regions: [], allowedDomains: [] } });
+	const largeStdin = new Uint8Array(1024 * 1024);
+	for (let i = 0; i < 5; i += 1) {
+		const result = await machine.exec('exit 7', { plain: true, stdin: largeStdin });
+		assert.equal(result.exitCode, 7);
+	}
+});
