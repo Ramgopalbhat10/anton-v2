@@ -39,16 +39,15 @@ export function useAsk(id: string) {
 }
 
 const SHOW_DESCRIPTION = [
-	'Show the user components in your reply, drawn in the thread with Anton\'s own look: figures, tables, charts, timelines, and inputs they press.',
-	'children is a list of components; each is an object with a type and the fields below ("?" is optional). Containers hold children.',
-	'Layout: card {title?, caption?, children} · row {children} (side by side, wraps on phones) · col {children} · divider.',
-	'Content: text {text (Markdown), muted?} · stat {label, value, change? ("+12%"), tone?, format?} · badge {label, tone?} · list {items (Markdown), ordered?} · code {code, language?} · diff {patch (unified diff), path?} · file {path (in the repository), line?, label?} opens it in the Files panel · image {path (in the Library, e.g. a screenshot you saved), alt?}.',
-	`Data: table {columns: [{key, label?, format?, align?}], rows: [{key: value}]} (sortable, up to ${UI_LIMITS.rows} rows) · chart {kind: bar|stacked-bar|line|area|donut, title?, x (the key of the label or category), series: [{key, label?}] (up to ${UI_LIMITS.series}), data: [{x key and series keys: values}], format?} · progress {label, value, max? (100)} · timeline {items: [{title, time?, detail?, state?: done|active|pending|failed}]}.`,
-	'Inputs (each needs a unique name): choice {name, label?, options: [{label, value?, detail?}], multiple?} · select {name, label?, options} · text_input {name, label?, placeholder?, multiline?} · number {name, label?, value?, min?, max?, step?, slider?} · toggle {name, label, value?}.',
-	'value {label, formula, format?} works out a formula over the inputs\' names in the browser as the user changes them, e.g. "round(price * seats * (1 - discount / 100), 2)": + - * / % ** ( ) comparisons, a ? b : c, and min max round floor ceil abs sqrt pow. Use it for calculators.',
-	'Actions: button {label, message?, primary?} sends message (or its label) as the user\'s next message · form {title, submit?, children} gathers the inputs inside it and sends their values when submitted. Sorting, sliders and formulas need no message.',
-	'tone is neutral|accent|success|warning|danger; format is text|number|percent|currency|duration (milliseconds).',
-	'Put related things in one card rather than many. The result says what the user sees; do not repeat it in your reply.',
+	'Render structured UI components in the thread (prefer one grouped card; do not repeat contents in prose).',
+	'children: array of {type, ...fields} ("?" = optional).',
+	'Layout: card {title?, caption?, children} · row {children} · col {children} · divider.',
+	'Content: text {text (Markdown), muted?} · stat {label, value, change? ("+12%"), tone?, format?} · badge {label, tone?} · list {items (Markdown), ordered?} · code {code, language?} · diff {patch, path?} · file {path (repo), line?, label?} · image {path (Library), alt?}.',
+	`Data: table {columns: [{key, label?, format?, align?}], rows: [{key: val}]} (<= ${UI_LIMITS.rows} rows) · chart {kind: bar|stacked-bar|line|area|donut, title?, x, series: [{key, label?}] (<= ${UI_LIMITS.series}), data: [{...}], format?} · progress {label, value, max? (100)} · timeline {items: [{title, time?, detail?, state?: done|active|pending|failed}]}.`,
+	'Inputs (unique name): choice {name, label?, options: [{label, value?, detail?}], multiple?} · select {name, label?, options} · text_input {name, label?, placeholder?, multiline?} · number {name, label?, value?, min?, max?, step?, slider?} · toggle {name, label, value?}.',
+	'Computed: value {label, formula, format?} evaluates browser-side over input names (+ - * / % ** () comparisons ?: min max round floor ceil abs sqrt pow).',
+	'Actions: button {label, message?, primary?} sends message/label as user input · form {title, submit?, children} submits contained inputs. Sorting, sliders, and value formulas run locally.',
+	'tone: neutral|accent|success|warning|danger · format: text|number|percent|currency|duration (ms).',
 ].join('\n');
 
 export function useShow(id: string) {
@@ -71,9 +70,8 @@ export function useRenderHtml(id: string) {
 		defineTool({
 			name: 'render_html',
 			description:
-				'Show a page you write in HTML in the thread, above your reply: an interactive explainer, a diagram, a UI mockup, a small tool or game. ' +
-				`Prefer show for figures, tables, charts and forms; use this only for what its components can't express. ${pageGuide(agentSettingsNow().pageNetwork)} ` +
-				'The page is also saved in the Library. Your reply should not announce it or restate it.',
+				'Render an HTML page in the thread and save it to the Library (prefer show when components suffice; do not restate it in your reply). ' +
+				pageGuide(agentSettingsNow().pageNetwork),
 			input: v.object({
 				title: v.pipe(v.string(), v.minLength(1), v.maxLength(120), v.description('A short name for the page')),
 				html: v.pipe(v.string(), v.minLength(1), v.description('The complete HTML document')),

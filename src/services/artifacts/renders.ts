@@ -44,18 +44,17 @@ export const frameCsp = (nonce: string) =>
   ].join("; ");
 
 const NETWORK_GUIDE = {
-  on: "It loads nothing from the web: no CDN scripts, fonts or images. Draw charts with inline SVG or <canvas>, and embed any image as a data: URL. It can call web APIs with fetch(): Anton makes each request for it, so any public http(s) API answers whatever its CORS rules, but not localhost or private networks, and without cookies. So a page that calls an API needs no proxy or server of yours, and no sandbox. Prefer APIs that need no key, poll with fetch for live data (no XMLHttpRequest, WebSocket or EventSource), and show what failed when a request does.",
-  off: "It has no network: no CDN scripts, fonts, images or fetch calls. Draw charts with inline SVG or <canvas>, and embed any image as a data: URL.",
+  on: "No CDN scripts/fonts/images (use inline SVG/<canvas> and data: URLs). It can call web APIs with fetch(): Anton proxies public http(s) requests (no CORS errors, no localhost/private IPs, no cookies, no XHR/WebSocket/EventSource); prefer keyless APIs, poll with fetch, and show errors.",
+  off: "It has no network: no CDN scripts, fonts, images, or fetch calls. Draw charts with inline SVG/<canvas> and embed images as data: URLs.",
 };
 
 export const pageGuide = (network: boolean) => [
-  "Write one complete, self-contained HTML document with inline <style> and <script>.",
+  "Write one self-contained HTML document with inline <style> and <script>.",
   network ? NETWORK_GUIDE.on : NETWORK_GUIDE.off,
-  "The page sits in the thread on its background, as wide as the reply (about 700px, 360px on phones): leave html and body without a background, use a fluid width with no outer padding, and no outer card or banner title.",
-  "Give charts fixed pixel heights, and let content set the height: no 100vh or height:100% on html or body. The frame grows to fit the page.",
-  "Anton sets these CSS variables on :root: --text-primary, --text-secondary, --text-tertiary, --accent, --accent-text, --border, --surface (a card), --surface-inset, --success, --warning, --danger, --data-1 … --data-5 (series colours), --radius, --font-sans, --font-mono. Use them rather than your own colours.",
-  'Links open in a new tab after the user agrees. To hand the user text to send you, call window.anton.send("text"): it goes into their message box, and they send it.',
-  "The page is a small app the user comes back to, and every copy of it (in the thread, in a tab of its own, in the Library) shows the same state. Keep whatever the user does that should last (entries, choices, progress, a game's score) with window.anton.setState(value), any JSON value; start from window.anton.state (null at first), and redraw from window.anton.onStateChange(function (state) { … }) when another copy changes it. localStorage is kept with the page the same way, so a page written for it works too; cookies are not available. A page that keeps no state either way has its form fields' values kept for it.",
+  "Layout fits the thread width (~700px, 360px on mobile): keep html/body backgrounds transparent, fluid width, no outer padding/card/banner, fixed px chart heights, and content-driven height (no 100vh or height:100%).",
+  "Use Anton's :root CSS vars: --text-primary, --text-secondary, --text-tertiary, --accent, --accent-text, --border, --surface, --surface-inset, --success, --warning, --danger, --data-1..--data-5, --radius, --font-sans, --font-mono.",
+  'External links open in a new tab after confirmation. Call window.anton.send("text") to prefill user input.',
+  "Persist shared state via window.anton.setState(json) (read initial window.anton.state ?? null; subscribe with window.anton.onStateChange(fn)) or localStorage (no cookies); otherwise form inputs auto-sync.",
 ].join(" ");
 
 const FALLBACK_THEME: Record<string, string> = {

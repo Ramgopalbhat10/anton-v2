@@ -78,13 +78,13 @@ export async function workMachine(id: string, deps: Partial<Deps> = {}): Promise
 	return machine;
 }
 
-type Place = { snapshot: string } | { machine: string } | { library: LibraryPlace; shown: string } | { nowhere: string };
+type Place = { snapshot: string } | { machine: string; root: string } | { library: LibraryPlace; shown: string } | { nowhere: string };
 
 async function placeOf(id: string, file: string, d: Deps): Promise<Place> {
 	const root = await d.root(id);
 	const absolute = path.posix.resolve(root, file);
 	const inside = absolute === root || absolute.startsWith(`${root}/`);
-	if (d.workspace(id)) return { machine: absolute };
+	if (d.workspace(id)) return { machine: absolute, root };
 	if (inside) return { snapshot: path.posix.relative(root, absolute) || '.' };
 	const beside = path.posix.relative(path.posix.dirname(root), absolute);
 	for (const folder of ['outputs', PROJECT_FILES] as const) {
@@ -134,7 +134,7 @@ export async function readTaskFile(id: string, input: ReadInput, deps: Partial<D
 		return content.includes('\0') ? `${place.shown} is a binary file.` : numberedLines(content, offset, limit);
 	}
 	const machine = await d.machine(id);
-	const where = shown(await d.root(id), place.machine);
+	const where = shown(place.root, place.machine);
 	let bytes: Uint8Array;
 	try {
 		bytes = await readMachineFile(machine, place.machine);
@@ -260,13 +260,14 @@ export async function grepTask(id: string, input: GrepInput, deps: Partial<Deps>
 	const place = await placeOf(id, input.path ?? '.', d);
 	if ('snapshot' in place) return searchRepo(id, { ...input, path: place.snapshot === '.' ? undefined : place.snapshot });
 	if (!('machine' in place)) return outsideAnswer(place) as string;
-	return searchMachine(await d.machine(id), await d.root(id), place.machine, input, await d.secrets(id));
+	const [machine, secrets] = await Promise.all([d.machine(id), d.secrets(id)]);
+	return searchMachine(machine, place.root, place.machine, input, secrets);
 }
 
 export async function searchMachine(machine: Machine, root: string, target: string, input: GrepInput, secrets: Record<string, string> = {}, tool: 'auto' | 'rg' | 'grep' = 'auto'): Promise<string> {
 	const hide = redactor(secrets);
 	const where = shown(root, target);
-	const result = await machine.exec(searchCommand(input, where, tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS });
+	const result = await machine.exec(searchCommand(input, where, tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS, plain: true });
 	const answer = searchResult(hide(text(result.stdout)), input, where === '.' ? '' : where);
 	const problem = hide(result.stderr).trim();
 	// A pattern rg or grep cannot read says so, rather than "No matches".
@@ -298,7 +299,7 @@ export function globPaths(output: string, pattern: string, prefix: string): { pa
 }
 
 async function machineGlob(machine: Machine, root: string, target: string, pattern: string, tool: 'auto' | 'rg' | 'list' = 'auto'): Promise<Listing> {
-	const result = await machine.exec(globCommand(pattern, target, tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS });
+	const result = await machine.exec(globCommand(pattern, target, tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS, plain: true });
 	const where = shown(root, target);
 	if (result.exitCode !== 0 && !text(result.stdout).trim()) return { problem: `${where} is not a folder to list.` };
 	return globPaths(text(result.stdout), pattern, where === '.' ? '' : where);
@@ -322,7 +323,7 @@ export async function globTask(id: string, input: GlobInput, deps: Partial<Deps>
 	const place = await placeOf(id, input.path ?? '.', d);
 	if ('snapshot' in place) return listRepoFiles(id, { glob: input.pattern, path: place.snapshot === '.' ? undefined : place.snapshot });
 	if (!('machine' in place)) return outsideAnswer(place) as string;
-	return globMachine(await d.machine(id), await d.root(id), place.machine, input.pattern);
+	return globMachine(await d.machine(id), place.root, place.machine, input.pattern);
 }
 
 export async function taskPaths(id: string, input: GlobInput, deps: Partial<Deps> = {}): Promise<string[]> {
@@ -331,7 +332,7 @@ export async function taskPaths(id: string, input: GlobInput, deps: Partial<Deps
 	const place = await placeOf(id, input.path ?? '.', d);
 	if ('snapshot' in place) return repoPaths(id, { glob: input.pattern, path: place.snapshot === '.' ? undefined : place.snapshot });
 	if (!('machine' in place)) throw new Error(outsideAnswer(place) as string);
-	const listing = await machineGlob(await d.machine(id), await d.root(id), place.machine, input.pattern);
+	const listing = await machineGlob(await d.machine(id), place.root, place.machine, input.pattern);
 	if ('problem' in listing) throw new Error(listing.problem);
 	return listing.paths;
 }
