@@ -472,7 +472,7 @@ test('live changesView, fileTree, and diffFilesView skip checkpoint.json store r
 	}
 });
 
-test('initScratch, cloneRepo, changes, and commitAndPush use plain: true with single-exec initScratch and cloneRepo', async () => {
+test('initScratch, cloneRepo and changes use plain: true with single-exec initScratch and cloneRepo; the commit runs in a login shell for the repo\'s hooks', async () => {
 	const { initScratch, cloneRepo, changes, commitAndPush, SCRATCH_BASE } = await import('../src/services/git/git.ts');
 	const scratchSandbox = await local.acquire({
 		key: `scratch-${Date.now()}`,
@@ -509,7 +509,10 @@ test('initScratch, cloneRepo, changes, and commitAndPush use plain: true with si
 		opts.length = 0;
 		const head = await commitAndPush(tracked, fakeHost, { repo: 'acme/demo', branch: 'feat-plain', baseSha: base0, message: 'plain push' });
 		assert.ok(head);
-		assert.ok(opts.length >= 1 && opts.every((o) => o.plain === true));
+		const commit = opts.filter((o) => o.command.includes('git add -A'));
+		assert.equal(commit.length, 1);
+		assert.notEqual(commit[0].plain, true, 'git commit runs hooks that may need the login profile');
+		assert.ok(opts.filter((o) => !o.command.includes('git add -A')).every((o) => o.plain === true));
 	} finally {
 		await local.stop(scratchSandbox.state);
 	}
