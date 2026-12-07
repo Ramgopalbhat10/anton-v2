@@ -12,7 +12,7 @@ export function useRemember(id: string, project: ThreadProject | null, chat: boo
 		useTool(
 			defineTool({
 				name: 'remember',
-				description: 'Save one short, lasting note to the project memory, which its coordinator and every thread read: a decision, a preference, a pitfall. Nothing secret.',
+				description: 'Save a short lasting project-memory note (decision, preference, pitfall) for the coordinator and threads; nothing secret.',
 				input: v.object({ note }),
 				run: async ({ data }) => ({ output: await remember(id, data.note, 'project') }),
 			}),
@@ -23,9 +23,7 @@ export function useRemember(id: string, project: ThreadProject | null, chat: boo
 		useTool(
 			defineTool({
 				name: 'remember',
-				description:
-					'Save one short, lasting fact about this repository for future tasks: how to run or test it, a convention, a gotcha you hit. ' +
-					'Not details of this task, and nothing secret.',
+				description: 'Save a short lasting repo fact for future tasks (run/test commands, convention, gotcha; not task-specific and nothing secret).',
 				input: v.object({ note }),
 				run: async ({ data }) => ({ output: await remember(id, data.note) }),
 			}),
@@ -35,9 +33,7 @@ export function useRemember(id: string, project: ThreadProject | null, chat: boo
 	useTool(
 		defineTool({
 			name: 'remember',
-			description:
-				'Save one short, lasting note for later work. scope "repo" is a fact about this repository (how to run or test it, a convention, a gotcha); ' +
-				'scope "project" is a decision, preference or pitfall for the whole project, which its coordinator and every thread read. Nothing secret.',
+			description: 'Save a short lasting note for later work: scope "repo" for repo facts/commands/gotchas, or "project" for decisions/preferences/pitfalls; nothing secret.',
 			input: v.object({ note, scope: v.optional(v.picklist(['repo', 'project']), 'repo') }),
 			run: async ({ data }) => ({ output: await remember(id, data.note, data.scope) }),
 		}),
@@ -48,9 +44,7 @@ export function useAgentRuns(id: string) {
 	useTool(
 		defineTool({
 			name: 'agent_runs',
-			description:
-				"What this task's subagents did or are doing, newest first: each one's brief, state, time, latest steps and its answer or how it ended. " +
-				'Read it when the user asks what a subagent did or why something took long, or after one was stopped or failed, instead of guessing.',
+			description: 'Inspect recent subagent runs in this task (brief, state, duration, recent steps, result/ending); use when asked or when one failed/stopped instead of guessing.',
 			input: v.object({ count: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10)), 3) }),
 			run: async ({ data }) => {
 				const runs = (await subagentRuns(id)).slice(0, data.count);

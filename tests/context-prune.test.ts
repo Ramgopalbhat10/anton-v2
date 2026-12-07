@@ -423,13 +423,14 @@ test('withPruning forwards adaptive cacheRetention for Anthropic Claude and stri
 		provider.streamSimple(claudeOpenRouter, timed, { sessionId: 'or-override', cacheRetention: 'none' } as never);
 		assert.equal(calls[0].options?.cacheRetention, 'none');
 
-		// Promoted session gets cacheRetention: 'long' AND OpenRouter onPayload strips prompt_cache_retention.
+		// Promoted session gets cacheRetention: 'long' AND OpenRouter onPayload strips prompt_cache_retention + prompt_cache_key on non-OpenAI models.
 		provider.streamSimple(claudeOpenRouter, timed, { sessionId: 'or-auto' });
 		assert.equal(calls[1].options?.cacheRetention, 'long');
 		const onPayload = calls[1].options?.onPayload as (payload: unknown, model: unknown) => Promise<Record<string, unknown>>;
 		assert.equal(typeof onPayload, 'function');
-		const sanitized = await onPayload({ model: 'anthropic/claude-sonnet-5.5', prompt_cache_retention: '24h', messages: [] }, claudeOpenRouter);
+		const sanitized = await onPayload({ model: 'anthropic/claude-sonnet-5.5', prompt_cache_retention: '24h', prompt_cache_key: 'or-auto', messages: [] }, claudeOpenRouter);
 		assert.equal('prompt_cache_retention' in sanitized, false);
+		assert.equal('prompt_cache_key' in sanitized, false);
 		assert.equal(sanitized.model, 'anthropic/claude-sonnet-5.5');
 
 		// Non-Claude model never gets long cache retention promoted.

@@ -12,22 +12,20 @@ export function useAsk(id: string) {
 	useTool(
 		defineTool({
 			name: 'ask',
-			description:
-				'Ask the user to decide something only they can, with two to four options they tap to answer (they can also type their own). ' +
-				'Use it instead of ending your reply with a question. Ask one thing at a time, then stop and wait for their answer.',
+			description: 'Ask the user a decision only they can make with 2–4 tap options (plus custom input) instead of ending with a question; stop and wait after asking.',
 			input: v.object({
-				question: v.pipe(v.string(), v.minLength(1), v.maxLength(300), v.description('The question, one sentence naming what to decide')),
+				question: v.pipe(v.string(), v.minLength(1), v.maxLength(300), v.description('One-sentence decision question')),
 				options: v.pipe(
 					v.array(
 						v.object({
-							label: v.pipe(v.string(), v.minLength(1), v.maxLength(60), v.description('The answer as the user would say it, a few words')),
-							detail: v.optional(v.pipe(v.string(), v.maxLength(200), v.description('What happens if they pick it, one line'))),
+							label: v.pipe(v.string(), v.minLength(1), v.maxLength(60), v.description('Short option label')),
+							detail: v.optional(v.pipe(v.string(), v.maxLength(200), v.description('One-line outcome of picking this option'))),
 						}),
 					),
 					v.minLength(2),
 					v.maxLength(4),
 				),
-				recommended: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(3), v.description('Index of the option you recommend'))),
+				recommended: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(3), v.description('0-based index of recommended option'))),
 			}),
 			run: async ({ data }) => {
 				noteAsk(id, data.question);

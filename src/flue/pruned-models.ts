@@ -1,5 +1,6 @@
 import type { Api, AssistantMessage, Context, Model, Provider, StreamOptions } from '@earendil-works/pi-ai';
 import { config } from '../config.ts';
+import { parseRouted } from '../core/model-route.ts';
 import { cacheLifetime, type CacheRetentionMode, supportsAnthropicLongCache } from '../core/prompt-cache.ts';
 import { compactionPoint, latestStateOnly, noteSent, type PruneModel, pruneContext } from '../services/context/context-prune.ts';
 
@@ -23,6 +24,7 @@ export function withPruning(provider: Provider): Provider {
 			let callOptions = options;
 			if (cacheRetention === 'long' && options?.cacheRetention === undefined) {
 				const stripOpenRouterRetention = model.api === 'openai-completions' && model.provider === 'openrouter';
+				const nonOpenAiOpenRouter = stripOpenRouterRetention && !/^~?openai\//.test(parseRouted(model.id).model);
 				callOptions = {
 					...options,
 					cacheRetention: 'long',
@@ -31,9 +33,13 @@ export function withPruning(provider: Provider): Provider {
 								onPayload: async (payload: unknown, target: Model<Api>) => {
 									const modified = await options?.onPayload?.(payload, target);
 									const body = (modified ?? payload) as Record<string, unknown> | undefined;
-									if (!body || typeof body !== 'object' || !('prompt_cache_retention' in body)) return modified ?? payload;
+									if (!body || typeof body !== 'object') return modified ?? payload;
+									const dropRetention = 'prompt_cache_retention' in body;
+									const dropKey = nonOpenAiOpenRouter && 'prompt_cache_key' in body;
+									if (!dropRetention && !dropKey) return modified ?? payload;
 									const next = { ...body };
-									delete next.prompt_cache_retention;
+									if (dropRetention) delete next.prompt_cache_retention;
+									if (dropKey) delete next.prompt_cache_key;
 									return next;
 								},
 							}

@@ -89,6 +89,14 @@ export function runProcess(file: string, args: string[], options: ProcessOptions
 			setTimeout(check, OUTPUT_GRACE_MS);
 		});
 		child.on('close', (code) => finish(code));
+		// A command that exits before reading all of stdin closes the pipe; ignore EPIPE so its exit code and stderr surface instead of an uncaught exception.
+		child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+			if (error.code === 'EPIPE' || error.code === 'ERR_STREAM_DESTROYED' || error.code === 'ECONNRESET') return;
+			if (!settled) {
+				settled = true;
+				reject(error);
+			}
+		});
 		child.stdin.end(options.stdin ?? undefined);
 	});
 }

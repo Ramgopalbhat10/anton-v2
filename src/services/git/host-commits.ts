@@ -17,7 +17,7 @@ const SHA = /^[0-9a-f]{40}$/;
 async function blobsIn(machine: Machine, refs: string[]): Promise<Set<string>> {
 	const known = new Set<string>();
 	for (const ref of refs) {
-		const listed = await machine.exec(`git ls-tree -r --full-tree ${quote(ref)}`, { cwd: repoDir(machine), env: OFFLINE_GIT });
+		const listed = await machine.exec(`git ls-tree -r --full-tree ${quote(ref)}`, { cwd: repoDir(machine), env: OFFLINE_GIT, plain: true });
 		if (listed.exitCode !== 0) continue;
 		for (const line of new TextDecoder().decode(listed.stdout).split('\n')) {
 			const [, type, sha] = line.split('\t')[0].split(' ');
@@ -55,6 +55,7 @@ async function writeBlobs(machine: Machine, blobs: Map<string, Uint8Array>): Pro
 			env: OFFLINE_GIT,
 			stdin: new TextEncoder().encode(`${lines}\n`),
 			timeoutMs: 5 * 60_000,
+			plain: true,
 		});
 		const written = out.split('\n').filter(Boolean);
 		batch.forEach(([sha], index) => {
@@ -82,7 +83,7 @@ async function writeTrees(machine: Machine, root: string, entries: TreeEntry[]):
 	const input = order
 		.map((path) => `${(children.get(path) ?? []).map((entry) => `${entry.mode} ${entry.type} ${entry.sha}\t${nameOf(entry.path)}\0`).join('')}\0`)
 		.join('');
-	const out = await run(machine, 'git mktree -z --missing --batch', { cwd: repoDir(machine), env: OFFLINE_GIT, stdin: new TextEncoder().encode(input) });
+	const out = await run(machine, 'git mktree -z --missing --batch', { cwd: repoDir(machine), env: OFFLINE_GIT, stdin: new TextEncoder().encode(input), plain: true });
 	const written = out.split('\n').filter(Boolean);
 	order.forEach((path, index) => {
 		if (written[index] !== expected.get(path)) throw new Error(`The folder ${path || '(root)'} came out as ${written[index] ?? 'nothing'} instead of ${expected.get(path)}`);
@@ -91,7 +92,7 @@ async function writeTrees(machine: Machine, root: string, entries: TreeEntry[]):
 
 export async function hasCommit(machine: Machine, sha: string): Promise<boolean> {
 	if (!SHA.test(sha)) return false;
-	return (await machine.exec(`git rev-parse -q --verify ${sha}^{commit}`, { cwd: repoDir(machine), env: OFFLINE_GIT })).exitCode === 0;
+	return (await machine.exec(`git rev-parse -q --verify ${sha}^{commit}`, { cwd: repoDir(machine), env: OFFLINE_GIT, plain: true })).exitCode === 0;
 }
 
 /**
@@ -112,9 +113,9 @@ export async function bringCommit(machine: Machine, repo: string, sha: string, p
 	const cwd = repoDir(machine);
 	const people = { GIT_AUTHOR_NAME: 'Anton', GIT_AUTHOR_EMAIL: 'anton@users.noreply.github.com', GIT_COMMITTER_NAME: 'Anton', GIT_COMMITTER_EMAIL: 'anton@users.noreply.github.com' };
 	const standIn = (
-		await run(machine, `git -c commit.gpgsign=false commit-tree ${listing.sha} -p ${parent}`, { cwd, env: { ...OFFLINE_GIT, ...people }, stdin: new TextEncoder().encode(note) })
+		await run(machine, `git -c commit.gpgsign=false commit-tree ${listing.sha} -p ${parent}`, { cwd, env: { ...OFFLINE_GIT, ...people }, stdin: new TextEncoder().encode(note), plain: true })
 	).trim();
-	await run(machine, `git update-ref refs/replace/${sha} ${standIn}`, { cwd, env: OFFLINE_GIT });
-	const tree = (await run(machine, `git rev-parse ${sha}^{tree}`, { cwd, env: OFFLINE_GIT })).trim();
+	await run(machine, `git update-ref refs/replace/${sha} ${standIn}`, { cwd, env: OFFLINE_GIT, plain: true });
+	const tree = (await run(machine, `git rev-parse ${sha}^{tree}`, { cwd, env: OFFLINE_GIT, plain: true })).trim();
 	if (tree !== listing.sha) throw new Error(`Commit ${sha.slice(0, 7)} reads as tree ${tree.slice(0, 7)} instead of ${listing.sha.slice(0, 7)}`);
 }

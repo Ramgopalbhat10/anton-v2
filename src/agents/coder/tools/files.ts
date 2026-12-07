@@ -8,10 +8,10 @@ export function useProjectFiles(id: string) {
 	useTool(
 		defineTool({
 			name: 'read_project_file',
-			description: "Read a file from the project's Library, which the user added for every thread, as text: PDFs, Word, PowerPoint, Excel and OpenDocument files are converted. Without a path, lists the files.",
+			description: 'Read a project Library file as text (converts PDF/Word/PowerPoint/Excel/ODF); omit path to list files.',
 			input: v.object({
-				path: v.optional(v.pipe(v.string(), v.description('File name as listed'))),
-				offset: v.optional(v.pipe(v.number(), v.description('Character to start from, for the next part of a long file'))),
+				path: v.optional(v.pipe(v.string(), v.description('Listed file name'))),
+				offset: v.optional(v.pipe(v.number(), v.description('Start character offset for continuation'))),
 			}),
 			run: async ({ data }) => ({ output: await readProjectFileForAgent(id, data.path, data.offset) }),
 		}),
@@ -22,12 +22,10 @@ export function useReadAttachment(id: string) {
 	useTool(
 		defineTool({
 			name: 'read_attachment',
-			description:
-				'Read a file the user attached to a message (the path in its <attachment> block, under uploads/) as text, from an offset: PDFs, Word, PowerPoint, Excel and OpenDocument files are converted. ' +
-				'Use it for the rest of an attachment whose text was cut.',
+			description: 'Read a user-attached file under uploads/ as text from an offset (converts PDF/Word/PowerPoint/Excel/ODF).',
 			input: v.object({
-				path: v.pipe(v.string(), v.minLength(1), v.description('The path from the <attachment> block, such as uploads/report.pdf')),
-				offset: v.optional(v.pipe(v.number(), v.description('Character to start from'))),
+				path: v.pipe(v.string(), v.minLength(1), v.description('Path from <attachment>, e.g. uploads/report.pdf')),
+				offset: v.optional(v.pipe(v.number(), v.description('Start character offset'))),
 			}),
 			run: async ({ data }) => ({ output: await readAttachment(id, data.path, data.offset) }),
 		}),

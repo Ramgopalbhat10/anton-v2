@@ -418,3 +418,99 @@ test('commitAll and unpushedCommits each complete in a single exec call', async 
 
 	await sessions.stopSession(session.id);
 });
+
+test('live changesView, fileTree, and diffFilesView skip checkpoint.json store reads while outputsView still reads them', async () => {
+	const { fileTree, outputsView } = await import('../src/services/artifacts/files.ts');
+	const { getProviders } = await import('../src/providers/index.ts');
+	const session = await sessions.createSession({ projectId: project.id, title: 'Skip live checkpoint' });
+	const machine = await machineFor(session.id);
+	writeFileSync(path.join(machine.root, 'repo', 'README.md'), 'updated live\n');
+	mkdirSync(path.join(machine.root, 'outputs'), { recursive: true });
+	writeFileSync(path.join(machine.root, 'outputs', 'report.txt'), 'output body\n');
+	const checkpoint = await saveCheckpoint(session.id, machine);
+
+	const orig = getProviders();
+	const gets: string[] = [];
+	setProviders({
+		...orig,
+		store: {
+			...orig.store,
+			get: (key) => {
+				gets.push(key);
+				return orig.store.get(key);
+			},
+		},
+	});
+	try {
+		const liveChanges = await changesView(session.id, 'branch');
+		assert.equal(liveChanges.at, checkpoint.at);
+		assert.match(liveChanges.patch, /\+updated live/);
+
+		const tree = await fileTree(session.id);
+		assert.equal(tree.at, checkpoint.at);
+
+		const diff = await diffFilesView(session.id, { path: 'README.md', scope: 'branch' });
+		assert.equal(diff.newText, 'updated live\n');
+
+		assert.equal(
+			gets.some((key) => key.endsWith('/checkpoint.json')),
+			false,
+			`Expected no checkpoint.json read on live views, saw ${JSON.stringify(gets)}`,
+		);
+
+		gets.length = 0;
+		const outputs = await outputsView(session.id);
+		assert.equal(
+			gets.some((key) => key.endsWith('/checkpoint.json')),
+			true,
+			'outputsView still reads checkpoint.json',
+		);
+		assert.ok(outputs.outputs.some((item) => item.path === 'report.txt'));
+	} finally {
+		setProviders(orig);
+		await sessions.stopSession(session.id);
+	}
+});
+
+test('initScratch, cloneRepo, changes, and commitAndPush use plain: true with single-exec initScratch and cloneRepo', async () => {
+	const { initScratch, cloneRepo, changes, commitAndPush, SCRATCH_BASE } = await import('../src/services/git/git.ts');
+	const scratchSandbox = await local.acquire({
+		key: `scratch-${Date.now()}`,
+		state: null,
+		image: null,
+		baseImage: null,
+		ports: [],
+		resources: { runtime: 'container', cpu: 1, memoryMiB: 512, idleTimeoutMs: 60_000, lifetimeMs: 60_000, regions: [], allowedDomains: [] },
+	});
+	const opts: Array<{ command: string; plain?: boolean }> = [];
+	const tracked = {
+		...scratchSandbox.machine,
+		exec: async (command: string, options?: Parameters<typeof scratchSandbox.machine.exec>[1]) => {
+			opts.push({ command, plain: options?.plain });
+			return scratchSandbox.machine.exec(command, options);
+		},
+	};
+	try {
+		await initScratch(tracked);
+		assert.equal(opts.length, 1);
+		assert.equal(opts[0].plain, true);
+		assert.equal(git(`${tracked.root}/repo`, 'rev-parse', 'HEAD'), SCRATCH_BASE);
+
+		opts.length = 0;
+		await cloneRepo(tracked, remote, {});
+		assert.equal(opts.length, 1);
+		assert.equal(opts[0].plain, true);
+
+		opts.length = 0;
+		writeFileSync(path.join(tracked.root, 'repo', 'README.md'), 'cloned edit\n');
+		await changes(tracked, base0);
+		assert.ok(opts.length >= 1 && opts.every((o) => o.plain === true));
+
+		opts.length = 0;
+		const head = await commitAndPush(tracked, fakeHost, { repo: 'acme/demo', branch: 'feat-plain', baseSha: base0, message: 'plain push' });
+		assert.ok(head);
+		assert.ok(opts.length >= 1 && opts.every((o) => o.plain === true));
+	} finally {
+		await local.stop(scratchSandbox.state);
+	}
+});

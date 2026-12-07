@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import type { Sandbox } from '@flue/runtime';
 import { localSandboxProvider } from '../src/providers/local/sandbox.ts';
 import { machineSandbox } from '../src/flue/machine-sandbox.ts';
-import { COMMAND_TIMEOUT_MS, createShellTool, cutInMemory, HEAD_BYTES, INLINE_BYTES, KEEP_OUTPUTS, shellResult, shellScript, startAndEnd, stoppedNote, TAIL_BYTES } from '../src/flue/shell-tool.ts';
+import { cleanTerminalOutput, COMMAND_TIMEOUT_MS, createShellTool, cutInMemory, HEAD_BYTES, INLINE_BYTES, KEEP_OUTPUTS, shellResult, shellScript, startAndEnd, stoppedNote, TAIL_BYTES } from '../src/flue/shell-tool.ts';
 import { sandboxTools } from '../src/flue/sandbox-tools.ts';
 import { taskTools } from '../src/flue/task-sandbox.ts';
 
@@ -214,4 +214,21 @@ test('output cut in memory (when the script never printed its end) keeps its sta
 	assert.equal(cutInMemory('short\n'), 'short\n');
 	// One long line is cut where it is.
 	assert.match(startAndEnd('a'.repeat(50), 'b'.repeat(50), 1000, 0, null), /^a{50}\n\[0 lines \(0\.9 KB\) cut here\.\]\nb{50}$/);
+});
+
+test('cleanTerminalOutput strips ANSI CSI/OSC escapes and collapses CR redraws while preserving CRLF newlines', () => {
+	assert.equal(cleanTerminalOutput('\x1b[32mOK\x1b[0m\r\nline 2\n\n\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b]0;title\x1b\\'), 'OK\nline 2\n\nlink');
+	assert.equal(cleanTerminalOutput('10%\r50%\r100%\nnext\n'), '100%\nnext\n');
+	assert.equal(cleanTerminalOutput('done\r\r\nstill\n'), 'done\nstill\n');
+});
+
+test('bash strips ANSI escapes and CR redraws in tool output while keeping raw bytes in the saved log', async () => {
+	const short = await run("printf '\\033[32mPASS\\033[0m\\n10%%\\r50%%\\r100%%\\n'");
+	assert.equal(short.text, 'PASS\n100%');
+
+	const long = await run("printf '\\033[31mERR\\033[0m\\nprogress\\rfinal\\n'; seq 1 4500; sleep 25", 1);
+	assert.doesNotMatch(long.text, /\x1b\[/);
+	assert.doesNotMatch(long.text, /progress/);
+	assert.match(long.text, /^ERR\nfinal\n1\n/);
+	assert.match(readFileSync(long.details.output!, 'utf8'), /\x1b\[31mERR\x1b\[0m/);
 });

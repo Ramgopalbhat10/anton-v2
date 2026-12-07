@@ -27,8 +27,7 @@ const findingsReport = (canWrite: boolean) =>
 	'Report in about 500 words or fewer unless the brief asks for more: each finding with its files and lines and what they show, then what you could not settle.' +
 	(canWrite ? ` Write ${OUTPUTS}/explorer-report.md only when the brief asks for a report. Do not commit, push, or open a pull request.` : '');
 
-const EXPLORER_USE =
-	'It starts without this conversation, cannot reach the web, and the caller waits for its report: use it for an investigation across many files you cannot name yet, not for a few files you can.';
+const EXPLORER_USE = 'Fresh context, no web, caller waits: use only for multi-file searches across unfamiliar files, not known paths.';
 
 function Explorer() {
 	return [
@@ -90,7 +89,7 @@ function ChangeReviewer(request?: string, joined: readonly string[] = []) {
 
 export const explorer = defineSubagent({
 	name: 'explorer',
-	description: `Read-only investigation of the repository, answering with its findings with files and lines. ${EXPLORER_USE}`,
+	description: `Read-only repo exploration returning findings with files/lines. ${EXPLORER_USE}`,
 	agent: Explorer,
 });
 
@@ -129,8 +128,8 @@ export function useSnapshotExplorer(id: string, chat: boolean) {
 	const subagent = defineSubagent({
 		name: 'explorer',
 		description: chat
-			? `Read-only investigation of GitHub repositories (name each as owner/name in the brief), reporting its findings with files and lines. ${EXPLORER_USE}`
-			: `Read-only investigation of the repository as the task started, or of another GitHub repository the brief names as owner/name, reporting its findings with files and lines. ${EXPLORER_USE}`,
+			? `Read-only exploration of GitHub repos named (owner/name) in the brief. ${EXPLORER_USE}`
+			: `Read-only exploration of the starting repo or a named owner/name repo. ${EXPLORER_USE}`,
 		agent: () => {
 			useRepoSnapshot(id, chat);
 			const scripts = agentSettingsNow().codeMode;
@@ -160,7 +159,7 @@ function TaskExplorer(id: string, scripts: boolean) {
 export function useTaskSubagents(id: string) {
 	const taskExplorer = defineSubagent({
 		name: 'explorer',
-		description: `Read-only investigation of the repository, or of another GitHub repository the brief names as owner/name, answering with its findings with files and lines. ${EXPLORER_USE}`,
+		description: `Read-only repo exploration (or another owner/name repo named in brief) returning files/lines. ${EXPLORER_USE}`,
 		agent: () => {
 			const scripts = agentSettingsNow().codeMode;
 			if (scripts) useRunScript(id, { repo: 'task', mcp: false });
@@ -173,8 +172,8 @@ export function useTaskSubagents(id: string) {
 	const reviewer = defineSubagent({
 		name: 'reviewer',
 		description:
-			"Reviews a change with fresh eyes before it is pushed, read-only, once a reply, and answers with the problems it confirmed, each with a severity. It starts without this conversation but is given the user's request: brief it with what the change does and the git diff range to read. " +
-			'Its answer ends by saying which findings are yours to fix; those it lists under Left for the user are theirs (Settings › Fix on its own): change no code for them and do not answer them.',
+			'Reviews a diff before push (read-only, once/reply) for confirmed bugs/severities. Receives user request; brief what changed and git diff range. ' +
+			'Fix only findings it assigns to you; leave those under Left for the user untouched and unanswered.',
 		agent: () => {
 			useReportFindings(id);
 			return `${ChangeReviewer(requestFor(id), joinedFor(id))}${repoInstructionsPrompt(repoInstructionsFor(id))}`;

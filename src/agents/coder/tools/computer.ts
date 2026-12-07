@@ -155,9 +155,7 @@ export function useComputerSubagent(id: string) {
 	const subagent = defineSubagent({
 		name: 'computer',
 		description:
-			"Does a job on the sandbox's own desktop by looking at the screen and using the mouse and keyboard, then reports back: desktop and GUI programs, native dialogs, " +
-			'or a web page seen and used as a person would in a browser window. The user watches it in the Computer panel and can take over. ' +
-			'Give it a complete brief: what to open, what to do, and what to report.',
+			'Sandbox desktop GUI agent (mouse/keyboard for desktop apps, native dialogs, or visual browser pages; user watches/can take over in Computer panel). Pass a full brief: target app/page, actions, and what to report.',
 		agent: () => {
 			useTool(computerTool(id));
 			return Computer();

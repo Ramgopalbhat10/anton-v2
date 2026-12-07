@@ -242,7 +242,7 @@ async function execute(id: string, own: TaskCheck, mixed: boolean): Promise<void
 	const name = fileName(id);
 	const seconds = Math.max(1, Math.ceil(d.timeoutMs / 1000));
 	const script = checkScript(settings.command, { dir: d.dir, name, cwd: d.cwd(found), seconds, base: settings.baseSha, mixed });
-	const result = await machine.exec(script, { timeoutMs: (seconds + KILL_GRACE_S + 60) * 1000 });
+	const result = await machine.exec(script, { timeoutMs: (seconds + KILL_GRACE_S + 60) * 1000, plain: true });
 	const output = text(result.stdout);
 	if (output.trim() === 'unchanged=1') return;
 	const seen = parseInspect(output);
