@@ -38,7 +38,8 @@ const resources = { runtime: 'container' as const, cpu: 1, memoryMiB: 1024, idle
 const { machine: local } = await localSandboxProvider(path.join(dir, 'data')).acquire({ key: 'checks', state: null, image: null, baseImage: null, ports: [], resources });
 /** Every command the check sent to the machine. */
 const sent: string[] = [];
-const machine: Machine = { ...local, exec: (command, options) => (sent.push(command), local.exec(command, options)) };
+const sentOpts: Array<Parameters<Machine['exec']>[1]> = [];
+const machine: Machine = { ...local, exec: (command, options) => (sent.push(command), sentOpts.push(options), local.exec(command, options)) };
 
 /** The check command and base commit of each task; a task not here has none. */
 const commands = new Map<string, { command: string; baseSha?: string }>();
@@ -354,4 +355,15 @@ test("the fingerprint's git commands take no optional locks, so they never hold 
 	// Set inside the pipeline's own subshell, so the check command itself runs with git as the repository has it.
 	assert.doesNotMatch(script.replace(tree, ''), /export GIT_OPTIONAL_LOCKS/);
 	assert.match(script, /GIT_OPTIONAL_LOCKS=0 git status --porcelain 2>\/dev\/null/);
+});
+
+test('repo-check runs shell execs with plain: true', async () => {
+	sentOpts.length = 0;
+	repo('plaincheck');
+	commands.set('p1', { command: 'exit 0' });
+	watchRepoCheck('p1', true);
+	write('file.txt', 'changed\n');
+	tool('p1', 'edit');
+	await settledRepoCheck('p1');
+	assert.ok(sentOpts.length > 0 && sentOpts.every((o) => o?.plain === true));
 });

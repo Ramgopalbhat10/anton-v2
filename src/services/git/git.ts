@@ -30,18 +30,25 @@ const SCRATCH_IGNORES = ['node_modules/', '.venv/', 'venv/', '__pycache__/', '*.
 const IGNORE_IN_SCRATCH = `mkdir -p .git/info && { grep -qxF 'node_modules/' .git/info/exclude 2>/dev/null || printf '%s\\n' ${SCRATCH_IGNORES.map(quote).join(' ')} >> .git/info/exclude; }`;
 
 export async function initScratch(machine: Machine): Promise<void> {
-	await run(machine, `rm -rf repo && mkdir repo && git -C repo init -q -b ${SCRATCH_BRANCH}`, { cwd: machine.root });
-	await run(machine, AUTHOR.map((setting) => `git config ${setting}`).join(' && '), { cwd: repoDir(machine) });
-	await run(machine, IGNORE_IN_SCRATCH, { cwd: repoDir(machine) });
-	await run(machine, "git -c commit.gpgsign=false commit -q --allow-empty -m 'Scratch folder'", {
-		cwd: repoDir(machine),
+	const script = [
+		`rm -rf repo && mkdir repo && cd repo && git init -q -b ${SCRATCH_BRANCH}`,
+		AUTHOR.map((setting) => `git config ${setting}`).join(' && '),
+		IGNORE_IN_SCRATCH,
+		"git -c commit.gpgsign=false commit -q --allow-empty -m 'Scratch folder'",
+	].join(' && ');
+	await run(machine, script, {
+		cwd: machine.root,
+		plain: true,
 		env: { GIT_AUTHOR_DATE: SCRATCH_DATE, GIT_COMMITTER_DATE: SCRATCH_DATE },
 	});
 }
 
 export async function cloneRepo(machine: Machine, url: string, auth: Record<string, string>): Promise<void> {
-	await run(machine, `rm -rf repo && git clone --filter=blob:none ${quote(url)} repo`, { cwd: machine.root, env: auth });
-	await run(machine, AUTHOR.map((setting) => `git config ${setting}`).join(' && '), { cwd: repoDir(machine) });
+	const script = [
+		`rm -rf repo && git clone --filter=blob:none ${quote(url)} repo`,
+		AUTHOR.map((setting) => `git -C repo config ${setting}`).join(' && '),
+	].join(' && ');
+	await run(machine, script, { cwd: machine.root, env: auth, plain: true });
 }
 
 /** One command, as each is a round trip to the sandbox; the fetch happens only when the image lacks the commit. */
@@ -49,7 +56,7 @@ export async function checkoutTaskBranch(machine: Machine, branch: string, sha: 
 	const fetch = `git cat-file -e ${quote(`${sha}^{commit}`)} 2>/dev/null || git fetch --filter=blob:none origin ${quote(sha)}`;
 	// The credentials are for the fetch alone: they are gone before checkout runs the repo's filters.
 	const forget = Object.keys(auth).length ? `unset ${Object.keys(auth).join(' ')}; ` : '';
-	await run(machine, `(${fetch}) && { ${forget}git checkout -f -B ${quote(branch)} ${quote(sha)} && git clean -fd; }`, { cwd: repoDir(machine), env: auth });
+	await run(machine, `(${fetch}) && { ${forget}git checkout -f -B ${quote(branch)} ${quote(sha)} && git clean -fd; }`, { cwd: repoDir(machine), env: auth, plain: true });
 }
 
 export function parseChangesOutput(out: string, nonce: string, hasMarkSince: boolean): Changes {
@@ -91,7 +98,7 @@ export async function changes(machine: Machine, baseSha: string, since: string |
 		`printf '\\n%s:PUSHED\\n' ${quote(nonce)}`,
 		...(markSince ? [`git rev-list ${quote(`${baseSha}..${markSince}`)} || exit $?`] : []),
 	].join('\n');
-	return parseChangesOutput(await run(machine, script, { cwd }), nonce, Boolean(markSince));
+	return parseChangesOutput(await run(machine, script, { cwd, plain: true }), nonce, Boolean(markSince));
 }
 
 export const workingPatchCommand = (from: string) => `(${withScratchIndex(`${PATCH} ${from}`)})`;
@@ -111,37 +118,43 @@ export async function otherRepoChanges(machine: Machine, since: Date, under = '/
 		`(cd "$d" && export GIT_INDEX_FILE="$(mktemp)"; cp .git/index "$GIT_INDEX_FILE" 2>/dev/null; ${git} add -A >/dev/null 2>&1; ${git} diff --cached --no-renames --binary --no-color --no-ext-diff --no-textconv --src-prefix="a$d/" --dst-prefix="b$d/" "\${base:-${EMPTY_TREE}}"; rm -f "$GIT_INDEX_FILE")`,
 		`done | head -c ${MAX_OTHER_PATCH}; true`,
 	].join('\n');
-	return run(machine, script, { cwd: machine.root, timeoutMs: 60_000 });
+	return run(machine, script, { cwd: machine.root, timeoutMs: 60_000, plain: true });
 }
 
 export async function listFiles(machine: Machine): Promise<string[]> {
-	const out = await run(machine, 'git ls-files -co --exclude-standard', { cwd: repoDir(machine) });
+	const out = await run(machine, 'git ls-files -co --exclude-standard', { cwd: repoDir(machine), plain: true });
 	return out.split('\n').filter(Boolean);
+}
+
+function commitScript(input: { baseSha: string; message: string }, withHead: boolean): string {
+	// Unsigned, as a signature the host cannot reproduce would change the commit's hash.
+	return (
+		`git add -A && (git diff --cached --quiet || git -c commit.gpgsign=false commit -q -m ${quote(input.message)}) && ` +
+		`git rev-list --count ${quote(`${input.baseSha}..HEAD`)}` +
+		(withHead ? ' && git rev-parse HEAD' : '')
+	);
 }
 
 /** Commits whatever is uncommitted, in the sandbox only. Returns how many commits the branch has past `baseSha`. */
 export async function commitAll(machine: Machine, input: { baseSha: string; message: string }): Promise<number> {
-	const cwd = repoDir(machine);
-	// Unsigned, as a signature the host cannot reproduce would change the commit's hash.
-	const out = await run(
-		machine,
-		`git add -A && (git diff --cached --quiet || git -c commit.gpgsign=false commit -q -m ${quote(input.message)}) && git rev-list --count ${quote(`${input.baseSha}..HEAD`)}`,
-		{ cwd },
-	);
+	const out = await run(machine, commitScript(input, false), { cwd: repoDir(machine), plain: true });
 	return Number(out.trim().split('\n').pop());
 }
 
+async function commitAllWithHead(machine: Machine, input: { baseSha: string; message: string }): Promise<{ ahead: number; head: string }> {
+	const lines = (await run(machine, commitScript(input, true), { cwd: repoDir(machine), plain: true })).trim().split('\n');
+	return { ahead: Number(lines[lines.length - 2]), head: lines[lines.length - 1] };
+}
+
 export async function commitAndPush(machine: Machine, host: GitHost, input: { repo: string; branch: string; baseSha: string; message: string }): Promise<string | null> {
-	const cwd = repoDir(machine);
-	const ahead = await commitAll(machine, input);
-	if (ahead === 0) return null;
-	const [head, remoteHead] = await Promise.all([
-		run(machine, 'git rev-parse HEAD', { cwd }).then((out) => out.trim()),
+	const [committed, remoteHead] = await Promise.all([
+		commitAllWithHead(machine, input),
 		host.branchHead(input.repo, input.branch),
 	]);
+	if (committed.ahead === 0) return null;
 	const commits = await unpushedCommits(machine, input.baseSha, remoteHead);
-	await host.pushCommits({ repo: input.repo, branch: input.branch, head, commits, source: commitSource(machine) });
-	return head;
+	await host.pushCommits({ repo: input.repo, branch: input.branch, head: committed.head, commits, source: commitSource(machine) });
+	return committed.head;
 }
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -149,7 +162,7 @@ const SHA = /^[0-9a-f]{40}$/;
 export async function unpushedCommits(machine: Machine, baseSha: string, remoteHead: string | null): Promise<string[]> {
 	const cwd = repoDir(machine);
 	const exclude = remoteHead !== null && SHA.test(remoteHead) ? ` $(git cat-file -e ${quote(`${remoteHead}^{commit}`)} 2>/dev/null && printf %s ${quote(`^${remoteHead}`)})` : '';
-	const out = await run(machine, `git rev-list --reverse --topo-order HEAD ${quote(`^${baseSha}`)}${exclude}`, { cwd });
+	const out = await run(machine, `git rev-list --reverse --topo-order HEAD ${quote(`^${baseSha}`)}${exclude}`, { cwd, plain: true });
 	return out.split('\n').filter(Boolean);
 }
 
@@ -159,16 +172,16 @@ export function commitSource(machine: Machine): CommitSource {
 	const cwd = repoDir(machine);
 	return {
 		async commit(sha) {
-			const raw = parseCommit(sha, await run(machine, `git cat-file commit ${sha}`, { cwd }));
+			const raw = parseCommit(sha, await run(machine, `git cat-file commit ${sha}`, { cwd, plain: true }));
 			const parent = raw.parents[0];
 			const [changes, parentTree] = await Promise.all([
-				run(machine, `git diff-tree -r -z --raw --no-renames --no-commit-id ${parent ?? EMPTY_TREE} ${sha}`, { cwd }),
-				parent ? run(machine, `git rev-parse ${parent}^{tree}`, { cwd }) : null,
+				run(machine, `git diff-tree -r -z --raw --no-renames --no-commit-id ${parent ?? EMPTY_TREE} ${sha}`, { cwd, plain: true }),
+				parent ? run(machine, `git rev-parse ${parent}^{tree}`, { cwd, plain: true }) : null,
 			]);
 			return { ...raw, sha, parentTree: parentTree?.trim() ?? null, changes: parseTreeChanges(changes) };
 		},
 		async blob(sha) {
-			const result = await machine.exec(`git cat-file blob ${sha}`, { cwd });
+			const result = await machine.exec(`git cat-file blob ${sha}`, { cwd, plain: true });
 			if (result.exitCode !== 0) throw new Error(`Could not read ${sha} from the repo: ${result.stderr.trim()}`);
 			return result.stdout;
 		},

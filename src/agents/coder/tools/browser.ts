@@ -187,9 +187,8 @@ export function useBrowserSubagent(id: string, places: BrowserPlace[]) {
 	const subagent = defineSubagent({
 		name: 'browser',
 		description:
-			'Does a job on web pages in a real browser and reports back: click through flows, fill forms, pages that show their content only after scripts run or a click, and checking a web app. ' +
-				'Not for reading: web_fetch reads a page in a second or two, and the repository tools read code. ' +
-			`It works in ${places.map((place) => PLACES[place]).join(', or in ')}. Give it a complete brief: the URL, what to do, and what to report.`,
+			'Interactive web browser agent (flows, forms, JS-rendered/checked apps; use web_fetch for plain reading and repo tools for code). ' +
+			`Runs in ${places.map((place) => PLACES[place]).join(', or in ')}. Pass a full brief: URL, actions, and what to report.`,
 		agent: () => {
 			useTool(browserTool(id, places));
 			return Browser();

@@ -245,8 +245,13 @@ export async function sendToAgent(id: string, text: string, agent: AgentName = '
 	const deliver = deliveries.get(agent);
 	if (!deliver) throw new Error('Agent delivery is not set up');
 	if (isRestoring(id)) throw new ConflictError('Files are being restored');
-	await assertWithinBudget(id);
-	if (agent === 'coordinator') await primeCoordinator(id);
-	else await primeAgent(id);
+	if (agent === 'coordinator') {
+		await assertWithinBudget(id);
+		await primeCoordinator(id);
+	} else {
+		const session = await getSessionRecord(id);
+		await assertWithinBudget(id, session);
+		await primeAgent(id, { session });
+	}
 	return (await deliver(id, text, images)) ?? undefined;
 }

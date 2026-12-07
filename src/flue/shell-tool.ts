@@ -114,6 +114,23 @@ export function stoppedNote(seconds: number, named: boolean): string {
 
 type ExecResult = Awaited<ReturnType<Sandbox['exec']>>;
 
+/** Strips terminal escape sequences (CSI, OSC) and collapses carriage-return progress redraws while preserving newlines. */
+export function cleanTerminalOutput(output: string): string {
+	const stripped = output
+		.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+		.replace(/\r\n/g, '\n');
+	if (!stripped.includes('\r')) return stripped;
+	return stripped
+		.split('\n')
+		.map((line) => {
+			if (!line.includes('\r')) return line;
+			const segments = line.split('\r').filter((segment) => segment.length > 0);
+			return segments[segments.length - 1] ?? '';
+		})
+		.join('\n');
+}
+
 /** In the shape Flue's `bash` gave: the exit code on a line of its own unless 0. */
 export function shellResult(command: string, result: ExecResult, run: Run, seconds: number, named: boolean) {
 	const { shown, ending } = parseRun(result.stdout, run.nonce);
@@ -122,14 +139,16 @@ export function shellResult(command: string, result: ExecResult, run: Run, secon
 	let body = shown;
 	if (ending && cut) {
 		const split = shown.indexOf(`\n${run.nonce}\n`);
-		body = split < 0 ? shown : startAndEnd(shown.slice(0, split), shown.slice(split + run.nonce.length + 2), ending.bytes, ending.lines, run.file);
-	} else if (!ending) body = cutInMemory(shown);
+		body = cleanTerminalOutput(split < 0 ? shown : startAndEnd(shown.slice(0, split), shown.slice(split + run.nonce.length + 2), ending.bytes, ending.lines, run.file));
+	} else if (!ending) body = cleanTerminalOutput(cutInMemory(shown));
+	else body = cleanTerminalOutput(shown);
 	// Without its last line the script was stopped by the machine's own limit, which is past the command's.
 	const stopped = ending ? ending.stopped : exitCode === 124;
 	const note = stopped ? stoppedNote(seconds, named) + (ending ? '' : ` What it wrote is in ${run.file}.`) : '';
 	// Without the output's own last line end, a note or the reply clock follows it on the next line.
 	body = body.replace(/\n$/, '');
-	const output = (body + (note ? `\n${note}` : '') + (result.stderr ? `\n${result.stderr}` : '')).trim();
+	const stderr = result.stderr ? cleanTerminalOutput(result.stderr) : '';
+	const output = (body + (note ? `\n${note}` : '') + (stderr ? `\n${stderr}` : '')).trim();
 	return {
 		content: [{ type: 'text' as const, text: exitCode === 0 ? output || '(no output)' : `${output || '(no output)'}\n\nCommand exited with code ${exitCode}` }],
 		details: { command, exitCode, ...(cut || !ending ? { output: run.file } : {}) },

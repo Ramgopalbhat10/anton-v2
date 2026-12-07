@@ -48,6 +48,7 @@ type Context = {
 	branch: string;
 	baseBranch: string;
 	checkpoint: Checkpoint | null;
+	checkpointAt: string | null;
 	machine: Machine | null;
 	source: Source;
 };
@@ -69,15 +70,16 @@ async function pushedHead(session: SessionRecord, repo: string): Promise<string 
 	}
 }
 
-async function context(id: string): Promise<Context> {
+async function context(id: string, options: { needCheckpoint?: boolean } = {}): Promise<Context> {
 	const session = await getSessionRecord(id);
 	if (!session) throw new NotFoundError('Session not found');
-	const [project, machine, checkpoint] = await Promise.all([
+	const [project, machine, preloadedCheckpoint] = await Promise.all([
 		getProject(session.projectId),
 		liveMachine(id),
-		session.checkpointAt ? readCheckpoint(id) : Promise.resolve(null),
+		options.needCheckpoint && session.checkpointAt ? readCheckpoint(id) : Promise.resolve(null),
 	]);
 	if (session.projectId && !project) throw new NotFoundError('Session not found');
+	const checkpoint = preloadedCheckpoint ?? (!machine && session.checkpointAt ? await readCheckpoint(id) : null);
 	const source: Source = machine ? 'live' : checkpoint ? 'saved' : 'base';
 	return {
 		id,
@@ -87,6 +89,7 @@ async function context(id: string): Promise<Context> {
 		branch: session.branch,
 		baseBranch: session.baseBranch,
 		checkpoint,
+		checkpointAt: checkpoint?.at ?? session.checkpointAt ?? null,
 		machine,
 		source,
 	};
@@ -152,7 +155,7 @@ export async function projectFiles(projectId: string, branch?: string): Promise<
 
 export async function fileTree(id: string): Promise<FileTree> {
 	const ctx = await context(id);
-	return { source: ctx.source, at: ctx.checkpoint?.at ?? null, ...(await trees[ctx.source](ctx)) };
+	return { source: ctx.source, at: ctx.checkpointAt, ...(await trees[ctx.source](ctx)) };
 }
 
 async function savedOrBase(ctx: Context, path: string): Promise<Uint8Array> {
@@ -185,6 +188,7 @@ export async function readFile(id: string, rawPath: string): Promise<Uint8Array>
 			branch: session.branch,
 			baseBranch: session.baseBranch,
 			checkpoint,
+			checkpointAt: checkpoint?.at ?? session.checkpointAt ?? null,
 			machine: null,
 			source: checkpoint ? 'saved' : 'base',
 		},
@@ -315,7 +319,7 @@ export function memoizeInChangesView<T>(key: string, fn: () => Promise<T>): Prom
 
 async function computeChangesView(id: string, scope: ChangesScope): Promise<ChangesView> {
 	const ctx = await context(id);
-	const header = { source: ctx.source, at: ctx.checkpoint?.at ?? null, branch: ctx.branch, baseBranch: ctx.baseBranch, scope };
+	const header = { source: ctx.source, at: ctx.checkpointAt, branch: ctx.branch, baseBranch: ctx.baseBranch, scope };
 	if (ctx.machine) {
 		const pushedSha = ctx.pushedSha && (await hasCommit(ctx.machine, ctx.pushedSha)) ? ctx.pushedSha : null;
 		const diff = await changes(ctx.machine, ctx.baseSha, scope === 'unpushed' ? pushedSha : null, pushedSha);
@@ -336,11 +340,11 @@ function library(checkpoint: Checkpoint | null, saved: SavedOutput[]): OutputsVi
 }
 
 export async function outputsView(id: string): Promise<OutputsView> {
-	const [ctx, saved, removed] = await Promise.all([context(id), savedOutputs(id), deletedOutputs(id)]);
+	const [ctx, saved, removed] = await Promise.all([context(id, { needCheckpoint: true }), savedOutputs(id), deletedOutputs(id)]);
 	const outputs = library(ctx.checkpoint, saved);
 	// One the agent wrote again since is back, and no longer deleted.
 	const kept = new Set(outputs.map((output) => output.path));
-	return { source: ctx.source, at: ctx.checkpoint?.at ?? null, outputs, deleted: removed.filter((path) => !kept.has(path)) };
+	return { source: ctx.source, at: ctx.checkpointAt, outputs, deleted: removed.filter((path) => !kept.has(path)) };
 }
 
 export async function storedOutputs(id: string): Promise<OutputsView['outputs']> {
@@ -372,7 +376,7 @@ export async function uploadOutput(id: string, name: string, bytes: Uint8Array, 
 	await saveOutput(id, path, bytes, contentType);
 	const machine = await liveMachine(id);
 	if (machine) {
-		await machine.exec(`mkdir -p ${quote(`${machine.root}/outputs/uploads`)}`);
+		await machine.exec(`mkdir -p ${quote(`${machine.root}/outputs/uploads`)}`, { plain: true });
 		await writeMachineFile(machine, `${machine.root}/outputs/${path}`, bytes);
 	}
 	announce({ kind: 'task', id, what: 'files' });
@@ -385,7 +389,7 @@ export async function saveToLibrary(id: string, rawPath: string, bytes: Uint8Arr
 	await saveOutput(id, path, bytes, contentType);
 	const machine = await liveMachine(id).catch(() => null);
 	if (machine) {
-		await machine.exec(`mkdir -p ${quote(`${machine.root}/outputs/${path}`.replace(/\/[^/]*$/, ''))}`);
+		await machine.exec(`mkdir -p ${quote(`${machine.root}/outputs/${path}`.replace(/\/[^/]*$/, ''))}`, { plain: true });
 		await writeMachineFile(machine, `${machine.root}/outputs/${path}`, bytes);
 	}
 	announce({ kind: 'task', id, what: 'files' });
@@ -395,7 +399,7 @@ export async function saveToLibrary(id: string, rawPath: string, bytes: Uint8Arr
 export async function removeOutput(id: string, rawPath: string): Promise<void> {
 	const path = safeRelativePath(rawPath);
 	const machine = await liveMachine(id);
-	if (machine) await machine.exec(`rm -f ${quote(`${machine.root}/outputs/${path}`)}`);
+	if (machine) await machine.exec(`rm -f ${quote(`${machine.root}/outputs/${path}`)}`, { plain: true });
 	await deleteOutput(id, path);
 	await deletePage(id, path);
 	await noteDeletedOutput(id, path);
@@ -410,7 +414,7 @@ export async function readOutputFile(id: string, rawPath: string): Promise<Uint8
 	const machine = await liveMachine(id).catch(() => null);
 	if (!machine) return null;
 	const file = `${machine.root}/outputs/${path}`;
-	const size = (await run(machine, `stat -c %s -- ${quote(file)}`).catch(() => '')).trim();
+	const size = (await run(machine, `stat -c %s -- ${quote(file)}`, { plain: true }).catch(() => '')).trim();
 	if (!/^\d+$/.test(size) || Number(size) > MAX_LIVE_OUTPUT_BYTES) return null;
 	return readMachineFile(machine, file).catch(() => null);
 }

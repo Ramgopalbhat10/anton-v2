@@ -32,11 +32,9 @@ export function useStartWorkspace(id: string, chat: boolean, startWorkspace: () 
 		defineTool({
 			name: 'start_workspace',
 			description: chat
-				? 'Start a scratch sandbox for this chat: an empty folder with a shell, not a repository. ' +
-					'Call it before running code or commands, making files, or installing anything. Takes a minute.'
-				: 'Start this task\'s sandbox: a clone of the repository on its own branch, with a shell. ' +
-					'Call it before editing files, running commands or tests, or opening a pull request. Takes a minute or two.',
-			input: v.object({ reason: v.pipe(v.string(), v.description('What you need the workspace for, in a few words')) }),
+				? 'Start a scratch sandbox (empty folder with shell, no repo) before running code/commands, making files, or installing packages (~1m).'
+				: 'Start this task\'s sandbox (cloned repo branch with shell) before editing files, running commands/tests, or opening a PR (~1–2m).',
+			input: v.object({ reason: v.pipe(v.string(), v.description('Brief reason for starting the workspace')) }),
 			async run() {
 				await machineFor(id);
 				startWorkspace();
@@ -134,8 +132,8 @@ function useSandboxChecks(id: string) {
 	useTool(
 		defineTool({
 			name: 'check_preview',
-			description: 'Check a configured Preview port and obtain the exact URL used by the Preview panel. For public URLs, requests it from Anton’s server and reports HTTP status, final URL and framing headers; this is not a browser rendering check. Local listening only means a TCP connection inside the sandbox worked. Does not start a sandbox.',
-			input: v.object({ port: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535), v.description('The configured Preview port the app is running on')) }),
+			description: 'Get the Preview panel URL and check a Preview port (for public URLs returns HTTP status/final URL/framing headers from Anton’s server, not browser rendering; local is TCP only). Does not start a sandbox.',
+			input: v.object({ port: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535), v.description('Configured Preview port')) }),
 			async run({ data }) {
 				return { output: await checkPreview(id, data.port) };
 			},
@@ -144,13 +142,11 @@ function useSandboxChecks(id: string) {
 	useTool(
 		defineTool({
 			name: 'screenshot',
-			description:
-				'Open a URL in a headless browser inside the sandbox and save a PNG to the outputs folder, where the user sees it in the Library. ' +
-				'Returns the file path, page title, HTTP status and console errors. Read the PNG to look at it.',
+			description: 'Capture a headless-browser PNG of a sandbox URL into outputs (Library), returning path, title, status, and console errors; read the PNG to inspect it.',
 			input: v.object({
-				url: v.pipe(v.string(), v.description('Usually a dev server in the sandbox, such as http://localhost:3000')),
-				name: v.optional(v.pipe(v.string(), v.description('Short file name, without extension'))),
-				fullPage: v.optional(v.pipe(v.boolean(), v.description('Capture the whole scrollable page'))),
+				url: v.pipe(v.string(), v.description('Target URL (e.g. http://localhost:3000)')),
+				name: v.optional(v.pipe(v.string(), v.description('Short filename without extension'))),
+				fullPage: v.optional(v.pipe(v.boolean(), v.description('Capture full scrollable page'))),
 				width: v.optional(v.pipe(v.number(), v.integer(), v.minValue(320), v.maxValue(2560))),
 				height: v.optional(v.pipe(v.number(), v.integer(), v.minValue(320), v.maxValue(2560))),
 			}),
@@ -167,11 +163,10 @@ function useBackgroundJobs(id: string, machine?: (id: string) => Promise<Machine
 		defineTool({
 			name: 'run_in_background',
 			description:
-				'Run a command that ends (a test suite, build, type check or long script) in the background in the working folder; returns at once with its job number and log. ' +
-				'You are told when it ends. A server that should keep running is started with nohup instead.',
+				'Run a finite command (tests, build, typecheck, script) in the background; returns job number and log immediately and notifies on completion. A server that should keep running is started with nohup instead.',
 			input: v.object({
 				command: v.pipe(v.string(), v.minLength(1)),
-				timeout: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.description('Seconds before it is stopped (default 1800)'))),
+				timeout: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.description('Timeout in seconds (default 1800)'))),
 			}),
 			async run({ data }) {
 				if (isPlanning(id)) return { output: PLAN_WRITE_REFUSAL };
@@ -186,7 +181,7 @@ function useBackgroundJobs(id: string, machine?: (id: string) => Promise<Machine
 	useTool(
 		defineTool({
 			name: 'check_job',
-			description: "A background job's status, exit code and time, with its log's failure lines and last lines. wait blocks up to that many seconds for it to end; stop kills it.",
+			description: 'Get a background job’s status, exit code, duration, failures, and tail lines (`wait` blocks in seconds; `stop` kills it).',
 			input: v.object({
 				job: v.pipe(v.number(), v.integer(), v.minValue(1)),
 				wait: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(MAX_WAIT_S))),
