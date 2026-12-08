@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -11,7 +11,8 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { injectBootstrap, isRenderPath, PAGE_CSP, pageFrame, pageState, pageTitle, renderFrame, renderPage, savePage, savePageState } = await import('../src/services/artifacts/renders.ts');
 const { listArtifacts } = await import('../src/services/artifacts/artifacts.ts');
 const { removeOutput, uploadOutput } = await import('../src/services/artifacts/files.ts');
-const { saveOutput } = await import('../src/services/git/checkpoints.ts');
+const { copyLibrary, saveOutput } = await import('../src/services/git/checkpoints.ts');
+const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts');
 const { onChange } = await import('../src/core/changes.ts');
 const { outputsView } = await import('../src/services/artifacts/files.ts');
 const { setProviders } = await import('../src/providers/index.ts');
@@ -19,7 +20,8 @@ const { diskStore } = await import('../src/providers/disk/store.ts');
 const { upsertProject } = await import('../src/db/projects.ts');
 const { insertSession } = await import('../src/db/sessions.ts');
 
-setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] } });
+const liveMachines = new Map<string, unknown>();
+setProviders({ sandbox: { name: 'none', find: async (id: string) => liveMachines.get(id) ?? null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] } });
 const project = await upsertProject('acme/demo', 'main');
 await insertSession({ id: 'r1', projectId: project.id, title: 'Pages', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
 
@@ -75,18 +77,66 @@ test('edits of one page at the same time both land, and an edit that would grow 
 	};
 	files.set('outputs/dashboard.html', new TextEncoder().encode('<html><body><p>one</p><p>two</p></body></html>'));
 	const versions = await Promise.all([
-		savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: '<p>one</p>', newText: '<p>ONE</p>' }] }, library),
-		savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: '<p>two</p>', newText: '<p>TWO</p>' }] }, library),
+		savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: '<p>one</p>', newText: '<p>ONE</p>' }] }, { library }),
+		savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: '<p>two</p>', newText: '<p>TWO</p>' }] }, { library }),
 	]);
 	assert.deepEqual(versions.map((saved) => saved.version), [1, 2]);
 	assert.match(new TextDecoder().decode(files.get('outputs/dashboard.html')), /<p>ONE<\/p><p>TWO<\/p>/);
 	// A Library folder named outputs is kept; only ../outputs/ is the Library itself.
 	assert.deepEqual([...new Set(writes)], ['outputs/dashboard.html']);
-	await savePage('r1', { path: '../outputs/outputs/dashboard.html', edits: [{ oldText: 'ONE', newText: 'One' }] }, library);
+	await savePage('r1', { path: '../outputs/outputs/dashboard.html', edits: [{ oldText: 'ONE', newText: 'One' }] }, { library });
 	assert.deepEqual([...new Set(writes)], ['outputs/dashboard.html']);
 	const grow = { oldText: '<p>One</p>', newText: `<p>${'x'.repeat(600 * 1024)}</p>` };
-	await assert.rejects(savePage('r1', { path: 'outputs/dashboard.html', edits: [grow, { oldText: grow.newText, newText: '<p>small</p>' }] }, library), /Edit 1: the page would be over 512 KB/);
-	await assert.rejects(savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: 'p>', newText: 'x'.repeat(200 * 1024), replaceAll: true }] }, library), /would be over 512 KB/);
+	await assert.rejects(savePage('r1', { path: 'outputs/dashboard.html', edits: [grow, { oldText: grow.newText, newText: '<p>small</p>' }] }, { library }), /Edit 1: the page would be over 512 KB/);
+	await assert.rejects(savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: 'p>', newText: 'x'.repeat(200 * 1024), replaceAll: true }] }, { library }), /would be over 512 KB/);
+});
+
+test('in plan mode a new page can be drawn, but no page already there changed', async () => {
+	const page = await savePage('r1', { title: 'Plan sketch', html: '<p>a</p>' }, { planning: true });
+	await assert.rejects(savePage('r1', { path: page.path, edits: [{ oldText: 'a', newText: 'b' }] }, { planning: true }), /Plan mode is on/);
+	await assert.rejects(savePage('r1', { path: page.path, html: '<p>b</p>' }, { planning: true }), /Plan mode is on/);
+	assert.match(await renderPage('r1', page.path), /<p>a<\/p>/);
+});
+
+test('a page the sandbox has but cannot read is not edited from the older saved copy', async () => {
+	await insertSession({ id: 'live1', projectId: project.id, title: 'Live', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	await saveOutput('live1', 'app.html', new TextEncoder().encode('<p>old</p><p>one</p>'));
+	const written: string[] = [];
+	liveMachines.set('live1', {
+		root: '/m',
+		exec: async (command: string) => ({ exitCode: 0, stdout: new TextEncoder().encode(command.startsWith('stat') ? '30' : ''), stderr: '' }),
+		readFile: async () => {
+			throw new Error('read failed');
+		},
+		writeFile: async (at: string) => void written.push(at),
+	});
+	try {
+		await assert.rejects(savePage('live1', { path: 'app.html', edits: [{ oldText: 'old', newText: 'new' }] }), /Could not read \.\.\/outputs\/app\.html in the sandbox/);
+		assert.deepEqual(written, []);
+	} finally {
+		liveMachines.delete('live1');
+	}
+});
+
+test('pages saved with no sandbox running come back to a fresh one, over an older copy from the checkpoint', async () => {
+	const { getProviders } = await import('../src/providers/index.ts');
+	await insertSession({ id: 'restore1', projectId: project.id, title: 'Restore', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	await getProviders().store.put('sessions/restore1/outputs/apps/board.html', new TextEncoder().encode('<p>checkpoint</p>'));
+	const checkpoint = { at: new Date().toISOString(), baseSha: 'abc', branch: 'main', files: [], log: [], outputs: [{ path: 'apps/board.html', size: 17, mtimeMs: 1, key: 'sessions/restore1/outputs/apps/board.html' }] };
+	await getProviders().store.put('sessions/restore1/checkpoint.json', JSON.stringify(checkpoint));
+	await savePage('restore1', { path: 'apps/board.html', edits: [{ oldText: 'checkpoint', newText: 'edited' }] });
+	const fresh = await savePage('restore1', { title: 'Fresh', html: '<p>fresh</p>' });
+	const { machine } = await localSandboxProvider(path.join(dir, 'machines')).acquire({
+		key: 'restore1',
+		state: null,
+		image: null,
+		baseImage: null,
+		ports: [],
+		resources: { runtime: 'container', cpu: 1, memoryMiB: 1024, idleTimeoutMs: 60_000, lifetimeMs: 60_000, regions: [], allowedDomains: [] },
+	});
+	await copyLibrary(machine, 'restore1');
+	assert.equal(readFileSync(path.join(machine.root, 'outputs/apps/board.html'), 'utf8'), '<p>edited</p>');
+	assert.equal(readFileSync(path.join(machine.root, 'outputs', fresh.path), 'utf8'), '<p>fresh</p>');
 });
 
 test('any HTML file in the Library is served as a page, never another output or a path out of it', async () => {

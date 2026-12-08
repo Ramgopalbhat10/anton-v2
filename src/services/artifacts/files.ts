@@ -433,7 +433,15 @@ export function outputReader(id: string, { current = false } = {}): (rawPath: st
 export async function readCurrentOutput(id: string, rawPath: string): Promise<Uint8Array | null> {
 	const path = safeRelativePath(rawPath);
 	const machine = await liveMachine(id).catch(() => null);
-	return (machine ? await readMachineOutput(machine, path) : null) ?? readOutput(id, path);
+	if (!machine) return readOutput(id, path);
+	const file = `${machine.root}/outputs/${path}`;
+	const size = (await run(machine, `stat -c %s -- ${quote(file)}`, { plain: true }).catch(() => '')).trim();
+	if (!/^\d+$/.test(size)) return readOutput(id, path);
+	// The sandbox has it but it can't be read: the saved copy may be older, and a change made from it would undo the sandbox's.
+	if (Number(size) > MAX_LIVE_OUTPUT_BYTES) throw new InvalidInputError(`../outputs/${path} is too big to read.`);
+	return readMachineFile(machine, file).catch((error: unknown) => {
+		throw new Error(`Could not read ../outputs/${path} in the sandbox: ${error instanceof Error ? error.message : String(error)}`);
+	});
 }
 
 async function readMachineOutput(machine: Machine, path: string): Promise<Uint8Array | null> {

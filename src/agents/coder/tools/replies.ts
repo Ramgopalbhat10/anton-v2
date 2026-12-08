@@ -1,6 +1,6 @@
 import { defineTool, useTool } from '@flue/runtime';
 import * as v from 'valibot';
-import { agentSettingsNow } from '../../../services/tasks/agent-runner.ts';
+import { agentSettingsNow, isPlanning } from '../../../services/tasks/agent-runner.ts';
 import { noteAsk } from '../../../services/replies/asks.ts';
 import { checkImages, checkSpec, SHOW_INPUT, shownNote } from '../../../services/artifacts/show.ts';
 import { readOutputFile } from '../../../services/artifacts/files.ts';
@@ -93,7 +93,7 @@ export function useSavePage(id: string) {
 				),
 			}),
 			run: async ({ data }) => {
-				const page = await savePage(id, data);
+				const page = await savePage(id, data, { planning: isPlanning(id) });
 				return {
 					output: {
 						...page,

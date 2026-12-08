@@ -234,13 +234,16 @@ function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
 }
 
 /** A new page from `html`; or the page at `path` changed by `edits`, replaced by `html`, or, given alone, shown as the agent left it. */
-export async function savePage(id: string, input: PageInput, library: PageLibrary = LIBRARY): Promise<RenderRef> {
+/** `planning`: plan mode is on, so the agent may draw a new page but change no file that is already there. */
+export async function savePage(id: string, input: PageInput, { library = LIBRARY, planning = false }: { library?: PageLibrary; planning?: boolean } = {}): Promise<RenderRef> {
   if (!(await getSessionRecord(id))) throw new NotFoundError("Session not found");
   if (input.html !== undefined && input.edits) throw new InvalidInputError("Pass html or edits, not both.");
   const named = libraryPath(input.path);
   if (!named && input.html === undefined)
     throw new InvalidInputError("Pass html for a new page, or the path of a page in the Library to change or show.");
   if (named && !isRenderPath(named)) throw new InvalidInputError(`${named} is not an HTML file in the Library (../outputs).`);
+  if (planning && named && (input.html !== undefined || input.edits))
+    throw new InvalidInputError("Plan mode is on: no page can be changed until the user approves your plan. Call propose_plan instead.");
   if (!named && !input.title?.trim()) throw new InvalidInputError("A new page needs a title.");
   const path = named ?? `${RENDER_DIR}/${slug(input.title!)}-${randomBytes(3).toString("hex")}.html`;
   return oneAtATime(`${id}\0${path}`, async () => {
