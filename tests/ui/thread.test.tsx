@@ -955,17 +955,53 @@ describe('response details', () => {
 		expect(flue.sendMessage).toHaveBeenCalledWith('Submitted "Order":\n- Plan: Business');
 	});
 
-	it('keeps a failed card as a step with its error, and shows a page from render_html in its frame', () => {
+	it('keeps a failed card as a step with its error, and shows a page as a card that opens beside the chat or in a new tab, never in the reply', async () => {
+		closeViewer();
 		const failed = { ...tool('show', { children: [{ type: 'stat' }] }), state: 'output-error', errorText: 'The card is not valid' };
+		// One render_html drew in the reply before; it is a card now too.
 		const page = tool('render_html', { title: 'Explainer', html: '<div>x</div>' }, { output: { path: 'renders/explainer-abc123.html', title: 'Explainer', height: 300 } });
-		show(agent([user('u1', 'Explain'), assistant('a1', [failed, page])]));
+		renderWithQueries(
+			<>
+				<Thread sessionId="s1" agent={agent([user('u1', 'Explain'), assistant('a1', [failed, page])])} />
+				<OutputViewerHost />
+			</>,
+			[
+				[['session', 's1'], session()],
+				[['health'], { ok: true, openRouter: true }],
+				[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
+				[['models'], { models: [], default: '' }],
+				[['outputs', 's1'], { source: 'saved', at: null, outputs: [{ path: 'renders/explainer-abc123.html', size: 1, mtimeMs: 1 }] }],
+			],
+		);
 		expect(screen.getByText('1 step')).toBeTruthy();
-		const frame = screen.getByTitle('Explainer') as HTMLIFrameElement;
-		expect(frame.getAttribute('src')).toBe('/api/sessions/s1/render-frame?path=renders%2Fexplainer-abc123.html');
-		expect(frame.style.height).toBe('300px');
-		// It opens full size in Artifacts, or in a tab of its own.
-		expect(screen.getByRole('link', { name: 'Open Explainer in Artifacts' }).getAttribute('href')).toBe('/artifacts/s1?path=renders%2Fexplainer-abc123.html');
+		// No frame of the page at all, not even a thumbnail, until it is opened.
+		expect(document.querySelector('iframe')).toBeNull();
+		expect(screen.getByText('renders/explainer-abc123.html')).toBeTruthy();
 		expect(screen.getByRole('link', { name: 'Open Explainer in a new tab' }).getAttribute('href')).toBe('/api/sessions/s1/render-frame?path=renders%2Fexplainer-abc123.html');
+		fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+		expect(await screen.findByRole('complementary', { name: 'Viewing explainer-abc123.html' })).toBeTruthy();
+		expect(screen.getByText('· Open beside the chat')).toBeTruthy();
+		fireEvent.keyDown(window, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+		fireEvent.click(screen.getByRole('button', { name: 'Open Explainer beside the chat' }));
+		expect(await screen.findByRole('complementary', { name: 'Viewing explainer-abc123.html' })).toBeTruthy();
+		fireEvent.keyDown(window, { key: 'Escape' });
+	});
+
+	it('shows a page while it is written, then its version, with its file not again among the reply files', () => {
+		closeViewer();
+		const writing = tool('save_page', { title: 'Chart workspace', html: '<div>' });
+		const { unmount } = show(agent([user('u1', 'Build it'), assistant('a1', [writing])], { status: 'streaming' }));
+		expect(screen.getAllByRole('status').some((status) => status.textContent?.includes('Writing the page'))).toBe(true);
+		expect(screen.getByText('Chart workspace')).toBeTruthy();
+		unmount();
+
+		const wrote = tool('write', { path: '../outputs/apps/chart.html', content: '<html></html>' }, 'ok');
+		const saved = { ...tool('save_page', { path: 'apps/chart.html', edits: [{ oldText: 'a', newText: 'b' }] }, { output: { path: 'apps/chart.html', title: 'Chart workspace', version: 3 } }), toolCallId: 'page-2' };
+		show(agent([user('u1', 'Add padding'), assistant('a1', [wrote, saved])]));
+		expect(screen.getByText('· v3')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Open Chart workspace in a new tab' }).getAttribute('href')).toBe('/api/sessions/s1/render-frame?path=apps%2Fchart.html&v=3');
+		expect(screen.queryByRole('list', { name: 'Files from this reply' })).toBeNull();
 	});
 
 	it('draws an image the agent made where it made it, in its shape while it draws, and not again among the files', async () => {

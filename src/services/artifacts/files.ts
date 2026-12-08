@@ -407,12 +407,36 @@ export async function removeOutput(id: string, rawPath: string): Promise<void> {
 }
 
 /** Outputs reach storage at a reply's end, so one made this reply is read from the running sandbox until then; a stopped one is never started. */
-export async function readOutputFile(id: string, rawPath: string): Promise<Uint8Array | null> {
+export function readOutputFile(id: string, rawPath: string): Promise<Uint8Array | null> {
+	return outputReader(id)(rawPath);
+}
+
+/**
+ * `readOutputFile` for several files, such as a page's assets, with the sandbox looked up once. `current` reads the running
+ * sandbox's copy first, as `readCurrentOutput` does, so a page and its scripts are all from the same moment.
+ */
+export function outputReader(id: string, { current = false } = {}): (rawPath: string) => Promise<Uint8Array | null> {
+	let machine: Promise<Machine | null> | undefined;
+	const live = async (path: string) => {
+		machine ??= liveMachine(id).catch(() => null);
+		const found = await machine;
+		return found ? readMachineOutput(found, path) : null;
+	};
+	return async (rawPath) => {
+		const path = safeRelativePath(rawPath);
+		if (current) return (await live(path)) ?? readOutput(id, path);
+		return (await readOutput(id, path)) ?? live(path);
+	};
+}
+
+/** The running sandbox's copy first, which this reply's own edits change before they are saved, else the saved one. */
+export async function readCurrentOutput(id: string, rawPath: string): Promise<Uint8Array | null> {
 	const path = safeRelativePath(rawPath);
-	const saved = await readOutput(id, path);
-	if (saved) return saved;
 	const machine = await liveMachine(id).catch(() => null);
-	if (!machine) return null;
+	return (machine ? await readMachineOutput(machine, path) : null) ?? readOutput(id, path);
+}
+
+async function readMachineOutput(machine: Machine, path: string): Promise<Uint8Array | null> {
 	const file = `${machine.root}/outputs/${path}`;
 	const size = (await run(machine, `stat -c %s -- ${quote(file)}`, { plain: true }).catch(() => '')).trim();
 	if (!/^\d+$/.test(size) || Number(size) > MAX_LIVE_OUTPUT_BYTES) return null;

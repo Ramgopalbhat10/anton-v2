@@ -252,6 +252,8 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS prune_state_updated ON prune_state (updated_at)`,
 		`CREATE INDEX IF NOT EXISTS prune_state_session ON prune_state (session_id)`,
 	],
+	// 61: how many times the agent saved each page, for its preview card's version.
+	[`ALTER TABLE pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

@@ -75,7 +75,7 @@ export const TODO_HINT =
 export const WHILE_WORKING_HINT = 'User messages arriving mid-work appear between steps; acknowledge in one sentence and continue.';
 
 export const APP_HINT =
-	'For client-only interactive tools/apps, use a single render_html page with window.anton.setState; use files and a server only if a backend, packages, a build, or source files are required. ' +
+	'For client-only interactive tools/apps, use a single save_page page with window.anton.setState, and change it later with save_page edits rather than resending it; use files and a server only if a backend, packages, a build, or source files are required. ' +
 	'Library file apps (index.html with relative assets) keep localStorage if scripts are plain or single-module.';
 
 export const REMEMBER_HINT = 'Save non-obvious, lasting repository facts for future tasks with remember.';
@@ -110,7 +110,7 @@ export function visualHint(level: 'off' | 'some' | 'more'): string {
 		level === 'more'
 			? 'Prefer show components for figures, comparisons, timelines, or user inputs, keeping surrounding prose brief.'
 			: 'Use show for structured figures, tables, charts, timelines, or inputs; answer short questions in plain text.';
-	return `${when} Use render_html only for layouts show cannot build. ${ask}`;
+	return `${when} Use save_page only for pages or apps show cannot build. ${ask}`;
 }
 
 export const SCRIPT_HINT =

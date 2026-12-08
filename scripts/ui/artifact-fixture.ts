@@ -26,3 +26,8 @@ export const viewerArtifacts = new Map([
 	['reports/layout-report.md', { type: 'text/markdown', body: text }],
 	['scripts/layout-fixture.js', { type: 'text/javascript', body: code }],
 ]);
+
+/** With `?page`, the thread's save_page cards; the mocked frame address serves this page for their thumbnails and the viewer. */
+export const pageFixturePath = 'renders/chart-workspace-a1b2c3.html';
+const bars = [62, 48, 80, 35, 71, 90, 54, 66].map((height, index) => `<rect x="${index * 52 + 12}" y="${200 - height * 2}" width="34" height="${height * 2}" rx="4" fill="${index % 3 ? 'var(--data-2)' : 'var(--data-1)'}"/>`).join('');
+export const pageFixtureHtml = `<!doctype html><html><head><style>:root{color-scheme:dark;--data-1:#6e72f7;--data-2:#3a3d55}body{margin:0;background:#0b0b0c;color:#ededef;font:14px/1.5 Inter,system-ui,sans-serif}main{max-width:1100px;margin:0 auto;padding:32px}h1{font-size:30px;margin:0 0 4px}p{color:#a1a1aa;margin:0 0 24px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}.stat{border:1px solid #27272a;border-radius:10px;padding:14px}.stat b{display:block;font-size:22px}.chart{border:1px solid #27272a;border-radius:10px;padding:16px}</style></head><body><main><h1>Chart workspace</h1><p>NSE intraday · 5 min candles</p><div class="grid"><div class="stat">INDIGO<b>₹5,656.00</b></div><div class="stat">SHRIRAMFIN<b>₹915.70</b></div><div class="stat">VWAP<b>₹5,662.64</b></div></div><div class="chart"><svg viewBox="0 0 430 210" width="100%">${bars}</svg></div></main></body></html>`;

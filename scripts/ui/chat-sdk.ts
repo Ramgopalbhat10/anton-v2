@@ -11,6 +11,7 @@
  * opened through `window.__chat` (see `ChatControls`).
  */
 import { answerText } from '../perf/scenario.ts';
+import { pageFixturePath } from './artifact-fixture.ts';
 
 type Part = Record<string, unknown> & { type: string };
 type Message = { id: string; role: string; purpose: string; display: string; submissionId?: string; parts: Part[]; metadata?: Record<string, unknown> };
@@ -204,6 +205,44 @@ function showDiffTurn(): Pick<Conversation, 'messages' | 'settlements'> {
 	};
 }
 
+/** With `?page`, a page the agent saved and then changed with edits: two save_page cards, the second a later version. */
+function pageTurn(): Pick<Conversation, 'messages' | 'settlements'> {
+	const page = (toolCallId: string, input: Record<string, unknown>, version: number): Part => ({
+		type: 'dynamic-tool',
+		toolName: 'save_page',
+		toolCallId,
+		state: 'output-available',
+		input,
+		output: { output: { path: pageFixturePath, title: 'Chart workspace', version, note: '' } },
+	});
+	return {
+		messages: [
+			{ id: 'page-u', role: 'user', purpose: 'user', display: 'visible', submissionId: 'page', parts: [text('Build a chart workspace for NSE intraday.')] },
+			{
+				id: 'page-a',
+				role: 'assistant',
+				purpose: 'assistant',
+				display: 'visible',
+				submissionId: 'page',
+				parts: [text('The chart workspace is ready: two charts side by side with VWAP and EMA overlays.'), page('fixture-page-1', { title: 'Chart workspace', html: '<main></main>' }, 1)],
+			},
+			{ id: 'page-u2', role: 'user', purpose: 'user', display: 'visible', submissionId: 'page2', parts: [text('Add some padding around the app.')] },
+			{
+				id: 'page-a2',
+				role: 'assistant',
+				purpose: 'assistant',
+				display: 'visible',
+				submissionId: 'page2',
+				parts: [page('fixture-page-2', { path: pageFixturePath, edits: [{ oldText: 'padding:0', newText: 'padding:32px' }] }, 2), text('Added 32px of padding around the workspace, capped at 1100px wide.')],
+			},
+		],
+		settlements: [
+			{ submissionId: 'page', outcome: 'completed' },
+			{ submissionId: 'page2', outcome: 'completed' },
+		],
+	};
+}
+
 function turnsFromUrl(): number {
 	const turns = Number(new URLSearchParams(location.search).get('turns') ?? 8);
 	return Number.isFinite(turns) && turns >= 0 ? Math.min(Math.floor(turns), 200) : 8;
@@ -214,7 +253,7 @@ export function createFlueClient({ url }: { url: string }) {
 	const params = new URLSearchParams(location.search);
 	const coordinator = url.includes('/coordinator/');
 	const todos = coordinator && params.has('joined-todos') ? joinedTodos(params.get('joined-todos') === 'inferred') : { messages: [], settlements: [] };
-	const showDiff = params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : { messages: [], settlements: [] };
+	const showDiff = params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : { messages: [], settlements: [] };
 	if (params.has('bugs')) void fetch('/__fixture/bugs', { method: 'POST' });
 	let conversation: Conversation = {
 		conversationId: url,

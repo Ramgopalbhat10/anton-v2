@@ -364,6 +364,17 @@ export function describeTool(part: ToolCall): { icon: IconComponent; body: React
 					</>
 				),
 			};
+		case 'save_page': {
+			const named = field(input, 'title') || field(input, 'path');
+			return {
+				icon: AppWindow,
+				body: (
+					<>
+						{field(input, 'edits') ? 'Edited the page' : 'Saved the page'} {named ? <Em>{named}</Em> : null}
+					</>
+				),
+			};
+		}
 		case 'connector_tools':
 			return {
 				icon: Plug,

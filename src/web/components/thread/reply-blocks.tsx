@@ -5,7 +5,7 @@ import { memo, type ReactNode, useContext, useMemo, useState } from 'react';
 import { field } from '@/components/thread/tool-describe';
 import { AgentsCard, delegationOf } from '@/components/thread/subagents';
 import { DeletedArtifact } from '@/components/content/output-viewer';
-import { HtmlFrame } from '@/components/content/html-frame';
+import { PageCard, PageCardPending } from '@/components/thread/page-card';
 import { Btn, Icon, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import { outputUrl } from '@/lib/api/outputs';
@@ -28,9 +28,9 @@ export function Drawing({ what }: { what: string }) {
 export const PageBlock = memo(function PageBlock({ sessionId, part }: { sessionId: string; part: ToolPart }) {
 	const page = pageOf(part);
 	const deleted = useDeletedOutput(sessionId, page?.path);
-	if (!page) return <Drawing what="Drawing a page" />;
+	if (!page) return <PageCardPending title={field(part.input, 'title') || field(part.input, 'path')} editing={Boolean(field(part.input, 'edits'))} />;
 	if (deleted) return <DeletedArtifact path={page.path} />;
-	return <HtmlFrame sessionId={sessionId} path={page.path} title={page.title} height={page.height} />;
+	return <PageCard sessionId={sessionId} path={page.path} title={page.title} version={page.version} />;
 });
 
 function aspectOf(input: unknown): string {

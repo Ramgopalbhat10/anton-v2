@@ -8,7 +8,7 @@ const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-renders-'));
 process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-const { injectBootstrap, isRenderPath, PAGE_CSP, pageFrame, pageState, pageTitle, renderFrame, renderPage, savePageState, saveRender } = await import('../src/services/artifacts/renders.ts');
+const { injectBootstrap, isRenderPath, PAGE_CSP, pageFrame, pageState, pageTitle, renderFrame, renderPage, savePage, savePageState } = await import('../src/services/artifacts/renders.ts');
 const { listArtifacts } = await import('../src/services/artifacts/artifacts.ts');
 const { removeOutput, uploadOutput } = await import('../src/services/artifacts/files.ts');
 const { saveOutput } = await import('../src/services/git/checkpoints.ts');
@@ -24,16 +24,69 @@ const project = await upsertProject('acme/demo', 'main');
 await insertSession({ id: 'r1', projectId: project.id, title: 'Pages', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
 
 test('a page is kept in the Library under renders/ and served with its bootstrap first', async () => {
-	const page = await saveRender('r1', { title: 'Loan calculator!', html: '<!doctype html><html><head><style>b{color:red}</style></head><body><b>Hi</b></body></html>', height: 5000 });
+	const page = await savePage('r1', { title: 'Loan calculator!', html: '<!doctype html><html><head><style>b{color:red}</style></head><body><b>Hi</b></body></html>' });
 	assert.match(page.path, /^renders\/loan-calculator-[0-9a-f]{6}\.html$/);
-	assert.equal(page.height, 1600);
+	assert.equal(page.version, 1);
 	assert.ok((await outputsView('r1')).outputs.some((output) => output.path === page.path));
 	const html = await renderPage('r1', page.path);
 	// The theme and bootstrap come before the page's own styles, so the page's win.
 	assert.ok(html.indexOf('id="anton-theme"') < html.indexOf('b{color:red}'));
 	assert.match(html, /ui\/notifications\/size-changed/);
-	await assert.rejects(saveRender('r1', { title: 'x', html: 'just text' }), /complete HTML document/);
-	await assert.rejects(saveRender('r1', { title: 'x', html: `<div>${'x'.repeat(600 * 1024)}</div>` }), /under 512 KB/);
+	await assert.rejects(savePage('r1', { title: 'x', html: 'just text' }), /complete HTML document/);
+	await assert.rejects(savePage('r1', { title: 'x', html: `<div>${'x'.repeat(600 * 1024)}</div>` }), /under 512 KB/);
+	await assert.rejects(savePage('r1', { html: '<div>x</div>' }), /needs a title/);
+	await assert.rejects(savePage('r1', {}), /html for a new page/);
+});
+
+test('a page is changed in place by edits, counting its versions and keeping its title and state', async () => {
+	const page = await savePage('r1', { title: 'Budget', html: '<html><body><h1>Budget</h1><p class="a">1</p><p class="a">2</p></body></html>' });
+	await savePageState('r1', page.path, { state: { month: 'May' } });
+	const edited = await savePage('r1', { path: page.path, edits: [{ oldText: '<h1>Budget</h1>', newText: '<h1>Budget 2026</h1>' }, { oldText: 'class="a"', newText: 'class="b"', replaceAll: true }] });
+	assert.deepEqual(edited, { path: page.path, title: 'Budget', version: 2 });
+	const html = await renderPage('r1', page.path);
+	assert.match(html, /<h1>Budget 2026<\/h1><p class="b">1<\/p><p class="b">2<\/p>/);
+	assert.match(html, /"state":\{"month":"May"\}/);
+	// A failed edit saves nothing.
+	await assert.rejects(savePage('r1', { path: page.path, edits: [{ oldText: 'class="b"', newText: 'x' }] }), /2 times/);
+	await assert.rejects(savePage('r1', { path: page.path, edits: [{ oldText: 'Budget 2026', newText: 'B' }, { oldText: 'missing', newText: 'x' }] }), /Edit 2: oldText is not in the page after the edits before it/);
+	assert.match(await renderPage('r1', page.path), /Budget 2026/);
+	await assert.rejects(savePage('r1', { path: page.path, html: '<p>x</p>', edits: [{ oldText: 'a', newText: 'b' }] }), /not both/);
+	// Whole html under its path replaces it, and a new title renames it.
+	assert.equal((await savePage('r1', { path: `../outputs/${page.path}`, title: 'Budget v3', html: '<main>new</main>' })).version, 3);
+	assert.match(await renderPage('r1', page.path), /<main>new<\/main>/);
+	assert.match((await pageFrame('r1', page.path)).html, /<title>Budget v3<\/title>/);
+});
+
+test('an HTML file the agent wrote in the Library is shown by its path alone, named for its file', async () => {
+	await saveOutput('r1', 'apps/habit_tracker.html', new TextEncoder().encode('<html><body><div id="app"></div></body></html>'));
+	assert.deepEqual(await savePage('r1', { path: 'apps/habit_tracker.html' }), { path: 'apps/habit_tracker.html', title: 'Habit tracker', version: 1 });
+	await assert.rejects(savePage('r1', { path: 'apps/missing.html' }), /no page at \.\.\/outputs\/apps\/missing\.html/);
+	await assert.rejects(savePage('r1', { path: 'notes.md' }), /not an HTML file/);
+	await assert.rejects(savePage('r1', { path: '../secrets.html' }), /not an HTML file/);
+});
+
+test('edits of one page at the same time both land, and an edit that would grow it too big is refused before it is built', async () => {
+	const files = new Map<string, Uint8Array>();
+	const writes: string[] = [];
+	const library = {
+		// Each read waits, so two saves at once would both start from the same page if they were not taken in turn.
+		read: async (_id: string, at: string) => (await new Promise((resolve) => setTimeout(resolve, 20)), files.get(at) ?? null),
+		write: async (_id: string, at: string, bytes: Uint8Array) => (writes.push(at), files.set(at, bytes)),
+	};
+	files.set('outputs/dashboard.html', new TextEncoder().encode('<html><body><p>one</p><p>two</p></body></html>'));
+	const versions = await Promise.all([
+		savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: '<p>one</p>', newText: '<p>ONE</p>' }] }, library),
+		savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: '<p>two</p>', newText: '<p>TWO</p>' }] }, library),
+	]);
+	assert.deepEqual(versions.map((saved) => saved.version), [1, 2]);
+	assert.match(new TextDecoder().decode(files.get('outputs/dashboard.html')), /<p>ONE<\/p><p>TWO<\/p>/);
+	// A Library folder named outputs is kept; only ../outputs/ is the Library itself.
+	assert.deepEqual([...new Set(writes)], ['outputs/dashboard.html']);
+	await savePage('r1', { path: '../outputs/outputs/dashboard.html', edits: [{ oldText: 'ONE', newText: 'One' }] }, library);
+	assert.deepEqual([...new Set(writes)], ['outputs/dashboard.html']);
+	const grow = { oldText: '<p>One</p>', newText: `<p>${'x'.repeat(600 * 1024)}</p>` };
+	await assert.rejects(savePage('r1', { path: 'outputs/dashboard.html', edits: [grow, { oldText: grow.newText, newText: '<p>small</p>' }] }, library), /Edit 1: the page would be over 512 KB/);
+	await assert.rejects(savePage('r1', { path: 'outputs/dashboard.html', edits: [{ oldText: 'p>', newText: 'x'.repeat(200 * 1024), replaceAll: true }] }, library), /would be over 512 KB/);
 });
 
 test('any HTML file in the Library is served as a page, never another output or a path out of it', async () => {
@@ -49,7 +102,7 @@ test('a page without a kept title is named for its file', () => {
 });
 
 test('every copy of a page shares its state: saved, announced to the others, and served with the page', async () => {
-	const page = await saveRender('r1', { title: 'Habit tracker', html: '<html><body><div id="app"></div></body></html>' });
+	const page = await savePage('r1', { title: 'Habit tracker', html: '<html><body><div id="app"></div></body></html>' });
 	assert.deepEqual(await pageState('r1', page.path), { state: null, fields: {}, storage: {}, version: 0 });
 	const heard: unknown[] = [];
 	const stop = onChange((change) => heard.push(change));
@@ -72,7 +125,7 @@ test('every copy of a page shares its state: saved, announced to the others, and
 });
 
 test("a page's state can't end its script, grow without bound, or hold anything but field values", async () => {
-	const page = await saveRender('r1', { title: 'Notes', html: '<html><body><p>x</p></body></html>' });
+	const page = await savePage('r1', { title: 'Notes', html: '<html><body><p>x</p></body></html>' });
 	await savePageState('r1', page.path, { state: { note: '</script><script>alert(1)</script>' } });
 	assert.doesNotMatch(await renderPage('r1', page.path), /<\/script><script>alert/);
 	await assert.rejects(savePageState('r1', page.path, { state: 'x'.repeat(300 * 1024) }), /256 KB/);
@@ -84,7 +137,7 @@ test("a page's state can't end its script, grow without bound, or hold anything 
 
 test('the Artifacts page lists what the agent made in every task, with pages by their titles, and not your uploads', async () => {
 	await insertSession({ id: 'r2', projectId: project.id, title: 'Reports', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
-	const page = await saveRender('r2', { title: 'Revenue explorer', html: '<html><body><svg></svg></body></html>' });
+	const page = await savePage('r2', { title: 'Revenue explorer', html: '<html><body><svg></svg></body></html>' });
 	await saveOutput('r2', 'reports/summary.md', new TextEncoder().encode('# Hi'));
 	await uploadOutput('r2', 'mine.csv', new TextEncoder().encode('a,b'));
 	const listed = (await listArtifacts()).filter((artifact) => artifact.sessionId === 'r2');

@@ -4,9 +4,10 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/kit/signal';
 import { addToComposer } from '@/lib/composer-inbox';
 import { onPageChange } from '@/lib/live-updates';
+import { usePageRevision } from '@/lib/page-revisions';
 import { theme, useTheme } from '@/lib/theme';
 
-/* A render_html page in a sandboxed frame (renders.ts), reaching the web only through Anton (page-fetch.ts); the two speak the MCP Apps protocol over postMessage. */
+/* A Library HTML page (save_page) in a sandboxed frame (renders.ts), reaching the web only through Anton (page-fetch.ts); the two speak the MCP Apps protocol over postMessage. */
 
 const MIN_HEIGHT = 60;
 const MAX_HEIGHT = 1600;
@@ -43,7 +44,9 @@ function themeVariables(): Record<string, string> {
 	return variables;
 }
 
-export const frameUrl = (sessionId: string, path: string) => `/api/sessions/${encodeURIComponent(sessionId)}/render-frame?path=${encodeURIComponent(path)}`;
+/** `revision` only changes the address, so a frame reloads when the agent saves the page again. */
+export const frameUrl = (sessionId: string, path: string, revision = 0) =>
+	`/api/sessions/${encodeURIComponent(sessionId)}/render-frame?path=${encodeURIComponent(path)}${revision ? `&v=${revision}` : ''}`;
 
 const chrome =
 	'inline-flex size-7 items-center justify-center rounded-card border border-(--line) bg-(--bg-overlay) text-(--text-2) outline-none hover:text-(--text) focus-visible:shadow-(--focus)';
@@ -66,6 +69,7 @@ export const HtmlFrame = memo(function HtmlFrame({
 }) {
 	const frame = useRef<HTMLIFrameElement>(null);
 	const current = useTheme();
+	const revision = usePageRevision(sessionId, path);
 	const [height, setHeight] = useState(() => Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, initial)));
 	// Another copy saved the page's state: the frame page fetches it, unless the save was its own.
 	useEffect(
@@ -114,7 +118,7 @@ export const HtmlFrame = memo(function HtmlFrame({
 		window.addEventListener('message', onMessage);
 		return () => window.removeEventListener('message', onMessage);
 	}, [sessionId, title]);
-	const url = frameUrl(sessionId, path);
+	const url = frameUrl(sessionId, path, revision);
 	if (fill) {
 		return <iframe ref={frame} src={url} title={title} className="block size-full border-0 bg-transparent" style={{ colorScheme: current }} />;
 	}
@@ -142,6 +146,7 @@ const THUMBNAIL_WIDTH = 520;
 export function PageThumbnail({ sessionId, path }: { sessionId: string; path: string }) {
 	const box = useRef<HTMLDivElement>(null);
 	const current = useTheme();
+	const revision = usePageRevision(sessionId, path);
 	const [size, setSize] = useState<{ scale: number; height: number } | null>(null);
 	useLayoutEffect(() => {
 		const element = box.current;
@@ -158,7 +163,7 @@ export function PageThumbnail({ sessionId, path }: { sessionId: string; path: st
 		<div ref={box} aria-hidden className="pointer-events-none absolute inset-x-3 top-3 bottom-0 overflow-hidden">
 			{size ? (
 				<iframe
-					src={frameUrl(sessionId, path)}
+					src={frameUrl(sessionId, path, revision)}
 					title=""
 					tabIndex={-1}
 					loading="lazy"

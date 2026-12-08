@@ -3,7 +3,7 @@ import { field } from '@/components/thread/tool-describe';
 import { MAIL_SEND_TOOLS } from '@/components/thread/mail-card';
 import { toolApprovalOf } from '@/components/thread/tool-approval-card';
 import { patchedFiles } from '../../../core/apply-patch';
-import { IMAGE_TOOL } from '@/lib/now-text';
+import { IMAGE_TOOL, OLD_PAGE_TOOL, PAGE_TOOL } from '@/lib/now-text';
 import { outputLinkPath, outputLinksIn } from '../../../core/outputs';
 import { asConnectorTool } from '@/lib/connector-calls';
 
@@ -31,7 +31,7 @@ const PLAN_TOOL = 'propose_plan';
 const TODO_TOOL = 'update_todos';
 
 /** Tools whose calls draw in the reply itself rather than as a step; one that failed stays a step, with its error. */
-const DRAWN: Record<string, 'ask' | 'show' | 'page' | 'image'> = { ask: 'ask', show: 'show', render_html: 'page', [IMAGE_TOOL]: 'image' };
+const DRAWN: Record<string, 'ask' | 'show' | 'page' | 'image'> = { ask: 'ask', show: 'show', [PAGE_TOOL]: 'page', [OLD_PAGE_TOOL]: 'page', [IMAGE_TOOL]: 'image' };
 
 export function madeImageOf(part: ToolPart): { path: string; model: string } | null {
 	if (part.state !== 'output-available') return null;
@@ -41,12 +41,13 @@ export function madeImageOf(part: ToolPart): { path: string; model: string } | n
 	return path ? { path, model: field(output, 'model') } : null;
 }
 
-export function pageOf(part: ToolPart): { path: string; title: string; height: number } | null {
+/** `version` is 0 for a page `render_html` drew, which kept no count. */
+export function pageOf(part: ToolPart): { path: string; title: string; version: number } | null {
 	if (part.state !== 'output-available') return null;
 	const record = part.output && typeof part.output === 'object' ? (part.output as Record<string, unknown>) : {};
 	const output = record.output && typeof record.output === 'object' ? (record.output as Record<string, unknown>) : record;
 	const path = field(output, 'path');
-	return path ? { path, title: field(output, 'title') || 'Page', height: Number(field(output, 'height')) || 360 } : null;
+	return path ? { path, title: field(output, 'title') || 'Page', version: Number(field(output, 'version')) || 0 } : null;
 }
 
 export function proposesPlan(message: FlueConversationMessage | undefined): boolean {
@@ -103,7 +104,11 @@ export function screenshotPath(part: ToolPart): string {
 /** Files a reply made for you: those it links in outputs, its screenshots, and files it wrote there, not uploads/. One it saved but did not link shows only while the Library still has it (`kept`). */
 export function replyOutputs(parts: FlueConversationPart[], kept: Set<string> | null, deleted: Set<string> = new Set()): string[] {
 	const named: { path: string; linked: boolean }[] = [];
-	const drawn = new Set(parts.flatMap((part) => (part.type === 'dynamic-tool' && part.toolName === IMAGE_TOOL ? [madeImageOf(part)?.path ?? ''] : [])));
+	const drawn = new Set(
+		parts.flatMap((part) =>
+			part.type !== 'dynamic-tool' ? [] : part.toolName === IMAGE_TOOL ? [madeImageOf(part)?.path ?? ''] : DRAWN[part.toolName] === 'page' ? [pageOf(part)?.path ?? ''] : [],
+		),
+	);
 	for (const part of parts) {
 		if (part.type === 'text') for (const path of outputLinksIn(part.text)) named.push({ path, linked: true });
 		if (part.type !== 'dynamic-tool' || part.state !== 'output-available') continue;

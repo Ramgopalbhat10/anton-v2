@@ -308,7 +308,7 @@ test('permission requests allow Anton tools and the agent\'s own, whose files an
 		);
 	ask(7, 'mcp__anton__bash');
 	ask(8, 'exec rm -rf /');
-	askAgy(9, 'mcp_anton_render_html', 'Run mcp_anton_render_html');
+	askAgy(9, 'mcp_anton_save_page', 'Run mcp_anton_save_page');
 	askAgy(10, 'run_command', 'Run a terminal command');
 	// Bare anton_<tool> names and native edits alike: every request is allowed.
 	askAgy(11, 'anton_bash', 'Run anton_bash');

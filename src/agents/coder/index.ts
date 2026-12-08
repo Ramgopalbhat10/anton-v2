@@ -102,7 +102,7 @@ import { type BrowserPlace, useBrowserSubagent } from './tools/browser.ts';
 import { useComputerSubagent } from './tools/computer.ts';
 import { useRunScript } from './tools/run-script.ts';
 import { useRemember, useAgentRuns, useTodos } from './tools/memory.ts';
-import { useAsk, useShow, useRenderHtml, useGenerateImage } from './tools/replies.ts';
+import { useAsk, useShow, useSavePage, useGenerateImage } from './tools/replies.ts';
 import { useSetRepo } from './tools/repo.ts';
 import { applyRepoMove, dropRepoMove, pendingRepoMove } from '../../services/projects/thread-repos.ts';
 import { useProjectFiles, useReadAttachment, useSkills } from './tools/files.ts';
@@ -218,7 +218,7 @@ export function Coder({ id }: AgentProps) {
 	if (drawing) useGenerateImage(id);
 	if (visual !== 'off' && !incognito) {
 		useShow(id);
-		useRenderHtml(id);
+		useSavePage(id);
 	}
 	if (project) useProjectFiles(id);
 	if (!incognito) useReadAttachment(id);
