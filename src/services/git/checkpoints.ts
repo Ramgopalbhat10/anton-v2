@@ -255,7 +255,12 @@ export async function savedOutputs(id: string): Promise<SavedOutput[]> {
 export async function copyLibrary(machine: Machine, id: string): Promise<void> {
 	const [saved, checkpoint] = await Promise.all([savedOutputs(id), readCheckpoint(id)]);
 	const wanted = new Map<string, SavedOutput & { key: string }>();
-	for (const output of [...(checkpoint?.outputs ?? []), ...saved.filter((output) => output.path.startsWith('uploads/'))]) {
+	for (const output of checkpoint?.outputs ?? []) {
+		if (output.key) wanted.set(output.path, { ...output, key: output.key });
+	}
+	// Pages save_page changed with no sandbox running are newer than the checkpoint's copy, which would otherwise come back over them.
+	const newer = (output: SavedOutput) => /\.html?$/i.test(output.path) && output.mtimeMs >= (wanted.get(output.path)?.mtimeMs ?? 0);
+	for (const output of saved.filter((output) => output.path.startsWith('uploads/') || newer(output))) {
 		if (output.key) wanted.set(output.path, { ...output, key: output.key });
 	}
 	if (!wanted.size) return;

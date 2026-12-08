@@ -22,15 +22,17 @@ export async function getPageTitle(sessionId: string, path: string): Promise<str
 	return result.rows[0] ? String(result.rows[0].title) : null;
 }
 
-/** Drawing it again under the same path keeps its state. */
-export async function notePage(sessionId: string, path: string, title: string): Promise<void> {
+/** Saving it again under the same path keeps its state. Returns how many times it has been saved. */
+export async function notePage(sessionId: string, path: string, title: string): Promise<number> {
 	const db = await appDb();
 	const now = new Date().toISOString();
-	await db.execute({
-		sql: `INSERT INTO pages (session_id, path, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(session_id, path) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at`,
+	const result = await db.execute({
+		sql: `INSERT INTO pages (session_id, path, title, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
+			ON CONFLICT(session_id, path) DO UPDATE SET title = excluded.title, revision = pages.revision + 1, updated_at = excluded.updated_at
+			RETURNING revision`,
 		args: [sessionId, path, title, now, now],
 	});
+	return Number(result.rows[0]?.revision ?? 1);
 }
 
 export async function putPageState(

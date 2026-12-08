@@ -2,13 +2,14 @@ import { randomBytes } from "node:crypto";
 import { announce } from "../../core/changes.ts";
 import { InvalidInputError, NotFoundError } from "../../core/errors.ts";
 import { safeRelativePath } from "../../core/shell.ts";
+import { outputLinkPath } from "../../core/outputs.ts";
 import { getPageState, getPageTitle, notePage, putPageState } from "../../db/pages.ts";
 import { getSessionRecord } from "../../db/sessions.ts";
-import { readOutput, saveOutput } from "../git/checkpoints.ts";
+import { outputReader, readCurrentOutput, saveToLibrary } from "./files.ts";
 import { inlineAssets } from "./page-assets.ts";
 
 /*
- * Pages from `render_html` never reach the network themselves: a CSP sandboxes them (unique origin, no requests), and they
+ * Pages from `save_page` (and any HTML file in the Library) never reach the network themselves: a CSP sandboxes them (unique origin, no requests), and they
  * sit in a frame page of Anton's own whose CSP lets its frame load only this origin. A page's fetch() goes through the frame
  * page to Anton (`browser/page-fetch.ts`). State is kept on Anton's side so every copy of a page shows the same.
  */
@@ -51,7 +52,7 @@ const NETWORK_GUIDE = {
 export const pageGuide = (network: boolean) => [
   "Self-contained HTML document with inline <style> and <script>.",
   network ? NETWORK_GUIDE.on : NETWORK_GUIDE.off,
-  "Layout (~700px wide, 360px mobile): transparent html/body, fluid width, no outer card/padding/100vh/height:100%, fixed px chart heights.",
+  "It opens beside the chat (~480-960px wide) or in a browser tab, never inside a reply: fluid width from 360px up, its own page padding, transparent html/body.",
   "Use :root CSS vars: --text-primary, --text-secondary, --text-tertiary, --accent, --accent-text, --border, --surface, --surface-inset, --success, --warning, --danger, --data-1..--data-5, --radius, --font-sans, --font-mono.",
   'External links confirm in new tab. window.anton.send("text") prefills input. Share state via window.anton.setState(json) (read window.anton.state ?? null; subscribe window.anton.onStateChange(fn)) or localStorage; form inputs auto-sync.',
 ].join(" ");
@@ -165,32 +166,102 @@ function slug(title: string): string {
   );
 }
 
-export type RenderRef = { path: string; title: string; height: number };
+export type PageEdit = { oldText: string; newText: string; replaceAll?: boolean };
+export type PageInput = { title?: string; html?: string; path?: string; edits?: PageEdit[] };
+/** `version` counts the agent's saves of this path, so the thread can tell a page's update from its first draft. */
+export type RenderRef = { path: string; title: string; version: number };
 
-export async function saveRender(
-  id: string,
-  input: { title: string; html: string; height?: number },
-): Promise<RenderRef> {
-  if (!(await getSessionRecord(id)))
-    throw new NotFoundError("Session not found");
-  const bytes = new TextEncoder().encode(input.html);
+type PageLibrary = {
+  read: (id: string, path: string) => Promise<Uint8Array | null>;
+  write: (id: string, path: string, bytes: Uint8Array, contentType: string) => Promise<unknown>;
+};
+
+// The sandbox's copy is read and written along with the saved one, so the agent's own read/edit tools and this one see the same page.
+const LIBRARY: PageLibrary = { read: readCurrentOutput, write: saveToLibrary };
+
+function checkHtml(html: string): Uint8Array {
+  const bytes = new TextEncoder().encode(html);
   if (bytes.length > MAX_RENDER_BYTES)
     throw new InvalidInputError(
       `The page is ${Math.round(bytes.length / 1024)} KB; keep it under ${MAX_RENDER_BYTES / 1024} KB.`,
     );
-  if (
-    !/<(html|body|div|svg|canvas|main|section|table|p|h[1-6])[\s>]/i.test(
-      input.html,
-    )
-  )
+  if (!/<(html|body|div|svg|canvas|main|section|table|p|h[1-6])[\s>]/i.test(html))
     throw new InvalidInputError("Write a complete HTML document.");
-  const path = `${RENDER_DIR}/${slug(input.title)}-${randomBytes(3).toString("hex")}.html`;
-  const title = input.title.trim().slice(0, 120);
-  await saveOutput(id, path, bytes, "text/html");
-  await notePage(id, path, title);
-  announce({ kind: "task", id, what: "files" });
-  const height = Math.round(Math.min(1600, Math.max(80, input.height ?? 360)));
-  return { path, title, height };
+  return bytes;
+}
+
+/** Like the edit tool: each oldText matches exactly once (or every time with replaceAll), applied in order. */
+export function applyEdits(html: string, edits: PageEdit[]): string {
+  let text = html;
+  for (const [index, edit] of edits.entries()) {
+    const which = edits.length > 1 ? `Edit ${index + 1}: ` : "";
+    if (!edit.oldText) throw new InvalidInputError(`${which}oldText is empty.`);
+    const count = text.split(edit.oldText).length - 1;
+    if (count === 0)
+      throw new InvalidInputError(`${which}oldText is not in the page${index ? " after the edits before it" : ""}. Match it exactly, or pass the whole page as html.`);
+    if (count > 1 && !edit.replaceAll)
+      throw new InvalidInputError(`${which}oldText is in the page ${count} times. Add context to make it unique, or set replaceAll.`);
+    // Checked before the text is built, so an edit can never grow a string far past what a page may be.
+    const length = text.length + (edit.replaceAll ? count : 1) * (edit.newText.length - edit.oldText.length);
+    if (length > MAX_RENDER_BYTES)
+      throw new InvalidInputError(`${which}the page would be over ${MAX_RENDER_BYTES / 1024} KB; keep it under that.`);
+    if (edit.replaceAll) text = text.split(edit.oldText).join(edit.newText);
+    else {
+      const at = text.indexOf(edit.oldText);
+      text = text.slice(0, at) + edit.newText + text.slice(at + edit.oldText.length);
+    }
+  }
+  return text;
+}
+
+/** A Library-relative path stays as it is (`outputs/x.html` is a folder in the Library); only `../outputs/` or an absolute path to it is dropped. */
+function libraryPath(raw: string | undefined): string | null {
+  const path = raw?.trim();
+  if (!path) return null;
+  return path.startsWith("../") || path.startsWith("/") ? (outputLinkPath(path) ?? path) : path.replace(/^\.\//, "");
+}
+
+// One save of a page at a time, so two edits of it in parallel each start from the other's result instead of losing one.
+const saving = new Map<string, Promise<unknown>>();
+function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (saving.get(key) ?? Promise.resolve()).then(work, work);
+  const settled = run.catch(() => {});
+  saving.set(key, settled);
+  void settled.then(() => {
+    if (saving.get(key) === settled) saving.delete(key);
+  });
+  return run;
+}
+
+/** A new page from `html`; or the page at `path` changed by `edits`, replaced by `html`, or, given alone, shown as the agent left it. */
+/** `planning`: plan mode is on, so the agent may draw a new page but change no file that is already there. */
+export async function savePage(id: string, input: PageInput, { library = LIBRARY, planning = false }: { library?: PageLibrary; planning?: boolean } = {}): Promise<RenderRef> {
+  if (!(await getSessionRecord(id))) throw new NotFoundError("Session not found");
+  if (input.html !== undefined && input.edits) throw new InvalidInputError("Pass html or edits, not both.");
+  const named = libraryPath(input.path);
+  if (!named && input.html === undefined)
+    throw new InvalidInputError("Pass html for a new page, or the path of a page in the Library to change or show.");
+  if (named && !isRenderPath(named)) throw new InvalidInputError(`${named} is not an HTML file in the Library (../outputs).`);
+  if (planning && named && (input.html !== undefined || input.edits))
+    throw new InvalidInputError("Plan mode is on: no page can be changed until the user approves your plan. Call propose_plan instead.");
+  if (!named && !input.title?.trim()) throw new InvalidInputError("A new page needs a title.");
+  const path = named ?? `${RENDER_DIR}/${slug(input.title!)}-${randomBytes(3).toString("hex")}.html`;
+  return oneAtATime(`${id}\0${path}`, async () => {
+    let html: string;
+    if (!named || input.html !== undefined) html = input.html!;
+    else {
+      const current = await library.read(id, path);
+      if (!current) throw new NotFoundError(`There is no page at ../outputs/${path}.`);
+      html = new TextDecoder().decode(current);
+      if (input.edits) html = applyEdits(html, input.edits);
+    }
+    const bytes = checkHtml(html);
+    await library.write(id, path, bytes, "text/html");
+    const title = input.title?.trim().slice(0, 120) || (await getPageTitle(id, path)) || pageTitle(path);
+    const version = await notePage(id, path, title);
+    announce({ kind: "task", id, what: "files" });
+    return { path, title, version };
+  });
 }
 
 export function isRenderPath(path: string): boolean {
@@ -213,9 +284,11 @@ export function pageTitle(path: string): string {
 
 export async function renderPage(id: string, path: string): Promise<string> {
   if (!isRenderPath(path)) throw new NotFoundError("Not a page");
-  const [bytes, saved] = await Promise.all([readOutput(id, path), getPageState(id, path)]);
+  // A page or asset written this reply is still only in the sandbox.
+  const read = outputReader(id, { current: true });
+  const [bytes, saved] = await Promise.all([read(path), getPageState(id, path)]);
   if (!bytes) throw new NotFoundError("Page not found");
-  const html = await inlineAssets(new TextDecoder().decode(bytes), path, (file) => readOutput(id, file));
+  const html = await inlineAssets(new TextDecoder().decode(bytes), path, (file) => read(file).catch(() => null));
   return injectBootstrap(html, saved);
 }
 

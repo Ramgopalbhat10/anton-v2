@@ -3,6 +3,10 @@ import type { AgentNow } from '@/lib/api/sessions';
 /** Images an image model made: drawn in the reply where they were made, so they are not repeated among its files. */
 export const IMAGE_TOOL = 'generate_image';
 
+/** Pages saved to the Library, shown in the reply as a preview card; `render_html` drew them in the reply before. */
+export const PAGE_TOOL = 'save_page';
+export const OLD_PAGE_TOOL = 'render_html';
+
 const baseName = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
 
 function written(chars: number): string {
@@ -50,7 +54,7 @@ function stepText(now: AgentNow): string {
 			if (now.tool === 'run_script') return `Writing a script${size}`;
 			if (now.tool === 'task') return `Briefing ${agent}`;
 			if (now.tool === 'update_todos') return 'Updating the todo list';
-			if (now.tool === 'render_html') return `Drawing a page${size}`;
+			if (now.tool === PAGE_TOOL || now.tool === OLD_PAGE_TOOL) return `Writing a page${size}`;
 			if (now.tool === 'show') return 'Drawing a card';
 			if (now.tool === IMAGE_TOOL) return 'Describing an image';
 			return `Preparing ${now.tool ?? 'a step'}`;
@@ -67,6 +71,7 @@ function stepText(now: AgentNow): string {
 			if (now.tool === 'check_job') return 'Checking a background job';
 			if (now.tool === 'start_workspace') return 'Starting the sandbox';
 			if (now.tool === IMAGE_TOOL) return 'Making an image';
+			if (now.tool === PAGE_TOOL) return 'Saving the page';
 			return `Running ${now.tool ?? 'a step'}`;
 	}
 }

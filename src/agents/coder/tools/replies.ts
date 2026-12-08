@@ -1,10 +1,10 @@
 import { defineTool, useTool } from '@flue/runtime';
 import * as v from 'valibot';
-import { agentSettingsNow } from '../../../services/tasks/agent-runner.ts';
+import { agentSettingsNow, isPlanning } from '../../../services/tasks/agent-runner.ts';
 import { noteAsk } from '../../../services/replies/asks.ts';
 import { checkImages, checkSpec, SHOW_INPUT, shownNote } from '../../../services/artifacts/show.ts';
 import { readOutputFile } from '../../../services/artifacts/files.ts';
-import { pageGuide, saveRender } from '../../../services/artifacts/renders.ts';
+import { pageGuide, savePage } from '../../../services/artifacts/renders.ts';
 import { generateImage, MAX_REFERENCES } from '../../../services/artifacts/images.ts';
 import { UI_LIMITS } from '../../../core/ui-spec.ts';
 
@@ -62,21 +62,44 @@ export function useShow(id: string) {
 	);
 }
 
-export function useRenderHtml(id: string) {
+const PAGE_TOOL = 'save_page';
+
+export function useSavePage(id: string) {
 	useTool(
 		defineTool({
-			name: 'render_html',
+			name: PAGE_TOOL,
 			description:
-				'Render an HTML page in thread and save to Library (prefer show when components suffice; do not restate it). ' +
+				'Save an HTML page or app to the Library; the thread shows a preview card the user opens beside the chat or in a new tab (prefer show when components suffice; do not restate it). ' +
+				'New page: title + html. To change one, pass its path with edits (exact oldText -> newText, in order) instead of resending it; html with path replaces it whole. ' +
+				'An HTML file you wrote or edited under ../outputs: pass just its path to show it. ' +
 				pageGuide(agentSettingsNow().pageNetwork),
 			input: v.object({
-				title: v.pipe(v.string(), v.minLength(1), v.maxLength(120), v.description('Short page title')),
-				html: v.pipe(v.string(), v.minLength(1), v.description('Complete HTML document')),
-				height: v.optional(v.pipe(v.number(), v.description('Initial frame height px (80-1600)'))),
+				title: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(120), v.description('Short page title (needed for a new page)'))),
+				html: v.optional(v.pipe(v.string(), v.minLength(1), v.description('Complete HTML document'))),
+				path: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(400), v.description('Library path of the page, relative to ../outputs (e.g. renders/x.html)'))),
+				edits: v.optional(
+					v.pipe(
+						v.array(
+							v.object({
+								oldText: v.pipe(v.string(), v.minLength(1), v.description('Exact text to find (unique unless replaceAll)')),
+								newText: v.pipe(v.string(), v.description('Replacement text')),
+								replaceAll: v.optional(v.boolean()),
+							}),
+						),
+						v.minLength(1),
+						v.maxLength(50),
+						v.description('Changes to the page at path'),
+					),
+				),
 			}),
 			run: async ({ data }) => {
-				const page = await saveRender(id, data);
-				return { output: { ...page, note: `The user sees the page "${page.title}" in the thread; it is saved in the Library as ${page.path}.` } };
+				const page = await savePage(id, data, { planning: isPlanning(id) });
+				return {
+					output: {
+						...page,
+						note: `The user sees a preview card for "${page.title}" (v${page.version}) and opens it beside the chat or in a new tab. It is ../outputs/${page.path}; change it with ${PAGE_TOOL} path + edits.`,
+					},
+				};
 			},
 		}),
 	);

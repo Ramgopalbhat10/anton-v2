@@ -17,7 +17,7 @@ import { hunkId, isTestPath, splitPatch } from '../../src/core/patch-hunks.ts';
 import { CREATE_TODO, EDIT_TODO } from '../../src/routes/space-todo-input.ts';
 import { PHASES, runsAt, SESSION_ID } from './scenario.ts';
 import { mockSetup } from './mock-setup.ts';
-import { viewerArtifacts, viewerPdfPath } from '../ui/artifact-fixture.ts';
+import { pageFixtureHtml, viewerArtifacts, viewerPdfPath } from '../ui/artifact-fixture.ts';
 
 const root = new URL('../..', import.meta.url).pathname;
 const MAX_TODO_BODY_BYTES = 256 * 1024;
@@ -655,6 +655,10 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				res.setHeader('content-type', file.type);
 				return res.end(file.body);
 			}
+		}
+		if (path === `${task}/render-frame`) {
+			res.setHeader('content-type', 'text/html; charset=utf-8');
+			return res.end(pageFixtureHtml);
 		}
 		if (path === `${task}/previews`) return json(res, { live: true, previews: [] });
 		if (path === `${task}/checkpoints`) return json(res, { checkpoints: [] });
