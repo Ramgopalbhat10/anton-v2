@@ -27,11 +27,13 @@ function joinedHosts(history: HistorySnapshot): Map<string, string> {
 function turnStart(history: HistorySnapshot, end: number, turns: number): number {
 	const hosts = joinedHosts(history);
 	let seen = 0;
+	let start = 0;
 	for (let index = end - 1; index >= 0; index--) {
 		const message = history.messages[index];
 		if (message.role !== 'user' || message.joined === true || (message.submissionId && hosts.has(message.submissionId))) continue;
+		if (seen === turns) return start;
 		seen += 1;
-		if (seen === turns) return index;
+		start = index;
 	}
 	return 0;
 }
@@ -55,7 +57,7 @@ export function turnsFrom<T extends HistorySnapshot>(history: T, from: string, t
 		const host = joinedHosts(history).get(anchor.submissionId);
 		if (host) {
 			const hostStart = history.messages.findIndex((message) => message.submissionId === host && (message.role === 'user' || message.role === 'assistant'));
-			if (hostStart >= 0 && hostStart < start) start = hostStart;
+			if (hostStart >= 0) start = Math.min(start, hostStart);
 		}
 	}
 	return { ...history, messages: history.messages.slice(start), window: { before: start > 0 ? history.messages[start].id : null, total: history.messages.length } };

@@ -43,6 +43,15 @@ test('a conversation shorter than the window is sent whole, with nothing before 
 	assert.equal(window.window.before, null);
 });
 
+test('a conversation with exactly the window’s turns is sent whole, with what comes before its first turn', () => {
+	const full = history(2);
+	const advised = { ...full, messages: [{ id: 'advisory', role: 'system', purpose: 'advisory', display: 'diagnostic', parts: [] }, ...full.messages] } satisfies FlueConversationSnapshot;
+	const window = latestTurns(advised, 2);
+	assert.deepEqual(ids(window.messages), ids(advised.messages));
+	assert.equal(window.window.before, null);
+	assert.deepEqual(ids(turnsBefore(advised, 'a1', 2)!.messages), ['advisory', 'u0', 'a0', 'u1']);
+});
+
 test('older pages walk back turn by turn, never starting at a message that joined a reply', () => {
 	const full = history(6);
 	const window = latestTurns(full, 2);
