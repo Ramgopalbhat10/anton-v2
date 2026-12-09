@@ -748,6 +748,7 @@
 	--effort-thumb-width: 14px;
 	--effort-thumb-color: var(--accent-fg);
 	--effort-thumb-edge: var(--accent);
+	--effort-rail-edge: var(--line-control);
 	position: relative;
 	height: var(--h-md);
 }
@@ -757,7 +758,7 @@
 	overflow: hidden;
 	border-radius: var(--r-8);
 	background: var(--bg-active);
-	box-shadow: inset 0 0 0 1px var(--line);
+	box-shadow: inset 0 0 0 1px var(--effort-rail-edge);
 }
 .model-effort-fill {
 	/* The native thumb travels its own width less than the rail. Fill to its far edge. */
@@ -777,6 +778,7 @@
 .model-effort[data-fixed] {
 	--effort-thumb-color: var(--text-3);
 	--effort-thumb-edge: var(--bg-overlay);
+	--effort-rail-edge: var(--line);
 }
 .model-effort[data-fixed] .model-effort-fill {
 	visibility: hidden;
@@ -796,8 +798,8 @@
 	cursor: default;
 }
 .model-effort input:focus-visible {
-	outline: 2px solid transparent;
-	box-shadow: var(--focus);
+	outline: 2px solid var(--line-focus);
+	outline-offset: 2px;
 }
 .model-effort input::-webkit-slider-thumb {
 	appearance: none;

@@ -67,6 +67,8 @@
 
 	--line: rgba(255, 255, 255, 0.07);
 	--line-strong: rgba(255, 255, 255, 0.11);
+	/* A control boundary that has to stand on its own, not a decorative divider. */
+	--line-control: color-mix(in srgb, var(--n-600) 85%, var(--n-700));
 	--line-focus: var(--a-400);
 
 	/* Icons use the same levels as text. */
@@ -173,6 +175,7 @@
 
 	--line: rgba(0, 0, 0, 0.075);
 	--line-strong: rgba(0, 0, 0, 0.12);
+	--line-control: var(--n-600);
 	--line-focus: var(--a-600);
 
 	--text: #18181b;
