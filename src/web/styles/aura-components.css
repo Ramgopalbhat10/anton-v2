@@ -749,20 +749,22 @@
 	--effort-thumb-color: var(--accent-fg);
 	--effort-thumb-edge: var(--accent);
 	--effort-rail-edge: var(--line-control);
+	--effort-rail-inset: 2px;
 	position: relative;
-	height: var(--h-md);
+	height: var(--h-sm);
 }
 .model-effort-rail {
 	position: absolute;
-	inset: 0;
+	inset: var(--effort-rail-inset) 0;
 	overflow: hidden;
-	border-radius: var(--r-8);
+	pointer-events: none;
+	border-radius: var(--r-6);
 	background: var(--bg-active);
 	box-shadow: inset 0 0 0 1px var(--effort-rail-edge);
 }
 .model-effort-fill {
-	/* The native thumb travels its own width less than the rail. Fill to its far edge. */
-	--effort-end: calc(var(--effort-thumb-width) + (100% - var(--effort-thumb-width)) * var(--effort-position));
+	/* Fill to the thumb's far edge without stretching the dot pattern. */
+	--effort-end: calc(var(--effort-thumb-width) + (100% - var(--effort-thumb-width)) * var(--effort-drag-position, var(--effort-position)));
 	position: absolute;
 	inset: 0;
 	background: var(--accent);
@@ -774,6 +776,20 @@
 	inset: 0;
 	background: radial-gradient(circle, var(--accent-fg) 1px, transparent 2px) center / 6px 6px;
 	mask-image: linear-gradient(to right, transparent 20%, rgb(0 0 0 / 70%) 97%);
+}
+.model-effort-ticks {
+	position: absolute;
+	inset: 0 calc(var(--effort-thumb-width) / 2);
+}
+.model-effort-tick {
+	position: absolute;
+	top: 50%;
+	width: 2px;
+	height: 6px;
+	transform: translate(-50%, -50%);
+	border-radius: var(--r-2);
+	background: var(--line-control);
+	box-shadow: 0 0 0 1px var(--bg-overlay);
 }
 .model-effort[data-fixed] {
 	--effort-thumb-color: var(--text-3);
@@ -791,11 +807,6 @@
 	height: 100%;
 	border-radius: var(--r-8);
 	background: transparent;
-	cursor: pointer;
-	touch-action: none;
-}
-.model-effort input:disabled {
-	cursor: default;
 }
 .model-effort input:focus-visible {
 	outline: 2px solid var(--line-focus);
@@ -803,32 +814,58 @@
 }
 .model-effort input::-webkit-slider-thumb {
 	appearance: none;
-	box-sizing: border-box;
+	opacity: 0;
+}
+.model-effort input::-moz-range-thumb,
+.model-effort input::-moz-range-track,
+.model-effort input::-moz-range-progress {
+	opacity: 0;
+}
+.model-effort-thumb-motion {
+	position: absolute;
+	inset: calc(var(--effort-rail-inset) + 1px) var(--effort-thumb-width) calc(var(--effort-rail-inset) + 1px) 0;
+	transform: translateX(calc(100% * var(--effort-drag-position, var(--effort-position))));
+	pointer-events: none;
+}
+.model-effort-thumb {
+	display: block;
 	width: var(--effort-thumb-width);
-	height: calc(var(--h-md) - 4px);
+	height: 100%;
 	border: 1px solid var(--effort-thumb-edge);
-	border-radius: var(--r-6);
+	border-radius: var(--r-4);
 	background: var(--effort-thumb-color);
 }
-.model-effort input::-moz-range-thumb {
-	box-sizing: border-box;
-	width: var(--effort-thumb-width);
-	height: calc(var(--h-md) - 4px);
-	border: 1px solid var(--effort-thumb-edge);
-	border-radius: var(--r-6);
-	background: var(--effort-thumb-color);
+.model-effort input[data-settling] ~ .model-effort-rail .model-effort-fill {
+	transition: clip-path var(--t-move) var(--ease);
+}
+.model-effort input[data-settling] ~ .model-effort-thumb-motion {
+	transition: transform var(--t-move) var(--ease);
+}
+.model-effort-hit {
+	position: absolute;
+	inset: 0;
+	cursor: pointer;
+	touch-action: none;
+}
+.model-effort[data-fixed] .model-effort-hit {
+	pointer-events: none;
 }
 @media (forced-colors: active) {
 	.model-effort-rail {
 		border: 1px solid CanvasText;
 	}
-	.model-effort input {
+	.model-effort-thumb {
 		forced-color-adjust: none;
 		--effort-thumb-edge: Canvas;
 		--effort-thumb-color: Highlight;
 	}
-	.model-effort input:disabled {
+	.model-effort[data-fixed] .model-effort-thumb {
 		--effort-thumb-color: GrayText;
+	}
+	.model-effort-tick {
+		forced-color-adjust: none;
+		background: CanvasText;
+		box-shadow: none;
 	}
 	.model-effort input:focus-visible {
 		outline-color: Highlight;
