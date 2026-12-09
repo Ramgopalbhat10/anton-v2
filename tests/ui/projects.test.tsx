@@ -4,8 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { type ReactNode, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@/lib/api/sessions';
+import { sessionsApi, type Session } from '@/lib/api/sessions';
 import type { Space } from '@/lib/api/spaces';
+import { deleteInBackground, dismissFailure, isDeleting } from '@/lib/deleting';
 import { prTone } from '@/components/marks/pr-status';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { session } from './render';
@@ -37,7 +38,7 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/
 const { ThreadChip, ThreadRow, ThreadPeek, nextSteps } = await import('@/components/projects/thread-card');
 const { InlineLinks, Markdown } = await import('@/components/content/markdown');
 const { ProjectSidebarBody, ProjectSwitcher } = await import('@/components/projects/project-sidebar-body');
-const { parseReports, groupByState } = await import('@/lib/spaces');
+const { parseReports, groupByState, useThreads } = await import('@/lib/spaces');
 const { StateSplit, countKinds, activity, ProjectPulse, BurnCard, ticks, tickLabel } = await import('@/components/projects/project-viz');
 const { ProjectRoutines } = await import('@/components/projects/project-panel');
 const { ProjectIcon, parseIcon } = await import('@/components/marks/project-icon');
@@ -87,7 +88,7 @@ const threads = [
 ];
 
 /** Renders inside a router with the project's routes, starting at `path`. */
-function withRouter(ui: () => ReactNode, path = '/projects/space_1') {
+function withRouter(ui: () => ReactNode, path = '/projects/space_1', client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	const root = createRootRoute({ component: ui });
 	const tree = root.addChildren([
 		createRoute({ getParentRoute: () => root, path: '/', component: () => null }),
@@ -99,7 +100,7 @@ function withRouter(ui: () => ReactNode, path = '/projects/space_1') {
 	]);
 	const router = createRouter({ routeTree: tree, history: createMemoryHistory({ initialEntries: [path] }) });
 	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={client}>
 			<TooltipProvider><RouterProvider router={router} /></TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -399,6 +400,143 @@ describe('threads', () => {
 		expect(within(waiting).getByRole('button', { name: 'Pick a name' })).toBeTruthy();
 	});
 
+	it('keeps a settled handoff in Starting until a new list read confirms its threads, even if an older list read was in flight', async () => {
+		const newThreads = [
+			thread({ id: 'fresh-working', title: 'Start the API thread', threadState: 'working', working: true }),
+			thread({ id: 'fresh-queued', title: 'Start the web thread', threadState: 'queued' }),
+		];
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const key = ['sessions'];
+		client.setQueryData(key, { sessions: threads });
+		let finishOld!: (list: { sessions: Session[] }) => void;
+		let finishNew!: (list: { sessions: Session[] }) => void;
+		api.sessions
+			.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }))
+			.mockImplementationOnce(() => new Promise((resolve) => { finishNew = resolve; }));
+		void client.fetchQuery({ queryKey: key, queryFn: api.sessions, staleTime: 0 }).catch(() => undefined);
+		const messages = [
+			{ id: 'u-0', role: 'user', display: 'visible', submissionId: 's-0', parts: [{ type: 'text', text: 'Start the project to-do [todo:abcdef12]: Ship the update' }] },
+			{ id: 'a-0', role: 'assistant', display: 'visible', submissionId: 's-0', parts: [
+				...newThreads.map(({ id, title }) => ({ type: 'dynamic-tool', toolName: 'start_thread', toolCallId: id, state: 'output-available', input: { title, todo_id: 'abcdef12' }, output: { output: `Started thread "${title}" [id:${id}]`, todoId: 'todo_abcdef12' } })),
+				{ type: 'text', text: 'Started with the [API thread](#thread-fresh-working) and queued the web thread.' },
+			] },
+		];
+		const agent = { messages, status: 'idle', historyReady: true, settlements: [{ submissionId: 's-0', outcome: 'completed' }], sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => {
+			const { threads } = useThreads(space.id);
+			return <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} />;
+		}, '/projects/space_1', client);
+		const dispatch = await screen.findByRole('region', { name: 'Started 2 threads' });
+		expect(within(dispatch).getAllByText('Starting')).toHaveLength(2);
+		await waitFor(() => expect(api.sessions).toHaveBeenCalledTimes(2));
+		await act(async () => {
+			// Neither the superseded request nor an optimistic cache write confirms that a thread is gone.
+			finishOld({ sessions: threads });
+			client.setQueryData(key, { sessions: [...threads] });
+		});
+		expect(screen.queryByTitle('This thread was deleted')).toBeNull();
+		expect(screen.queryByTitle('About a thread since deleted')).toBeNull();
+		await act(async () => finishNew({ sessions: [...threads, ...newThreads] }));
+		const working = await within(dispatch).findByRole('article', { name: newThreads[0].title });
+		expect(working.getAttribute('data-state')).toBe('working');
+		const queued = within(dispatch).getByRole('article', { name: newThreads[1].title });
+		expect(queued.getAttribute('data-state')).toBe('queued');
+		expect(screen.getByRole('button', { name: 'API thread' })).toBeTruthy();
+		expect(api.sessions).toHaveBeenCalledTimes(2);
+
+		// Once seen, an actual delete still marks the row and chip immediately.
+		act(() => client.setQueryData(key, { sessions: [...threads, newThreads[1]] }));
+		await within(dispatch).findByText('Deleted');
+		expect(screen.queryByRole('button', { name: 'API thread' })).toBeNull();
+		expect(api.sessions).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows an in-flight deletion as Deleted when returning to the coordinator, then restores the thread if deletion fails', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const removed = thread({ id: 'removing123', title: 'Remove the old exporter' });
+		const data = { sessions: [...threads, removed] };
+		client.setQueryData(['sessions'], data);
+		api.sessions.mockResolvedValue(data);
+		let fail!: (error: Error) => void;
+		deleteInBackground(client, removed, () => new Promise((_resolve, reject) => { fail = reject; }));
+		const started = { type: 'dynamic-tool', toolName: 'start_thread', toolCallId: 'call-1', state: 'output-available', input: { title: removed.title }, output: `Started "${removed.title}" [id:${removed.id}]` };
+		const agent = { messages: [{ id: 'a-1', role: 'assistant', display: 'visible', parts: [started] }], status: 'idle', historyReady: true, settlements: [], sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => {
+			const { threads } = useThreads(space.id);
+			return <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} />;
+		}, '/projects/space_1', client);
+		const dispatch = await screen.findByRole('region', { name: 'Started a thread' });
+		expect(within(dispatch).getByText('Deleted')).toBeTruthy();
+		expect(within(dispatch).queryByText('Starting')).toBeNull();
+		expect(api.sessions).not.toHaveBeenCalled();
+
+		await act(async () => fail(new Error('Could not delete the thread')));
+		expect(await within(dispatch).findByRole('article', { name: removed.title })).toBeTruthy();
+		expect(within(dispatch).queryByText('Deleted')).toBeNull();
+		dismissFailure(removed.id);
+	});
+
+	it.each([true, false])('keeps a confirmed deletion visible after opening the dock (previously opened: %s)', async (opened) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const removed = thread({ id: 'deleted123', title: 'Remove the old webhook' });
+		client.setQueryData(['sessions'], { sessions: [...threads, removed] });
+		api.sessions.mockImplementation(sessionsApi.sessions);
+		const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({ sessions: threads })))
+			.mockImplementation(() => new Promise(() => {}));
+		let finish!: () => void;
+		const deletion = new Promise<void>((resolve) => { finish = resolve; });
+		const start = { type: 'dynamic-tool', toolName: 'start_thread', toolCallId: 'call-1', state: 'output-available', input: { title: removed.title, todo_id: 'abcdef12' }, output: { output: `Started thread "${removed.title}" [id:${removed.id}]`, todoId: 'todo_abcdef12' } };
+		const agent = { messages: [{ id: 'a-1', role: 'assistant', display: 'visible', submissionId: 's-1', parts: [start, { type: 'text', text: `Started [the webhook thread](#thread-${removed.id}).` }] }], status: 'idle', historyReady: true, settlements: [{ submissionId: 's-1', outcome: 'completed' }], sendMessage: vi.fn(), refresh: () => {} };
+		const dispatchName = { name: 'Started a thread' };
+		try {
+			withRouter(() => {
+				const { threads } = useThreads(space.id);
+				const [open, setOpen] = useState(opened);
+				return <><button onClick={() => setOpen(!open)}>Toggle coordinator</button>{open ? <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} /> : null}</>;
+			}, '/projects/space_1', client);
+			const toggle = await screen.findByRole('button', { name: 'Toggle coordinator' });
+			if (opened) await within(await screen.findByRole('region', dispatchName)).findByRole('article', { name: removed.title });
+			act(() => deleteInBackground(client, removed, () => deletion));
+			if (opened) {
+				await within(screen.getByRole('region', dispatchName)).findByText('Deleted');
+				await userEvent.click(toggle);
+			}
+			expect(screen.queryByRole('region', dispatchName)).toBeNull();
+			await act(async () => finish());
+			await waitFor(() => expect(client.getQueryState(['sessions'])?.fetchStatus).toBe('idle'));
+			expect(api.sessions).toHaveBeenCalledTimes(1);
+			expect(isDeleting(removed.id)).toBe(false);
+			await userEvent.click(toggle);
+			const dispatch = await screen.findByRole('region', dispatchName);
+			expect(within(dispatch).getByText('Deleted')).toBeTruthy();
+			expect(within(dispatch).queryByText('Starting')).toBeNull();
+			expect(screen.getByText('the webhook thread').closest('[title="This thread was deleted"]')).toBeTruthy();
+			expect(api.sessions).toHaveBeenCalledTimes(1);
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+
+	it('does not show Deleted when checking for a coordinator-started thread fails', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		client.setQueryData(['sessions'], { sessions: threads });
+		api.sessions.mockRejectedValueOnce(new Error('Connection dropped'));
+		const title = 'Build the report';
+		const started = { type: 'dynamic-tool', toolName: 'start_thread', toolCallId: 'call-1', state: 'output-available', input: { title }, output: `Started "${title}" [id:report123]` };
+		const agent = { messages: [{ id: 'a-1', role: 'assistant', display: 'visible', parts: [started] }], status: 'idle', historyReady: true, settlements: [], sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => {
+			const { threads } = useThreads(space.id);
+			return <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} />;
+		}, '/projects/space_1', client);
+		const dispatch = await screen.findByRole('region', { name: 'Started a thread' });
+		await waitFor(() => expect(client.getQueryState(['sessions'])?.status).toBe('error'));
+		expect(within(dispatch).getByText('Starting')).toBeTruthy();
+		expect(screen.queryByTitle('This thread was deleted')).toBeNull();
+		api.sessions.mockResolvedValueOnce({ sessions: [...threads, thread({ id: 'report123', title })] });
+		await act(() => client.invalidateQueries({ queryKey: ['sessions'] }));
+		expect(await within(dispatch).findByRole('article', { name: title })).toBeTruthy();
+	});
+
 	it('shows a deleted thread the coordinator names as deleted, fades the messages only about it, and keeps a moved thread’s chip', async () => {
 		api.sessions.mockResolvedValue({ sessions: [...threads, thread({ id: 'moved-away', title: 'Moved work', spaceId: 'space_2' })] });
 		const report = (id: string, title: string) => ({ id: `r-${id}`, role: 'user', display: 'visible', submissionId: `s-${id}`, parts: [{ type: 'text', text: `<thread-reports>\n<thread id="${id}" title="${title}" state="idle"/>\n</thread-reports>` }] });
@@ -416,9 +554,9 @@ describe('threads', () => {
 		withRouter(() => <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} />);
 		const gone = (await screen.findByText(/now returns invoices/)).closest('p') as HTMLElement;
 		expect(within(gone).queryByRole('button')).toBeNull();
+		await waitFor(() => expect(gone.closest('[title="About a thread since deleted"]')).toBeTruthy());
 		expect(within(gone).getByText('Gone thread').className).toContain('line-through');
 		expect(gone.textContent).toContain('(deleted)');
-		await waitFor(() => expect(gone.closest('[title="About a thread since deleted"]')).toBeTruthy());
 		// The card the coordinator started it with stays, as a deleted row; that reply and your message it answered fade too, as they were only about it.
 		const row = screen.getByText('Deleted').closest('[title="This thread was deleted"]') as HTMLElement;
 		expect(row.textContent).toContain('Gone thread');
