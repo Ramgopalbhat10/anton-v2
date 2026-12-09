@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import type { Session } from '@/lib/api/sessions';
+import { rememberKnownThreads } from '@/lib/known-threads';
 
 /** A delete that failed: the task is back in its lists, and this says why. */
 export type FailedDeletion = { id: string; title: string; error: string };
@@ -52,6 +53,7 @@ type List = { sessions: Session[] };
 export function deleteInBackground(queryClient: QueryClient, session: Session, remove: () => Promise<void>): void {
 	const { id } = session;
 	if (hidden.has(id)) return;
+	if (session.spaceId) rememberKnownThreads(queryClient, [id]);
 	hidden.set(id, false);
 	if (failures.delete(id)) changed();
 	const before = queryClient.getQueryData<List>(['sessions'])?.sessions ?? [];

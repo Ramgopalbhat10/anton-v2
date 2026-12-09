@@ -4,9 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { type ReactNode, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@/lib/api/sessions';
+import { sessionsApi, type Session } from '@/lib/api/sessions';
 import type { Space } from '@/lib/api/spaces';
-import { deleteInBackground, dismissFailure } from '@/lib/deleting';
+import { deleteInBackground, dismissFailure, isDeleting } from '@/lib/deleting';
 import { prTone } from '@/components/marks/pr-status';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { session } from './render';
@@ -474,6 +474,47 @@ describe('threads', () => {
 		expect(await within(dispatch).findByRole('article', { name: removed.title })).toBeTruthy();
 		expect(within(dispatch).queryByText('Deleted')).toBeNull();
 		dismissFailure(removed.id);
+	});
+
+	it.each([true, false])('keeps a confirmed deletion visible after opening the dock (previously opened: %s)', async (opened) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const removed = thread({ id: 'deleted123', title: 'Remove the old webhook' });
+		client.setQueryData(['sessions'], { sessions: [...threads, removed] });
+		api.sessions.mockImplementation(sessionsApi.sessions);
+		const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({ sessions: threads })))
+			.mockImplementation(() => new Promise(() => {}));
+		let finish!: () => void;
+		const deletion = new Promise<void>((resolve) => { finish = resolve; });
+		const start = { type: 'dynamic-tool', toolName: 'start_thread', toolCallId: 'call-1', state: 'output-available', input: { title: removed.title, todo_id: 'abcdef12' }, output: { output: `Started thread "${removed.title}" [id:${removed.id}]`, todoId: 'todo_abcdef12' } };
+		const agent = { messages: [{ id: 'a-1', role: 'assistant', display: 'visible', submissionId: 's-1', parts: [start, { type: 'text', text: `Started [the webhook thread](#thread-${removed.id}).` }] }], status: 'idle', historyReady: true, settlements: [{ submissionId: 's-1', outcome: 'completed' }], sendMessage: vi.fn(), refresh: () => {} };
+		const dispatchName = { name: 'Started a thread' };
+		try {
+			withRouter(() => {
+				const { threads } = useThreads(space.id);
+				const [open, setOpen] = useState(opened);
+				return <><button onClick={() => setOpen(!open)}>Toggle coordinator</button>{open ? <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} /> : null}</>;
+			}, '/projects/space_1', client);
+			const toggle = await screen.findByRole('button', { name: 'Toggle coordinator' });
+			if (opened) await within(await screen.findByRole('region', dispatchName)).findByRole('article', { name: removed.title });
+			act(() => deleteInBackground(client, removed, () => deletion));
+			if (opened) {
+				await within(screen.getByRole('region', dispatchName)).findByText('Deleted');
+				await userEvent.click(toggle);
+			}
+			expect(screen.queryByRole('region', dispatchName)).toBeNull();
+			await act(async () => finish());
+			await waitFor(() => expect(client.getQueryState(['sessions'])?.fetchStatus).toBe('idle'));
+			expect(api.sessions).toHaveBeenCalledTimes(1);
+			expect(isDeleting(removed.id)).toBe(false);
+			await userEvent.click(toggle);
+			const dispatch = await screen.findByRole('region', dispatchName);
+			expect(within(dispatch).getByText('Deleted')).toBeTruthy();
+			expect(within(dispatch).queryByText('Starting')).toBeNull();
+			expect(screen.getByText('the webhook thread').closest('[title="This thread was deleted"]')).toBeTruthy();
+			expect(api.sessions).toHaveBeenCalledTimes(1);
+		} finally {
+			fetch.mockRestore();
+		}
 	});
 
 	it('does not show Deleted when checking for a coordinator-started thread fails', async () => {

@@ -29,6 +29,7 @@ import { expandCommand } from '@/lib/completion';
 import type { WindowedAgent } from '@/lib/conversation-window';
 import { useJoinedTodoHandoffs, type HandoffsBeforeTool } from '@/lib/coordinator-handoffs';
 import { isDeleting } from '@/lib/deleting';
+import { knownThreadIds, rememberKnownThreads } from '@/lib/known-threads';
 import { OlderTurnsRow } from '@/components/thread/older-turns';
 import { askToNotify } from '@/lib/notifications';
 import { takeFromInbox, useInbox } from '@/lib/composer-inbox';
@@ -74,7 +75,7 @@ const threadIdIn = (part: ToolPart) => (part.state === 'output-available' ? (/\[
 
 function useUnconfirmedStarts(spaceId: string, messages: FlueConversationMessage[], sessions: Session[] | undefined) {
 	const queryClient = useQueryClient();
-	const [known, setKnown] = useState<ReadonlySet<string>>(() => new Set());
+	const [known, setKnown] = useState(() => knownThreadIds(queryClient));
 	const startedIds = useMemo(() => {
 		const ids = new Set<string>();
 		for (const message of messages) {
@@ -92,7 +93,11 @@ function useUnconfirmedStarts(spaceId: string, messages: FlueConversationMessage
 	// An optimistically deleted thread is already accounted for, even if this feed just mounted.
 	for (const id of startedIds) if (!known.has(id)) (listed.has(id) || isDeleting(id) ? seenIds : missingIds).push(id);
 	const seen = seenIds.join(','), missing = missingIds.join(',');
-	const confirm = useCallback((ids: string) => setKnown((previous) => new Set([...previous, ...ids.split(',')])), []);
+	const confirm = useCallback((ids: string) => {
+		const confirmed = ids.split(',');
+		rememberKnownThreads(queryClient, confirmed);
+		setKnown((previous) => new Set([...previous, ...confirmed]));
+	}, [queryClient]);
 	useEffect(() => {
 		if (seen) confirm(seen);
 	}, [seen, confirm]);
