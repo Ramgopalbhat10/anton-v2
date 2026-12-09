@@ -459,24 +459,39 @@ describe('pierre-diffs helpers & controls', () => {
 		}
 
 		const { container } = renderWithQueries(<Harness />);
-		await waitFor(() => {
-			const shadow = container.querySelector('diffs-container')?.shadowRoot;
-			const middleSeparator = Array.from(shadow?.querySelectorAll('[data-separator]') ?? []).find((el) =>
-				el.textContent?.includes('15 unmodified'),
-			);
-			expect(middleSeparator?.querySelector('[data-expand-button]')).toBeTruthy();
-		});
-
-		const shadow = container.querySelector('diffs-container')!.shadowRoot!;
-		const middleSeparator = Array.from(shadow.querySelectorAll('[data-separator]')).find((el) =>
-			el.textContent?.includes('15 unmodified'),
-		)!;
-		const expandButton = middleSeparator.querySelector('[data-expand-button]') as HTMLElement;
-		fireEvent.click(expandButton);
+		const gap = () => container.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-gutter] [data-expand-index="1"]');
+		await waitFor(() => expect(gap()?.querySelector('button[data-expand-all-button]')?.textContent).toBe('All 15 lines'));
+		fireEvent.click(gap()!.querySelector('button[data-expand-up]')!);
 
 		await waitFor(() => {
 			expect(expandFetch).toHaveBeenCalledWith({ path: 'src/sample.ts', prevPath: undefined });
-			expect(shadow.textContent).toContain('mid10');
+			expect(gap()?.querySelector('button[data-expand-all-button]')?.textContent).toBe('All 10 lines');
+		});
+		const shadow = gap()!.getRootNode() as ShadowRoot;
+		expect(shadow.querySelector('[data-line="9"]')?.textContent).toContain('mid9');
+		expect(shadow.querySelector('[data-line="10"]')).toBeNull();
+
+		fireEvent.click(gap()!.querySelector('button[data-expand-down]')!);
+		await waitFor(() => expect(gap()?.querySelector('button[data-expand-all-button]')?.textContent).toBe('All 5 lines'));
+		expect(gap()?.querySelectorAll('button')).toHaveLength(1);
+		expect(shadow.querySelector('[data-line="15"]')?.textContent).toContain('mid15');
+		fireEvent.click(gap()!.querySelector('button[data-expand-all-button]')!);
+		await waitFor(() => expect(shadow.querySelector('[data-line="10"]')?.textContent).toContain('mid10'));
+		expect(gap()).toBeNull();
+		expect(expandFetch).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not offer context expansion when full file contents are unavailable', async () => {
+		const files = parsePatch(SAMPLE_PATCH.replaceAll('src/sample.ts', 'src/partial-only.ts'));
+		function Harness() {
+			const open = useOpenFiles(files);
+			return <ChangeList files={files} open={open} />;
+		}
+		const { container } = renderWithQueries(<Harness />);
+		await waitFor(() => {
+			const shadow = container.querySelector('diffs-container')?.shadowRoot;
+			expect(shadow?.querySelector('[data-line="20"]')).toBeTruthy();
+			expect(shadow?.querySelector('[data-expand-button]')).toBeNull();
 		});
 	});
 
@@ -503,12 +518,8 @@ describe('pierre-diffs helpers & controls', () => {
 		expect(screen.getByText('Line 10 has changed since this comment')).toBeTruthy();
 
 		const shadow = container.querySelector('diffs-container')!.shadowRoot!;
-		await waitFor(() => {
-			const middleSeparator = Array.from(shadow.querySelectorAll('[data-separator]')).find((el) => el.textContent?.includes('15 unmodified'));
-			expect(middleSeparator?.querySelector('[data-expand-button]')).toBeTruthy();
-		});
-		const middleSeparator = Array.from(shadow.querySelectorAll('[data-separator]')).find((el) => el.textContent?.includes('15 unmodified'))!;
-		fireEvent.click(middleSeparator.querySelector('[data-expand-button]') as HTMLElement);
+		await waitFor(() => expect(shadow.querySelector('button[aria-label="Show all 15 unchanged lines"]')).toBeTruthy());
+		fireEvent.click(shadow.querySelector('button[aria-label="Show all 15 unchanged lines"]')!);
 
 		await waitFor(() => expect(shadow.textContent).toContain('mid10'));
 		await waitFor(() => expect(screen.queryByText('Line 10 has changed since this comment')).toBeNull());
@@ -539,14 +550,10 @@ describe('pierre-diffs helpers & controls', () => {
 		}
 
 		const staleView = renderWithQueries(<StaleHarness />);
-		await waitFor(() => {
-			const shadow = staleView.container.querySelector('diffs-container')?.shadowRoot;
-			const sep = Array.from(shadow?.querySelectorAll('[data-separator]') ?? []).find((el) => el.textContent?.includes('15 unmodified'));
-			expect(sep?.querySelector('[data-expand-button]')).toBeTruthy();
-		});
+		const expand = 'button[aria-label="Show all 15 unchanged lines"]';
+		await waitFor(() => expect(staleView.container.querySelector('diffs-container')?.shadowRoot?.querySelector(expand)).toBeTruthy());
 		const staleShadow = staleView.container.querySelector('diffs-container')!.shadowRoot!;
-		const staleSep = Array.from(staleShadow.querySelectorAll('[data-separator]')).find((el) => el.textContent?.includes('15 unmodified'))!;
-		fireEvent.click(staleSep.querySelector('[data-expand-button]') as HTMLElement);
+		fireEvent.click(staleShadow.querySelector(expand)!);
 
 		const staleAlert = await staleView.findByRole('alert');
 		expect(staleAlert.textContent).toContain('File changed since this diff loaded. Refreshing diff…');
@@ -568,14 +575,9 @@ describe('pierre-diffs helpers & controls', () => {
 		}
 
 		const errView = renderWithQueries(<ErrorHarness />);
-		await waitFor(() => {
-			const shadow = errView.container.querySelector('diffs-container')?.shadowRoot;
-			const sep = Array.from(shadow?.querySelectorAll('[data-separator]') ?? []).find((el) => el.textContent?.includes('15 unmodified'));
-			expect(sep?.querySelector('[data-expand-button]')).toBeTruthy();
-		});
+		await waitFor(() => expect(errView.container.querySelector('diffs-container')?.shadowRoot?.querySelector(expand)).toBeTruthy());
 		const errShadow = errView.container.querySelector('diffs-container')!.shadowRoot!;
-		const errSep = Array.from(errShadow.querySelectorAll('[data-separator]')).find((el) => el.textContent?.includes('15 unmodified'))!;
-		fireEvent.click(errSep.querySelector('[data-expand-button]') as HTMLElement);
+		fireEvent.click(errShadow.querySelector(expand)!);
 
 		const errAlert = await errView.findByRole('alert');
 		expect(errAlert.textContent).toContain('File too large to expand context.');

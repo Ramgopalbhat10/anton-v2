@@ -55,29 +55,93 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 }
 [data-separator='line-info'] {
 	font-size: var(--fs-11);
-	color: var(--text-3);
-	border-block: 1px solid var(--line);
+	font-variant-numeric: tabular-nums;
 }
-[data-separator='line-info'][data-separator-first] {
-	border-top: 0;
+[data-separator='line-info'][data-expand-index] {
+	--diffs-bg-separator: var(--diff-context-bg);
 }
-[data-separator='line-info'][data-separator-last] {
-	border-bottom: 0;
+[data-separator='line-info'] [data-separator-wrapper] {
+	background-color: var(--diffs-bg-separator);
 }
 [data-separator='line-info'] [data-separator-content],
 [data-separator='line-info'] [data-separator-wrapper] {
 	border-radius: 0;
 }
-[data-separator='line-info'] [data-expand-button] {
-	border-radius: 0;
+[data-separator='line-info'] [data-separator-content] {
 	color: var(--text-3);
-	border-right-color: var(--line);
+	padding-inline: 10px;
 }
-[data-separator='line-info'] [data-expand-button]:hover,
-[data-separator='line-info'][data-expand-index] [data-separator-content]:hover {
-	color: var(--text);
-	background-color: var(--bg-hover);
-	text-decoration: none;
+[data-separator='line-info'] [data-anton-context] {
+	box-sizing: border-box;
+	display: flex;
+	gap: 2px;
+	padding-inline: 4px;
+	container-type: inline-size;
+}
+/* Wrapped split diffs use a shared grid, so the left gutter's absolute wrapper needs the half-pane width. */
+[data-diff-type='split'][data-overflow='wrap'] {
+	container-type: inline-size;
+}
+[data-diff-type='split'][data-overflow='wrap'] [data-deletions] [data-gutter] [data-separator='line-info'] [data-separator-wrapper] {
+	width: 50cqi;
+}
+[data-diff-type='split'][data-overflow='scroll'] [data-deletions] [data-gutter] [data-separator='line-info'] [data-separator-wrapper] {
+	width: 100cqi;
+}
+[data-anton-context] button[data-expand-button] {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	align-self: center;
+	justify-content: center;
+	gap: 4px;
+	min-width: var(--h-sm);
+	height: var(--h-sm);
+	box-sizing: border-box;
+	padding-inline: 5px;
+	border: 0;
+	border-radius: var(--r-4);
+	background: transparent;
+	color: var(--diff-context-text);
+	font: inherit;
+	white-space: nowrap;
+}
+[data-anton-context] button[data-expand-button]:hover {
+	background: var(--diff-context-hover);
+}
+[data-anton-context] button[data-expand-button]:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-inset);
+}
+[data-anton-context] [data-icon] {
+	width: 14px;
+	height: 14px;
+	flex: none;
+}
+@container (max-width: 246px) {
+	[data-anton-context] [data-context-step] { display: none; }
+}
+/* Pierre normally mixes solid hues into the base. Aura's diff tokens are already tinted. */
+[data-background] :is([data-line], [data-no-newline], [data-column-number], [data-gutter-buffer]):is([data-line-type='change-addition'], [data-line-type='change-deletion']) {
+	--mix-light: 0%;
+	--mix-dark: 0%;
+}
+[data-indicators='bars'] [data-column-number]:is([data-line-type='change-addition'], [data-line-type='change-deletion'])::before {
+	width: 3px;
+}
+[data-indicators='bars'] [data-column-number][data-line-type='change-deletion']::before {
+	background-image: linear-gradient(to bottom, var(--diffs-deletion-base) 75%, transparent 75%);
+	background-size: 100% 5px;
+}
+[data-diff]:not([data-indicators='classic']) :is([data-line], [data-no-newline]) {
+	padding-inline-start: 1.5ch;
+}
+[data-diff-span] {
+	border-radius: var(--r-2);
+}
+[data-line][tabindex='-1']:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-inset);
 }
 [data-diff-type='split'] [data-additions] {
 	border-left: 1px solid var(--line);
@@ -99,6 +163,97 @@ export const ANTON_DIFF_LIST_UNSAFE_CSS = `${ANTON_DIFF_UNSAFE_CSS}
 	display: none;
 }
 `;
+
+export const DIFF_CONTEXT_STEP = 5;
+
+const contextFocus = new WeakMap<HTMLElement, { button: HTMLButtonElement; gap: string; line: number; hunkLine: number }>();
+const CONTEXT_ROW = '[data-gutter]:not([data-additions] *) [data-separator="line-info"][data-expand-index] [data-separator-wrapper]';
+
+/** Keep Pierre's delegated expansion, but give its shadow DOM controls real keyboard buttons and horizontal labels. */
+export function prepareDiffContextControls(host: HTMLElement, onFocusRestored: (target: HTMLElement) => void): void {
+	const root = host.shadowRoot;
+	if (!root) return;
+	for (const row of root.querySelectorAll<HTMLElement>(`${CONTEXT_ROW}:not([data-anton-context])`)) {
+		const gap = row.parentElement!;
+		const triggers = [...row.querySelectorAll<HTMLElement>('[data-expand-button]')];
+		if (!triggers.length) continue;
+		const whole = triggers.find((trigger) => trigger.hasAttribute('data-expand-all-button'));
+		const count = row.querySelector('[data-unmodified-lines]')?.textContent?.match(/^([\d,]+) unmodified (lines?)$/);
+		const remaining = count ? Number(count[1]!.replaceAll(',', '')) : undefined;
+		const icon = row.querySelector('svg');
+		const order = !whole ? triggers : remaining !== undefined && remaining <= DIFF_CONTEXT_STEP ? [whole] : [
+			triggers.find((trigger) => trigger.hasAttribute('data-expand-up')),
+			whole,
+			triggers.find((trigger) => trigger.hasAttribute('data-expand-down')),
+		];
+		const controls = order
+			.filter((trigger) => trigger !== undefined)
+			.map((trigger) => {
+				const button = document.createElement('button');
+				button.type = 'button';
+				for (const { name, value } of trigger.attributes) if (name.startsWith('data-')) button.setAttribute(name, value);
+				const step = whole !== undefined && trigger !== whole;
+				const direction = trigger.hasAttribute('data-expand-up') ? 'top' : 'bottom';
+				const lines = `${DIFF_CONTEXT_STEP} lines`;
+				const label = count ? `All ${count[1]} ${count[2]}` : whole ? 'Show all context' : 'Show more context';
+				const accessibleLabel = step ? `Show ${lines} from the ${direction} of this gap` : count ? `Show all ${count[1]} unchanged ${count[2]}` : label;
+				button.setAttribute('aria-label', accessibleLabel);
+				button.title = accessibleLabel;
+				if (!step && count) {
+					button.removeAttribute('data-expand-down');
+					button.removeAttribute('data-expand-up');
+					button.setAttribute('data-expand-all-button', '');
+				}
+				if (icon) {
+					const glyph = icon.cloneNode(true) as SVGElement;
+					glyph.setAttribute('aria-hidden', 'true');
+					glyph.querySelector('use')?.setAttribute('href', step ? '#diffs-icon-expand' : '#diffs-icon-expand-all');
+					button.append(glyph);
+				}
+				const text = document.createElement('span');
+				if (step) text.setAttribute('data-context-step', '');
+				text.textContent = step ? lines : label;
+				button.append(text);
+				button.addEventListener('click', (event) => {
+					if (event.detail !== 0 || root.activeElement !== button) return;
+					// With leading context, Pierre anchors the viewport to the hunk below the gap, not the top of the file.
+					const leading = gap.hasAttribute('data-separator-first');
+					const sibling = leading ? 'nextElementSibling' : 'previousElementSibling';
+					let adjacent = gap[sibling];
+					while (adjacent && !adjacent.hasAttribute('data-column-number')) adjacent = adjacent[sibling];
+					const hunkLine = Number(adjacent?.getAttribute('data-column-number') ?? 0);
+					contextFocus.set(host, { button, gap: gap.dataset.expandIndex!, line: leading ? hunkLine - 1 : hunkLine + 1, hunkLine });
+				});
+				button.addEventListener('blur', (event) => {
+					if (event.relatedTarget && contextFocus.get(host)?.button === button) contextFocus.delete(host);
+				});
+				return button;
+			});
+		row.setAttribute('data-anton-context', '');
+		row.replaceChildren(...controls);
+	}
+	const previous = contextFocus.get(host);
+	if (!previous || previous.button.isConnected) return;
+	contextFocus.delete(host);
+	// A rebuilt gap loses native focus; keep it on the same action or the revealed line nearest the hunk.
+	if (document.activeElement !== document.body) return;
+	const gap = root.querySelector(`[data-expand-index="${previous.gap}"] [data-anton-context]`);
+	const action = previous.button.hasAttribute('data-expand-up') ? 'data-expand-up' : previous.button.hasAttribute('data-expand-down') ? 'data-expand-down' : 'data-expand-all-button';
+	const replacement = gap?.querySelector<HTMLButtonElement>(`button[${action}]`) ?? gap?.querySelector<HTMLButtonElement>('button');
+	if (replacement) {
+		replacement.focus({ preventScroll: true });
+		contextFocus.set(host, { ...previous, button: replacement });
+		onFocusRestored(replacement);
+		return;
+	}
+	const line = root.querySelector<HTMLElement>(`[data-line="${previous.line}"][data-line-type="context-expanded"]`)
+		?? root.querySelector<HTMLElement>(`[data-line="${previous.hunkLine}"]`);
+	if (line) {
+		line.tabIndex = -1;
+		line.focus({ preventScroll: true });
+		onFocusRestored(line);
+	}
+}
 
 export type DiffViewPrefs = {
 	diffStyle: 'split' | 'unified';
