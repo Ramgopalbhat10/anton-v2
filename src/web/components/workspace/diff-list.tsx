@@ -23,6 +23,7 @@ import {
 	ANTON_DIFF_LIST_UNSAFE_CSS,
 	AURA_DIFF_THEMES,
 	type DiffCommentTarget,
+	DIFF_CONTEXT_STEP,
 	DiffWorkerProvider,
 	getCachedFileDiffMetadata,
 	getDiffCommentTargets,
@@ -30,6 +31,7 @@ import {
 	getRangeTextFromDiff,
 	normalizeDiffLine,
 	placeOutdatedComment,
+	prepareDiffContextControls,
 	resolveCommentTarget,
 	setDiffViewPrefs,
 	useDiffViewPrefs,
@@ -412,13 +414,14 @@ function DiffLines({
 	}, []);
 
 	const handlePostRender = useCallback(
-		(_node: HTMLElement, instance: PierreFileDiffClass<DraftAnnotationGroup>, phase: PostRenderPhase) => {
+		(node: HTMLElement, instance: PierreFileDiffClass<DraftAnnotationGroup>, phase: PostRenderPhase) => {
 			diffInstanceRef.current = phase === 'unmount' ? null : instance;
 			renderedRef.current?.();
 			if (phase === 'unmount') {
 				partialHydrationRef.current = undefined;
 				return;
 			}
+			prepareDiffContextControls(node);
 			const partial = instance.fileDiff?.isPartial;
 			if (partialHydrationRef.current === true && partial === false) setHydrationRevision((revision) => revision + 1);
 			partialHydrationRef.current = partial;
@@ -542,6 +545,7 @@ function DiffLines({
 			disableLineNumbers: prefs.disableLineNumbers,
 			overflow: prefs.overflow,
 			hunkSeparators: 'line-info' as const,
+			expansionLineCount: DIFF_CONTEXT_STEP,
 			enableGutterUtility: hasCommenting,
 			loadDiffFiles: wrappedLoadDiffFiles,
 			tokenizeMaxLineLength: 4_000,
