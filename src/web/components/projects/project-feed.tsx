@@ -71,6 +71,53 @@ const livePart = (part: FlueConversationPart) => ((part.type === 'text' || part.
 
 const threadIdIn = (part: ToolPart) => (part.state === 'output-available' ? (/\[id:([\w-]+)\]/.exec(outputText(part.output))?.[1] ?? null) : null);
 
+function useUnconfirmedStarts(spaceId: string, messages: FlueConversationMessage[], sessions: Session[] | undefined) {
+	const queryClient = useQueryClient();
+	const [known, setKnown] = useState<ReadonlySet<string>>(() => new Set());
+	const startedIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const message of messages) {
+			if (message.role !== 'assistant') continue;
+			for (const part of message.parts) {
+				if (part.type !== 'dynamic-tool' || part.toolName !== 'start_thread') continue;
+				const id = threadIdIn(part);
+				if (id) ids.add(id);
+			}
+		}
+		return ids;
+	}, [messages]);
+	const listed = useMemo(() => new Set(sessions?.map((thread) => thread.id)), [sessions]);
+	const { present, missing } = useMemo(() => {
+		const present: string[] = [], missing: string[] = [];
+		for (const id of startedIds) if (!known.has(id)) (listed.has(id) ? present : missing).push(id);
+		return { present: present.join(','), missing: missing.join(',') };
+	}, [startedIds, listed, known]);
+	const confirm = useCallback((ids: string) => setKnown((previous) => new Set([...previous, ...ids.split(',')])), []);
+	useEffect(() => {
+		if (present) confirm(present);
+	}, [present, confirm]);
+
+	const loaded = sessions !== undefined;
+	useEffect(() => {
+		if (!loaded || !missing) return;
+		const filters = { queryKey: ['sessions'], exact: true };
+		const cache = queryClient.getQueryCache();
+		const query = cache.find(filters);
+		// Tool results and list updates travel separately. Only a fresh server read can confirm absence;
+		// a live event may replace this refetch, and optimistic cache writes do not count.
+		const unsubscribe = cache.subscribe((event) => {
+			if (event.query !== query || event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
+			unsubscribe();
+			confirm(missing);
+		});
+		void queryClient.refetchQueries(filters, { cancelRefetch: true });
+		void queryClient.invalidateQueries({ queryKey: ['space-todos', spaceId], exact: true });
+		return unsubscribe;
+	}, [loaded, missing, spaceId, queryClient, confirm]);
+
+	return useMemo(() => new Set(missing ? missing.split(',') : []), [missing]);
+}
+
 /** A thread named by the start of its id, as reports and the coordinator name them. */
 const byPrefix = (threads: Session[], id: string) => threads.find((thread) => thread.id === id || (id.length >= 6 && thread.id.startsWith(id)));
 
@@ -406,25 +453,23 @@ function Starting({ part }: { part: ToolPart }) {
 	);
 }
 
-/** Several threads started at once read as one batch. One the reply being written just started may not be listed yet, so it shows as starting until it is; one deleted since shows as deleted. */
-function Dispatch({ parts, threads, live }: { parts: ToolPart[]; threads: Session[]; live: boolean }) {
+/** Several threads started at once read as one batch. Keep showing Starting until the list catches up or confirms the thread is gone. */
+function Dispatch({ parts, threads, live, unconfirmed }: { parts: ToolPart[]; threads: Session[]; live: boolean; unconfirmed: ReadonlySet<string> }) {
 	const rows = parts.flatMap((part) => {
 		const id = threadIdIn(part);
 		const thread = id ? threads.find((item) => item.id === id) : undefined;
 		if (thread) return [<ThreadRow key={part.toolCallId} thread={thread} />];
-		const gone = id !== null && !live && threadsLoaded(threads);
+		const gone = id !== null && !live && !unconfirmed.has(id) && threadsLoaded(threads);
 		return gone ? [<GoneThreadRow key={part.toolCallId} id={id} title={field(part.input, 'title') || 'A thread'} />] : [<Starting key={part.toolCallId} part={part} />];
 	});
 	if (!rows.length) return null;
 	return <ThreadRows label={rows.length === 1 ? 'Started a thread' : `Started ${rows.length} threads`}>{rows}</ThreadRows>;
 }
 
-function ToolBlock({ part, space, threads, live }: { part: ToolPart; space: Space; threads: Session[]; live: boolean }) {
+function ToolBlock({ part, space, threads }: { part: ToolPart; space: Space; threads: Session[] }) {
 	const failed = part.state === 'output-error';
 	const target = byPrefix(threads, field(part.input, 'thread').replace(/^\[|\]$|^id:/g, ''));
 	switch (part.toolName) {
-		case 'start_thread':
-			return <Dispatch parts={[part]} threads={threads} live={live} />;
 		case 'suggest_threads': {
 			const list = suggestionsIn(part);
 			return list.length ? <SuggestedThreads space={space} suggestions={list} /> : null;
@@ -471,15 +516,17 @@ function blocks(parts: FlueConversationPart[], before?: HandoffsBeforeTool): Blo
 	return out;
 }
 
-/** A thread named in a reply as `[title](#thread-<id>)` draws as its chip; one the project no longer has, as deleted (or moved), once the list is in. */
-function threadChips(threads: Session[]): InlineLinks {
+const awaitsStart = (id: string, unconfirmed: ReadonlySet<string>) => unconfirmed.has(id) || [...unconfirmed].some((start) => sameThread(start, id));
+
+/** A thread named in a reply as `[title](#thread-<id>)` draws as its chip; one the project confirmed gone is deleted or moved. */
+function threadChips(threads: Session[], unconfirmed: ReadonlySet<string>): InlineLinks {
 	const loaded = threadsLoaded(threads);
 	return (href, children) => {
 		const id = /^#thread-([\w-]+)$/.exec(href)?.[1];
 		if (!id) return null;
 		const thread = byPrefix(threads, id);
 		if (thread) return <ThreadChip thread={thread}>{children}</ThreadChip>;
-		return loaded ? <GoneThreadChip id={id}>{children}</GoneThreadChip> : <span>{children}</span>;
+		return loaded && !awaitsStart(id, unconfirmed) ? <GoneThreadChip id={id}>{children}</GoneThreadChip> : <span>{children}</span>;
 	};
 }
 
@@ -525,6 +572,7 @@ function aboutDeletedOnly(
 	carried: Map<string, Report[]>,
 	everyTask: Session[] | undefined,
 	live: FlueConversationMessage | undefined,
+	unconfirmed: ReadonlySet<string>,
 ): Set<string> {
 	const faded = new Set<string>();
 	if (!everyTask) return faded;
@@ -533,7 +581,7 @@ function aboutDeletedOnly(
 	for (const message of messages) {
 		if (message.role !== 'assistant' || message.settlement || message === live) continue;
 		const ids = threadsOf(message, carried.get(message.id) ?? NO_REPORTS);
-		if (!ids?.length || ids.some((id) => byPrefix(everyTask, id))) continue;
+		if (!ids?.length || ids.some((id) => awaitsStart(id, unconfirmed) || byPrefix(everyTask, id))) continue;
 		faded.add(message.id);
 		if (message.submissionId) fadedSubmissions.add(message.submissionId);
 	}
@@ -552,6 +600,7 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 	live,
 	space,
 	threads,
+	unconfirmed,
 	resolveFile,
 	reports = NO_REPORTS,
 	before,
@@ -563,13 +612,14 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 	stale?: boolean;
 	space: Space;
 	threads: Session[];
+	unconfirmed: ReadonlySet<string>;
 	resolveFile: (href: string) => ViewerItem | null;
 	/** The thread reports this reply answers: they show as chips in its words. */
 	reports?: Report[];
 	before?: HandoffsBeforeTool;
 }) {
 	const parts = message.parts.filter(shownPart);
-	const chips = useMemo(() => threadChips(threads), [threads]);
+	const chips = useMemo(() => threadChips(threads, unconfirmed), [threads, unconfirmed]);
 	const files = useMemo(() => (live ? [] : linkedFiles(message.parts, resolveFile)), [live, message.parts, resolveFile]);
 	// A drawing on one of them goes to the coordinator, which passes it on.
 	const outputLinks = useMemo<OutputLinks>(() => ({ resolve: resolveFile, open: (item) => openViewer(item, files, space.id) }), [resolveFile, files, space.id]);
@@ -616,7 +666,7 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 								{handoffs.map((handoff) => <UserEntry key={handoff.id} message={handoff} threads={threads} composer={space.id} />)}
 							</div>
 						) : null}
-						{block.kind === 'dispatch' ? <Dispatch parts={block.parts} threads={threads} live={live} /> : <ToolBlock part={block.part} space={space} threads={threads} live={live} />}
+					{block.kind === 'dispatch' ? <Dispatch parts={block.parts} threads={threads} live={live} unconfirmed={unconfirmed} /> : <ToolBlock part={block.part} space={space} threads={threads} />}
 					</Fragment>
 				);
 			})}
@@ -624,7 +674,7 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 		</div>
 		</OutputLinks.Provider>
 	);
-}, (prev, next) => prev.message === next.message && prev.live === next.live && prev.stale === next.stale && prev.space === next.space && prev.threads === next.threads && prev.resolveFile === next.resolveFile && prev.before === next.before && sameReports(prev.reports, next.reports));
+}, (prev, next) => prev.message === next.message && prev.live === next.live && prev.stale === next.stale && prev.space === next.space && prev.threads === next.threads && prev.unconfirmed === next.unconfirmed && prev.resolveFile === next.resolveFile && prev.before === next.before && sameReports(prev.reports, next.reports));
 
 const NO_REPORTS: Report[] = [];
 const sameReports = (a: Report[] = NO_REPORTS, b: Report[] = NO_REPORTS) => a === b || (a.length === b.length && a.every((report, index) => report === b[index]));
@@ -993,11 +1043,12 @@ export function ProjectFeed({
 	const newThread = useCallback(() => setStarting(true), [setStarting]);
 	const answered = useMemo(() => answeredReports(messages, agent.settlements), [messages, agent.settlements]);
 	const joined = useJoinedTodoHandoffs(space.id, messages, agent.settlements, liveAssistant);
-	// Every task, not only this project's: a thread moved to another project is not gone. The list the project's threads come from, read as it is rather than fetched again.
+	// Every task, not only this project's: a thread moved to another project is not gone.
 	const everyTask = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchOnMount: false }).data?.sessions;
+	const unconfirmed = useUnconfirmedStarts(space.id, messages, everyTask);
 	const faded = useMemo(
-		() => aboutDeletedOnly(messages, agent.settlements, answered.carried, threadsLoaded(threads) ? everyTask : undefined, liveAssistant),
-		[messages, agent.settlements, answered.carried, threads, everyTask, liveAssistant],
+		() => aboutDeletedOnly(messages, agent.settlements, answered.carried, threadsLoaded(threads) ? everyTask : undefined, liveAssistant, unconfirmed),
+		[messages, agent.settlements, answered.carried, threads, everyTask, liveAssistant, unconfirmed],
 	);
 	const resolveFile = useThreadFileResolver(threads);
 	const { pending, onPending, rises } = useSends();
@@ -1054,7 +1105,7 @@ export function ProjectFeed({
 								<Fragment key={message.id}>{entry}</Fragment>
 							);
 						}
-						return <CoordinatorMessage key={message.id} message={message} live={message === liveAssistant} space={space} threads={threads} resolveFile={resolveFile} reports={answered.carried.get(message.id)} before={joined.byReply.get(message.id)} stale={faded.has(message.id)} />;
+						return <CoordinatorMessage key={message.id} message={message} live={message === liveAssistant} space={space} threads={threads} unconfirmed={unconfirmed} resolveFile={resolveFile} reports={answered.carried.get(message.id)} before={joined.byReply.get(message.id)} stale={faded.has(message.id)} />;
 					})}
 					{pending ? <PendingMessage pending={pending} /> : null}
 					<div role="status" className={status || waiting.length ? 'flex flex-col gap-2' : 'sr-only'}>
