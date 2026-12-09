@@ -51,6 +51,7 @@ Flue calls the model once per step; the Agent SDK runs a whole loop and calls to
 - `AgentRuntime` in `src/core/ports.ts` (not `SubscriptionProvider`, which assumes Anton holds an OAuth token): `status()`, `listModels()`, `signIn()`, `signOut()`, `signInCommand`, and `open()`, a conversation that takes user content, calls back per tool (`callTool`) and yields `RuntimeEvent`s. The bridge sees only these, never SDK types.
 - `src/providers/claude-code/runtime.ts` is the only importer of `@anthropic-ai/claude-agent-sdk`.
 - `src/services/models/subscriptions.ts` lists runtimes beside OAuth plans (`subscriptionsView()`, `subscriptionModels()`, `planUsage()`); `runtimeHooks()` tells the bridge where to note limits and extra usage.
+- Updates: the SDK, which bundles the Claude Code binary (`DISABLE_AUTOUPDATER` keeps that binary from replacing itself), is pinned by the lockfile. `.github/dependabot.yml` opens a daily PR when a newer SDK is out; CI runs the bridge tests on it and nothing reaches the server until it is merged and deployed.
 - Tests: `tests/claude-code.test.ts` (bridge against a fake `AgentRuntime`, SDK mapping, status, environment), `tests/ui/subscriptions.test.tsx` (the card). Not done: an opt-in end-to-end run against a signed-in `claude`.
 
 ## Risks
