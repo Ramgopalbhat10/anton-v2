@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, Check, Pin, Search, SlidersHorizontal, X, Zap } from '@/lib/icons';
-import { type KeyboardEvent, memo, type MutableRefObject, type PointerEvent, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, memo, type MutableRefObject, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Count, StatusDot } from '@/components/kit/instrument';
 import { EmptyLine, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -152,83 +152,43 @@ const ModelRow = memo(function ModelRow({
 	);
 });
 
-export function EffortTrack({ model, value, onChange }: { model?: ModelInfo; value: Reasoning; onChange: (level: Reasoning) => void }) {
-	const row = useRef<HTMLDivElement>(null);
-	if (!model?.reasoning.length) return <span className="text-micro text-(--text-4)">No reasoning step</span>;
+function EffortTrack({ model, value, onChange }: { model: ModelInfo; value: Reasoning; onChange: (level: Reasoning) => void }) {
+	const id = useId();
 	const levels = model.reasoning;
 	const chosen = Math.max(0, levels.indexOf(value));
-
-	function onPointer(event: PointerEvent<HTMLDivElement>) {
-		if (event.type === 'pointerdown') event.currentTarget.setPointerCapture?.(event.pointerId);
-		else if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
-		const box = row.current!.getBoundingClientRect();
-		const index = Math.min(levels.length - 1, Math.max(0, Math.floor(((event.clientX - box.left) / Math.max(1, box.width)) * levels.length)));
-		if (levels[index] !== value) onChange(levels[index]);
-	}
-	function onKeyDown(event: KeyboardEvent) {
-		const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-		if (!step) return;
-		event.preventDefault();
-		event.stopPropagation();
-		onChange(levels[Math.min(levels.length - 1, Math.max(0, chosen + step))]);
-	}
-
-	const PER = 7;
-	const total = levels.length * PER;
-	const litUpTo = (chosen + 1) * PER - 1;
+	const max = levels.length - 1;
+	const fixed = max === 0;
+	const label = REASONING_LABEL[levels[chosen]];
 
 	return (
-		<div
-			ref={row}
-			role="radiogroup"
-			aria-label="Reasoning effort"
-			onKeyDown={onKeyDown}
-			onPointerDown={onPointer}
-			onPointerMove={onPointer}
-			className="grid min-w-0 flex-1 touch-none"
-			style={{ gridTemplateColumns: `repeat(${levels.length}, minmax(0, 1fr))` }}
-		>
-			{levels.map((level, index) => {
-				const isDefault = level === model.defaultReasoning;
-				return (
-					<button
-						type="button"
-						role="radio"
-						aria-checked={index === chosen}
-						tabIndex={index === chosen ? 0 : -1}
-						key={level}
-						onClick={() => onChange(level)}
-						title={isDefault ? "The model's default" : undefined}
-						className="group/level flex min-w-0 flex-col items-stretch gap-1 rounded-control pt-1 pb-0.5 outline-none focus-visible:shadow-(--focus)"
-					>
-						<span aria-hidden className="flex h-5 items-end justify-around px-[3px]">
-							{Array.from({ length: PER }, (_, tick) => {
-								const at = index * PER + tick;
-								const lit = at <= litUpTo;
-								return (
-									<span
-										key={tick}
-										className={cn('w-[2px] rounded-full transition-colors duration-(--t-fast)', !lit && 'bg-(--bg-active) group-hover/level:bg-(--line-strong)')}
-										style={{
-											height: `${22 + (at / (total - 1)) * 78}%`,
-											...(lit ? { background: 'var(--accent)', opacity: 0.3 + 0.7 * (at / Math.max(1, litUpTo)) } : {}),
-										}}
-									/>
-								);
-							})}
-						</span>
-						<span
-							className={cn(
-								'flex items-center justify-center gap-1 truncate text-nano transition-colors duration-(--t-fast)',
-								index === chosen ? 'text-(--text)' : 'text-(--text-4) group-hover/level:text-(--text-2)',
-							)}
-						>
-							{REASONING_LABEL[level]}
-							{isDefault ? <span aria-hidden className="size-1 shrink-0 rounded-full bg-current opacity-60" /> : null}
-						</span>
-					</button>
-				);
-			})}
+		<div className="flex flex-col gap-1.5 px-3 pt-2 pb-3">
+			<div className="flex items-baseline justify-between gap-2 text-small leading-snug">
+				<label htmlFor={id} className="text-(--text-3)" title={fixed ? undefined : 'Higher thinking can be slower and cost more'}>
+					Thinking
+				</label>
+				<span className="flex items-baseline gap-1.5 font-medium">
+					{fixed ? <span className="text-micro font-normal text-(--text-3)">Fixed</span> : null}
+					{label}
+				</span>
+			</div>
+			<div className="model-effort" data-fixed={fixed || undefined} style={{ '--effort-position': fixed ? 0 : chosen / max } as CSSProperties}>
+				<span aria-hidden className="model-effort-rail">
+					<span className="model-effort-fill" />
+				</span>
+				<input
+					id={id}
+					type="range"
+					min={0}
+					max={max}
+					value={chosen}
+					aria-valuetext={label}
+					disabled={fixed}
+					onChange={(event) => {
+						const next = levels[event.currentTarget.valueAsNumber];
+						if (!fixed && next) onChange(next);
+					}}
+				/>
+			</div>
 		</div>
 	);
 }
@@ -651,7 +611,7 @@ export function ModelPickerBody({
 	function onKeyDown(event: KeyboardEvent) {
 		const handler = keys[event.key];
 		// The menu, the effort and context rows, the Fast switch and a focused pin answer their own keys.
-		if (!handler || (event.target as HTMLElement).closest('[role=menu],[role=radiogroup],[role=switch],[aria-pressed],[aria-haspopup]')) return;
+		if (!handler || (event.target as HTMLElement).closest('[role=menu],[role=radiogroup],[role=switch],[type=range],[aria-pressed],[aria-haspopup]')) return;
 		event.preventDefault();
 		handler();
 		requestAnimationFrame(() => list.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' }));
@@ -676,6 +636,8 @@ export function ModelPickerBody({
 		return () => cancelAnimationFrame(frame);
 	}, []);
 	const drawn = drawAll ? Number.POSITIVE_INFINITY : FIRST_ROWS;
+	const effortModel = effort && selected?.reasoning.length ? selected : undefined;
+	const hasModelOptions = options && (options.contexts.length > 1 || options.fast);
 
 	let offset = 0;
 
@@ -863,15 +825,12 @@ export function ModelPickerBody({
 				)}
 			</div>
 
-			<div className="flex shrink-0 flex-col border-t border-(--line)">
-				{options && (options.contexts.length > 1 || options.fast) ? (
-					<ModelOptionsRow options={options} note={selected !== options.base ? selected?.description : undefined} onChange={choose} />
-				) : null}
-				{effort ? <div className="flex items-center gap-3 py-1.5 pr-2 pl-3">
-					<span className="in-caption w-12 shrink-0" title="Higher thinking can be slower and cost more">Thinking</span>
-					<EffortTrack model={selected} value={reasoning} onChange={(level) => onChange({ reasoning: level })} />
-				</div> : null}
-			</div>
+			{hasModelOptions || effortModel ? (
+				<div className="flex shrink-0 flex-col border-t border-(--line)">
+					{hasModelOptions ? <ModelOptionsRow options={options} note={selected !== options.base ? selected?.description : undefined} onChange={choose} /> : null}
+					{effortModel ? <EffortTrack model={effortModel} value={reasoning} onChange={(level) => onChange({ reasoning: level })} /> : null}
+				</div>
+			) : null}
 		</>
 	);
 }

@@ -2,7 +2,7 @@ import { createFlueClient, type FlueConversationMessage, type FlueConversationPa
 import { useFlueAgent } from '@flue/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useParams } from '@tanstack/react-router';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -650,7 +650,7 @@ describe('the To do column on the project board', () => {
 			expect(trigger.textContent).toContain('Project default');
 			await userEvent.click(trigger);
 			await userEvent.click(await screen.findByRole('option', { name: /Compact model/ }));
-			await userEvent.click(screen.getByRole('radio', { name: 'Low' }));
+			fireEvent.change(screen.getByRole('slider', { name: 'Thinking' }), { target: { value: '0' } });
 			await userEvent.keyboard('{Escape}');
 			expect(trigger.textContent).toContain('Compact model');
 			await userEvent.click(screen.getByRole('button', { name: 'Add to-do' }));
