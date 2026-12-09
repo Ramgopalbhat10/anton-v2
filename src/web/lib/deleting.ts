@@ -32,6 +32,9 @@ export function dismissFailure(id: string) {
 	if (failures.delete(id)) changed();
 }
 
+/** An explicit removal this tab is already reflecting in its task list. */
+export const isDeleting = (id: string) => hidden.has(id);
+
 /** A server's list of tasks without those this page is deleting, which it lists until its delete finishes. */
 export function withoutDeleting(sessions: Session[]): Session[] {
 	if (!hidden.size) return sessions;

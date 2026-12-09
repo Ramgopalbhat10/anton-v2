@@ -6,6 +6,7 @@ import { type ReactNode, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/api/sessions';
 import type { Space } from '@/lib/api/spaces';
+import { deleteInBackground, dismissFailure } from '@/lib/deleting';
 import { prTone } from '@/components/marks/pr-status';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { session } from './render';
@@ -448,6 +449,31 @@ describe('threads', () => {
 		await within(dispatch).findByText('Deleted');
 		expect(screen.queryByRole('button', { name: 'API thread' })).toBeNull();
 		expect(api.sessions).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows an in-flight deletion as Deleted when returning to the coordinator, then restores the thread if deletion fails', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const removed = thread({ id: 'removing123', title: 'Remove the old exporter' });
+		const data = { sessions: [...threads, removed] };
+		client.setQueryData(['sessions'], data);
+		api.sessions.mockResolvedValue(data);
+		let fail!: (error: Error) => void;
+		deleteInBackground(client, removed, () => new Promise((_resolve, reject) => { fail = reject; }));
+		const started = { type: 'dynamic-tool', toolName: 'start_thread', toolCallId: 'call-1', state: 'output-available', input: { title: removed.title }, output: `Started "${removed.title}" [id:${removed.id}]` };
+		const agent = { messages: [{ id: 'a-1', role: 'assistant', display: 'visible', parts: [started] }], status: 'idle', historyReady: true, settlements: [], sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => {
+			const { threads } = useThreads(space.id);
+			return <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} />;
+		}, '/projects/space_1', client);
+		const dispatch = await screen.findByRole('region', { name: 'Started a thread' });
+		expect(within(dispatch).getByText('Deleted')).toBeTruthy();
+		expect(within(dispatch).queryByText('Starting')).toBeNull();
+		expect(api.sessions).not.toHaveBeenCalled();
+
+		await act(async () => fail(new Error('Could not delete the thread')));
+		expect(await within(dispatch).findByRole('article', { name: removed.title })).toBeTruthy();
+		expect(within(dispatch).queryByText('Deleted')).toBeNull();
+		dismissFailure(removed.id);
 	});
 
 	it('does not show Deleted when checking for a coordinator-started thread fails', async () => {

@@ -28,6 +28,7 @@ import type { Space, SpaceTodo } from '@/lib/api/spaces';
 import { expandCommand } from '@/lib/completion';
 import type { WindowedAgent } from '@/lib/conversation-window';
 import { useJoinedTodoHandoffs, type HandoffsBeforeTool } from '@/lib/coordinator-handoffs';
+import { isDeleting } from '@/lib/deleting';
 import { OlderTurnsRow } from '@/components/thread/older-turns';
 import { askToNotify } from '@/lib/notifications';
 import { takeFromInbox, useInbox } from '@/lib/composer-inbox';
@@ -87,15 +88,14 @@ function useUnconfirmedStarts(spaceId: string, messages: FlueConversationMessage
 		return ids;
 	}, [messages]);
 	const listed = useMemo(() => new Set(sessions?.map((thread) => thread.id)), [sessions]);
-	const { present, missing } = useMemo(() => {
-		const present: string[] = [], missing: string[] = [];
-		for (const id of startedIds) if (!known.has(id)) (listed.has(id) ? present : missing).push(id);
-		return { present: present.join(','), missing: missing.join(',') };
-	}, [startedIds, listed, known]);
+	const seenIds: string[] = [], missingIds: string[] = [];
+	// An optimistically deleted thread is already accounted for, even if this feed just mounted.
+	for (const id of startedIds) if (!known.has(id)) (listed.has(id) || isDeleting(id) ? seenIds : missingIds).push(id);
+	const seen = seenIds.join(','), missing = missingIds.join(',');
 	const confirm = useCallback((ids: string) => setKnown((previous) => new Set([...previous, ...ids.split(',')])), []);
 	useEffect(() => {
-		if (present) confirm(present);
-	}, [present, confirm]);
+		if (seen) confirm(seen);
+	}, [seen, confirm]);
 
 	const loaded = sessions !== undefined;
 	useEffect(() => {
