@@ -640,7 +640,7 @@ describe('Model picker', () => {
 		await userEvent.click(await screen.findByRole('menuitem', { name: /Groq/ }));
 		expect(screen.getByRole('button', { name: 'Provider: Groq' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /^Sort providers:/ })).toBeNull();
-		expect(within(screen.getByRole('radiogroup', { name: 'Reasoning effort' })).getByRole('radio', { name: 'High' }).getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByRole('slider', { name: 'Thinking' }).getAttribute('aria-valuetext')).toBe('High');
 		await userEvent.click(screen.getByRole('button', { name: 'Provider: Groq' }));
 		await userEvent.click(screen.getByRole('menuitem', { name: 'Any provider' }));
 		expect(screen.getByRole('button', { name: 'Sort providers: default' })).toBeTruthy();
@@ -839,19 +839,40 @@ describe('Model picker', () => {
 		expect(googleFilterItem.querySelector('svg title')?.textContent).toBe('Google');
 	});
 
-	it('sets the effort along the bottom, by click or with the arrow keys', async () => {
+	it('maps slider steps to the selected model’s effort levels and starts at its default', async () => {
 		openPicker({ model: gpt.id, reasoning: null });
-		const effort = await screen.findByRole('radiogroup', { name: 'Reasoning effort' });
-		expect(within(effort).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['Low', 'Med', 'High', 'X-High', 'Max']);
-		expect(within(effort).getByRole('radio', { checked: true }).textContent).toBe('Med');
+		const effort = await screen.findByRole('slider', { name: 'Thinking' });
+		expect(effort.getAttribute('max')).toBe('4');
+		expect(effort.getAttribute('aria-valuetext')).toBe('Med');
+		fireEvent.change(effort, { target: { value: '4' } });
+		expect(effort.getAttribute('aria-valuetext')).toBe('Max');
 
-		fireEvent.click(within(effort).getByRole('radio', { name: 'Max' }));
-		expect(within(effort).getByRole('radio', { checked: true }).textContent).toBe('Max');
+		await userEvent.click(screen.getByRole('option', { name: /Fast/ }));
+		expect(effort.getAttribute('max')).toBe('2');
+		expect(effort.getAttribute('aria-valuetext')).toBe('Low');
+		fireEvent.change(effort, { target: { value: '0' } });
+		expect(effort.getAttribute('aria-valuetext')).toBe('Off');
+		fireEvent.change(effort, { target: { value: '2' } });
+		expect(effort.getAttribute('aria-valuetext')).toBe('High');
+	});
 
-		within(effort).getByRole('radio', { checked: true }).focus();
-		await userEvent.keyboard('{ArrowLeft}{ArrowLeft}');
-		expect(within(effort).getByRole('radio', { checked: true }).textContent).toBe('High');
-		expect(screen.getByRole('listbox', { name: 'Models' })).toBeTruthy();
+	it('locks a single effort and hides thinking when the model has no levels', async () => {
+		const fixed = model({ id: 'openai/fixed', name: 'Fixed model', reasoning: ['high'], defaultReasoning: 'high', subscription: 'ChatGPT' });
+		const none = model({ id: 'openai/plain', name: 'Plain model', reasoning: [], subscription: 'ChatGPT' });
+		openPicker({ model: fixed.id, reasoning: 'max' }, [connected], [gpt, fixed, none]);
+		const effort = await screen.findByRole<HTMLInputElement>('slider', { name: 'Thinking' });
+		expect(effort.disabled).toBe(true);
+		expect(effort.max).toBe('0');
+		expect(effort.getAttribute('aria-valuetext')).toBe('High');
+
+		await userEvent.click(screen.getByRole('option', { name: /Plain model/ }));
+		expect(screen.queryByRole('slider', { name: 'Thinking' })).toBeNull();
+		expect(screen.queryByText('Thinking')).toBeNull();
+
+		await userEvent.click(screen.getByRole('option', { name: /GPT-6.1-Sol/ }));
+		const adjustable = screen.getByRole<HTMLInputElement>('slider', { name: 'Thinking' });
+		expect(adjustable.disabled).toBe(false);
+		expect(adjustable.getAttribute('aria-valuetext')).toBe('Med');
 	});
 
 	it('shows a plan model once, with its larger context and fast mode as controls beside its effort', async () => {
@@ -879,7 +900,7 @@ describe('Model picker', () => {
 		expect(screen.getByRole('switch', { name: 'Fast mode' }).getAttribute('aria-checked')).toBe('true');
 		// The variant is the same model: it stays the one row marked chosen, at the effort you set.
 		expect(within(list).getByRole('option', { selected: true }).textContent).toContain('GPT-6.1-Sol');
-		expect(within(screen.getByRole('radiogroup', { name: 'Reasoning effort' })).getByRole('radio', { checked: true }).textContent).toBe('High');
+		expect(screen.getByRole('slider', { name: 'Thinking' }).getAttribute('aria-valuetext')).toBe('High');
 
 		within(context).getByRole('radio', { checked: true }).focus();
 		await userEvent.keyboard('{ArrowLeft}');

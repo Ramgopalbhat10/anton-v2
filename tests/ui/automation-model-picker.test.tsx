@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { renderWithQueries } from './render';
@@ -12,7 +12,7 @@ it('uses the same routing controls in repository automation drafts and submits o
 	renderWithQueries(<Automations projectId="p1" />, [[['models'], { models: [gateway], default: gateway.id }]]);
 	await userEvent.click(await screen.findByRole('button', { name: 'Add an automation' }));
 	await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-	await userEvent.click(await screen.findByRole('radio', { name: 'Low' }));
+	fireEvent.change(await screen.findByRole('slider', { name: 'Thinking' }), { target: { value: '0' } });
 	await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
 	await userEvent.click(screen.getByRole('menuitem', { name: /Price/ }));
 	await userEvent.keyboard('{Escape}');

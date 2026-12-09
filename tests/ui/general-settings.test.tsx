@@ -63,7 +63,7 @@ describe('General settings', () => {
 		await screen.findByRole('listbox', { name: 'Models' });
 		if (caller === 'title') {
 			expect(screen.queryByRole('option', { name: /Plan/ })).toBeNull();
-			expect(screen.queryByRole('radiogroup', { name: 'Reasoning effort' })).toBeNull();
+			expect(screen.queryByRole('slider', { name: 'Thinking' })).toBeNull();
 		}
 		// Background calls reach a ChatGPT plan's models through the agents' providers, not only OpenRouter's.
 		if (caller === 'webDigest' || caller === 'vision' || caller === 'replyCheck' || caller === 'reviewBrief' || caller === 'secondOpinion') expect(screen.getByRole('option', { name: /Plan/ })).toBeTruthy();
@@ -198,10 +198,10 @@ describe('General settings', () => {
 		// The compaction model's picker, in its own row.
 		const row = (await screen.findByText('Compaction summaries')).closest('.border-t') as HTMLElement;
 		fireEvent.click(within(row).getByRole('button', { name: /^Model and reasoning/ }));
-		const effort = await screen.findByRole('radiogroup', { name: 'Reasoning effort' });
-		expect(within(effort).getByRole('radio', { checked: true }).textContent).toBe('High');
-		fireEvent.click(within(effort).getByRole('radio', { name: 'Low' }));
-		expect(within(effort).getByRole('radio', { checked: true }).textContent).toBe('Low');
+		const effort = await screen.findByRole('slider', { name: 'Thinking' });
+		expect(effort.getAttribute('aria-valuetext')).toBe('High');
+		fireEvent.change(effort, { target: { value: '1' } });
+		expect(effort.getAttribute('aria-valuetext')).toBe('Low');
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await waitFor(() =>
 			expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, backgroundReasoning: { webDigest: null, vision: null, compaction: 'low', replyCheck: null, reviewBrief: null, secondOpinion: null } }),

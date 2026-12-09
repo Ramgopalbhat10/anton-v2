@@ -743,3 +743,94 @@
 	content-visibility: auto;
 	contain-intrinsic-size: auto 220px;
 }
+
+.model-effort {
+	--effort-thumb-width: 14px;
+	--effort-thumb-color: var(--accent-fg);
+	--effort-thumb-edge: var(--accent);
+	--effort-rail-edge: var(--line-control);
+	position: relative;
+	height: var(--h-md);
+}
+.model-effort-rail {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	border-radius: var(--r-8);
+	background: var(--bg-active);
+	box-shadow: inset 0 0 0 1px var(--effort-rail-edge);
+}
+.model-effort-fill {
+	/* The native thumb travels its own width less than the rail. Fill to its far edge. */
+	--effort-end: calc(var(--effort-thumb-width) + (100% - var(--effort-thumb-width)) * var(--effort-position));
+	position: absolute;
+	inset: 0;
+	background: var(--accent);
+	clip-path: inset(0 calc(100% - var(--effort-end)) 0 0);
+}
+.model-effort-fill::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: radial-gradient(circle, var(--accent-fg) 1px, transparent 2px) center / 6px 6px;
+	mask-image: linear-gradient(to right, transparent 20%, rgb(0 0 0 / 70%) 97%);
+}
+.model-effort[data-fixed] {
+	--effort-thumb-color: var(--text-3);
+	--effort-thumb-edge: var(--bg-overlay);
+	--effort-rail-edge: var(--line);
+}
+.model-effort[data-fixed] .model-effort-fill {
+	visibility: hidden;
+}
+.model-effort input {
+	appearance: none;
+	position: relative;
+	display: block;
+	width: 100%;
+	height: 100%;
+	border-radius: var(--r-8);
+	background: transparent;
+	cursor: pointer;
+	touch-action: none;
+}
+.model-effort input:disabled {
+	cursor: default;
+}
+.model-effort input:focus-visible {
+	outline: 2px solid var(--line-focus);
+	outline-offset: 2px;
+}
+.model-effort input::-webkit-slider-thumb {
+	appearance: none;
+	box-sizing: border-box;
+	width: var(--effort-thumb-width);
+	height: calc(var(--h-md) - 4px);
+	border: 1px solid var(--effort-thumb-edge);
+	border-radius: var(--r-6);
+	background: var(--effort-thumb-color);
+}
+.model-effort input::-moz-range-thumb {
+	box-sizing: border-box;
+	width: var(--effort-thumb-width);
+	height: calc(var(--h-md) - 4px);
+	border: 1px solid var(--effort-thumb-edge);
+	border-radius: var(--r-6);
+	background: var(--effort-thumb-color);
+}
+@media (forced-colors: active) {
+	.model-effort-rail {
+		border: 1px solid CanvasText;
+	}
+	.model-effort input {
+		forced-color-adjust: none;
+		--effort-thumb-edge: Canvas;
+		--effort-thumb-color: Highlight;
+	}
+	.model-effort input:disabled {
+		--effort-thumb-color: GrayText;
+	}
+	.model-effort input:focus-visible {
+		outline-color: Highlight;
+	}
+}
