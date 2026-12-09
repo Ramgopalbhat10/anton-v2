@@ -170,7 +170,7 @@ const contextFocus = new WeakMap<HTMLElement, { button: HTMLButtonElement; gap: 
 const CONTEXT_ROW = '[data-gutter]:not([data-additions] *) [data-separator="line-info"][data-expand-index] [data-separator-wrapper]';
 
 /** Keep Pierre's delegated expansion, but give its shadow DOM controls real keyboard buttons and horizontal labels. */
-export function prepareDiffContextControls(host: HTMLElement): void {
+export function prepareDiffContextControls(host: HTMLElement, onFocusRestored: (target: HTMLElement) => void): void {
 	const root = host.shadowRoot;
 	if (!root) return;
 	for (const row of root.querySelectorAll<HTMLElement>(`${CONTEXT_ROW}:not([data-anton-context])`)) {
@@ -241,8 +241,9 @@ export function prepareDiffContextControls(host: HTMLElement): void {
 	const action = previous.button.hasAttribute('data-expand-up') ? 'data-expand-up' : previous.button.hasAttribute('data-expand-down') ? 'data-expand-down' : 'data-expand-all-button';
 	const replacement = gap?.querySelector<HTMLButtonElement>(`button[${action}]`) ?? gap?.querySelector<HTMLButtonElement>('button');
 	if (replacement) {
-		replacement.focus();
+		replacement.focus({ preventScroll: true });
 		contextFocus.set(host, { ...previous, button: replacement });
+		onFocusRestored(replacement);
 		return;
 	}
 	const line = root.querySelector<HTMLElement>(`[data-line="${previous.line}"][data-line-type="context-expanded"]`)
@@ -250,6 +251,7 @@ export function prepareDiffContextControls(host: HTMLElement): void {
 	if (line) {
 		line.tabIndex = -1;
 		line.focus({ preventScroll: true });
+		onFocusRestored(line);
 	}
 }
 

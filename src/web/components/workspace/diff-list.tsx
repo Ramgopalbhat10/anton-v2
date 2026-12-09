@@ -421,7 +421,21 @@ function DiffLines({
 				partialHydrationRef.current = undefined;
 				return;
 			}
-			prepareDiffContextControls(node);
+			prepareDiffContextControls(node, (target) => {
+				// Pierre restores its scroll anchor after onPostRender returns. Only correct it if focus is still clipped.
+				requestAnimationFrame(() => {
+					if (!target.isConnected || node.shadowRoot?.activeElement !== target || document.activeElement !== node) return;
+					const scroller = scrollerOf(node);
+					const viewTop = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop;
+					const viewBottom = viewTop + scroller.clientHeight;
+					const rect = target.getBoundingClientRect();
+					if (rect.height === 0) return;
+					const above = rect.top - (viewTop + STICKY_HEADER_HEIGHT);
+					const below = rect.bottom - viewBottom;
+					const offset = above < 0 ? Math.floor(above) : Math.max(0, Math.ceil(below));
+					if (offset) scroller.scrollBy({ top: offset, behavior: 'instant' });
+				});
+			});
 			const partial = instance.fileDiff?.isPartial;
 			if (partialHydrationRef.current === true && partial === false) setHydrationRevision((revision) => revision + 1);
 			partialHydrationRef.current = partial;

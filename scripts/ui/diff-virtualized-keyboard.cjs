@@ -85,15 +85,15 @@ async function check() {
 		console.log(`Virtualized diff keyboard End+Enter passed (initial mounted=${initialState.mountedCount}, composer y=${Math.round(box.y)}).`);
 		await page.close();
 		for (const [diffStyle, overflow] of [['split', 'scroll'], ['unified', 'wrap']]) {
-			await checkLeadingContext(browser, url, diffStyle, overflow);
+			await checkContextFocus(browser, url, diffStyle, overflow);
 		}
 	} finally {
 		await browser.close();
 	}
 }
 
-async function checkLeadingContext(browser, url, diffStyle, overflow) {
-	const path = 'src/leading-context.ts';
+async function checkContextFocus(browser, url, diffStyle, overflow) {
+	const path = 'src/collapsed-context.ts';
 	const oldLines = Array.from({ length: 1000 }, (_, i) => `export const line${i + 1} = 0;`);
 	const newLines = oldLines.slice();
 	const hunks = [100, 500, 900].flatMap((i) => {
@@ -112,27 +112,44 @@ async function checkLeadingContext(browser, url, diffStyle, overflow) {
 		await page.goto(new URL('/agents/perf-task?turns=0&panel=Changes', url).href);
 		const region = page.getByRole('region', { name: new RegExp(`Diff for ${path}`) });
 		await region.locator(`pre[data-diff-type="${diffStyle === 'split' ? 'split' : 'single'}"][data-overflow="${overflow}"]`).waitFor();
+		const middle = region.locator('[data-expand-index="1"] [data-anton-context]');
+		const step = middle.getByRole('button', { name: 'Show 5 lines from the top of this gap' });
+		await step.focus();
+		await page.keyboard.press('Enter');
+		await middle.getByRole('button', { name: 'Show all 386 unchanged lines' }).waitFor();
+		const stepped = await focusedPosition(page, region);
+		assert.equal(stepped.action, 'Show 5 lines from the top of this gap');
+		assertInView(stepped, `${diffStyle}: the middle gap's restored button`);
+
 		const all = region.getByRole('button', { name: 'Show all 96 unchanged lines' });
 		await all.focus();
 		await page.keyboard.press('Enter');
 		await all.waitFor({ state: 'detached' });
 		await page.waitForFunction(() => Boolean(document.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line="96"][data-line-type="context-expanded"]')));
-		// Let Pierre apply its scroll anchor after replacing the leading separator.
-		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-		const position = await region.locator('diffs-container').evaluate((host) => {
-			const focused = host.shadowRoot.activeElement;
-			let scroller = host.parentElement;
-			while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-			const view = scroller.getBoundingClientRect();
-			const rect = focused?.getBoundingClientRect();
-			return { line: focused?.dataset.line, top: rect && rect.top - view.top, bottom: rect && rect.bottom - view.top, view: view.height };
-		});
+		const position = await focusedPosition(page, region);
 		assert.equal(position.line, '96', `${diffStyle}: focus goes to the revealed line next to the hunk: ${JSON.stringify(position)}`);
-		assert.ok(position.top >= 32 && position.bottom <= position.view, `${diffStyle}: focus is visible below the sticky header: ${JSON.stringify(position)}`);
-		console.log(`${diffStyle}/${overflow}: keyboard focus remains visible on line ${position.line}.`);
+		assertInView(position, `${diffStyle}: the leading gap's revealed line`);
+		console.log(`${diffStyle}/${overflow}: keyboard focus stays visible after middle and leading context expansion.`);
 	} finally {
 		await page.close();
 	}
+}
+
+async function focusedPosition(page, region) {
+	// Let Pierre apply its scroll anchor after replacing the separator.
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+	return region.locator('diffs-container').evaluate((host) => {
+		const focused = host.shadowRoot.activeElement;
+		let scroller = host.parentElement;
+		while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+		const view = scroller.getBoundingClientRect();
+		const rect = focused?.getBoundingClientRect();
+		return { line: focused?.dataset.line, action: focused?.getAttribute('aria-label'), top: rect && rect.top - view.top, bottom: rect && rect.bottom - view.top, view: view.height };
+	});
+}
+
+function assertInView(position, label) {
+	assert.ok(position.top >= 32 && position.bottom <= position.view, `${label} should fit below the sticky header: ${JSON.stringify(position)}`);
 }
 
 check().catch((error) => {
