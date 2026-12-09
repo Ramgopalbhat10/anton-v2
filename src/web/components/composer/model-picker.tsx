@@ -122,6 +122,7 @@ export const ModelPicker = memo(function ModelPicker({
 	const models = useModels();
 	const [open, setOpen] = useState(false);
 	const [openCount, setOpenCount] = useState(0);
+	const [Body, setBody] = useState<BodyComponent>(() => LazyModelPickerBody);
 	const memoryRef = useRef<PickerMemory>({
 		query: '',
 		filters: new Set<Filter>(),
@@ -132,9 +133,14 @@ export const ModelPicker = memo(function ModelPicker({
 	const onKeyDownRef = useRef<((event: KeyboardEvent) => void) | null>(null);
 	const close = useCallback(() => setOpen(false), []);
 	const handleOpenChange = useCallback((next: boolean) => {
-		if (next) void loadModelPickerBody();
 		setOpen(next);
-		if (next) setOpenCount((count) => count + 1);
+		if (next) {
+			// Keep the body type for this opening so settling the import cannot remount an active slider or menu.
+			const body = resolvedBody ?? LazyModelPickerBody;
+			setBody(() => body);
+			setOpenCount((count) => count + 1);
+			void loadModelPickerBody();
+		}
 	}, []);
 
 	const catalog = useMemo(() => (only ? (models.data?.models ?? EMPTY_MODELS).filter(only) : (models.data?.models ?? EMPTY_MODELS)), [models.data, only]);
@@ -149,8 +155,6 @@ export const ModelPicker = memo(function ModelPicker({
 	const triggerLabel = shown
 		? `${label}: ${shown.name}${effort && selected?.reasoning.length ? `, reasoning ${REASONING_LABEL[reasoning]}` : ''}`
 		: label;
-
-	const Body = resolvedBody ?? LazyModelPickerBody;
 
 	return (
 		<PopoverPrimitive.Root open={open} onOpenChange={handleOpenChange}>

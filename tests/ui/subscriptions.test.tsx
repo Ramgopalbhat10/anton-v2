@@ -842,13 +842,19 @@ describe('Model picker', () => {
 	it('maps slider steps to the selected model’s effort levels and starts at its default', async () => {
 		openPicker({ model: gpt.id, reasoning: null });
 		const effort = await screen.findByRole('slider', { name: 'Thinking' });
+		const ticks = () => [...effort.parentElement!.querySelectorAll<HTMLElement>('.model-effort-tick')].map((tick) => tick.style.left);
 		expect(effort.getAttribute('max')).toBe('4');
+		expect(ticks()).toEqual(['0%', '25%', '50%', '75%', '100%']);
 		expect(effort.getAttribute('aria-valuetext')).toBe('Med');
+		effort.focus();
+		expect(fireEvent.keyDown(effort, { key: 'ArrowUp' })).toBe(true);
+		expect(fireEvent.keyDown(effort, { key: 'ArrowDown' })).toBe(true);
 		fireEvent.change(effort, { target: { value: '4' } });
 		expect(effort.getAttribute('aria-valuetext')).toBe('Max');
 
 		await userEvent.click(screen.getByRole('option', { name: /Fast/ }));
 		expect(effort.getAttribute('max')).toBe('2');
+		expect(ticks()).toEqual(['0%', '50%', '100%']);
 		expect(effort.getAttribute('aria-valuetext')).toBe('Low');
 		fireEvent.change(effort, { target: { value: '0' } });
 		expect(effort.getAttribute('aria-valuetext')).toBe('Off');
@@ -863,6 +869,7 @@ describe('Model picker', () => {
 		const effort = await screen.findByRole<HTMLInputElement>('slider', { name: 'Thinking' });
 		expect(effort.disabled).toBe(true);
 		expect(effort.max).toBe('0');
+		expect(effort.parentElement!.querySelector('.model-effort-tick')).toBeNull();
 		expect(effort.getAttribute('aria-valuetext')).toBe('High');
 
 		await userEvent.click(screen.getByRole('option', { name: /Plain model/ }));

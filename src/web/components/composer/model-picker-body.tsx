@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, Check, Pin, Search, SlidersHorizontal, X, Zap } from '@/lib/icons';
-import { type CSSProperties, type KeyboardEvent, memo, type MutableRefObject, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, memo, type MutableRefObject, type PointerEvent, type ReactNode, startTransition, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Count, StatusDot } from '@/components/kit/instrument';
 import { EmptyLine, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -152,16 +152,79 @@ const ModelRow = memo(function ModelRow({
 	);
 });
 
-function EffortTrack({ model, value, onChange }: { model: ModelInfo; value: Reasoning; onChange: (level: Reasoning) => void }) {
+function EffortTrack({ open, model, value, onChange }: { open: boolean; model: ModelInfo; value: Reasoning; onChange: (level: Reasoning) => void }) {
 	const id = useId();
+	const input = useRef<HTMLInputElement>(null);
+	const hitArea = useRef<HTMLSpanElement>(null);
+	const fill = useRef<HTMLSpanElement>(null);
+	const thumb = useRef<HTMLSpanElement>(null);
+	const drag = useRef<{ id: number; start: number; travel: number } | null>(null);
 	const levels = model.reasoning;
 	const chosen = Math.max(0, levels.indexOf(value));
 	const max = levels.length - 1;
 	const fixed = max === 0;
 	const label = REASONING_LABEL[levels[chosen]];
 
+	function paint(position?: number) {
+		for (const layer of [fill.current, thumb.current]) {
+			if (position === undefined) layer?.style.removeProperty('--effort-drag-position');
+			else layer?.style.setProperty('--effort-drag-position', String(position));
+		}
+	}
+
+	// Radix leaves the picker mounted during its exit animation.
+	useLayoutEffect(() => {
+		if (input.current) delete input.current.dataset.settling;
+		const target = hitArea.current;
+		const active = drag.current;
+		drag.current = null;
+		if (active && target?.hasPointerCapture(active.id)) target.releasePointerCapture(active.id);
+		paint();
+	}, [open, model.id, max]);
+
+	function startDrag(event: PointerEvent<HTMLSpanElement>) {
+		const node = input.current;
+		if (!open || fixed || event.button !== 0 || !event.isPrimary || drag.current || !thumb.current || !node) return;
+		const target = event.currentTarget;
+		const track = target.getBoundingClientRect();
+		const handle = thumb.current.getBoundingClientRect();
+		const travel = handle.width;
+		if (travel <= 0) return;
+		event.preventDefault();
+		const thumbWidth = track.width - travel;
+		const grab = event.clientX - handle.left;
+		const offset = grab >= 0 && grab <= thumbWidth ? grab : thumbWidth / 2;
+		drag.current = { id: event.pointerId, start: track.left + offset, travel };
+		node.focus({ preventScroll: true });
+		target.setPointerCapture(event.pointerId);
+		delete node.dataset.settling;
+		// Grabbing a settling thumb starts from the position that's actually on screen.
+		paint((handle.left - track.left) / travel);
+	}
+
+	function positionAt(x: number, { start, travel }: NonNullable<typeof drag.current>) {
+		return Math.max(0, Math.min(1, (x - start) / travel));
+	}
+
+	function moveDrag(event: PointerEvent<HTMLSpanElement>) {
+		const active = drag.current;
+		if (active?.id === event.pointerId) paint(positionAt(event.clientX, active));
+	}
+
+	function finishDrag(event: PointerEvent<HTMLSpanElement>, commit: boolean) {
+		const active = drag.current;
+		if (active?.id !== event.pointerId) return;
+		drag.current = null;
+		if (input.current) input.current.dataset.settling = '';
+		paint();
+		if (commit) {
+			const snapped = Math.round(positionAt(event.clientX, active) * max);
+			if (snapped !== chosen) onChange(levels[snapped]);
+		}
+	}
+
 	return (
-		<div className="flex flex-col gap-1.5 px-3 pt-2 pb-3">
+		<div className="flex flex-col gap-1 px-3 pt-1 pb-2">
 			<div className="flex items-baseline justify-between gap-2 text-small leading-snug">
 				<label htmlFor={id} className="text-(--text-3)" title={fixed ? undefined : 'Higher thinking can be slower and cost more'}>
 					Thinking
@@ -171,22 +234,41 @@ function EffortTrack({ model, value, onChange }: { model: ModelInfo; value: Reas
 					{label}
 				</span>
 			</div>
-			<div className="model-effort" data-fixed={fixed || undefined} style={{ '--effort-position': fixed ? 0 : chosen / max } as CSSProperties}>
-				<span aria-hidden className="model-effort-rail">
-					<span className="model-effort-fill" />
-				</span>
+			<div className="model-effort" data-fixed={fixed || undefined} dir="ltr" style={{ '--effort-position': fixed ? 0 : chosen / max } as CSSProperties}>
 				<input
+					ref={input}
 					id={id}
 					type="range"
 					min={0}
 					max={max}
 					value={chosen}
 					aria-valuetext={label}
-					disabled={fixed}
+					disabled={fixed || !open}
 					onChange={(event) => {
+						delete event.currentTarget.dataset.settling;
 						const next = levels[event.currentTarget.valueAsNumber];
 						if (!fixed && next) onChange(next);
 					}}
+				/>
+				<span aria-hidden className="model-effort-rail">
+					<span ref={fill} className="model-effort-fill" />
+					{!fixed ? <span className="model-effort-ticks">
+						{levels.map((level, index) => <span key={level} className="model-effort-tick" style={{ left: `${index / max * 100}%` }} />)}
+					</span> : null}
+				</span>
+				<span aria-hidden ref={thumb} className="model-effort-thumb-motion">
+					<span className="model-effort-thumb" />
+				</span>
+				{/* The native range keeps keyboard and AT semantics without quantizing pointer motion. */}
+				<span
+					aria-hidden
+					ref={hitArea}
+					className="model-effort-hit"
+					onPointerDown={startDrag}
+					onPointerMove={moveDrag}
+					onPointerUp={(event) => finishDrag(event, true)}
+					onPointerCancel={(event) => finishDrag(event, false)}
+					onLostPointerCapture={(event) => finishDrag(event, false)}
 				/>
 			</div>
 		</div>
@@ -828,7 +910,7 @@ export function ModelPickerBody({
 			{hasModelOptions || effortModel ? (
 				<div className="flex shrink-0 flex-col border-t border-(--line)">
 					{hasModelOptions ? <ModelOptionsRow options={options} note={selected !== options.base ? selected?.description : undefined} onChange={choose} /> : null}
-					{effortModel ? <EffortTrack model={effortModel} value={reasoning} onChange={(level) => onChange({ reasoning: level })} /> : null}
+					{effortModel ? <EffortTrack open={open} model={effortModel} value={reasoning} onChange={(level) => onChange({ reasoning: level })} /> : null}
 				</div>
 			) : null}
 		</>
