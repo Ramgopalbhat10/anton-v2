@@ -55,6 +55,39 @@ async function checkDrag(page, slider, changes) {
 	await page.waitForFunction(() => document.querySelector('input[type="range"][aria-valuetext="High"]'));
 }
 
+async function checkEscapeCancelsDrag(page, slider, changes) {
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	const thumb = slider.locator('..').locator('.model-effort-thumb');
+	const hitArea = slider.locator('..').locator('.model-effort-hit');
+	const track = await slider.boundingBox();
+	const handle = await thumb.boundingBox();
+	const y = track.y + track.height / 2;
+	await hitArea.evaluate((node) => {
+		node.addEventListener('pointerdown', (event) => { node.dataset.testPointer = String(event.pointerId); }, { once: true });
+	});
+	const hasCapture = () => hitArea.evaluate((node) => node.hasPointerCapture(Number(node.dataset.testPointer)));
+	await page.mouse.move(handle.x + handle.width / 2, y);
+	await page.mouse.down();
+	await page.mouse.move(track.x + track.width - handle.width / 2, y);
+	assert(await hasCapture(), 'The active drag captures the pointer');
+	const trigger = page.getByRole('button', { name: /^Model and reasoning/ });
+	await page.keyboard.press('Escape');
+	const stillCaptured = await hasCapture();
+	await page.mouse.up();
+	await slider.waitFor({ state: 'detached' });
+	assert.deepEqual(changes, [], 'Releasing during the exit animation does not persist the previewed effort');
+	assert.equal(stillCaptured, false, 'Closing releases capture before the pointer is lifted');
+	assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+	assert(await trigger.evaluate((node) => node === document.activeElement), 'Escape restores focus to the model picker trigger');
+	await trigger.click();
+	await slider.waitFor();
+	assert.equal(await slider.getAttribute('aria-valuetext'), 'Off', 'Reopening shows the unchanged effort');
+	await slider.evaluate(async (node) => {
+		const picker = node.closest('[role="dialog"]');
+		await Promise.all(picker.getAnimations().map((animation) => animation.finished));
+	});
+}
+
 // Run against ui:fixture: node scripts/ui/thinking-slider-contrast.cjs <url>.
 async function check() {
 	const url = process.argv[2];
@@ -68,8 +101,8 @@ async function check() {
 			await page.route('**/api/sessions/perf-task', async (route) => {
 				if (route.request().method() !== 'PATCH') return route.continue();
 				const change = route.request().postDataJSON();
-				const response = await route.fetch();
 				changes.push(change.reasoning);
+				const response = await route.fetch();
 				await route.fulfill({ response, json: { ...await response.json(), ...change } });
 			});
 			await page.route('**/api/models', async (route) => {
@@ -116,7 +149,10 @@ async function check() {
 			if (rail < 3) failures.push(`${colorScheme} rail below 3:1`);
 			if (railInterior < 3) failures.push(`${colorScheme} rail below 3:1 against its interior`);
 			if (focus < 3) failures.push(`${colorScheme} focus below 3:1`);
-			if (colorScheme === 'dark') await checkDrag(page, slider, changes);
+			if (colorScheme === 'dark') {
+				await checkEscapeCancelsDrag(page, slider, changes);
+				await checkDrag(page, slider, changes);
+			}
 			await page.close();
 		}
 		assert.deepEqual(failures, []);

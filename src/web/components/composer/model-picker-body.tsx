@@ -152,7 +152,7 @@ const ModelRow = memo(function ModelRow({
 	);
 });
 
-function EffortTrack({ model, value, onChange }: { model: ModelInfo; value: Reasoning; onChange: (level: Reasoning) => void }) {
+function EffortTrack({ open, model, value, onChange }: { open: boolean; model: ModelInfo; value: Reasoning; onChange: (level: Reasoning) => void }) {
 	const id = useId();
 	const input = useRef<HTMLInputElement>(null);
 	const hitArea = useRef<HTMLSpanElement>(null);
@@ -172,6 +172,7 @@ function EffortTrack({ model, value, onChange }: { model: ModelInfo; value: Reas
 		}
 	}
 
+	// Radix leaves the picker mounted during its exit animation.
 	useLayoutEffect(() => {
 		if (input.current) delete input.current.dataset.settling;
 		const target = hitArea.current;
@@ -179,11 +180,11 @@ function EffortTrack({ model, value, onChange }: { model: ModelInfo; value: Reas
 		drag.current = null;
 		if (active && target?.hasPointerCapture(active.id)) target.releasePointerCapture(active.id);
 		paint();
-	}, [model.id, max]);
+	}, [open, model.id, max]);
 
 	function startDrag(event: PointerEvent<HTMLSpanElement>) {
 		const node = input.current;
-		if (fixed || event.button !== 0 || !event.isPrimary || drag.current || !thumb.current || !node) return;
+		if (!open || fixed || event.button !== 0 || !event.isPrimary || drag.current || !thumb.current || !node) return;
 		const target = event.currentTarget;
 		const track = target.getBoundingClientRect();
 		const handle = thumb.current.getBoundingClientRect();
@@ -242,7 +243,7 @@ function EffortTrack({ model, value, onChange }: { model: ModelInfo; value: Reas
 					max={max}
 					value={chosen}
 					aria-valuetext={label}
-					disabled={fixed}
+					disabled={fixed || !open}
 					onChange={(event) => {
 						delete event.currentTarget.dataset.settling;
 						const next = levels[event.currentTarget.valueAsNumber];
@@ -909,7 +910,7 @@ export function ModelPickerBody({
 			{hasModelOptions || effortModel ? (
 				<div className="flex shrink-0 flex-col border-t border-(--line)">
 					{hasModelOptions ? <ModelOptionsRow options={options} note={selected !== options.base ? selected?.description : undefined} onChange={choose} /> : null}
-					{effortModel ? <EffortTrack model={effortModel} value={reasoning} onChange={(level) => onChange({ reasoning: level })} /> : null}
+					{effortModel ? <EffortTrack open={open} model={effortModel} value={reasoning} onChange={(level) => onChange({ reasoning: level })} /> : null}
 				</div>
 			) : null}
 		</>
