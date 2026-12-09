@@ -166,7 +166,7 @@ export const ANTON_DIFF_LIST_UNSAFE_CSS = `${ANTON_DIFF_UNSAFE_CSS}
 
 export const DIFF_CONTEXT_STEP = 5;
 
-const contextFocus = new WeakMap<HTMLElement, { button: HTMLButtonElement; gap: string; firstLine: number }>();
+const contextFocus = new WeakMap<HTMLElement, { button: HTMLButtonElement; gap: string; line: number; hunkLine: number }>();
 const CONTEXT_ROW = '[data-gutter]:not([data-additions] *) [data-separator="line-info"][data-expand-index] [data-separator-wrapper]';
 
 /** Keep Pierre's delegated expansion, but give its shadow DOM controls real keyboard buttons and horizontal labels. */
@@ -216,9 +216,13 @@ export function prepareDiffContextControls(host: HTMLElement): void {
 				button.append(text);
 				button.addEventListener('click', (event) => {
 					if (event.detail !== 0 || root.activeElement !== button) return;
-					let previous = gap.previousElementSibling;
-					while (previous && !previous.hasAttribute('data-column-number')) previous = previous.previousElementSibling;
-					contextFocus.set(host, { button, gap: gap.dataset.expandIndex!, firstLine: Number(previous?.getAttribute('data-column-number') ?? 0) + 1 });
+					// With leading context, Pierre anchors the viewport to the hunk below the gap, not the top of the file.
+					const leading = gap.hasAttribute('data-separator-first');
+					const sibling = leading ? 'nextElementSibling' : 'previousElementSibling';
+					let adjacent = gap[sibling];
+					while (adjacent && !adjacent.hasAttribute('data-column-number')) adjacent = adjacent[sibling];
+					const hunkLine = Number(adjacent?.getAttribute('data-column-number') ?? 0);
+					contextFocus.set(host, { button, gap: gap.dataset.expandIndex!, line: leading ? hunkLine - 1 : hunkLine + 1, hunkLine });
 				});
 				button.addEventListener('blur', (event) => {
 					if (event.relatedTarget && contextFocus.get(host)?.button === button) contextFocus.delete(host);
@@ -231,7 +235,7 @@ export function prepareDiffContextControls(host: HTMLElement): void {
 	const previous = contextFocus.get(host);
 	if (!previous || previous.button.isConnected) return;
 	contextFocus.delete(host);
-	// A rebuilt gap loses native focus; keep it on the same action or the first revealed line.
+	// A rebuilt gap loses native focus; keep it on the same action or the revealed line nearest the hunk.
 	if (document.activeElement !== document.body) return;
 	const gap = root.querySelector(`[data-expand-index="${previous.gap}"] [data-anton-context]`);
 	const action = previous.button.hasAttribute('data-expand-up') ? 'data-expand-up' : previous.button.hasAttribute('data-expand-down') ? 'data-expand-down' : 'data-expand-all-button';
@@ -241,8 +245,8 @@ export function prepareDiffContextControls(host: HTMLElement): void {
 		contextFocus.set(host, { ...previous, button: replacement });
 		return;
 	}
-	const line = root.querySelector<HTMLElement>(`[data-line="${previous.firstLine}"][data-line-type="context-expanded"]`)
-		?? root.querySelector<HTMLElement>(`[data-line="${previous.firstLine - 1}"]`);
+	const line = root.querySelector<HTMLElement>(`[data-line="${previous.line}"][data-line-type="context-expanded"]`)
+		?? root.querySelector<HTMLElement>(`[data-line="${previous.hunkLine}"]`);
 	if (line) {
 		line.tabIndex = -1;
 		line.focus({ preventScroll: true });

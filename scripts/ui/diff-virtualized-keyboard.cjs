@@ -83,8 +83,55 @@ async function check() {
 		assert.ok(box && box.height > 0 && box.y >= 0 && box.y + box.height <= 900, `Expected visible composer box, got ${JSON.stringify(box)}`);
 		assert.deepEqual(errors, [], `Browser errors detected: ${errors.join('; ')}`);
 		console.log(`Virtualized diff keyboard End+Enter passed (initial mounted=${initialState.mountedCount}, composer y=${Math.round(box.y)}).`);
+		await page.close();
+		for (const [diffStyle, overflow] of [['split', 'scroll'], ['unified', 'wrap']]) {
+			await checkLeadingContext(browser, url, diffStyle, overflow);
+		}
 	} finally {
 		await browser.close();
+	}
+}
+
+async function checkLeadingContext(browser, url, diffStyle, overflow) {
+	const path = 'src/leading-context.ts';
+	const oldLines = Array.from({ length: 1000 }, (_, i) => `export const line${i + 1} = 0;`);
+	const newLines = oldLines.slice();
+	const hunks = [100, 500, 900].flatMap((i) => {
+		newLines[i] = `export const line${i + 1} = 1;`;
+		return [`@@ -${i - 3},9 +${i - 3},9 @@`, ...oldLines.slice(i - 4, i).map((line) => ` ${line}`), `-${oldLines[i]}`, `+${newLines[i]}`, ...oldLines.slice(i + 1, i + 5).map((line) => ` ${line}`)];
+	});
+	const patch = [`diff --git a/${path} b/${path}`, 'index 1111111..2222222 100644', `--- a/${path}`, `+++ b/${path}`, ...hunks, ''].join('\n');
+	const page = await browser.newPage({ viewport: { width: 1840, height: 490 }, reducedMotion: 'reduce' });
+	try {
+		await page.addInitScript((prefs) => {
+			localStorage.setItem('anton.workspace-width', '1200');
+			localStorage.setItem('anton.diff.prefs', JSON.stringify(prefs));
+		}, { diffStyle, overflow });
+		await page.route('**/api/sessions/perf-task/changes*', (route) => route.fulfill({ json: { source: 'live', branch: 'anton/perf', baseBranch: 'main', patch, log: [] } }));
+		await page.route('**/api/sessions/perf-task/diff-files?*', (route) => route.fulfill({ json: { oldText: [...oldLines, ''].join('\n'), newText: [...newLines, ''].join('\n') } }));
+		await page.goto(new URL('/agents/perf-task?turns=0&panel=Changes', url).href);
+		const region = page.getByRole('region', { name: new RegExp(`Diff for ${path}`) });
+		await region.locator(`pre[data-diff-type="${diffStyle === 'split' ? 'split' : 'single'}"][data-overflow="${overflow}"]`).waitFor();
+		const all = region.getByRole('button', { name: 'Show all 96 unchanged lines' });
+		await all.focus();
+		await page.keyboard.press('Enter');
+		await all.waitFor({ state: 'detached' });
+		await page.waitForFunction(() => Boolean(document.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line="96"][data-line-type="context-expanded"]')));
+		// Let Pierre apply its scroll anchor after replacing the leading separator.
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		const position = await region.locator('diffs-container').evaluate((host) => {
+			const focused = host.shadowRoot.activeElement;
+			let scroller = host.parentElement;
+			while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+			const view = scroller.getBoundingClientRect();
+			const rect = focused?.getBoundingClientRect();
+			return { line: focused?.dataset.line, top: rect && rect.top - view.top, bottom: rect && rect.bottom - view.top, view: view.height };
+		});
+		assert.equal(position.line, '96', `${diffStyle}: focus goes to the revealed line next to the hunk: ${JSON.stringify(position)}`);
+		assert.ok(position.top >= 32 && position.bottom <= position.view, `${diffStyle}: focus is visible below the sticky header: ${JSON.stringify(position)}`);
+		console.log(`${diffStyle}/${overflow}: keyboard focus remains visible on line ${position.line}.`);
+	} finally {
+		await page.close();
 	}
 }
 
