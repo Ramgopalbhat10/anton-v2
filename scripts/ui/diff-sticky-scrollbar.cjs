@@ -3,7 +3,7 @@ const { chromium } = require('playwright-core');
 
 // Run against ui:fixture: node scripts/ui/diff-sticky-scrollbar.cjs <url>. Checks the sideways scrollbar DiffList pins to
 // the bottom of the view: it sticks while a long file runs past the view; in split view with columns of unequal width,
-// whichever is wider, it stays where it is put; and it is a named, keyboard-scrollable region.
+// whichever is wider, its native thumb tracks the pointer without feedback; and it is a named, keyboard-scrollable region.
 async function check() {
 	const url = process.argv[2];
 	assert(url, 'Pass the running UI fixture URL');
@@ -21,7 +21,9 @@ async function check() {
 		await checkKeyboard(browser, url);
 		for (const [removed, added] of [[600, 300], [300, 600]]) {
 			for (const share of [null, 0.9]) await checkHandoff(browser, url, removed, added, share);
+			await checkDrag(browser, url, removed, added);
 		}
+		await checkVirtualizedWidth(browser, url);
 	} finally {
 		await browser.close();
 	}
@@ -161,6 +163,90 @@ async function checkHandoff(browser, url, removed, added, share) {
 		);
 		assert.deepEqual(errors, [], `Browser errors detected: ${errors.join('; ')}`);
 		console.log(`${label}: bar at ${Math.round(after.bar)} of ${after.barRange}, columns ${after.columns.map(Math.round).join('/')}.`);
+	} finally {
+		await page.close();
+	}
+}
+
+async function checkDrag(browser, url, removed, added) {
+	const label = `native drag, removed ${removed}, added ${added}`;
+	const { page, bar, errors } = await openDiff(browser, url, widePatch(removed, added));
+	try {
+		const { x, y, width, barRange } = await bar.evaluate((element) => {
+			const rect = element.getBoundingClientRect();
+			// Browser-driven thumb moves do not call this JS setter. A write here is a sync echo.
+			const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft');
+			element.thumbWrites = [];
+			Object.defineProperty(element, 'scrollLeft', {
+				get,
+				set(left) {
+					this.thumbWrites.push({ from: get.call(this), to: left });
+					set.call(this, left);
+				},
+			});
+			return { x: rect.left + 32, y: rect.bottom - 5, width: element.clientWidth, barRange: element.scrollWidth - element.clientWidth };
+		});
+		const position = () => bar.evaluate((element) => {
+			const columns = [...element.parentElement.querySelector('diffs-container').shadowRoot.querySelectorAll('[data-code]')];
+			return { bar: element.scrollLeft, columns: columns.map((column) => column.scrollLeft), ranges: columns.map((column) => column.scrollWidth - column.clientWidth), writes: element.thumbWrites };
+		});
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		for (const share of [0.2, 0.8, 0.4, 0.7]) {
+			const travel = width * barRange / (width + barRange);
+			await page.mouse.move(x + travel * share, y, { steps: 8 });
+			await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+			const state = await position();
+			assert.ok(Math.abs(state.bar / barRange - share) < 0.05, `${label}: thumb did not follow pointer to ${share}: ${JSON.stringify(state)}`);
+			const offset = state.bar * Math.max(...state.ranges) / barRange;
+			assert.ok(state.columns.every((left, i) => Math.abs(left - Math.min(offset, state.ranges[i])) <= 1), `${label}: code did not follow thumb: ${JSON.stringify(state)}`);
+		}
+		await page.mouse.up();
+		const state = await position();
+		assert.deepEqual(state.writes, [], `${label}: column scroll events wrote back to the thumb`);
+
+		// Start scrolling the narrower column before Pierre's previous wide-column scroll lock can expire.
+		const rightAfter = await bar.evaluate(async (element, narrowIndex) => {
+			const columns = [...element.parentElement.querySelector('diffs-container').shadowRoot.querySelectorAll('[data-code]')];
+			const narrow = columns[narrowIndex];
+			const target = narrow.scrollLeft - 250;
+			narrow.scrollLeft = target;
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			return { target, columns: columns.map((column) => column.scrollLeft), bar: element.scrollLeft };
+		}, removed < added ? 0 : 1);
+		assert.ok(rightAfter.columns.every((left) => Math.abs(left - rightAfter.target) <= 1), `${label}: scroll handoff to the narrower column was dropped: ${JSON.stringify(rightAfter)}`);
+		assert.ok(Math.abs(rightAfter.bar - rightAfter.target * barRange / Math.max(...state.ranges)) <= 1, `${label}: thumb did not follow column scroll: ${JSON.stringify(rightAfter)}`);
+		assert.deepEqual(errors, [], `Browser errors detected: ${errors.join('; ')}`);
+		console.log(`${label}: thumb tracked throughout the drag and followed the column after release.`);
+	} finally {
+		await page.close();
+	}
+}
+
+async function checkVirtualizedWidth(browser, url) {
+	const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+	try {
+		await page.addInitScript(() => localStorage.setItem('anton.diff.prefs', JSON.stringify({ diffStyle: 'unified' })));
+		const lines = Array.from({ length: 2000 }, (_, i) => i === 1999 ? `+const last = '${'x'.repeat(600)}';` : ` const line${i + 1} = 0;`);
+		const patch = ['diff --git a/src/wide.ts b/src/wide.ts', '--- a/src/wide.ts', '+++ b/src/wide.ts', '@@ -1,1999 +1,2000 @@', ...lines, ''].join('\n');
+		await page.route('**/api/sessions/perf-task/changes*', (route) => route.fulfill({ json: { source: 'live', branch: 'anton/perf', baseBranch: 'main', patch, log: [] } }));
+		await page.goto(new URL('/agents/perf-task?turns=0&panel=Changes', url).href);
+		const diff = page.getByRole('region', { name: /^Diff for src\/wide\.ts/ });
+		const bar = page.getByRole('region', { name: 'Scroll src/wide.ts sideways' });
+		await diff.locator('[data-line="1"]').waitFor();
+		assert.equal(await bar.isVisible(), false, 'No scrollbar before the wide virtualized line is mounted');
+		await diff.focus();
+		await page.keyboard.press('End');
+		await bar.waitFor({ state: 'visible' });
+		await bar.focus();
+		await page.keyboard.press('ArrowRight');
+		await bar.evaluate((element) => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		const position = await bar.evaluate((element) => ({ bar: element.scrollLeft, code: element.parentElement.querySelector('diffs-container').shadowRoot.querySelector('[data-code]').scrollLeft }));
+		assert.ok(position.bar > 0 && position.code > 0, `Expected visible wide line to scroll: ${JSON.stringify(position)}`);
+		await page.getByRole('button', { name: 'Diff display options' }).click();
+		await page.getByRole('menuitem', { name: 'Wrap lines' }).click();
+		await bar.waitFor({ state: 'hidden' });
+		console.log('Virtualized stacked diff: bar appears for the wide line, scrolls it, and hides when lines wrap.');
 	} finally {
 		await page.close();
 	}
