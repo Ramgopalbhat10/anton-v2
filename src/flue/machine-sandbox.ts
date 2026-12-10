@@ -3,6 +3,7 @@ import { readMachineFile, writeMachineFile } from '../core/machine-fs.ts';
 import type { Machine } from '../core/ports.ts';
 import { redactor } from '../core/redact.ts';
 import { CommandError, quote, text } from '../core/shell.ts';
+import { withDiscoverySnapshot } from './workspace-discovery.ts';
 
 type ShellOptions = { cwd?: string; env?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal };
 
@@ -20,6 +21,7 @@ export function machineSandbox(
 	secrets: Record<string, string> = {},
 	refusal = 'Plan mode is on: nothing can be changed until the user approves your plan. Call propose_plan instead.',
 	clock: () => string = () => '',
+	options: { discovery?: boolean } = {},
 ): Sandbox {
 	const hide = redactor(secrets);
 	function writable(): void {
@@ -67,5 +69,5 @@ export function machineSandbox(
 			await check(`rm ${flags ? `-${flags} ` : ''}-- ${quote(path)}`);
 		},
 	};
-	return sandboxFromDriver(driver, cwd);
+	return sandboxFromDriver(options.discovery ? withDiscoverySnapshot(driver, machine, cwd) : driver, cwd);
 }

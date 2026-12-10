@@ -211,7 +211,7 @@ test('Coder tells a reply how long it may run, the same on every render, and sen
 });
 
 test('Coder tells a long reply how long it has run, with a command’s result', () => {
-	assert.match(coder('workspace.ts'), /machineSandbox\(machine, repoDir\(machine\), \(\) => !isPlanning\(id\), secrets, undefined, \(\) => elapsedNote\(id\) \+ jobNotice\(id\) \+ checkNotice\(id\)\)/);
+	assert.match(coder('workspace.ts'), /machineSandbox\(machine, repoDir\(machine\), \(\) => !isPlanning\(id\), secrets, undefined, \(\) => elapsedNote\(id\) \+ jobNotice\(id\) \+ checkNotice\(id\), \{ discovery: true \}\)/);
 	assert.match(coder('index.ts'), /startReplyClock\(id\);/);
 });
 

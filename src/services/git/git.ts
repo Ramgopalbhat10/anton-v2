@@ -155,28 +155,39 @@ export async function commitAll(machine: Machine, input: { baseSha: string; mess
 	return Number(out.trim().split('\n').pop());
 }
 
-async function commitAllWithHead(machine: Machine, input: { baseSha: string; message: string }): Promise<{ ahead: number; head: string }> {
-	const lines = (await run(machine, commitScript(input, true), { cwd: repoDir(machine) })).trim().split('\n');
-	return { ahead: Number(lines[lines.length - 2]), head: lines[lines.length - 1] };
-}
+const UNPUSHED = '__anton_unpushed__';
 
-export async function commitAndPush(machine: Machine, host: GitHost, input: { repo: string; branch: string; baseSha: string; message: string }): Promise<string | null> {
-	const [committed, remoteHead] = await Promise.all([
-		commitAllWithHead(machine, input),
-		host.branchHead(input.repo, input.branch),
-	]);
-	if (committed.ahead === 0) return null;
-	const commits = await unpushedCommits(machine, input.baseSha, remoteHead);
-	await host.pushCommits({ repo: input.repo, branch: input.branch, head: committed.head, commits, source: commitSource(machine), remoteHead });
-	return committed.head;
+/**
+ * Commits whatever is uncommitted and lists what the host lacks in one command, as each is a round trip to the machine.
+ * A caller that already asked the host for the branch's head passes it as `remoteHead`.
+ */
+export async function commitAndPush(
+	machine: Machine,
+	host: GitHost,
+	input: { repo: string; branch: string; baseSha: string; message: string; remoteHead?: string | null },
+): Promise<string | null> {
+	const remoteHead = input.remoteHead !== undefined ? input.remoteHead : await host.branchHead(input.repo, input.branch);
+	const out = await run(machine, `${commitScript(input, true)} && printf '%s\\n' ${UNPUSHED} && ${revListCommand(input.baseSha, remoteHead)}`, { cwd: repoDir(machine) });
+	const lines = out.split('\n');
+	const marker = lines.lastIndexOf(UNPUSHED);
+	if (marker < 2) throw new Error(`Unexpected commit output: ${out.trim().slice(-500)}`);
+	const ahead = Number(lines[marker - 2]);
+	const head = lines[marker - 1].trim();
+	if (ahead === 0) return null;
+	const commits = lines.slice(marker + 1).filter(Boolean);
+	await host.pushCommits({ repo: input.repo, branch: input.branch, head, commits, source: commitSource(machine), remoteHead });
+	return head;
 }
 
 const SHA = /^[0-9a-f]{40}$/;
 
-export async function unpushedCommits(machine: Machine, baseSha: string, remoteHead: string | null): Promise<string[]> {
-	const cwd = repoDir(machine);
+function revListCommand(baseSha: string, remoteHead: string | null): string {
 	const exclude = remoteHead !== null && SHA.test(remoteHead) ? ` $(git cat-file -e ${quote(`${remoteHead}^{commit}`)} 2>/dev/null && printf %s ${quote(`^${remoteHead}`)})` : '';
-	const out = await run(machine, `git rev-list --reverse --topo-order HEAD ${quote(`^${baseSha}`)}${exclude}`, { cwd, plain: true });
+	return `git rev-list --reverse --topo-order HEAD ${quote(`^${baseSha}`)}${exclude}`;
+}
+
+export async function unpushedCommits(machine: Machine, baseSha: string, remoteHead: string | null): Promise<string[]> {
+	const out = await run(machine, revListCommand(baseSha, remoteHead), { cwd: repoDir(machine), plain: true });
 	return out.split('\n').filter(Boolean);
 }
 

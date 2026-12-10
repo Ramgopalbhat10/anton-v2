@@ -13,7 +13,7 @@ import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { MergeMethod, PullRequestDetail, PullRequestState } from '../../core/ports.ts';
 import { safeRelativePath } from '../../core/shell.ts';
 import { announce } from '../../core/changes.ts';
-import { decodeDiffText, type DiffFileContents, hostFileOrNull } from '../artifacts/files.ts';
+import { clearCachedChangesView, decodeDiffText, type DiffFileContents, hostFileOrNull } from '../artifacts/files.ts';
 
 const numberOf = (url: string) => Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
 
@@ -42,35 +42,42 @@ export async function openPullRequest(id: string, input: { title: string; body: 
 	if (!session || !project) throw new NotFoundError('Session not found');
 	if (session.review) throw new InvalidInputError("This task reviews someone else's pull request; Anton does not push to it. Describe fixes in the review instead.");
 	const { git } = getProviders();
+	const repo = project.repoFullName;
 	const machine = await machineFor(id);
-	if (session.prUrl && (session.pullRequest?.state === 'merged' || (await git.pullRequestState(session.prUrl).catch(() => null)) === 'merged')) {
-		await setPullRequestState(session.prUrl, 'merged');
+	// Each is a round trip to the host or the machine (about a second each on Modal) and none needs another's answer.
+	const merged = session.prUrl ? (session.pullRequest?.state === 'merged' ? Promise.resolve(true) : git.pullRequestState(session.prUrl).then((state) => state === 'merged', () => false)) : Promise.resolve(false);
+	let [isMerged, conflicted, remoteHead] = await Promise.all([merged, conflictedFiles(machine), git.branchHead(repo, session.branch), settleFetchedBase(id, machine)]);
+	if (isMerged) {
+		await setPullRequestState(session.prUrl!, 'merged');
 		await branchAfterMerge(id, machine);
-		session = (await getSessionRecord(id))!;
+		// The branch and its base moved: what was read above was of the merged pull request's branch.
+		clearCachedChangesView();
+		const moved = (await getSessionRecord(id))!;
+		[conflicted, remoteHead] = await Promise.all([conflictedFiles(machine), git.branchHead(repo, moved.branch), settleFetchedBase(id, machine)]);
 	}
-	const conflicted = await conflictedFiles(machine);
 	if (conflicted.length) throw new InvalidInputError(`Resolve the merge conflicts first, then git add the files: ${conflicted.join(', ')}`);
-	// A base the agent merged in with git of its own is the host's already: only the task's commits past it are sent.
-	await settleFetchedBase(id, machine);
 	session = (await getSessionRecord(id))!;
 	const pushed = await commitAndPush(machine, git, {
-		repo: project.repoFullName,
+		repo,
 		branch: session.branch,
 		baseSha: session.baseSha,
 		message: input.title,
+		remoteHead,
 	});
 	if (!pushed) throw new InvalidInputError('There are no changes to open a pull request with.');
-	await updateSession(id, { pushedSha: pushed });
-	await settleMergedBase(id, machine);
-	const url = await git.openPullRequest({
-		repo: project.repoFullName,
-		head: session.branch,
-		base: session.baseBranch,
-		title: input.title,
-		body: input.body,
-	});
+	const [url] = await Promise.all([
+		git.openPullRequest({
+			repo,
+			head: session.branch,
+			base: session.baseBranch,
+			title: input.title,
+			body: input.body,
+		}),
+		updateSession(id, { pushedSha: pushed }),
+		settleMergedBase(id, machine),
+	]);
 	await updateSession(id, { prUrl: url, pullRequestJson: JSON.stringify({ url, state: 'open', checks: null, runs: [] }) });
-	await recordPullRequest({ url, sessionId: id, repo: project.repoFullName, number: numberOf(url), title: input.title, head: session.branch, base: session.baseBranch, state: 'open' });
+	await recordPullRequest({ url, sessionId: id, repo, number: numberOf(url), title: input.title, head: session.branch, base: session.baseBranch, state: 'open' });
 	announce({ kind: 'task', id, what: 'pr-metadata' });
 	// Its checks start now; the card follows them closely rather than on the next slow round.
 	watchPullRequest(id);
