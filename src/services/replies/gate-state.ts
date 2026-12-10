@@ -1,6 +1,7 @@
 import { isIncognitoId } from '../../core/incognito.ts';
 import { getGateStateRow, saveGateStateRow } from '../../db/gate-state.ts';
 import { logProblem } from '../../core/log.ts';
+import type { Classified } from './small-change.ts';
 
 /*
  * What the checks at a reply's end know of a task, in memory and saved to the task's row after each change, so a reply the
@@ -43,6 +44,8 @@ export type GateState = {
 	/** The change the last bug review before a push was asked for, and whether the reply in hand asked for one (`pre-push-review.ts`). */
 	bugsReviewed?: string;
 	bugsAsked?: boolean;
+	/** How much review the push this reply makes needs (`classifyChange`), set before it and read once by the pull request's review. */
+	reviewClass?: Classified;
 	/** Review comments answered with answer_review_comment this reply, and whether the reply was sent back for the rest. */
 	answered?: string[];
 	answersAsked?: boolean;

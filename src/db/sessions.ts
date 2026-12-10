@@ -1,6 +1,6 @@
 import { asRoute } from '../core/model-route.ts';
 import type { Reasoning } from '../core/ports.ts';
-import type { PullRequestStatus, ReviewOf, SessionRecord, Usage } from '../core/types.ts';
+import type { PullRequestStatus, ReviewOf, ReviewSkip, SessionRecord, Usage } from '../core/types.ts';
 import { announce } from '../core/changes.ts';
 import { appDb } from './client.ts';
 
@@ -49,6 +49,7 @@ function toRecord(row: Row): SessionRecord {
 		lastReply: optional(row.last_reply),
 		reportedState: optional(row.reported_state),
 		review: row.review_json == null ? null : (JSON.parse(String(row.review_json)) as ReviewOf),
+		reviewSkip: row.review_skip_json == null ? null : (JSON.parse(String(row.review_skip_json)) as ReviewSkip),
 		automationId: optional(row.automation_id),
 		runOn: row.run_on === 'host' ? 'host' : 'sandbox',
 	};
@@ -152,7 +153,7 @@ export type NewSession = Pick<SessionRecord, 'id' | 'projectId' | 'title' | 'mod
 
 /** A chat has no repository, and a task whose repository is gone is left out; todos_json and joins_json are kept apart and read on demand. */
 const SESSION_COLUMNS =
-	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input, s.last_input_at, s.asking, s.plan, s.space_id, s.resolved_at, s.stopped_at, s.brief, s.handing_brief, s.last_reply, s.reported_state, s.review_json, s.automation_id, s.run_on';
+	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input, s.last_input_at, s.asking, s.plan, s.space_id, s.resolved_at, s.stopped_at, s.brief, s.handing_brief, s.last_reply, s.reported_state, s.review_json, s.automation_id, s.run_on, s.review_skip_json';
 const SELECT = `SELECT ${SESSION_COLUMNS}, p.repo_full_name AS repo FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE (s.project_id = '' OR p.id IS NOT NULL)`;
 
 export async function insertSession(session: NewSession): Promise<void> {
@@ -266,6 +267,7 @@ const columns = {
 	projectId: 'project_id',
 	baseBranch: 'base_branch',
 	reviewJson: 'review_json',
+	reviewSkipJson: 'review_skip_json',
 	runOn: 'run_on',
 } as const;
 

@@ -82,6 +82,8 @@ export type Session = {
 	handingBrief: string | null;
 	lastReply: string | null;
 	review: ReviewOf | null;
+	/** Why the automatic review left the pull request's head out; cleared when a review of it starts. Missing from older servers. */
+	reviewSkip?: ReviewSkip | null;
 	automationId: string | null;
 	/** `host` is a folder on the server Anton runs on. */
 	runOn: RunOn;
@@ -90,6 +92,9 @@ export type Session = {
 export type RunOn = 'sandbox' | 'host';
 
 /** `trusted`: its author can push to the repo. `reviewedHead`: the head its last review read; `automatic`: started by the repo's review setting. */
+/** `reason` is what Anton shows: the change was styling or docs only, or small and contained (`classifyChange`). */
+export type ReviewSkip = { head: string; reason: string };
+
 export type ReviewOf = { number: number; author: string; trusted: boolean; reviewedHead: string | null; automatic: boolean };
 
 export type PullRequestStatus = {

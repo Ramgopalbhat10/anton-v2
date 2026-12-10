@@ -210,6 +210,24 @@ function ChatMerge({ sessionId, url }: { sessionId: string; url: string }) {
   </div>;
 }
 
+/** Anton left this head out of its automatic review; one tap asks for it anyway. */
+function ReviewSkipped({ sessionId, reason }: { sessionId: string; reason: string }) {
+  const queryClient = useQueryClient();
+  const review = useMutation({
+    mutationFn: () => api.reviewPullRequest(sessionId),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: taskQueries.session(sessionId).queryKey }),
+  });
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-(--line) px-3.5 py-2 text-small text-(--text-3)">
+      <span className="min-w-0 flex-1">Review skipped: {reason}</span>
+      {review.isError ? <span role="alert" className="text-(--bad)">{review.error.message}</span> : null}
+      <Btn size="sm" variant="ghost" disabled={review.isPending || review.isSuccess} onClick={() => review.mutate()}>
+        {review.isSuccess ? 'Review started' : review.isPending ? 'Starting…' : 'Review now'}
+      </Btn>
+    </div>
+  );
+}
+
 export const PullRequestCard = memo(function PullRequestCard({
   sessionId,
   url,
@@ -247,6 +265,7 @@ export const PullRequestCard = memo(function PullRequestCard({
       </a>
       {session.data && !session.data.review && pull?.state === 'open' ? <ChatMerge key={url} sessionId={sessionId} url={url} /> : null}
       </div>
+      {session.data?.reviewSkip && pull?.state === 'open' ? <ReviewSkipped sessionId={sessionId} reason={session.data.reviewSkip.reason} /> : null}
     </div>
   );
 });

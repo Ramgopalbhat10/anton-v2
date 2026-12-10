@@ -8,7 +8,9 @@ const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-pre-push-review-'));
 process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-const { changeGate } = await import('../src/services/replies/gate-state.ts');
+import type { ChangeClass, Classified } from '../src/services/replies/small-change.ts';
+
+const { changeGate, gate } = await import('../src/services/replies/gate-state.ts');
 const { prePushReview, startPrePushReview } = await import('../src/services/replies/pre-push-review.ts');
 const { claimReviewerToolCall, reviewerRan, startReviewerRuns } = await import('../src/services/replies/reviewer-runs.ts');
 const { recordSubagentEvent } = await import('../src/services/tasks/subagent-runs.ts');
@@ -16,12 +18,16 @@ const { recordSubagentEvent } = await import('../src/services/tasks/subagent-run
 const CODE = 'diff --git a/src/sort.ts b/src/sort.ts\n+export function sortBy(keys: string[]) {}\n';
 const DOCS = 'diff --git a/docs/sorting.md b/docs/sorting.md\n+Sorting\ndiff --git a/README.md b/README.md\n+More\n';
 let reviews = true;
-let cosmetic = false;
-const deps = (patch: string | null, from = 'base0123456789abcdef', pushed = false) => ({
-	change: async () => (patch === null ? null : { patch, from, pushed }),
+let cls: ChangeClass = 'contained';
+const classes: string[] = [];
+const deps = (patch: string | null, from = 'base0123456789abcdef', pushed = false, adds = patch ?? '') => ({
+	change: async () => (patch === null ? null : { patch, from, pushed, adds }),
 	reviews: async () => reviews,
 	fixing: async () => ['critical', 'high', 'medium'] as Array<'critical' | 'high' | 'medium' | 'low'>,
-	cosmetic: async () => cosmetic,
+	classify: async (_id: string, read: string): Promise<Classified> => {
+		classes.push(read);
+		return { class: read === DOCS ? 'trivial' : cls, by: 'model', risky: 0 };
+	},
 });
 const queue = (id: string) =>
 	changeGate(id, (state) => {
@@ -61,14 +67,25 @@ test('documentation, a stopped machine and reviews turned off are never held for
 	assert.ok(await prePushReview('b', deps(CODE)));
 });
 
-test('a small change of styling or copy alone is not held for it, and counts as reviewed', async () => {
+test('a Trivial change is not held for it and counts as reviewed; every class is kept for the pull request review', async () => {
 	startPrePushReview('s');
 	queue('s');
-	cosmetic = true;
+	cls = 'trivial';
 	assert.equal(await prePushReview('s', deps(CODE)), null);
-	cosmetic = false;
+	assert.equal(gate('s').reviewClass?.class, 'trivial');
+	cls = 'contained';
 	assert.equal(await prePushReview('s', deps(CODE)), null, 'the same change is not judged again');
 	assert.ok(await prePushReview('s', deps(`${CODE}+more\n`)), 'a change past it is');
+	assert.equal(gate('s').reviewClass?.class, 'contained', 'the pull request review reads the class of what is pushed');
+
+	startPrePushReview('s2');
+	queue('s2');
+	cls = 'risky';
+	classes.length = 0;
+	assert.ok(await prePushReview('s2', deps(`${CODE}+all\n`, 'pushed0123456789', true, `${CODE}+since push\n`)));
+	assert.deepEqual(classes, [`${CODE}+since push\n`], 'after a push, only what this push adds is weighed');
+	assert.equal(gate('s2').reviewClass?.class, 'risky');
+	cls = 'contained';
 });
 
 test('the reviewer subagent runs once a reply, and a reply whose agent already ran it is not asked again', async () => {
@@ -334,22 +351,22 @@ test('aborted prePushReview returns null without invoking checks or recording bu
 
 	const controller = new AbortController();
 	controller.abort();
-	let cosmeticCalls = 0;
+	let classifyCalls = 0;
 	assert.equal(
 		await prePushReview(
 			'aborted-pr',
 			{
 				...deps(CODE),
-				cosmetic: async () => {
-					cosmeticCalls += 1;
-					return false;
+				classify: async () => {
+					classifyCalls += 1;
+					return { class: 'contained', by: 'model', risky: 0 };
 				},
 			},
 			controller.signal,
 		),
 		null,
 	);
-	assert.equal(cosmeticCalls, 0);
+	assert.equal(classifyCalls, 0);
 	assert.equal(gate('aborted-pr').bugsAsked, false);
 
 	const midAbort = new AbortController();
@@ -359,10 +376,10 @@ test('aborted prePushReview returns null without invoking checks or recording bu
 			'aborted-pr',
 			{
 				...deps(CODE),
-				cosmetic: async (_id, _patch, signal) => {
+				classify: async (_id, _patch, _request, signal) => {
 					seenSignal = signal;
 					midAbort.abort();
-					return false;
+					return { class: 'contained', by: 'model', risky: 0 };
 				},
 			},
 			midAbort.signal,

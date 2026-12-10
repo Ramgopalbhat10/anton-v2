@@ -69,6 +69,8 @@ export type Session = {
 	lastReply?: string | null;
 	/** Someone else's pull request (`prUrl`) the task reviews; null for a task doing its own work. */
 	review?: { number: number; author: string; trusted: boolean; reviewedHead: string | null; automatic: boolean } | null;
+	/** Why the automatic review left the pull request's head out, until a review of it starts. */
+	reviewSkip?: { head: string; reason: string } | null;
 	automationId?: string | null;
 };
 

@@ -254,6 +254,8 @@ export const migrations: string[][] = [
 	],
 	// 61: how many times the agent saved each page, for its preview card's version.
 	[`ALTER TABLE pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`],
+	// 62: why the automatic review left a task's pull request head out, shown on its pull request card.
+	[`ALTER TABLE sessions ADD COLUMN review_skip_json TEXT`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

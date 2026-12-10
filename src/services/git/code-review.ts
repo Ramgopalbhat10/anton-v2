@@ -1,12 +1,13 @@
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { Machine, PullRequestComment, PullRequestInfo } from '../../core/ports.ts';
 import { run } from '../../core/shell.ts';
-import type { SessionRecord } from '../../core/types.ts';
+import type { ReviewSkip, SessionRecord } from '../../core/types.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { isWorking } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
-import { decide, hasDecisionModel, yesOf } from '../models/decisions.ts';
+import { changeGate, gate, loadGate } from '../replies/gate-state.ts';
+import { classifyChange, type Classified, skipReason } from '../replies/small-change.ts';
 import { DEFAULT_MAX_REVIEWS } from '../models/general.ts';
 import { repoDir } from './git.ts';
 import { bringCommit, OFFLINE_GIT } from './host-commits.ts';
@@ -131,21 +132,31 @@ function reviewMessage(url: string, baseSha: string, head: string, previous?: st
 	].join('\n');
 }
 
-const CODE_CHANGE = 0.1;
-/** Well inside the decision model's 32k-token window. */
-const MAX_DIFF_CHARS = 60_000;
-
-async function documentationOnly(id: string, url: string): Promise<boolean> {
-	if (!hasDecisionModel()) return false;
-	let budget = MAX_DIFF_CHARS;
-	const files = (await getProviders().git.changedFiles(url)).map((file) => {
-		const change = (file.patch ?? '(no diff shown)').slice(0, Math.max(0, budget));
-		budget -= change.length;
-		return { path: file.path, change };
-	});
-	const code = { type: 'yes-no', instructions: 'Does this change touch code, configuration, build files or dependencies, rather than only documentation?' } as const;
-	const answers = await decide(id, { files }, { code });
-	return (yesOf(answers?.code) ?? 1) <= CODE_CHANGE;
+/**
+ * Why the automatic review leaves this head out, or null to review it. Only a Risky change is reviewed (`classifyChange`):
+ * its own pull request takes the class the pre-push check gave the push, read once; anyone else's, or one with none, is
+ * weighed from its diff, and reviewed when no decision model answers. A file GitHub shows no diff for (too large or binary)
+ * is reviewed.
+ */
+async function notRisky(id: string, url: string, own: boolean): Promise<string | null> {
+	let classified: Classified | undefined;
+	if (own) {
+		await loadGate(id);
+		classified = gate(id).reviewClass;
+		if (classified) {
+			changeGate(id, (state) => {
+				state.reviewClass = undefined;
+			});
+		}
+	}
+	if (!classified) {
+		const files = await getProviders().git.changedFiles(url);
+		if (files.some((file) => file.patch == null)) return null;
+		classified = await classifyChange(id, files.map((file) => `diff --git a/${file.path} b/${file.path}\n${file.patch}`).join('\n'));
+		// Size alone skips only behind the pre-push check; a change nothing has read is reviewed without a model's answer.
+		if (classified.by === 'size') return null;
+	}
+	return classified.class === 'risky' ? null : skipReason(classified);
 }
 
 /** The reasoning the repository's rules give the reviewer subagent for its next review, when they set one. */
@@ -181,7 +192,7 @@ async function startRun(session: SessionRecord & { prUrl: string }, head: string
 	if (rule.gate) void updateGate(session.id, { running: true, head }).catch((error: unknown) => logProblem('warn', 'Could not set the Anton Review status', error, session.id));
 }
 
-/** Automatic requests follow the review rules, skip documentation-only changes and stop after the rules' number of reviews or spend; asking by hand always reviews. */
+/** Automatic requests follow the review rules, review only a Risky change (`notRisky`) and stop after the rules' number of reviews or spend; asking by hand always reviews. */
 export async function requestReview(id: string, { automatic }: { automatic: boolean }): Promise<boolean> {
 	const session = await getSessionRecord(id);
 	if (!session) throw new NotFoundError('Session not found');
@@ -205,12 +216,22 @@ export async function requestReview(id: string, { automatic }: { automatic: bool
 	if (automatic) {
 		const reviews = activity.comments.filter(isAntonReview).length || (session.review?.reviewedHead ? 1 : 0);
 		const prUrl = session.prUrl;
-		if ((await skippedByRule({ ...session, prUrl }, activity, reviews)) || (await documentationOnly(id, prUrl))) {
+		if (await skippedByRule({ ...session, prUrl }, activity, reviews)) {
 			// The head moved on without a review: the status follows the findings still open.
 			void updateGate(id).catch((error: unknown) => logProblem('warn', 'Could not set the Anton Review status', error, id));
 			return false;
 		}
+		const reason = await notRisky(id, prUrl, !session.review).catch((error: unknown) => {
+			logProblem('warn', 'Could not weigh the change for review', error, id);
+			return null;
+		});
+		if (reason) {
+			await updateSession(id, { reviewSkipJson: JSON.stringify({ head: activity.headSha, reason } satisfies ReviewSkip) });
+			void updateGate(id).catch((error: unknown) => logProblem('warn', 'Could not set the Anton Review status', error, id));
+			return false;
+		}
 	}
+	if (session.reviewSkip) await updateSession(id, { reviewSkipJson: null });
 	reviewing.set(id, activity.headSha);
 	// Asking for a review by hand after a stop is the user's next move: the task is working again.
 	if (session.stoppedAt) await updateSession(id, { stoppedAt: null });

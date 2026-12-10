@@ -56,4 +56,18 @@ describe('pull request reply card', () => {
 		expect(screen.queryByText('wrong → main')).toBeNull();
 	});
 
+	it('shows why the automatic review was skipped, with a way to ask for it, while the PR is open', () => {
+		const url = 'https://github.com/acme/demo/pull/42';
+		const reviewSkip = { head: 'abc123', reason: 'styling, copy or docs only' };
+		const { unmount } = renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Fix" />, [
+			[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'open', checks: 'passed', runs: [] }, reviewSkip })],
+		]);
+		expect(screen.getByText('Review skipped: styling, copy or docs only')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Review now' })).toBeTruthy();
+		unmount();
+		renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Fix" />, [
+			[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'merged', checks: null, runs: [] }, reviewSkip })],
+		]);
+		expect(screen.queryByText(/Review skipped/)).toBeNull();
+	});
 });
