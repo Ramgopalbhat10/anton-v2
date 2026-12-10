@@ -4,11 +4,10 @@ import { changesView } from '../artifacts/files.ts';
 import { settleFetchedBase } from '../git/base-merge.ts';
 import { generalSettings } from '../models/general.ts';
 import { liveMachine } from '../sandbox/workspace.ts';
-import { patchFiles } from './finish-review.ts';
 import { changeGate, gate, loadGate } from './gate-state.ts';
 import { reviewerRan, startReviewerRuns } from './reviewer-runs.ts';
 import { answersPrComments } from '../../core/review-follow-up.ts';
-import { cosmeticChange } from './small-change.ts';
+import { classifyChange, type Classified } from './small-change.ts';
 import { DEFAULT_FIX_SEVERITIES, SEVERITIES, type Severity } from '../../core/findings.ts';
 
 /*
@@ -19,18 +18,16 @@ import { DEFAULT_FIX_SEVERITIES, SEVERITIES, type Severity } from '../../core/fi
  * commits since, so a fix is checked for what it breaks without the whole change read again.
  */
 
-/** Documentation alone is not reviewed after a push either (`documentationOnly` in code-review.ts). */
-const PROSE = /(?:^|\/)docs?\/|\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
-
-/** The task's whole change, and where the review starts: the commit last pushed when the sandbox has it, else the task's base. */
-type Change = { patch: string; from: string; pushed: boolean };
+/** The task's whole change, where the review starts (the commit last pushed when the sandbox has it, else the task's base), and what this push adds. */
+type Change = { patch: string; from: string; pushed: boolean; adds: string };
 
 type Deps = {
 	change: (id: string) => Promise<Change | null>;
 	reviews: () => Promise<boolean>;
 	/** Settings › General › Fix on its own: the severities the agent fixes in this reply; the rest stay open for the user. */
 	fixing: () => Promise<Severity[]>;
-	cosmetic: (id: string, patch: string, signal?: AbortSignal) => Promise<boolean>;
+	/** How much review what this push adds needs (`small-change.ts`); the pull request's review reads the answer. */
+	classify: (id: string, patch: string, request?: string, signal?: AbortSignal) => Promise<Classified>;
 };
 
 /** Null without a running machine, which is never started for this. */
@@ -41,14 +38,15 @@ async function taskChange(id: string): Promise<Change | null> {
 	const session = await getSessionRecord(id);
 	if (!session?.projectId) return null;
 	const view = await changesView(id, 'branch');
-	return { patch: view.patch, from: view.pushedSha ?? session.baseSha, pushed: Boolean(view.pushedSha) };
+	const adds = view.pushedSha ? (await changesView(id, 'unpushed')).patch : view.patch;
+	return { patch: view.patch, from: view.pushedSha ?? session.baseSha, pushed: Boolean(view.pushedSha), adds };
 }
 
 const defaults: Deps = {
 	change: taskChange,
 	reviews: async () => (await generalSettings()).prePushReview,
 	fixing: async () => (await generalSettings()).fixSeverities,
-	cosmetic: cosmeticChange,
+	classify: classifyChange,
 };
 
 export function startPrePushReview(id: string): void {
@@ -111,17 +109,14 @@ export async function prePushReview(id: string, deps: Deps = defaults, signal?: 
 		return null;
 	}
 	if (bugsReviewed === digest) return null;
-	const paths = patchFiles(patch).map((file) => file.path);
-	if (paths.length && paths.every((file) => PROSE.test(file))) return null;
-	// A few lines of styling or copy: the pull request's reviewer still reads it, off the reply's path.
-	const cosmetic = await deps.cosmetic(id, patch, signal);
+	// Styling, copy or docs: neither review reads it. The class is kept for the pull request's review, which runs only for Risky.
+	const classified = await deps.classify(id, change.adds.trim() ? change.adds : patch, request, signal);
 	if (signal?.aborted) return null;
-	if (cosmetic) {
-		changeGate(id, (state) => {
-			state.bugsReviewed = digest;
-		});
-		return null;
-	}
+	changeGate(id, (state) => {
+		state.reviewClass = classified;
+		if (classified.class === 'trivial') state.bugsReviewed = digest;
+	});
+	if (classified.class === 'trivial') return null;
 	const fix = await deps.fixing();
 	if (signal?.aborted) return null;
 	changeGate(id, (state) => {
