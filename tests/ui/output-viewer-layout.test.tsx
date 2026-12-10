@@ -12,8 +12,10 @@ import { session } from './render';
 const picture = { sessionId: 's1', path: `images/${'long-filename-'.repeat(15)}.png` };
 const document = { sessionId: 's1', path: 'reports/resume.pdf' };
 const source = { sessionId: 's1', path: 'scripts/example.js' };
+const clip = { sessionId: 's1', path: 'videos/drag.WebM' };
+const secondClip = { sessionId: 's1', path: 'videos/demo.mp4' };
 const sourceText = 'const first = 1;\r\n\r\n\tconst third = 3;\r\n';
-const items = [picture, document, source];
+const items = [picture, document, source, clip, secondClip];
 const terminal = vi.hoisted(() => ({ connect: vi.fn(), close: vi.fn(), dispose: vi.fn() }));
 
 vi.mock('@flue/react', () => ({ useFlueAgent: () => ({ messages: [], settlements: [], status: 'idle', historyReady: true, refresh: vi.fn(), sendMessage: vi.fn() }) }));
@@ -161,6 +163,28 @@ describe('artifact viewer layout', () => {
 		fireEvent.click(within(viewer).getByRole('button', { name: 'Next file' }));
 		expect((await screen.findByRole('complementary', { name: 'Viewing resume.pdf' })).classList.contains('sg-viewer-sheet')).toBe(true);
 		act(closeViewer);
+	});
+
+	it('opens a video only on demand and leaves seeking keys to native controls', async () => {
+		await mount(false);
+		expect(screen.queryByLabelText('drag.WebM')).toBeNull();
+		fireEvent.click(screen.getByTitle(`Open ${clip.path}`));
+		const viewer = await screen.findByRole('complementary', { name: 'Viewing drag.WebM' });
+		expect(viewer.closest('.sg-workspace')).not.toBeNull();
+		const video = within(viewer).getByLabelText('drag.WebM') as HTMLVideoElement;
+		expect(video.tagName).toBe('VIDEO');
+		expect(video.getAttribute('src')).toBe('/api/sessions/s1/output?path=videos%2Fdrag.WebM');
+		expect(video.controls).toBe(true);
+		expect(video.hasAttribute('playsinline')).toBe(true);
+		expect(video.hasAttribute('autoplay')).toBe(false);
+		fireEvent.keyDown(video, { key: 'ArrowRight' });
+		expect(within(viewer).getByLabelText('drag.WebM')).toBe(video);
+		fireEvent.error(video);
+		expect(within(viewer).getByRole('status').textContent).toMatch(/couldn’t play.*Download/);
+		expect(within(viewer).getByRole('button', { name: 'Download' })).toBeTruthy();
+		fireEvent.click(within(viewer).getByRole('button', { name: 'Next file' }));
+		expect(screen.getByLabelText('demo.mp4').tagName).toBe('VIDEO');
+		expect(screen.queryByText(/couldn’t play/)).toBeNull();
 	});
 
 	it('keeps an already-open viewer visible when OutputViewerHost mounts lazily', async () => {

@@ -2,14 +2,16 @@ import type { QueryKey } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { type Output, outputUrl } from '@/lib/api/outputs';
 import { spaceFileUrl } from '@/lib/api/spaces';
+import { VIDEO_PATH } from '../../core/outputs';
 
-export type Kind = 'page' | 'image' | 'pdf' | 'table' | 'text' | 'other';
+export type Kind = 'page' | 'image' | 'pdf' | 'video' | 'table' | 'text' | 'other';
 
 const KINDS: Array<[RegExp, Kind]> = [
 	// HTML shows as the page it is, live, with its source a click away.
 	[/\.html?$/i, 'page'],
 	[/\.(png|jpe?g|gif|webp|avif|svg)$/i, 'image'],
 	[/\.pdf$/i, 'pdf'],
+	[VIDEO_PATH, 'video'],
 	[/\.(csv|tsv)$/i, 'table'],
 	[/\.(md|txt|log|json|ya?ml|xml|html?|diff|patch|sh|[cm]?[jt]sx?|py|go|rs|sql)$/i, 'text'],
 ];

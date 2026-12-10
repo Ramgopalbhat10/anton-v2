@@ -1,14 +1,16 @@
 import type { IconComponent } from '@/lib/icons';
-import { AppWindow, Braces, FileText, Image, Package, Sheet } from '@/lib/icons';
+import { AppWindow, Braces, FileText, Image, Package, Play, Sheet } from '@/lib/icons';
+import { VIDEO_PATH } from '../../core/outputs';
 
 /* Kinds on the Artifacts page, in the order it lists them: apps (pages and any other HTML) first, as the ones you come back to. */
 
-export type Category = 'app' | 'document' | 'image' | 'data' | 'code' | 'other';
+export type Category = 'app' | 'document' | 'image' | 'video' | 'data' | 'code' | 'other';
 
 export const CATEGORIES: Array<{ key: Category; label: string; one: string; icon: IconComponent; tone: string; test: RegExp }> = [
 	{ key: 'app', label: 'Apps', one: 'App', icon: AppWindow, tone: 'text-(--data-2)', test: /\.html?$/i },
 	{ key: 'document', label: 'Documents', one: 'Document', icon: FileText, tone: 'text-(--data-1)', test: /\.(md|markdown|txt|log|pdf|rtf|docx?)$/i },
 	{ key: 'image', label: 'Images', one: 'Image', icon: Image, tone: 'text-(--data-5)', test: /\.(png|jpe?g|gif|webp|svg|avif)$/i },
+	{ key: 'video', label: 'Videos', one: 'Video', icon: Play, tone: 'text-(--data-5)', test: VIDEO_PATH },
 	{ key: 'data', label: 'Data', one: 'Data', icon: Sheet, tone: 'text-(--data-4)', test: /\.(csv|tsv|json|jsonl|ya?ml|xml|xlsx?|parquet|sqlite|db)$/i },
 	{ key: 'code', label: 'Code', one: 'Code', icon: Braces, tone: 'text-(--data-3)', test: /\.([cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|c|cc|cpp|h|cs|php|sh|sql|css|scss|diff|patch|toml|ini)$/i },
 	{ key: 'other', label: 'Other', one: 'File', icon: Package, tone: 'text-(--text-3)', test: /$^/ },

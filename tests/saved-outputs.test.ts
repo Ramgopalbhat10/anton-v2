@@ -141,3 +141,39 @@ test('a project reads its threads’ saved Libraries in one go, the same lists e
 	assert.deepEqual(all.nobody, []);
 	assert.equal(Object.keys(await storedOutputsOf(Array.from({ length: 80 }, (_, index) => `t${index}`))).length, 50);
 });
+
+test('the output endpoint serves browser video types and gives a player the byte range it seeks to', async () => {
+	const { sessionRoutes } = await import('../src/routes/sessions.ts');
+	const { site } = await import('../src/core/site.ts');
+	const app = site(sessionRoutes.fetch, dir);
+	const data = new Uint8Array([0, 1, 2, 3, 4, 5]);
+	const path = 'videos/run.WEBM';
+	const url = `/api/sessions/ro/output?path=${encodeURIComponent(path)}`;
+	await saveOutput('ro', path, data);
+	await saveOutput('ro', 'run.mp4', data);
+	await saveOutput('ro', 'unsafe.html', data, 'text/html');
+
+	const full = await app.request(url);
+	assert.equal(full.status, 200);
+	assert.equal(full.headers.get('Content-Type'), 'video/webm');
+	assert.equal(full.headers.get('X-Content-Type-Options'), 'nosniff');
+	assert.equal(full.headers.get('Accept-Ranges'), 'bytes');
+	assert.equal(full.headers.get('Content-Length'), '6');
+	assert.deepEqual(new Uint8Array(await full.arrayBuffer()), data);
+	for (const [range, start, end] of [['bytes=0-1', 0, 1], ['bytes=2-', 2, 5], ['bytes=-2', 4, 5], ['bytes=4-999', 4, 5]] as const) {
+		const partial = await app.request(url, { headers: { range, 'Accept-Encoding': 'gzip' } });
+		assert.equal(partial.status, 206);
+		assert.equal(partial.headers.get('Content-Range'), `bytes ${start}-${end}/6`);
+		assert.equal(partial.headers.get('Content-Length'), String(end - start + 1));
+		assert.equal(partial.headers.get('Content-Encoding'), null);
+		assert.deepEqual(new Uint8Array(await partial.arrayBuffer()), data.subarray(start, end + 1));
+	}
+	const unsatisfied = await app.request(url, { headers: { range: 'bytes=6-' } });
+	assert.equal(unsatisfied.status, 416);
+	assert.equal(unsatisfied.headers.get('Content-Range'), 'bytes */6');
+	assert.equal((await app.request(url, { headers: { range: 'bytes=0-1,4-5' } })).status, 200);
+	assert.equal((await app.request(url, { headers: { range: 'bytes=0-1', 'If-Range': '"old"' } })).status, 200);
+	assert.equal((await app.request('/api/sessions/ro/output?path=run.mp4')).headers.get('Content-Type'), 'video/mp4');
+	assert.equal((await app.request('/api/sessions/ro/output?path=unsafe.html')).headers.get('Content-Type'), 'application/octet-stream');
+	assert.equal((await app.request('/api/sessions/ro/output?path=missing.webm')).status, 404);
+});

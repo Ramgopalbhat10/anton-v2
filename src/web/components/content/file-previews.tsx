@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { CodeBlock } from '@/components/content/code-block';
 import { HtmlFrame } from '@/components/content/html-frame';
 import { EmptyLine, Spinner } from '@/components/kit/signal';
@@ -70,6 +70,39 @@ export function PdfPreview({ url, path }: { url: string; path: string }) {
 	return <iframe src={url} title={path} className="block h-full w-full border-0 bg-white" />;
 }
 
+export function VideoPreview({ url, path }: { url: string; path: string }) {
+	const [failed, setFailed] = useState(false);
+	const player = useRef<HTMLVideoElement>(null);
+	useEffect(() => {
+		const video = player.current;
+		if (!video) return;
+		// A docked artifact can cover the Library without unmounting it. Don't play behind the viewer.
+		const observer = new ResizeObserver(([entry]) => {
+			if (entry?.contentRect.width === 0 && !video.paused) video.pause();
+		});
+		observer.observe(video);
+		return () => observer.disconnect();
+	}, [failed]);
+	return (
+		<div className="flex h-full min-h-0 items-center justify-center p-3">
+			{failed ? (
+				<p role="status" className="m-0 max-w-[320px] text-center text-small text-(--text-3)">This video couldn’t play here. Download it to try another player.</p>
+			) : (
+				<video
+					ref={player}
+					src={url}
+					aria-label={nameOf(path)}
+					controls
+					playsInline
+					preload="metadata"
+					onError={() => setFailed(true)}
+					className="block max-h-full w-full rounded-control bg-black object-contain"
+				/>
+			)}
+		</div>
+	);
+}
+
 export const PREVIEWS: Record<Kind, (props: { sessionId: string; path: string }) => ReactNode> = {
 	page: ({ sessionId, path }) => (
 		<div className="p-3">
@@ -78,6 +111,10 @@ export const PREVIEWS: Record<Kind, (props: { sessionId: string; path: string })
 	),
 	image: ({ sessionId, path }) => <img src={outputUrl(sessionId, path)} alt={path} className="block max-w-full" />,
 	pdf: ({ sessionId, path }) => <PdfPreview url={outputUrl(sessionId, path)} path={path} />,
+	video: ({ sessionId, path }) => {
+		const url = outputUrl(sessionId, path);
+		return <VideoPreview key={url} url={url} path={path} />;
+	},
 	table: ({ sessionId, path }) => (
 		<TextFile sessionId={sessionId} path={path} render={(text) => <Table text={text} separator={/\.tsv$/i.test(path) ? '\t' : ','} />} />
 	),

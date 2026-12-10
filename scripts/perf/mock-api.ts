@@ -15,12 +15,18 @@ import * as v from 'valibot';
 import type { SpaceTodo } from '../../src/core/space-todos.ts';
 import { hunkId, isTestPath, splitPatch } from '../../src/core/patch-hunks.ts';
 import { CREATE_TODO, EDIT_TODO } from '../../src/routes/space-todo-input.ts';
+import { videoResponse } from '../../src/routes/video-response.ts';
 import { PHASES, runsAt, SESSION_ID } from './scenario.ts';
 import { mockSetup } from './mock-setup.ts';
-import { pageFixtureHtml, viewerArtifacts, viewerPdfPath } from '../ui/artifact-fixture.ts';
+import { pageFixtureHtml, viewerArtifacts as staticViewerArtifacts, viewerPdfPath, viewerVideoPaths } from '../ui/artifact-fixture.ts';
 
 const root = new URL('../..', import.meta.url).pathname;
 const MAX_TODO_BODY_BYTES = 256 * 1024;
+const viewerArtifacts = new Map<string, { type: string; body: string | Buffer }>(staticViewerArtifacts);
+for (const path of viewerVideoPaths) {
+	const name = path.split('/').pop()!;
+	viewerArtifacts.set(path, { type: name.endsWith('.webm') ? 'video/webm' : 'video/mp4', body: readFileSync(new URL(`../ui/fixtures/${name}`, import.meta.url)) });
+}
 
 function walk(dir: string, out: string[], limit: number) {
 	for (const name of readdirSync(dir)) {
@@ -260,6 +266,7 @@ const artifact = (sessionId: string, task: { title: string; spaceId: string | nu
 const billing = { title: 'Expose invoices over the API', spaceId: 'space-billing', chat: false };
 const artifacts = [
 	artifact(SESSION_ID, { title: session.title, spaceId: null, chat: false }, viewerPdfPath, 'resume-final-expanded.pdf', viewerArtifacts.get(viewerPdfPath)!.body.length, 0.1),
+	...viewerVideoPaths.map((path) => artifact(SESSION_ID, { title: session.title, spaceId: null, chat: false }, path, path.split('/').pop()!, viewerArtifacts.get(path)!.body.length, 0.15)),
 	artifact('th-api', billing, 'renders/invoice-dashboard.html', 'Invoice dashboard', 84_000, 0.2),
 	artifact('th-schema', { title: 'Migrate the ledger schema', spaceId: 'space-billing', chat: false }, 'reports/migration-plan.md', 'Migration plan', 12_400, 0.8),
 	artifact('th-invoices', billing, 'charts/revenue-by-plan.png', 'Revenue by plan', 220_000, 1.4),
@@ -652,6 +659,13 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === `${task}/output`) {
 			const file = viewerArtifacts.get(url.searchParams.get('path') ?? '');
 			if (file) {
+				if (Buffer.isBuffer(file.body)) {
+					const response = videoResponse(file.body, file.type, req.headers.range);
+					res.statusCode = response.status;
+					response.headers.forEach((value, name) => res.setHeader(name, value));
+					void response.arrayBuffer().then((body) => res.end(Buffer.from(body)));
+					return;
+				}
 				res.setHeader('content-type', file.type);
 				return res.end(file.body);
 			}

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/re
 import { ArrowUpRight, Check, CheckSquare, ChevronDown, ChevronLeft, Download, ExternalLink, FolderUp, Link2, Maximize2, MoreVertical, Sparkles, Trash2, Upload, X } from '@/lib/icons';
 import { memo, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyButton } from '@/components/content/code-block';
+import { VideoPreview } from '@/components/content/file-previews';
 import { frameUrl } from '@/components/content/html-frame';
 import { LibraryArt } from '@/components/marks/illustrations';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
@@ -348,7 +349,8 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 function ArtifactSheet({ artifact, onClose }: { artifact: Artifact; onClose: () => void }) {
 	const router = useRouter();
-	const info = categoryInfo(categoryOf(artifact.path));
+	const category = categoryOf(artifact.path);
+	const info = categoryInfo(category);
 	const [confirming, setConfirming] = useState(false);
 	const [copied, setCopied] = useState(false);
 	const remove = useDeleteArtifact(artifact, onClose);
@@ -369,9 +371,15 @@ function ArtifactSheet({ artifact, onClose }: { artifact: Artifact; onClose: () 
 				<IconBtn icon={X} size="sm" label="Close" onClick={onClose} />
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<Link {...view} tabIndex={-1} aria-hidden className="block outline-none">
-					<Thumb artifact={artifact} />
-				</Link>
+				{category === 'video' ? (
+					<div className="aspect-video max-h-[50vh] bg-(--bg-app)">
+						<VideoPreview url={outputUrl(artifact.sessionId, artifact.path)} path={artifact.path} />
+					</div>
+				) : (
+					<Link {...view} tabIndex={-1} aria-hidden className="block outline-none">
+						<Thumb artifact={artifact} />
+					</Link>
+				)}
 				<div className="flex flex-col gap-3 p-3.5">
 					<dl className="m-0 flex flex-col gap-3">
 						<Fact label="Kind">{info.one}</Fact>

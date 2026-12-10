@@ -1,0 +1,91 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright-core');
+const { viewerVideoPaths } = require('./artifact-fixture.ts');
+
+const names = viewerVideoPaths.map((path) => path.split('/').pop());
+
+async function ready(video) {
+	await video.waitFor({ state: 'visible' });
+	const player = await video.elementHandle();
+	await video.page().waitForFunction((element) => element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA, player);
+	assert(await video.evaluate((player) => player.controls && player.paused && player.duration > 5));
+}
+
+async function toggle(video) {
+	// Chromium's native play/pause button at the bottom left of the controls.
+	const { height } = await video.boundingBox();
+	await video.click({ position: { x: 28, y: height - 28 } });
+}
+
+async function check() {
+	const url = process.argv[2];
+	assert(url, 'Pass the running UI fixture URL');
+	const browser = await chromium.launch({ channel: 'chromium', executablePath: process.env.PERF_CHROMIUM });
+	try {
+		const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', colorScheme: 'dark' });
+		page.setDefaultTimeout(5000);
+		const requests = [];
+		page.on('request', (request) => { if (request.resourceType() === 'media') requests.push(request.url()); });
+		await page.goto(new URL('/agents/perf-task?turns=0&video', url).href);
+		const cards = page.getByRole('list', { name: 'Files from this reply' });
+		const openCard = (index) => cards.getByText(names[index], { exact: true }).click();
+		await cards.waitFor();
+		assert.equal(requests.length, 0, 'Thumbnails do not fetch videos');
+		const [response] = await Promise.all([
+			page.waitForResponse((result) => new URL(result.url()).searchParams.get('path') === viewerVideoPaths[0]),
+			openCard(0),
+		]);
+		assert.equal(response.status(), 206);
+		assert.equal(response.headers()['content-type'], 'video/webm');
+		const viewer = page.getByRole('complementary', { name: `Viewing ${names[0]}` });
+		const video = viewer.locator('video');
+		await ready(video);
+		assert.equal(await viewer.locator('xpath=ancestor::*[contains(@class, "sg-workspace-body")]').count(), 1);
+		await toggle(video);
+		await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.15);
+		await toggle(video);
+		assert(await video.evaluate((player) => player.paused));
+		const { width, height } = await video.boundingBox();
+		await video.click({ position: { x: width * 2 / 3, y: height - 23 } });
+		const webm = await video.elementHandle();
+		await page.waitForFunction((player) => !player.seeking && Math.abs(player.currentTime - 4) < 0.25, webm);
+		if (process.argv[3]) await page.screenshot({ path: process.argv[3] });
+
+		await viewer.getByRole('button', { name: 'Next file' }).click();
+		const mp4 = page.getByRole('complementary', { name: `Viewing ${names[1]}` });
+		await ready(mp4.locator('video'));
+		await mp4.getByRole('button', { name: 'Close' }).click();
+		const showWorkspace = page.getByRole('button', { name: 'Show workspace', exact: true });
+		if (await showWorkspace.isVisible()) await showWorkspace.click();
+		await page.getByRole('navigation', { name: 'Open a panel' }).getByRole('button', { name: 'Library', exact: true }).click();
+		const workspace = page.locator('.sg-workspace-body');
+		await workspace.getByText('videos', { exact: true }).click();
+		await workspace.getByRole('button', { name: names[0], exact: true }).click();
+		const libraryVideo = workspace.locator('video');
+		await ready(libraryVideo);
+		await toggle(libraryVideo);
+		const playing = await libraryVideo.elementHandle();
+		assert(!(await playing.evaluate((player) => player.paused)));
+		await openCard(1);
+		await ready(mp4.locator('video'));
+		await page.waitForFunction((player) => player.paused, playing);
+
+		await page.setViewportSize({ width: 320, height: 740 });
+		await mp4.locator('video').waitFor({ state: 'visible' });
+		const box = await mp4.locator('video').boundingBox();
+		assert(box.x >= 0 && box.x + box.width <= 320 && box.y + box.height <= 740, 'The video and controls fit inside the mobile viewer');
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(new URL('/artifacts', url).href);
+		await page.getByRole('link', { name: new RegExp(`${names[0]}, video from`) }).click();
+		await ready(page.getByRole('complementary', { name: `${names[0]}, picked` }).locator('video'));
+		console.log('Video playback passed: native play/pause, seeking, WebM and MP4, Library, Artifacts sidebar and 320px layout.');
+	} finally {
+		await browser.close();
+	}
+}
+
+check().catch((error) => {
+	console.error(error);
+	process.exitCode = 1;
+});

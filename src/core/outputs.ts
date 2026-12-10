@@ -19,6 +19,19 @@ export function outputLinkPath(href: string): string | null {
 
 export const isImagePath = (path: string) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path);
 
+const VIDEO_TYPES = {
+	mp4: 'video/mp4',
+	m4v: 'video/mp4',
+	webm: 'video/webm',
+	ogv: 'video/ogg',
+	mov: 'video/quicktime',
+};
+export const VIDEO_PATH = new RegExp(`\\.(${Object.keys(VIDEO_TYPES).join('|')})$`, 'i');
+export function videoContentType(path: string): string | undefined {
+	const extension = VIDEO_PATH.exec(path)?.[1]?.toLowerCase();
+	return extension ? VIDEO_TYPES[extension as keyof typeof VIDEO_TYPES] : undefined;
+}
+
 export function linkTargets(text: string): string[] {
 	return [...text.matchAll(/!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)].map((match) => match[1]);
 }

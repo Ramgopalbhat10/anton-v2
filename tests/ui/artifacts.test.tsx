@@ -303,6 +303,22 @@ describe('Artifacts', () => {
 		expect(screen.queryByText('Budget planner')).toBeNull();
 	});
 
+	it('plays a picked video in the sidebar without loading players in the gallery', async () => {
+		const clip = artifact({ path: 'videos/demo.mp4', title: 'Demo' });
+		const router = open('/artifacts', [...listed, clip]);
+		await userEvent.click(await screen.findByRole('button', { name: /Videos,\s*1/ }));
+		const card = screen.getByRole('link', { name: 'Demo, video from Budget task' });
+		expect(document.querySelector('video')).toBeNull();
+		await userEvent.click(card);
+		const sheet = screen.getByRole('complementary', { name: 'Demo, picked' });
+		const video = within(sheet).getByLabelText('demo.mp4') as HTMLVideoElement;
+		expect(video.controls).toBe(true);
+		expect(video.closest('a')).toBeNull();
+		expect(router.state.location.pathname).toBe('/artifacts');
+		await userEvent.click(within(sheet).getByRole('link', { name: 'Open full size' }));
+		expect((await screen.findByLabelText('demo.mp4')).closest('aside')).toBeNull();
+	});
+
 	it('shows an app live, full size, with its source and a tab of its own', async () => {
 		open('/artifacts/s1?path=renders%2Fbudget-planner-a1b2c3.html');
 		const frame = (await screen.findByTitle('Budget planner')) as HTMLIFrameElement;
