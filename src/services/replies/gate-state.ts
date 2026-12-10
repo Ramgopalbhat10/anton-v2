@@ -20,8 +20,7 @@ export type ReviewState = {
 	/** Reviews made in the reply in hand, and how many past the bound the completion gate has let it make. */
 	reviews: number;
 	extra: number;
-	/** Given its own check of its change (on a plan model), or of its work (a chat with no diff). */
-	selfChecked: boolean;
+	/** Given its own check of its work (a chat with no diff). */
 	workChecked: boolean;
 };
 
@@ -63,7 +62,7 @@ export type SendBack = { gate: GateName; calls: number; said: number; changed?: 
 export type CheckState = { told?: string; ran: boolean; sent: string[]; sends: number };
 
 const fresh = (): GateState => ({
-	review: { reviewed: [], reviews: 0, extra: 0, selfChecked: false, workChecked: false },
+	review: { reviewed: [], reviews: 0, extra: 0, workChecked: false },
 	reminded: false,
 	nudged: false,
 	said: { start: 0, texts: [], silent: false },

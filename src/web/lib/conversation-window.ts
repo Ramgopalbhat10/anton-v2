@@ -1,6 +1,7 @@
 import { createFlueClient, type FlueClient } from '@flue/sdk';
 import type { UseFlueAgentResult } from '@flue/react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { withInnerCalls } from '../../core/deferred-calls';
 
 /** Turns a conversation opens with, and fetched per page as you scroll up. */
 export const WINDOW_TURNS = 10;
@@ -84,6 +85,18 @@ function withAttachmentUrls(message: Message, client: FlueClient): Message {
 	return changed ? ({ ...message, parts } as Message) : message;
 }
 
+const unwrapped = new WeakMap<Message, Message>();
+
+/** call_tool calls read as the calls they made, so they draw as those tools do; one object per message, for memoized views. */
+function innerCallsOf(message: Message): Message {
+	let made = unwrapped.get(message);
+	if (!made) {
+		made = withInnerCalls(message);
+		unwrapped.set(message, made);
+	}
+	return made;
+}
+
 /**
  * The conversation with the older turns you scrolled up to in front of it. Pages hang off the message the live
  * conversation starts with, which a read again keeps; once it starts elsewhere (rewound or compacted) they no longer
@@ -133,9 +146,10 @@ export function useOlderTurns(path: string, client: FlueClient, agent: UseFlueAg
 	}, [more, first, current.messages, path, client]);
 
 	const messages = useMemo(() => {
-		if (!current.messages.length) return live;
+		const latest = live.map(innerCallsOf);
+		if (!current.messages.length) return latest;
 		const shown = new Set(live.map((message) => message.id));
-		return [...current.messages.filter((message) => !shown.has(message.id)), ...live];
+		return [...current.messages.filter((message) => !shown.has(message.id)).map(innerCallsOf), ...latest];
 	}, [current.messages, live]);
 
 	const older = useMemo<OlderTurns>(() => ({ more, loading, failed, load }), [more, loading, failed, load]);

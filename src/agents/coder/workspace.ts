@@ -26,6 +26,7 @@ import { checkJob, jobNotice, MAX_WAIT_S, startJob } from '../../services/sandbo
 import { checkNotice } from '../../services/sandbox/repo-check.ts';
 import { explorer, tester, withSettingsModel, useTaskSubagents } from './subagents.ts';
 import { useAnswerReviewComment, useOpenPullRequest, useMergeBaseBranch, useReadReviewComments } from './tools/git.ts';
+import { mountTool } from './tools/deferred.ts';
 
 export function useStartWorkspace(id: string, chat: boolean, startWorkspace: () => void) {
 	useTool(
@@ -129,7 +130,7 @@ export function useTaskWorkspace(id: string, profile: ToolProfile) {
 }
 
 function useSandboxChecks(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'check_preview',
 			description: 'Get the Preview panel URL and check a Preview port (for public URLs returns HTTP status/final URL/framing headers from Anton’s server, not browser rendering; local is TCP only). Does not start a sandbox.',
@@ -139,7 +140,7 @@ function useSandboxChecks(id: string) {
 			},
 		}),
 	);
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'screenshot',
 			description: 'Capture a headless-browser PNG of a sandbox URL into outputs (Library), returning path, title, status, and console errors; read the PNG to inspect it.',

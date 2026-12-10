@@ -4,12 +4,13 @@ import type { ThreadProject } from '../../../services/tasks/agent-runner.ts';
 import { remember } from '../../../services/projects/memory.ts';
 import { TODOS_INPUT, updateTodos } from '../../../services/replies/todos.ts';
 import { runReport, subagentRuns } from '../../../services/tasks/subagent-runs.ts';
+import { mountTool } from './deferred.ts';
 
 export function useRemember(id: string, project: ThreadProject | null, chat: boolean) {
 	const note = v.pipe(v.string(), v.minLength(1), v.description('One line'));
 	if (chat) {
 		if (!project) return;
-		useTool(
+		mountTool(
 			defineTool({
 				name: 'remember',
 				description: 'Save a short lasting project-memory note (decision, preference, pitfall) for the coordinator and threads; nothing secret.',
@@ -20,7 +21,7 @@ export function useRemember(id: string, project: ThreadProject | null, chat: boo
 		return;
 	}
 	if (!project) {
-		useTool(
+		mountTool(
 			defineTool({
 				name: 'remember',
 				description: 'Save a short lasting repo fact for future tasks (run/test commands, convention, gotcha; not task-specific and nothing secret).',
@@ -30,7 +31,7 @@ export function useRemember(id: string, project: ThreadProject | null, chat: boo
 		);
 		return;
 	}
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'remember',
 			description: 'Save a short lasting note for later work: scope "repo" for repo facts/commands/gotchas, or "project" for decisions/preferences/pitfalls; nothing secret.',
@@ -41,7 +42,7 @@ export function useRemember(id: string, project: ThreadProject | null, chat: boo
 }
 
 export function useAgentRuns(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'agent_runs',
 			description: 'Inspect recent subagent runs in this task (brief, state, duration, recent steps, result/ending); use when asked or when one failed/stopped instead of guessing.',

@@ -7,6 +7,7 @@ import { readOutputFile } from '../../../services/artifacts/files.ts';
 import { pageGuide, savePage } from '../../../services/artifacts/renders.ts';
 import { generateImage, MAX_REFERENCES } from '../../../services/artifacts/images.ts';
 import { UI_LIMITS } from '../../../core/ui-spec.ts';
+import { mountTool } from './deferred.ts';
 
 export function useAsk(id: string) {
 	useTool(
@@ -48,7 +49,7 @@ const SHOW_DESCRIPTION = [
 ].join('\n');
 
 export function useShow(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'show',
 			description: SHOW_DESCRIPTION,
@@ -65,7 +66,7 @@ export function useShow(id: string) {
 const PAGE_TOOL = 'save_page';
 
 export function useSavePage(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: PAGE_TOOL,
 			description:
@@ -108,7 +109,7 @@ export function useSavePage(id: string) {
 const ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9'] as const;
 
 export function useGenerateImage(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'generate_image',
 			description:

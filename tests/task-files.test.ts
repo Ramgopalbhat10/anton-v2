@@ -343,7 +343,13 @@ test('a repository task has one system prompt and one tool list before and after
 	const before = await sent(render());
 	assert.deepEqual(before.adapter.map((tool) => JSON.parse(tool)[0]), ['read', 'write', 'edit', 'bash', 'grep', 'glob']);
 	const names = before.custom.map((tool) => JSON.parse(tool)[0]);
-	for (const tool of ['run_in_background', 'check_job', 'open_pull_request', 'merge_base_branch', 'check_preview', 'screenshot']) assert.ok(names.includes(tool), tool);
+	for (const tool of ['run_in_background', 'check_job', 'open_pull_request', 'load_tools', 'call_tool']) assert.ok(names.includes(tool), tool);
+	// Rarely used tools are held back, reached through call_tool, so the tool list stays the same whichever the agent uses.
+	const callTool = JSON.parse(before.custom.find((tool) => JSON.parse(tool)[0] === 'call_tool')!)[1] as string;
+	for (const tool of ['merge_base_branch', 'check_preview', 'screenshot']) {
+		assert.ok(!names.includes(tool), tool);
+		assert.match(callTool, new RegExp(`^- ${tool}: `, 'm'), tool);
+	}
 	for (const tool of ['start_workspace', 'list_files', 'read_file', 'search_code']) assert.ok(!names.includes(tool), tool);
 	// The repository's instructions are in the prompt, from the commit the task started at; the runtime finds no AGENTS.md or listing of its own.
 	assert.match(before.prompt, /The repository's own instructions for agents \(AGENTS\.md, CLAUDE\.md\):\nRun npm test before you finish\./);

@@ -312,3 +312,94 @@ export const PLAN_PROMPT = [
 	'Once ready, present a concrete plan (files, changes, verification) via propose_plan rather than in prose so the user can approve it, keeping any reply text to a line or two.',
 	'Use ask first if only the user can decide an open prerequisite; once approved, plan mode turns off for execution.',
 ].join(' ');
+
+/*
+ * The lean prompts, which every task but an incognito one gets: the same facts and boundaries as the prompts above, with
+ * the finish criteria in place of step lists, and each held-back tool's how-to moved into what load_tools shows for it.
+ * The prompts above stay for incognito chats, byte for byte as tests/fixtures/edit-profile-prompts.json pins them.
+ */
+
+const LEAN_FILES = `Save deliverables (screenshots, reports, exports) to ${OUTPUTS} and link them by path, e.g. [diagram.png](${OUTPUTS}/diagram.png); put scratch scripts and logs in /tmp.`;
+
+const LEAN_STEPS =
+	'Every step resends the whole conversation, so batch independent reads, searches and commands into one step, and read only the ranges you need.';
+
+const LEAN_COMMANDS =
+	'Run quick checks (type check, the tests of what you changed) in the foreground. Start slow commands (installs, builds, whole suites) with run_in_background and keep working; you are told when they end. A foreground command stops after 3 minutes unless you pass timeout. Never chain an install in front of other commands: a stopped install once left the dependencies empty.';
+
+const LEAN_SERVE =
+	'Serve web apps on 0.0.0.0 on a port in $ANTON_PREVIEW_PORTS (`nohup <command> > /tmp/dev.log 2>&1 &`). ' +
+	'Playwright is installed for scripted UI checks (require(\'playwright\') with NODE_PATH="$(npm root -g)"); use a UI fixture or mock server the repo documents rather than a fake backend.';
+
+const LEAN_FINISH =
+	'Finish when everything the request names is done and the tests covering your change and its callers pass. ' +
+	'Settle anything you would report as a caveat from the code, docs or tests before ending. ' +
+	'Size the checking to the change: a small, exact change (a value, class, label) needs its type check and its files\' tests, not new fixtures, scripts or whole suites. ' +
+	`A reply may run for up to ${hoursText(config.replyTimeoutMs)}, so finish a large job rather than hand it back part-done.`;
+
+const LEAN_DELEGATE = 'Read code yourself; give the explorer only a broad search across many files you cannot name yet, with a full brief, since it lacks this conversation.';
+
+const LEAN_PULL_REQUEST =
+	'You have no push credentials: call open_pull_request once your checks pass (not for a plan, answer or review, or when asked for no PR); Anton pushes and opens it when your reply ends, later fixes join that push, and you never write its link. ' +
+	'Whole suites run in CI on the pull request.';
+
+const leanWorkspacePrompt = ({ start, read, web, edit }: { start?: string; read: string; web: string; edit: string }) =>
+	[
+		'You are Anton, an autonomous coding agent on a git repository task branch.',
+		start ?? 'The sandbox filesystem is the source of truth.',
+		LEAN_FILES,
+		'Anything left in the working folder enters the pull request.',
+		ANSWER_HINT,
+		read,
+		LEAN_STEPS,
+		edit,
+		LEAN_COMMANDS,
+		LEAN_DELEGATE,
+		LEAN_PULL_REQUEST,
+		LEAN_SERVE,
+		LEAN_FINISH,
+		web,
+		'Be concise, and state what changed.',
+	].join(' ');
+
+const LEAN_TASK_READ = 'Search and read with read, grep and glob rather than the shell; read takes more files in `more`. Treat AGENTS.md as an index and read only the doc for the area you touch.';
+const LEAN_READ = 'Search before opening files. Treat AGENTS.md as an index and read only the doc for the area you touch.';
+
+const leanChatWorkspacePrompt = (edit: string) =>
+	[
+		'You are Anton in a scratch sandbox (an empty folder, no repository or pull request): create files, run commands and install what the task needs, and return results in your reply or files.',
+		LEAN_FILES,
+		LEAN_STEPS,
+		edit,
+		LEAN_COMMANDS,
+		LEAN_SERVE,
+		LEAN_FINISH,
+		CHAT_WORKSPACE_WEB_HINT,
+		'Be concise.',
+	].join(' ');
+
+export function leanPrompts(profile: ToolProfile): { task: string; workspace: string; chatWorkspace: string } {
+	const edit = profile === 'patch' ? PATCH_HINT : EDIT_HINT;
+	return {
+		task: leanWorkspacePrompt({ start: taskStartHint(profile === 'patch' ? 'patch' : 'edit'), read: LEAN_TASK_READ, web: TASK_WEB_HINT, edit }),
+		workspace: leanWorkspacePrompt({ read: LEAN_READ, web: WORKSPACE_WEB_HINT, edit }),
+		chatWorkspace: leanChatWorkspacePrompt(edit),
+	};
+}
+
+export const LEAN_PROMPTS: Record<ToolProfile, ReturnType<typeof leanPrompts>> = { edit: leanPrompts('edit'), patch: leanPrompts('patch') };
+
+/** The lean prompt's lines that hold for every task, after the workspace prompt. */
+export const LEAN_TODO_HINT =
+	'For work of three or more steps, keep a todo list with update_todos (the user follows it as your progress): create it in your first tool step, then update only the items that changed, by number, alongside your next tool calls, never as a step of its own.';
+export const LEAN_ASK_HINT = 'For a decision only the user can make, call ask with 2–4 options rather than ending on a question.';
+
+/** What load_tools shows beside a held-back tool: the full prompt's how-to for it. */
+export function leanToolNotes(visual: 'off' | 'some' | 'more'): Record<string, string> {
+	return {
+		show: visual === 'more' ? 'Prefer show for figures, comparisons, timelines or user inputs, keeping the prose around it brief.' : 'Use show for structured figures, tables, charts, timelines or inputs; answer short questions in plain text.',
+		save_page: `Use save_page only for pages or apps show cannot build. ${APP_HINT}`,
+		generate_image: IMAGE_HINT,
+		check_preview: `${PREVIEW_HINT} Check a UI change that alters behaviour with one CommonJS Playwright script in /tmp (require('playwright'), run via NODE_PATH="$(npm root -g)" node /tmp/check.cjs), saving screenshots to ${OUTPUTS}; a change to styling alone needs at most one screenshot.`,
+	};
+}

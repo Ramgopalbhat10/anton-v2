@@ -153,6 +153,8 @@ test('with a decision model, it judges the reply’s end, the request and the op
 
 test('after a send-back, the finish review reads the new change in the same reply, once', async () => {
 	providers(null);
+	let reviews = 0;
+	const reviewer = { runs: () => true, write: async () => ((reviews += 1), { text: 'MISSING: the durable wait API.', inputTokens: 1, outputTokens: 1, cost: 0 }) };
 	let diff = '';
 	const patch = { patch: async () => diff };
 	const edit = [{ tool: 'bash' }, { tool: 'edit' }];
@@ -162,10 +164,13 @@ test('after a send-back, the finish review reads the new change in the same repl
 	// No diff: nothing to review, and the gate sends the reply back.
 	assert.equal(await finishReview('fr', edit, undefined, patch), null);
 	assert.ok(await completionGate('fr', pebbleCalls, repo, { ...pebble(() => diff) }));
-	// The agent made the change; the review (here the agent's own check, as no reviewer runs) reads it.
+	// The agent made the change; the reviewer reads it.
+	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'x', list: async () => [] }, text: reviewer, decisions: null });
 	diff = 'diff --git a/wait.ts b/wait.ts\n+export function waitUntil() {}\n';
-	assert.match((await finishReview('fr', edit, undefined, patch)) ?? '', /check your change against the request/);
+	assert.match((await finishReview('fr', edit, undefined, patch)) ?? '', /durable wait API/);
 	assert.equal(await finishReview('fr', edit, undefined, patch), null, 'once for that change');
+	assert.equal(reviews, 1);
+	providers(null);
 });
 
 test('after a send-back, only what the reply said since is judged, so a short closing line is not read with the stale one', async () => {

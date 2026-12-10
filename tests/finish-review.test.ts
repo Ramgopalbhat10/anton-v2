@@ -10,7 +10,7 @@ process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const { setProviders } = await import('../src/providers/index.ts');
-const { findingsOf, finishReview, isRequest, joinedFor, MAX_REVIEWS, noteJoined, noteRequest, requestFor, reopenFinishReview, reviewPatch, reviewPrompt, selfCheck, startFinishReview } = await import('../src/services/replies/finish-review.ts');
+const { findingsOf, finishReview, isRequest, joinedFor, MAX_REVIEWS, noteJoined, noteRequest, requestFor, reopenFinishReview, reviewPatch, reviewPrompt, startFinishReview } = await import('../src/services/replies/finish-review.ts');
 
 type Write = Parameters<TextModel['write']>[0];
 let asked: Write[] = [];
@@ -183,47 +183,28 @@ test('a reviewer that fails leaves the reply to end as it would have', async () 
 	assert.equal(await finishReview('f', edit, undefined, deps(DIFF)), null);
 });
 
-test('on a model no reviewer runs, such as a plan model, the agent is given the request again to check its change itself', async () => {
+test('on a model no reviewer runs, such as a plan model, the agent is not sent back to check its own change', async () => {
 	asked = [];
+	let judged = 0;
+	const plain = (patch: string) => ({ patch: async () => patch, covers: async () => ((judged += 1), false) });
 	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: { ...writer, runs: () => false } });
 	noteRequest('p', 'Add sortBy(keys) with a --reverse flag, and fall back to insertion order on a missing key.');
 	startFinishReview('p');
-	const reminder = await finishReview('p', edit, undefined, deps(DIFF));
-	assert.match(reminder ?? '', /<request>\nAdd sortBy\(keys\) with a --reverse flag, and fall back to insertion order on a missing key\.\n<\/request>/);
-	assert.match(reminder ?? '', /error or fallback path and edge case/);
+	assert.equal(await finishReview('p', edit, undefined, plain(DIFF)), null);
 	assert.equal(asked.length, 0, 'no model call is made, so nothing is billed off the plan');
-	// Once a reply, and not again for a diff it already checked.
-	assert.equal(await finishReview('p', edit, undefined, deps(`${DIFF}+z\n`)), null);
-	startFinishReview('p');
-	assert.equal(await finishReview('p', edit, undefined, deps(DIFF)), null);
+	assert.equal(judged, 0, 'nor a decision call');
 	// With no text provider at all, the same.
 	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: null });
 	noteRequest('q', 'Fix it.');
 	startFinishReview('q');
-	assert.match((await finishReview('q', edit, undefined, deps(DIFF))) ?? '', /<request>\nFix it\.\n<\/request>/);
+	assert.equal(await finishReview('q', edit, undefined, plain(DIFF)), null);
 	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: writer });
-});
-
-test('on such a model, a small change the decision model is sure does all the request asks skips the agent’s own check', async () => {
-	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: null });
-	let judged: string[] = [];
-	const covering = (patch: string, covers: boolean) => ({
-		patch: async () => patch,
-		covers: async (_id: string, request: string) => {
-			judged.push(request);
-			return covers;
-		},
-	});
-	noteRequest('k', 'Make the scroller padding pb-5.');
-	startFinishReview('k');
-	assert.equal(await finishReview('k', edit, undefined, covering(DIFF, true)), null);
-	assert.deepEqual(judged, ['Make the scroller padding pb-5.']);
-	assert.equal(await finishReview('k', edit, undefined, covering(`${DIFF}+z\n`, false)), null, 'once a reply, as the check it stands for');
-	judged = [];
-	noteRequest('u', 'Make the scroller padding pb-5.');
-	startFinishReview('u');
-	assert.match((await finishReview('u', edit, undefined, covering(DIFF, false))) ?? '', /check your change against the request/, 'unsure, the agent checks it');
-	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: writer });
+	// A reviewer model still reads the change and sends back what it misses.
+	answer = 'MISSING: the request asks for a --reverse flag; the change adds none.';
+	noteRequest('p2', 'Add sortBy(keys) with a --reverse flag.');
+	startFinishReview('p2');
+	assert.match((await finishReview('p2', edit, undefined, deps(DIFF))) ?? '', /--reverse flag/);
+	answer = 'NONE';
 });
 
 test('a chat whose reply worked in its sandbox and left no diff checks what it made against the request itself', async () => {
@@ -287,11 +268,6 @@ test('the review reads the whole change since the task began, not only what is u
 	startFinishReview('b');
 	assert.equal(await finishReview('b', edit, undefined, deps(`${DIFF}+stable\n`)), null);
 	assert.equal(asked.length, 2);
-});
-
-test('the agent’s own check asks it to settle a doubt rather than report it', () => {
-	assert.match(selfCheck('Fix it.'), /settle it first from what you have/);
-	assert.match(selfCheck('Fix it.'), /Read your diff \(git diff, new files included\)/);
 });
 
 test('the reviewer reads binary files as one line and a long diff cut, and NONE in any form as nothing found', () => {
@@ -406,23 +382,19 @@ test('when Anton cannot call the task’s model (Devin, Antigravity), the Reply 
 	const reminder = await finishReview('h', edit, undefined, { ...deps(`${DIFF}+more\n`), checker: () => 'openrouter/helper', passed });
 	assert.match(reminder ?? '', /--reverse flag/);
 	assert.match(reminder ?? '', /These passed since your last file change, and still stand: `npx vitest run tests\/ui\/settings\.test\.tsx`, `npm run check:types`\./);
-	// Off, or a model the text port cannot run: the agent checks its own change, told what already passed.
+	// Off, or a model the text port cannot run: the reply ends as it would have.
 	noteRequest('o', 'Fix it.');
 	startFinishReview('o');
-	const own = await finishReview('o', edit, undefined, { ...deps(DIFF), checker: () => 'off', passed });
-	assert.match(own ?? '', /check your change against the request/);
-	assert.match(own ?? '', /still stand: `npx vitest run/);
-	assert.match(own ?? '', /start no build or new check unless you find a gap/);
+	assert.equal(await finishReview('o', edit, undefined, { ...deps(DIFF), checker: () => 'off', passed }), null);
 	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: writer });
 });
 
-test('a Reply check model that fails leaves the agent its own check, once', async () => {
+test('a Reply check model that fails leaves the reply to end as it would have', async () => {
 	const failing: TextModel = { runs: (model) => model === 'openrouter/helper', write: async () => Promise.reject(new Error('timeout')) };
 	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: failing });
 	noteRequest('hf', 'Fix it.');
 	startFinishReview('hf');
-	assert.match((await finishReview('hf', edit, undefined, { ...deps(DIFF), checker: () => 'openrouter/helper' })) ?? '', /check your change against the request/);
-	assert.equal(await finishReview('hf', edit, undefined, { ...deps(`${DIFF}+z\n`), checker: () => 'openrouter/helper' }), null);
+	assert.equal(await finishReview('hf', edit, undefined, { ...deps(DIFF), checker: () => 'openrouter/helper' }), null);
 	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: writer });
 });
 

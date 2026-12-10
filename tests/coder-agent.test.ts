@@ -230,7 +230,13 @@ test('Coder runs suites as background jobs wherever its prompt names them, and s
 	assert.match(finish, /and then once, with run_in_background; you are told when it ends, and check_job gives its exit code and failures\./);
 	assert.doesNotMatch(finish, /log under \/tmp/);
 	const named = [...source.matchAll(/^(?:export )?const ([A-Z_]+) =[\s\S]*?(?=\n(?:export )?(?:const|function|\/\*\*) )/gm)].filter((match) => /run_in_background|check_job/.test(match[0])).map((match) => match[1]);
-	assert.deepEqual(named, ['FINISH_HINT', 'PARALLEL_HINT']);
+	assert.deepEqual(named, ['FINISH_HINT', 'PARALLEL_HINT', 'LEAN_COMMANDS']);
+	// The lean harness's line for them is in its workspace prompts only, as PARALLEL_HINT is in the full ones.
+	for (const prompt of ['leanWorkspacePrompt', 'leanChatWorkspacePrompt']) {
+		const start = source.indexOf(`const ${prompt}`);
+		assert.match(source.slice(start, source.indexOf('.join(', start)), /\tLEAN_COMMANDS,\n/, prompt);
+	}
+	assert.equal(source.match(/\bLEAN_COMMANDS\b/g)?.length, 3);
 	const builder = source.slice(source.indexOf('const workspacePrompt'), source.indexOf(".join(' ')", source.indexOf('const workspacePrompt')));
 	assert.match(builder, /run_in_background/);
 	for (const prompt of ['workspacePrompt', 'chatWorkspacePrompt']) {

@@ -119,3 +119,21 @@ describe('scrolling up to older turns', () => {
 		expect(broken.result.current.messages.map((m) => m.id)).toEqual(['u8', 'a8']);
 	});
 });
+
+describe('tools the lean harness calls through call_tool', () => {
+	it('draw as the tool they called, and keep one object per message across renders', async () => {
+		const { toBlocks } = await import('@/components/thread/blocks');
+		const called = message('a1', 'assistant', [
+			{ type: 'dynamic-tool', toolName: 'call_tool', toolCallId: 't1', state: 'output-available', input: { name: 'show', arguments: { title: 'Plan' } }, output: { ok: true } },
+		] as unknown as Message['parts']);
+		const plain = message('u1');
+		const agent = agentWith([plain, called]);
+		const { result, rerender } = renderHook(() => useOlderTurns('/api/agents/coder/lean', client, agent));
+		const shown = result.current.messages[1];
+		expect(result.current.messages[0]).toBe(plain);
+		expect(shown.parts[0]).toMatchObject({ toolName: 'show', input: { title: 'Plan' } });
+		expect(toBlocks(shown.parts).map((block) => block.kind)).toEqual(['show']);
+		rerender();
+		expect(result.current.messages[1]).toBe(shown);
+	});
+});
