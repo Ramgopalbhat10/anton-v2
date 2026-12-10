@@ -443,3 +443,32 @@ test('when a writer runs, a small diff that coversRequest approves skips writer.
 	}
 	assert.equal(asked.length, MAX_REVIEWS);
 });
+
+test('the lean harness never sends the agent back to check its own change, but a reviewer model still reads it', async () => {
+	const lean = (patch: string) => ({ patch: async () => patch, selfCheck: () => false });
+	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: { ...writer, runs: () => false } });
+	noteRequest('lean-plan', 'Add sortBy(keys) with a --reverse flag.');
+	startFinishReview('lean-plan');
+	assert.equal(await finishReview('lean-plan', edit, undefined, lean(DIFF)), null, 'a plan model with no reviewer: no self-check');
+	// A reviewer model whose call fails falls back to the self-check on the full harness, and to nothing on the lean one.
+	setProviders({
+		sandbox: {} as never,
+		store: {} as never,
+		git: {} as never,
+		models: { name: 'openrouter', list: async () => [] },
+		text: { runs: (model: string) => model === 'helper', write: async () => Promise.reject(new Error('down')) },
+	});
+	noteRequest('lean-failed', 'Fix it.');
+	startFinishReview('lean-failed');
+	assert.equal(await finishReview('lean-failed', edit, undefined, { ...lean(DIFF), checker: () => 'helper' }), null);
+	noteRequest('full-failed', 'Fix it.');
+	startFinishReview('full-failed');
+	assert.match((await finishReview('full-failed', edit, undefined, { patch: async () => DIFF, checker: () => 'helper' })) ?? '', /check your change against the request/);
+	// A reviewer model that answers still sends its points back on the lean harness.
+	setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'openrouter', list: async () => [] }, text: writer });
+	answer = 'MISSING: the request asks for a --reverse flag; the change adds none.';
+	noteRequest('lean-review', 'Add sortBy(keys) with a --reverse flag.');
+	startFinishReview('lean-review');
+	assert.match((await finishReview('lean-review', edit, undefined, lean(DIFF))) ?? '', /--reverse flag/);
+	answer = 'NONE';
+});

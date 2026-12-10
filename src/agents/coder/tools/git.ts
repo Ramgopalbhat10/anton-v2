@@ -6,6 +6,7 @@ import { isPlanning, noteWorkspace } from '../../../services/tasks/agent-runner.
 import { mergeBaseBranch } from '../../../services/git/base-merge.ts';
 import { answerReviewComment, readReviewThreads } from '../../../services/git/review-answers.ts';
 import { VERDICTS } from '../../../core/review-follow-up.ts';
+import { mountTool } from './deferred.ts';
 
 export function useOpenPullRequest(id: string) {
 	useTool(
@@ -26,7 +27,7 @@ export function useOpenPullRequest(id: string) {
 }
 
 export function useMergeBaseBranch(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'merge_base_branch',
 			description: 'Merge the latest base branch from GitHub into this task branch; commit your changes first, then resolve any conflicts, commit, and call open_pull_request.',
@@ -42,7 +43,7 @@ export function useMergeBaseBranch(id: string) {
 }
 
 export function useAnswerReviewComment(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'answer_review_comment',
 			description:
@@ -60,7 +61,7 @@ export function useAnswerReviewComment(id: string) {
 }
 
 export function useReadReviewComments(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'read_review_comments',
 			description: 'Read PR review threads with replies and resolved/outdated state (open by default) using answer_review_comment ids.',

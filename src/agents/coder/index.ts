@@ -94,6 +94,10 @@ import {
 	INCOGNITO_PROMPT,
 	reviewPrompt,
 	PLAN_PROMPT,
+	LEAN_PROMPTS,
+	LEAN_TODO_HINT,
+	LEAN_ASK_HINT,
+	leanToolNotes,
 } from './prompts.ts';
 import { useSnapshotExplorer } from './subagents.ts';
 import { useStartWorkspace, useWorkspace, useTaskWorkspace } from './workspace.ts';
@@ -108,6 +112,8 @@ import { applyRepoMove, dropRepoMove, pendingRepoMove } from '../../services/pro
 import { useProjectFiles, useReadAttachment, useSkills } from './tools/files.ts';
 import { useConnectorTools, useHttpRequest } from './tools/connectors.ts';
 import { useProposePlan } from './tools/plan.ts';
+import { startDeferring, stopDeferring, useDeferredTools } from './tools/deferred.ts';
+import { useReportProblem } from './tools/problems.ts';
 // Registers the model providers before this agent resolves a model.
 import '../providers.ts';
 
@@ -190,6 +196,9 @@ export function Coder({ id }: AgentProps) {
 	// A repository task gets its sandbox on first use, so its prompt and tools offer it from the start.
 	const sandboxed = repoTask || workspace;
 	watchRepoCheck(id, repoTask && !planning && !runsOnHost(id));
+	const lean = config.harness === 'lean' && !incognito;
+	// From here the tools mounted with mountTool are held for call_tool on the lean harness; stopDeferring below ends it.
+	startDeferring(lean);
 	if (repoTask) useTaskWorkspace(id, profile);
 	else if (workspace) useWorkspace(id, chat, review, profile);
 	else if (!incognito) {
@@ -226,12 +235,17 @@ export function Coder({ id }: AgentProps) {
 	const sealed = sealedSecretsFor(id);
 	if (sealed.length) useHttpRequest(id);
 	// The runtime finds a repository's .agents/skills itself only in a chat's, plan's or review's sandbox; a repository task's are mounted here.
-	if (!incognito) useSkills(id, workspace && !repoTask);
+	if (!incognito) useSkills(id, workspace && !repoTask, lean);
 	if (!incognito) useLatestInput(id);
 	const browsing = !incognito && sharedBrowserAvailable();
 	const places: BrowserPlace[] = [...(browsing ? (['panel'] as const) : []), ...(sandboxed ? (['sandbox'] as const) : [])];
 	if (places.length) useBrowserSubagent(id, places);
 	if (sandboxed) useComputerSubagent(id);
+	const held = stopDeferring();
+	if (lean) {
+		useDeferredTools(held, leanToolNotes(visual));
+		useReportProblem(id);
+	}
 	// An unreachable server leaves its tools out rather than failing the reply.
 	// Connectors' servers are not connected here: connector_tools and run_script reach them as they run.
 	for (const server of mcpServersFor(id)) {
@@ -424,6 +438,15 @@ export function Coder({ id }: AgentProps) {
 		return `${INCOGNITO_PROMPT} ${connectorHint(connectors)}${sealedHint(sealed)}`;
 	}
 
+	if (lean) {
+		const leanPrompt = LEAN_PROMPTS[profile];
+		const common = `${scriptHint}${LEAN_TODO_HINT} ${WHILE_WORKING_HINT} ${LEAN_ASK_HINT} ${skillHint(id, sandboxed || workspace)} `;
+		const facts = `${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(chat ? workspace : sandboxed, Boolean(project))}`;
+		if (chat) return `${workspace ? leanPrompt.chatWorkspace : CHAT_PROMPT} ${common}${workspace && runsOnHost(id) ? hostHint() : ''}${facts}${projectPrompt(project, workspace, true)}`;
+		const prompt = repoTask ? leanPrompt.task : workspace ? leanPrompt.workspace : READ_ONLY_PROMPT;
+		const instructions = workspace && !repoTask ? '' : repoInstructionsPrompt(repoInstructionsFor(id));
+		return `${prompt} ${review ? `${reviewPrompt(review)} ` : ''}${MENTION_HINT} ${common}${sandboxed && runsOnHost(id) ? hostHint() : ''}${facts}${instructions}${memoryPrompt(memoryFor(id))}${projectPrompt(project, sandboxed)}`;
+	}
 	if (chat) {
 		const prompt = workspace ? prompts.chatWorkspace : CHAT_PROMPT;
 		return `${prompt} ${browsing ? `${BROWSER_HINT} ` : ''}${workspace ? `${COMPUTER_HINT} ` : ''}${scriptHint}${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${visual !== 'off' ? `${APP_HINT} ` : ''}${skillHint(id, workspace)} ${workspace && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(workspace, Boolean(project))}${projectPrompt(project, workspace, true)}`;

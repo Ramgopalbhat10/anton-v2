@@ -1,5 +1,6 @@
 import type { AgentNow } from '../../core/agent-now.ts';
 import { announce } from '../../core/changes.ts';
+import { innerCall } from '../../core/deferred-calls.ts';
 
 // The runtime's live events (model calls, thinking, streaming tool input) are never replayed, so the latest is kept in memory and announced whole.
 
@@ -204,7 +205,8 @@ export function recordAgentNow(event: NowEvent): void {
 		case 'tool_start':
 			if (!event.toolCallId || !event.toolName) return;
 			live.writing.delete(event.toolCallId);
-			live.running.set(event.toolCallId, { tool: event.toolName, detail: detailOf(event.toolName, event.args), since: at });
+			const called = innerCall(event.toolName, event.args) ?? { toolName: event.toolName, input: event.args };
+			live.running.set(event.toolCallId, { tool: called.toolName, detail: detailOf(called.toolName, called.input), since: at });
 			afterTool(live, at);
 			break;
 		case 'tool':

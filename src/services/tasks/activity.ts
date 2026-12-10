@@ -62,6 +62,7 @@ const READ_ONLY_TOOLS = new Set([
 	'web_fetch',
 	'check_job',
 	'check_preview',
+	'load_tools',
 	'search_skills',
 	'load_skill',
 ]);

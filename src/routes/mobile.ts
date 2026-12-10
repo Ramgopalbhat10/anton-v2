@@ -10,6 +10,7 @@ import { listModels, pinnedModels } from '../services/models/models.ts';
 import { enabledPickerModels } from '../services/models/subscriptions.ts';
 import { defaultModel } from '../services/models/general.ts';
 import { NotFoundError } from '../core/errors.ts';
+import { innerCall } from '../core/deferred-calls.ts';
 
 /** The Flue agent router, asked in-process for a task's conversation instead of speaking Flue's wire protocol. */
 export type AgentRouter = { request: (input: string, init?: RequestInit) => Promise<Response> };
@@ -65,15 +66,17 @@ function partOf(part: FluePart) {
 	const data = (part.input ?? part.data ?? part) as Record<string, unknown>;
 	if (type === 'text') return { type: 'text', text: String(part.text ?? '') };
 	if (type === 'reasoning') return { type: 'reasoning', text: String(part.text ?? '') };
-	if (type === 'dynamic-tool' || type.startsWith('tool-'))
+	if (type === 'dynamic-tool' || type.startsWith('tool-')) {
+		const inner = innerCall(typeof part.toolName === 'string' ? part.toolName : undefined, part.input);
 		return {
 			type: 'tool',
-			name: String(part.toolName ?? type.replace(/^tool-/, '')),
+			name: inner?.toolName ?? String(part.toolName ?? type.replace(/^tool-/, '')),
 			state: String(part.state ?? ''),
 			title: typeof part.title === 'string' ? part.title : undefined,
-			input: data,
+			input: inner?.input ?? data,
 			output: part.output,
 		};
+	}
 	if (type === 'file' || type === 'data-file')
 		return { type: 'file', path: String(part.filename ?? part.path ?? part.url ?? ''), mediaType: part.mediaType };
 	if (type === 'data-ask' || type === 'ask' || 'question' in data)

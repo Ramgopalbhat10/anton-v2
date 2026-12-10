@@ -32,6 +32,25 @@ export function useReadAttachment(id: string) {
 	);
 }
 
-export function useSkills(id: string, workspace: boolean) {
-	for (const skill of skillsFor(id, workspace)) useSkill(skill);
+const LISTED_CHARS = 160;
+
+/** A skill's description as the lean harness lists it: its first sentence, within about 160 characters. */
+export function listedDescription(description: string): string {
+	const text = description.replace(/\s+/g, ' ').trim();
+	const first = text.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? text;
+	if (first.length <= LISTED_CHARS) return first;
+	const cut = first.slice(0, LISTED_CHARS);
+	const space = cut.lastIndexOf(' ');
+	return `${space > LISTED_CHARS / 2 ? cut.slice(0, space) : cut}…`;
+}
+
+/**
+ * Every call lists each skill's description, and installed skills run to dozens. The lean harness lists a line each; the
+ * whole description comes with the skill's instructions once it is activated.
+ */
+export function useSkills(id: string, workspace: boolean, lean = false) {
+	for (const skill of skillsFor(id, workspace)) {
+		const listed = lean ? listedDescription(skill.description) : skill.description;
+		useSkill(listed === skill.description ? skill : { ...skill, description: listed, instructions: `${skill.description}\n\n${skill.instructions}` });
+	}
 }

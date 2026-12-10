@@ -18,6 +18,7 @@ import { backgroundModel } from '../models/general.ts';
 import { isAgentProgram } from '../../core/background-gateways.ts';
 import { passedJobs } from '../sandbox/background-jobs.ts';
 import { passedChecks, passedNote } from './passed-checks.ts';
+import { config } from '../../config.ts';
 
 /*
  * A fresh read of only the request and the diff before the reply ends, listing what the request asks that the change does
@@ -313,6 +314,11 @@ type Deps = {
 	checker?: () => string | null;
 	/** The checks that passed since the last file change. */
 	passed?: (id: string) => string[];
+	/**
+	 * Whether the agent may be sent back to check its own change. The lean harness never does: across 129 such send-backs
+	 * in prod (Nov to Dec 2026) 8 changed a file, none on Claude or GPT models.
+	 */
+	selfCheck?: () => boolean;
 };
 
 const isChat = async (id: string): Promise<boolean> => {
@@ -330,7 +336,7 @@ export async function taskPatch(id: string): Promise<string | null> {
 	return (await changesView(id, 'branch')).patch;
 }
 
-const defaultDeps: Deps = { patch: taskPatch, chat: isChat, covers: coversRequest, checker: () => backgroundModel('replyCheck'), passed: (id) => passedChecks(id, passedJobs(id)) };
+const defaultDeps: Deps = { patch: taskPatch, chat: isChat, covers: coversRequest, checker: () => backgroundModel('replyCheck'), passed: (id) => passedChecks(id, passedJobs(id)), selfCheck: () => config.harness !== 'lean' };
 
 /**
  * Reviewed when this request and change were not, up to `MAX_REVIEWS` a reply. Never on `ask` or `propose_plan`, nor on a change
@@ -378,6 +384,10 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 		};
 		if (!writer || !checker) {
 			if (review.selfChecked || signal?.aborted) return null;
+			if (deps.selfCheck?.() === false) {
+				changeGate(id, remember);
+				return null;
+			}
 			// The agent's own check is a whole round of its conversation; a small diff the decision model is sure of skips it.
 			const covered = (await deps.covers?.(id, request, patch, signal)) ?? false;
 			if (signal?.aborted) return null;
@@ -421,7 +431,7 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 		if (signal?.aborted) return null;
 		logProblem('warn', 'The change was not reviewed', error, id);
 		// The background model failed where the agent would have checked its own change: it still gets that check, once.
-		if (!byHelper || gate(id).review.selfChecked) return null;
+		if (!byHelper || gate(id).review.selfChecked || deps.selfCheck?.() === false) return null;
 		changeGate(id, (state) => {
 			state.review.selfChecked = true;
 		});

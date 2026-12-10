@@ -112,6 +112,8 @@ export const config = {
 	replyTimeoutMs: Math.max(1, Number(read('ANTON_REPLY_TIMEOUT_HOURS', '4')) || 4) * 3_600_000,
 	/** `auto` gives OpenAI's models `apply_patch` and the rest `edit` and `write`; `patch` or `edit` gives every model that one. */
 	toolProfile: asToolProfileSetting(read('ANTON_TOOL_PROFILE', 'auto')),
+	/** `lean` defers rarely used tools behind load_tools and call_tool, lists skills a line each and sends the short prompt; `full` is the harness as it was. */
+	harness: (read('ANTON_HARNESS', 'full') === 'lean' ? 'lean' : 'full') as 'lean' | 'full',
 	/** `auto` promotes large Anthropic Claude conversations to 1h cache retention after an idle gap past 5 minutes. */
 	cacheRetention: asCacheRetentionMode(read('ANTON_CACHE_RETENTION', read('PI_CACHE_RETENTION') === 'long' ? 'long' : 'auto')),
 	browserPackage: 'playwright@1.63.0',

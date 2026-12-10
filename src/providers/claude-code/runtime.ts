@@ -55,6 +55,7 @@ export const READ_ONLY_TOOLS = new Set([
 	'web_fetch',
 	'check_preview',
 	'read_skill_resource',
+	'load_tools',
 ]);
 /** Claude Code stamps each tools/call with the tool_use block it came from, which pairs the call with its result. */
 const TOOL_USE_ID_META = 'claudecode/toolUseId';

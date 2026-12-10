@@ -3,6 +3,7 @@ import { isIncognitoId } from '../../core/incognito.ts';
 import { unrouted } from '../../core/model-route.ts';
 import type { AgentSpan, CompactionSpan, ModelSpan, ToolSpan, Trace, TraceMessage, TracePart, TraceSpan } from '../../core/trace.ts';
 import { measureRequest, scaleParts } from './context-usage.ts';
+import { innerCall } from '../../core/deferred-calls.ts';
 
 /** Kept per reply, cut to sizes that stay readable, and saved when the reply finishes (`src/db/traces.ts`). */
 
@@ -215,7 +216,7 @@ export function recordTraceEvent(event: TraceEvent): void {
 		}
 		case 'tool_start': {
 			if (!event.toolCallId || state.tools.has(event.toolCallId)) return;
-			const span: ToolSpan = { kind: 'tool', id: event.toolCallId, lane, start: at, durationMs: 0, error: null, tool: event.toolName ?? 'tool', input: cut(json(event.args), INPUT_CHARS), output: '', outputChars: 0 };
+			const span: ToolSpan = { kind: 'tool', id: event.toolCallId, lane, start: at, durationMs: 0, error: null, tool: innerCall(event.toolName, event.args)?.toolName ?? event.toolName ?? 'tool', input: cut(json(event.args), INPUT_CHARS), output: '', outputChars: 0 };
 			if (push(state, span)) state.tools.set(event.toolCallId, span);
 			if (event.toolName === 'task') {
 				const args = (event.args ?? {}) as { prompt?: unknown; description?: unknown };

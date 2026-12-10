@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { noteAsk, noteAwaitingRun } from '../../../services/replies/asks.ts';
 import { httpRequest } from '../../../services/secrets/http-request.ts';
 import { callConnectorTool, connectorToolsText, type SetUpConnector } from '../../../services/connectors/connector-tools.ts';
+import { mountTool } from './deferred.ts';
 
 /** The same two tools whatever is on, so turning a connector on or off keeps the cached prompt. The agent never sees a token. */
 export function useConnectorTools(id: string, connectors: SetUpConnector[]) {
@@ -39,7 +40,7 @@ export function useConnectorTools(id: string, connectors: SetUpConnector[]) {
 
 /** Sealed secrets are filled in on Anton's server: the agent names them and never sees them. */
 export function useHttpRequest(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'http_request',
 			description:

@@ -1,13 +1,14 @@
-import { defineTool, useTool } from '@flue/runtime';
+import { defineTool } from '@flue/runtime';
 import * as v from 'valibot';
 import { MAX_TODO_REPOS } from '../../../core/space-todos.ts';
 import { setThreadRepos } from '../../../services/projects/thread-repos.ts';
 import { startTodoThreadsIn } from '../../../services/projects/todos.ts';
 import { isPlanning } from '../../../services/tasks/agent-runner.ts';
+import { mountTool } from './deferred.ts';
 
 /** For a thread in a project: the repository it works in, once the user picked or confirmed it. */
 export function useSetRepo(id: string) {
-	useTool(
+	mountTool(
 		defineTool({
 			name: 'set_repo',
 			description:
