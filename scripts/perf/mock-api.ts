@@ -19,7 +19,7 @@ import { CREATE_TODO, EDIT_TODO } from '../../src/routes/space-todo-input.ts';
 import { videoResponse } from '../../src/routes/video-response.ts';
 import { PHASES, runsAt, SESSION_ID } from './scenario.ts';
 import { mockSetup } from './mock-setup.ts';
-import { pageFixtureHtml, viewerArtifacts as staticViewerArtifacts, viewerPdfPath, viewerVideoPaths } from '../ui/artifact-fixture.ts';
+import { pageFixtureHtml, viewerArtifacts as staticViewerArtifacts, viewerModulePath, viewerPdfPath, viewerVideoPaths } from '../ui/artifact-fixture.ts';
 
 const root = new URL('../..', import.meta.url).pathname;
 const MAX_TODO_BODY_BYTES = 256 * 1024;
@@ -268,6 +268,7 @@ const billing = { title: 'Expose invoices over the API', spaceId: 'space-billing
 const artifacts = [
 	artifact(SESSION_ID, { title: session.title, spaceId: null, chat: false }, viewerPdfPath, 'resume-final-expanded.pdf', viewerArtifacts.get(viewerPdfPath)!.body.length, 0.1),
 	...viewerVideoPaths.map((path) => artifact(SESSION_ID, { title: session.title, spaceId: null, chat: false }, path, path.split('/').pop()!, viewerArtifacts.get(path)!.body.length, 0.15)),
+	artifact(SESSION_ID, { title: session.title, spaceId: null, chat: false }, viewerModulePath, 'build.mts', viewerArtifacts.get(viewerModulePath)!.body.length, 0.2),
 	artifact('th-api', billing, 'renders/invoice-dashboard.html', 'Invoice dashboard', 84_000, 0.2),
 	artifact('th-schema', { title: 'Migrate the ledger schema', spaceId: 'space-billing', chat: false }, 'reports/migration-plan.md', 'Migration plan', 12_400, 0.8),
 	artifact('th-invoices', billing, 'charts/revenue-by-plan.png', 'Revenue by plan', 220_000, 1.4),

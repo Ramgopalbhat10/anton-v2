@@ -20,12 +20,15 @@ pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map((offset) => `${St
 
 export const viewerPdfPath = 'reports/resume-final-expanded.pdf';
 export const viewerVideoPaths = ['videos/ui-playback.webm', 'videos/ui-playback.mp4', 'videos/ui-playback.avi'];
+export const viewerModulePath = 'scripts/build.mts';
+export const viewerModuleSource = 'export const run = 1;';
 
 export const viewerArtifacts = new Map([
 	[`images/${'long-filename-'.repeat(12)}preview.svg`, { type: 'image/svg+xml', body: image }],
 	[viewerPdfPath, { type: 'application/pdf', body: pdf }],
 	['reports/layout-report.md', { type: 'text/markdown', body: text }],
 	['scripts/layout-fixture.js', { type: 'text/javascript', body: code }],
+	[viewerModulePath, { type: 'application/octet-stream', body: viewerModuleSource }],
 ]);
 
 /** With `?page`, the thread's save_page cards; the mocked frame address serves this page for their thumbnails and the viewer. */

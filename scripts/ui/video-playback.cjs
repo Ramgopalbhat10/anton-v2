@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
-const { viewerVideoPaths } = require('./artifact-fixture.ts');
+const { viewerModuleSource, viewerVideoPaths } = require('./artifact-fixture.ts');
 
 const names = viewerVideoPaths.map((path) => path.split('/').pop());
 
@@ -82,7 +82,20 @@ async function check() {
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto(new URL('/artifacts', url).href);
 		await page.getByRole('link', { name: new RegExp(`${names[0]}, video from`) }).click();
-		await ready(page.getByRole('complementary', { name: `${names[0]}, picked` }).locator('video'));
+		const videoSheet = page.getByRole('complementary', { name: `${names[0]}, picked` });
+		await ready(videoSheet.locator('video'));
+		await videoSheet.getByRole('button', { name: 'Close', exact: true }).click();
+		const moduleCard = page.getByRole('link', { name: /^build\.mts, .* from / });
+		await moduleCard.waitFor();
+		assert.match(await moduleCard.getAttribute('aria-label'), /^build\.mts, code from /);
+		await moduleCard.click();
+		const moduleSheet = page.getByRole('complementary', { name: 'build.mts, picked' });
+		await moduleSheet.waitFor();
+		assert.equal(await moduleSheet.locator('video').count(), 0);
+		assert.equal(await moduleSheet.getByRole('button', { name: 'Prepare video' }).count(), 0);
+		await moduleSheet.getByRole('link', { name: 'Open', exact: true }).click();
+		await page.locator('pre code').filter({ hasText: viewerModuleSource }).waitFor();
+		assert.equal(await page.locator('video').count(), 0);
 		await page.goto(new URL('/agents/perf-task?turns=0&video', url).href);
 		await openCard(2);
 		const avi = page.getByRole('complementary', { name: `Viewing ${names[2]}` });
@@ -96,7 +109,7 @@ async function check() {
 		await toggle(converted);
 		const prepared = await converted.elementHandle();
 		await page.waitForFunction((player) => player.currentTime > 0.15 && player.videoWidth > 0, prepared);
-		console.log('Video playback passed: WebM and MP4 natively, AVI after preparation, native play/pause and seeking, Library, Artifacts sidebar and 320px layout.');
+		console.log('Video playback passed: WebM and MP4 natively, AVI after preparation, play/pause and seeking, Library, Artifacts, 320px layout, and .mts kept as source.');
 	} finally {
 		await browser.close();
 	}
