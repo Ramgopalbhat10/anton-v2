@@ -23,8 +23,16 @@ const VIDEO_TYPES = {
 	mp4: 'video/mp4',
 	m4v: 'video/mp4',
 	webm: 'video/webm',
+	mkv: 'video/matroska',
+	ogg: 'video/ogg',
 	ogv: 'video/ogg',
 	mov: 'video/quicktime',
+	qt: 'video/quicktime',
+	'3gp': 'video/3gpp',
+	'3g2': 'video/3gpp2',
+	mpeg: 'video/mpeg',
+	mpg: 'video/mpeg',
+	avi: 'video/x-msvideo',
 };
 export const VIDEO_PATH = new RegExp(`\\.(${Object.keys(VIDEO_TYPES).join('|')})$`, 'i');
 export function videoContentType(path: string): string | undefined {

@@ -13,7 +13,7 @@ const picture = { sessionId: 's1', path: `images/${'long-filename-'.repeat(15)}.
 const document = { sessionId: 's1', path: 'reports/resume.pdf' };
 const source = { sessionId: 's1', path: 'scripts/example.js' };
 const clip = { sessionId: 's1', path: 'videos/drag.WebM' };
-const secondClip = { sessionId: 's1', path: 'videos/demo.mp4' };
+const secondClip = { sessionId: 's1', path: 'videos/demo.OGG' };
 const sourceText = 'const first = 1;\r\n\r\n\tconst third = 3;\r\n';
 const items = [picture, document, source, clip, secondClip];
 const terminal = vi.hoisted(() => ({ connect: vi.fn(), close: vi.fn(), dispose: vi.fn() }));
@@ -183,7 +183,7 @@ describe('artifact viewer layout', () => {
 		expect(within(viewer).getByRole('status').textContent).toMatch(/couldn’t play.*Download/);
 		expect(within(viewer).getByRole('button', { name: 'Download' })).toBeTruthy();
 		fireEvent.click(within(viewer).getByRole('button', { name: 'Next file' }));
-		expect(screen.getByLabelText('demo.mp4').tagName).toBe('VIDEO');
+		expect(screen.getByLabelText('demo.OGG').tagName).toBe('VIDEO');
 		expect(screen.queryByText(/couldn’t play/)).toBeNull();
 	});
 
