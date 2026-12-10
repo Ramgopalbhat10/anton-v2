@@ -170,7 +170,7 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 				>
 					{open === 'changes' ? (
 						<>
-							<DrawerHead title={`${changed.length === 1 ? '1 file' : `${changed.length} files`} not pushed yet`} onClose={close}>
+							<DrawerHead title={`${changed.length === 1 ? '1 file' : `${changed.length} files`} not pushed yet`} onClose={close} className="h-9 pr-1.5 pl-2.5">
 								<span className="in-num text-micro">
 									<DiffStat added={added} removed={removed} />
 								</span>
@@ -184,7 +184,7 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 						</>
 					) : open === 'todos' ? (
 						<>
-							<DrawerHead title="To-dos" onClose={close}>
+							<DrawerHead title="To-dos" onClose={close} className="h-9 pr-1.5 pl-2.5">
 								<span className="in-num text-micro text-(--text-3)">
 									{done} of {todos.length} done
 								</span>
