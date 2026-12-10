@@ -29,7 +29,7 @@ function modelOf(spec: string): Model<Api> | undefined {
 	return registry.getModel(spec.slice(0, slash), spec.slice(slash + 1));
 }
 
-/** OpenRouter's "off" is no reasoning at all; pi leaves reasoning out when it is not asked for. */
+/** With no effort, pi uses the provider's off mapping when it has one. */
 const levelOf = (effort: OpenRouterEffort | undefined): ThinkingLevel | undefined => (!effort || effort === 'off' ? undefined : effort);
 
 function answerOf(spec: string, message: AssistantMessage): { text: string; inputTokens: number; outputTokens: number; cost: number } {
@@ -38,7 +38,10 @@ function answerOf(spec: string, message: AssistantMessage): { text: string; inpu
 		.flatMap((part) => (part.type === 'text' ? [part.text] : []))
 		.join('')
 		.trim();
-	if (!text) throw new Error(`${spec} wrote nothing`);
+	if (!text) {
+		if (message.stopReason === 'length') throw new Error(`${spec} reached its output token limit before writing an answer. Try a lower reasoning level or another model.`);
+		throw new Error(`${spec} wrote nothing`);
+	}
 	const { usage } = message;
 	return { text, inputTokens: usage.input + usage.cacheRead + usage.cacheWrite, outputTokens: usage.output, cost: usage.cost.total };
 }

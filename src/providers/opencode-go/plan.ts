@@ -1,4 +1,4 @@
-import { getSupportedThinkingLevels } from '@earendil-works/pi-ai';
+import { getSupportedThinkingLevels, type ThinkingLevelMap } from '@earendil-works/pi-ai';
 import { OPENCODE_GO_MODELS } from '@earendil-works/pi-ai/providers/opencode-go.models';
 import { type KeyPlan, type PlanWindow, REASONING_LEVELS, type SubscriptionModel } from '../../core/ports.ts';
 
@@ -12,6 +12,10 @@ const TIMEOUT_MS = 15_000;
 
 type PiEntry = (typeof OPENCODE_GO_MODELS)[keyof typeof OPENCODE_GO_MODELS];
 const catalog = Object.values(OPENCODE_GO_MODELS) as PiEntry[];
+
+// The live Go catalog lists V4.1 Flash before bundled pi catalogs know its reasoning controls.
+export const DEEPSEEK_V41_FLASH = 'deepseek-v4.1-flash';
+export const DEEPSEEK_V41_EFFORT = { off: 'none', minimal: null, low: 'low', medium: null, high: 'high', max: 'max' } satisfies ThinkingLevelMap;
 
 /** Gemini models are served only through Google's own API shape, which Anton does not route to OpenCode. */
 const UNROUTED = /^gemini-/;
@@ -46,8 +50,10 @@ const vendorOf = (id: string): string =>
 
 export function toSubscriptionModel(id: string): SubscriptionModel {
 	const pi = catalog.find((model) => model.id === id);
-	// A model pi does not know yet gets no effort levels, so no reasoning field is sent that it might refuse.
-	const levels: string[] = pi?.reasoning ? getSupportedThinkingLevels(pi) : [];
+	// Without known wire settings, avoid sending a reasoning field the model might refuse.
+	const levels: string[] = id === DEEPSEEK_V41_FLASH
+		? Object.entries(DEEPSEEK_V41_EFFORT).filter(([, value]) => value !== null).map(([level]) => level)
+		: pi?.reasoning ? getSupportedThinkingLevels(pi) : [];
 	const reasoning = REASONING_LEVELS.filter((level) => levels.includes(level));
 	return {
 		id: `${GATEWAY}/${id}`,
