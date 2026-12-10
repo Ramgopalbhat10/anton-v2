@@ -27,6 +27,7 @@ import { logProblem } from '../../core/log.ts';
 import { threadState } from '../../core/thread-state.ts';
 import { nameTask, titleFrom } from './titles.ts';
 import { forgetNotificationsOf } from '../notify/notifications.ts';
+import { primeSkills } from '../settings/plugins.ts';
 
 /** The sandbox provider is the source of truth for what is running; cached for a few seconds. */
 let runningCache: { at: number; keys: Promise<Set<string>> } | undefined;
@@ -173,6 +174,8 @@ export async function createSession(input: {
 		runOn: input.runOn === 'host' && hostRunnerAvailable() ? 'host' : 'sandbox',
 	});
 	if (input.titleFrom) void nameTask(id, input.titleFrom);
+	// The first message waits for the repository's skills and instructions; reading them starts now, behind the queue.
+	if (projectId) void primeSkills(id).catch(() => undefined);
 	return getSession(id);
 }
 
