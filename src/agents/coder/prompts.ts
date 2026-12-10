@@ -319,7 +319,11 @@ export const PLAN_PROMPT = [
  * The prompts above stay for incognito chats, byte for byte as tests/fixtures/edit-profile-prompts.json pins them.
  */
 
-const LEAN_FILES = `Save deliverables (screenshots, reports, exports) to ${OUTPUTS} and link them by path, e.g. [diagram.png](${OUTPUTS}/diagram.png); put scratch scripts and logs in /tmp.`;
+const LEAN_FILES =
+	`Save deliverables (screenshots, reports, exports) to ${OUTPUTS} and link them by path, e.g. [diagram.png](${OUTPUTS}/diagram.png); put scratch scripts and logs in /tmp. ` +
+	'For several small captured images, capture directly to /tmp with a script when possible: the screenshot, browser, and computer tools save to the Library. ' +
+	`Use the installed Playwright to render them in an HTML grid and save one PNG contact sheet to ${OUTPUTS}. Verify the sheet, then move only this batch's intermediate captures from the sandbox's ${OUTPUTS} to /tmp. ` +
+	'If a tool saves captures you cannot move out of the Library, do not use it for a batch. Link only the sheet for the batch. Keep large images or ones requested separately as individual files.';
 
 const LEAN_STEPS =
 	'Every step resends the whole conversation, so batch independent reads, searches and commands into one step, and read only the ranges you need.';
@@ -400,6 +404,6 @@ export function leanToolNotes(visual: 'off' | 'some' | 'more'): Record<string, s
 		show: visual === 'more' ? 'Prefer show for figures, comparisons, timelines or user inputs, keeping the prose around it brief.' : 'Use show for structured figures, tables, charts, timelines or inputs; answer short questions in plain text.',
 		save_page: `Use save_page only for pages or apps show cannot build. ${APP_HINT}`,
 		generate_image: IMAGE_HINT,
-		check_preview: `${PREVIEW_HINT} Check a UI change that alters behaviour with one CommonJS Playwright script in /tmp (require('playwright'), run via NODE_PATH="$(npm root -g)" node /tmp/check.cjs), saving screenshots to ${OUTPUTS}; a change to styling alone needs at most one screenshot.`,
+		check_preview: `${PREVIEW_HINT} Check a UI change that alters behaviour with one CommonJS Playwright script in /tmp (require('playwright'), run via NODE_PATH="$(npm root -g)" node /tmp/check.cjs). A change to styling alone needs at most one screenshot.`,
 	};
 }

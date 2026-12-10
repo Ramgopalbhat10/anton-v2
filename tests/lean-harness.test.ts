@@ -109,6 +109,17 @@ test('the lean prompts keep every fact and boundary of the full ones at well und
 	for (const gone of ['Inspect callers, shared state', 'List every named behaviour', 'citing the check as evidence']) assert.ok(!LEAN_PROMPTS.edit.task.includes(gone), gone);
 });
 
+test('workspace prompts keep intermediate captures out of the Library when delivering a contact sheet', () => {
+	for (const prompts of Object.values(LEAN_PROMPTS)) {
+		for (const prompt of Object.values(prompts)) {
+			assert.match(prompt, /capture directly to \/tmp.*tools save to the Library/);
+			assert.match(prompt, /verify the sheet, then move only this batch's intermediate captures from the sandbox's \.\.\/outputs to \/tmp/i);
+			assert.match(prompt, /cannot move out of the Library, do not use it for a batch/);
+			assert.match(prompt, /Keep large images or ones requested separately as individual files/);
+		}
+	}
+});
+
 test('the full prompts are untouched by the lean harness', () => {
 	const frozen = JSON.parse(readFileSync(new URL('./fixtures/edit-profile-prompts.json', import.meta.url), 'utf8')) as Record<string, string>;
 	assert.equal(PROMPTS.edit.task, frozen.task);

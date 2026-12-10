@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test as nodeTest } from 'node:test';
@@ -213,7 +213,7 @@ const { browse, closeBrowser, takeScreenshot } = await import('../src/services/b
 const sessions = await import('../src/services/tasks/sessions.ts');
 const files = await import('../src/services/artifacts/files.ts');
 const { forgetMachine, machineFor } = await import('../src/services/sandbox/workspace.ts');
-const { listCheckpoints, readCheckpoint, readCheckpointPatchAt, saveCheckpoint } = await import('../src/services/git/checkpoints.ts');
+const { listCheckpoints, readCheckpoint, readCheckpointPatchAt, readOutput, saveCheckpoint } = await import('../src/services/git/checkpoints.ts');
 const { assertWithinBudget, budget, setLimits } = await import('../src/services/models/budget.ts');
 const { cleanUpStorage, storageView } = await import('../src/services/settings/storage.ts');
 const { restoreCheckpoint } = await import('../src/services/git/restore.ts');
@@ -639,7 +639,7 @@ const browserReady = (() => {
 	}
 })();
 
-test('the screenshot tool saves a page to the Library', { skip: !browserReady && 'needs a global playwright with chromium' }, async () => {
+test('the screenshot tool saves a page and a contact sheet without the staged captures', { skip: !browserReady && 'needs a global playwright with chromium' }, async () => {
 	const project = await addProject('acme/screens');
 	await updateSettings(project.id, {
 		env: { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? '' },
@@ -656,7 +656,8 @@ test('the screenshot tool saves a page to the Library', { skip: !browserReady &&
 	const session = await sessions.createSession({ projectId: project.id, title: 'Screens' });
 	const machine = await machineFor(session.id);
 
-	const shot = await takeScreenshot(machine, { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, name: 'Home Page!' });
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+	const shot = await takeScreenshot(machine, { url, name: 'Home Page!' });
 	assert.match(shot.path, /^\.\.\/outputs\/screenshots\/home-page-\d+\.png$/);
 	const shotFile = shot.path.replace('../outputs/', '');
 	assert.equal(shot.title, 'Demo app');
@@ -666,6 +667,27 @@ test('the screenshot tool saves a page to the Library', { skip: !browserReady &&
 	assert.ok((await files.outputsView(session.id)).outputs.some((output) => output.path === shotFile));
 	const png = await files.readOutputFile(session.id, shotFile);
 	assert.deepEqual([...(png ?? new Uint8Array()).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'a PNG file');
+
+	const captures = [];
+	for (const [name, height] of [['Short', 320], ['Tall', 400]] as const) {
+		const capture = await takeScreenshot(machine, { url, name, width: 320, height });
+		const file = capture.path.replace('../outputs/', '');
+		const bytes = await files.readOutputFile(session.id, file);
+		assert.ok(bytes);
+		captures.push({ file, src: `data:image/png;base64,${Buffer.from(bytes).toString('base64')}` });
+	}
+	const html = `<body style="margin:0;display:grid;grid-template-columns:320px 320px;gap:8px">${captures.map(({ src }) => `<img src="${src}">`).join('')}</body>`;
+	const sheet = await takeScreenshot(machine, { url: `data:text/html;base64,${Buffer.from(html).toString('base64')}`, width: 648, height: 400, name: 'Contact sheet' });
+	const sheetFile = sheet.path.replace('../outputs/', '');
+	const sheetPng = await files.readOutputFile(session.id, sheetFile);
+	assert.ok(sheetPng);
+	assert.deepEqual([Buffer.from(sheetPng).readUInt32BE(16), Buffer.from(sheetPng).readUInt32BE(20)], [648, 400]);
+	for (const { file } of captures) renameSync(path.join(machine.root, 'outputs', file), path.join(dir, path.basename(file)));
+
+	await saveCheckpoint(session.id, machine);
+	assert.deepEqual((await files.outputsView(session.id)).outputs.map(({ path }) => path).sort(), [sheetFile, shotFile].sort());
+	assert.deepEqual(await readOutput(session.id, sheetFile), sheetPng);
+	for (const { file } of captures) assert.equal(await readOutput(session.id, file), null, 'no original is uploaded');
 });
 
 test('the browser keeps one tab open while the agent types and clicks through a page', { skip: !browserReady && 'needs a global playwright with chromium' }, async () => {
