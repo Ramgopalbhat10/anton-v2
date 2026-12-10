@@ -57,9 +57,6 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 	font-size: var(--fs-11);
 	font-variant-numeric: tabular-nums;
 }
-[data-separator='line-info'][data-expand-index] {
-	--diffs-bg-separator: var(--diff-context-bg);
-}
 [data-separator='line-info'] [data-separator-wrapper] {
 	background-color: var(--diffs-bg-separator);
 }
@@ -102,12 +99,12 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 	border: 0;
 	border-radius: var(--r-4);
 	background: transparent;
-	color: var(--diff-context-text);
+	color: var(--text-2);
 	font: inherit;
 	white-space: nowrap;
 }
 [data-anton-context] button[data-expand-button]:hover {
-	background: var(--diff-context-hover);
+	background: var(--bg-hover);
 }
 [data-anton-context] button[data-expand-button]:focus-visible {
 	outline: none;
@@ -156,6 +153,9 @@ export const ANTON_DIFF_UNSAFE_CSS = `
 
 /** DiffList draws the code's sideways scrollbar itself (StickyScrollbar), at the bottom of the view rather than the end of the file. */
 export const ANTON_DIFF_LIST_UNSAFE_CSS = `${ANTON_DIFF_UNSAFE_CSS}
+[data-diff] {
+	--diffs-gap-block: 0px;
+}
 [data-code] {
 	scrollbar-width: none;
 }

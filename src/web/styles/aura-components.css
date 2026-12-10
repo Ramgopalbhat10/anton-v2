@@ -728,9 +728,6 @@
 	--diffs-bg-selection-number-override: var(--accent-soft);
 	--diffs-fg-number-addition-override: var(--text-2);
 	--diffs-fg-number-deletion-override: var(--text-2);
-	--diff-context-bg: color-mix(in srgb, var(--bg-surface), var(--info) 10%);
-	--diff-context-hover: color-mix(in srgb, var(--diff-context-bg), var(--info) 14%);
-	--diff-context-text: color-mix(in srgb, var(--info), var(--text) 50%);
 }
 
 .cv-row {
