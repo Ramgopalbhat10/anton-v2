@@ -37,8 +37,8 @@ const VIDEO_TYPES = {
 	asf: 'video/x-ms-asf',
 	flv: 'video/x-flv',
 	mxf: 'video/mxf',
+	// .mts is ambiguous with TypeScript modules; only recognize .m2ts by extension.
 	'm2ts': 'video/mp2t',
-	mts: 'video/mp2t',
 	vob: 'video/mpeg',
 };
 export const VIDEO_PATH = new RegExp(`\\.(${Object.keys(VIDEO_TYPES).join('|')})$`, 'i');

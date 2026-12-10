@@ -79,6 +79,21 @@ describe('Artifacts', () => {
 	});
 	afterEach(() => vi.unstubAllGlobals());
 
+	it('classifies a TypeScript .mts output as Code and previews its source', async () => {
+		const path = 'scripts/build.mts';
+		const source = 'export const run = 1;';
+		api.outputText.mockResolvedValue(source);
+		open('/artifacts', [artifact({ path, title: 'build.mts' })]);
+		const card = await screen.findByRole('link', { name: /build\.mts, .* from Budget task/ });
+		expect(card.getAttribute('aria-label')).toBe('build.mts, code from Budget task');
+		await userEvent.click(card);
+		const sheet = screen.getByRole('complementary', { name: 'build.mts, picked' });
+		expect(sheet.querySelector('video')).toBeNull();
+		await userEvent.click(within(sheet).getByRole('link', { name: 'Open' }));
+		await waitFor(() => expect(document.querySelector('pre code')?.textContent).toBe(source));
+		expect(document.querySelector('video')).toBeNull();
+	});
+
 	it('never runs apps in the gallery, even when their cards intersect', async () => {
 		const callbacks: IntersectionObserverCallback[] = [];
 		vi.stubGlobal('IntersectionObserver', class {

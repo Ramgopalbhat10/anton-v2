@@ -153,6 +153,9 @@ test('the output endpoint serves browser video types and gives a player the byte
 	await saveOutput('ro', 'run.mp4', data);
 	await saveOutput('ro', 'run.OGG', data);
 	await saveOutput('ro', 'run.mkv', data);
+	await saveOutput('ro', 'run.m2ts', data);
+	const source = 'export const run = 1;';
+	await saveOutput('ro', 'scripts/build.mts', new TextEncoder().encode(source));
 	await saveOutput('ro', 'unsafe.html', data, 'text/html');
 
 	const full = await app.request(url);
@@ -181,6 +184,13 @@ test('the output endpoint serves browser video types and gives a player the byte
 	assert.equal(ogg.headers.get('Content-Type'), 'video/ogg');
 	assert.deepEqual(new Uint8Array(await ogg.arrayBuffer()), data.subarray(1));
 	assert.equal((await app.request('/api/sessions/ro/output?path=run.mkv')).headers.get('Content-Type'), 'video/matroska');
+	const transportStream = await app.request('/api/sessions/ro/output?path=run.m2ts', { headers: { range: 'bytes=1-' } });
+	assert.equal(transportStream.status, 206);
+	assert.equal(transportStream.headers.get('Content-Type'), 'video/mp2t');
+	const script = await app.request('/api/sessions/ro/output?path=scripts%2Fbuild.mts', { headers: { range: 'bytes=1-' } });
+	assert.equal(script.status, 200);
+	assert.equal(script.headers.get('Content-Type'), 'application/octet-stream');
+	assert.equal(await script.text(), source);
 	assert.equal((await app.request('/api/sessions/ro/output?path=unsafe.html')).headers.get('Content-Type'), 'application/octet-stream');
 	assert.equal((await app.request('/api/sessions/ro/output?path=missing.webm')).status, 404);
 });
