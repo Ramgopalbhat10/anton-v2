@@ -325,7 +325,7 @@ const LEAN_STEPS =
 	'Every step resends the whole conversation, so batch independent reads, searches and commands into one step, and read only the ranges you need.';
 
 const LEAN_COMMANDS =
-	'Start slow commands (installs, builds, whole suites) with run_in_background and keep working; you are told when they end. A foreground command stops after 3 minutes unless you pass timeout. Never chain an install in front of other commands: a stopped install once left the dependencies empty.';
+	'Run quick checks (type check, the tests of what you changed) in the foreground. Start slow commands (installs, builds, whole suites) with run_in_background and keep working; you are told when they end. A foreground command stops after 3 minutes unless you pass timeout. Never chain an install in front of other commands: a stopped install once left the dependencies empty.';
 
 const LEAN_SERVE =
 	'Serve web apps on 0.0.0.0 on a port in $ANTON_PREVIEW_PORTS (`nohup <command> > /tmp/dev.log 2>&1 &`). ' +
@@ -390,7 +390,8 @@ export function leanPrompts(profile: ToolProfile): { task: string; workspace: st
 export const LEAN_PROMPTS: Record<ToolProfile, ReturnType<typeof leanPrompts>> = { edit: leanPrompts('edit'), patch: leanPrompts('patch') };
 
 /** The lean prompt's lines that hold for every task, after the workspace prompt. */
-export const LEAN_TODO_HINT = 'Keep a todo list with update_todos for work of three or more steps, updating it alongside your next tool calls; the user follows it as your progress.';
+export const LEAN_TODO_HINT =
+	'For work of three or more steps, keep a todo list with update_todos (the user follows it as your progress): create it in your first tool step, then update only the items that changed, by number, alongside your next tool calls, never as a step of its own.';
 export const LEAN_ASK_HINT = 'For a decision only the user can make, call ask with 2–4 options rather than ending on a question.';
 
 /** What load_tools shows beside a held-back tool: the full prompt's how-to for it. */
