@@ -100,7 +100,7 @@ export const backgroundReasoning = (task: BackgroundTask): Reasoning | null => (
 export async function generalSettings(): Promise<GeneralSettings> {
 	// Before these were set one by one, both reviews followed Review pull requests, and Fix low-severity findings added low to the rest.
 	const { fixLowFindings, ...stored } = await getSetting<Partial<GeneralSettings> & { fixLowFindings?: boolean }>(KEY, {});
-	const agentModels = { explorer: null, tester: null, browser: null, computer: null, reviewer: null, ...stored.agentModels };
+	const agentModels = { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null, ...stored.agentModels };
 	const settings: GeneralSettings = {
 		model: null,
 		reasoning: null,

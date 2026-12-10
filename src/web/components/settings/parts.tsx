@@ -151,6 +151,12 @@ export const HELPERS: Array<{ agent: HelperAgent; title: string; help: string; i
 		info: "Apps, dialogs, a visual check. It sees the screen with this model when it is an OpenRouter model that reads images, else with the task's, else with ANTON_VISION_MODEL.",
 	},
 	{ agent: 'reviewer', title: 'Reviewer', help: 'Reviews pull requests on GitHub.', info: 'Each pull request the agent opens or updates.' },
+	{
+		agent: 'prePushReviewer',
+		title: 'Pre-push reviewer',
+		help: 'Reads a change before the agent pushes it.',
+		info: "Review before pushing, once a reply. Off, it uses the Reviewer's model, else the task's. A smaller model here costs less on every push; the Reviewer still reads the pull request.",
+	},
 ];
 
 export type AgentModelChoice = { model: string; reasoning: Reasoning | null };

@@ -297,5 +297,5 @@ test('Coder keeps system prompt and repo tools stable across Plan -> Execute and
 	assert.match(coder('tools/plan.ts'), /if \(!isPlanning\(id\)\)/);
 	const subagents = coder('subagents.ts');
 	assert.doesNotMatch(subagents, /if \(!reviewerRan/, 'reviewer must stay mounted unconditionally to preserve prompt cache');
-	assert.match(subagents, /\n\tuseSubagent\(withSettingsModel\(id, reviewer, 'reviewer'\)\);\n/);
+	assert.match(subagents, /\n\tuseSubagent\(withSettingsModel\(id, reviewer, 'prePushReviewer'\)\);\n/);
 });

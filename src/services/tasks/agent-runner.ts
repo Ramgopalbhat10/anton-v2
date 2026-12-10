@@ -109,14 +109,17 @@ export function reviewTaskFor(id: string): ReviewTask | null {
 
 export type AgentSettings = { codeMode: boolean; visualReplies: VisualReplies; pageNetwork: boolean; models: Record<HelperAgent, ModelChoice | null> };
 
-let agentSettings: AgentSettings = { codeMode: true, visualReplies: 'some', pageNetwork: true, models: { explorer: null, tester: null, browser: null, computer: null, reviewer: null } };
+let agentSettings: AgentSettings = { codeMode: true, visualReplies: 'some', pageNetwork: true, models: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null } };
 
 export const agentSettingsNow = (): AgentSettings => agentSettings;
 
 const threadHelperModels = new Map<string, Record<HelperAgent, ModelChoice | null>>();
 
 export function helperModelFor(id: string, agent: HelperAgent): ModelChoice | null {
-	return threadHelperModels.get(id)?.[agent] ?? agentSettings.models[agent];
+	const own = threadHelperModels.get(id)?.[agent] ?? agentSettings.models[agent];
+	// The pre-push review ran on the Reviewer's model before it had a choice of its own, and still does until one is picked.
+	if (!own && agent === 'prePushReviewer') return helperModelFor(id, 'reviewer');
+	return own;
 }
 
 async function choiceFor(setting: AgentModel | null): Promise<ModelChoice | null> {

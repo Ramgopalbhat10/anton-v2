@@ -1,4 +1,5 @@
 import { defineSubagent, useSubagent } from '@flue/runtime';
+import type { HelperAgent } from '../../core/types.ts';
 import { agentSettingsNow, helperModelFor } from '../../services/tasks/agent-runner.ts';
 import { repoInstructionsFor } from '../../services/settings/plugins.ts';
 import { agentKeepsContext, COMPACTION_SUMMARY_EFFORT, compactionFor } from '../../services/context/context-usage.ts';
@@ -102,7 +103,7 @@ export const tester = defineSubagent({
  * Without its own model a subagent uses the task's, and its compaction. One on a Claude Code model compacts where
  * Settings › General says Claude Code compacts (scripts/patch-flue.ts reads `compaction`), not near the end of a 1M window.
  */
-export function withSettingsModel(id: string, subagent: typeof explorer, name: 'explorer' | 'tester' | 'reviewer' | 'browser' | 'computer'): typeof explorer {
+export function withSettingsModel(id: string, subagent: typeof explorer, name: HelperAgent): typeof explorer {
 	const choice = helperModelFor(id, name);
 	if (!choice) return subagent;
 	const compaction = agentKeepsContext(choice.model) ? false : choice.model.startsWith('claude-code/') ? compactionFor(choice.model) : { reasoning: COMPACTION_SUMMARY_EFFORT };
@@ -179,5 +180,5 @@ export function useTaskSubagents(id: string) {
 		},
 	});
 	// Keep mounted across the whole reply so removing it never mutates the tool schema and busts the prompt cache; tool-result-cut refuses a second run.
-	useSubagent(withSettingsModel(id, reviewer, 'reviewer'));
+	useSubagent(withSettingsModel(id, reviewer, 'prePushReviewer'));
 }
