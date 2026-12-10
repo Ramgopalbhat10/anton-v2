@@ -321,7 +321,7 @@ export const PLAN_PROMPT = [
 
 const LEAN_FILES =
 	`Save deliverables (screenshots, reports, exports) to ${OUTPUTS} and link them by path, e.g. [diagram.png](${OUTPUTS}/diagram.png); put scratch scripts and logs in /tmp. ` +
-	'For multiple small screenshots, capture the originals in /tmp and use the installed Playwright to render them in an HTML grid and capture one PNG contact sheet. Save and link only the sheet. Keep large screenshots or ones requested separately as individual files.';
+	'When delivering several small captured images (such as screenshots), keep the originals in /tmp and use the installed Playwright to render them in an HTML grid and capture one PNG contact sheet. Save and link only the sheet for those captures. Keep large images or ones requested separately as individual files.';
 
 const LEAN_STEPS =
 	'Every step resends the whole conversation, so batch independent reads, searches and commands into one step, and read only the ranges you need.';
