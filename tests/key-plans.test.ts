@@ -10,6 +10,7 @@ process.env.ANTON_DATA_DIR = dir;
 
 const { openCodeGoPlan, toSubscriptionModel, toWindows, nameOf } = await import('../src/providers/opencode-go/plan.ts');
 const { apiFor, openCodeGoProvider, SESSION_HEADER } = await import('../src/flue/opencode-go-models.ts');
+const { gatewayText, registerProvider } = await import('../src/flue/background-models.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const subscriptions = await import('../src/services/models/subscriptions.ts');
 const { listModels } = await import('../src/services/models/models.ts');
@@ -145,9 +146,44 @@ test('an OpenCode Go call sends the key, Anton’s name and the conversation’s
 	assert.equal(seen[0].headers.get('authorization'), 'Bearer sk-go');
 	assert.equal(seen[0].headers.get(SESSION_HEADER), 'task-1');
 	assert.equal(seen[0].headers.get('x-opencode-client'), 'anton');
+	assert.equal(((await seen[0].json()) as Record<string, unknown>).reasoning_effort, undefined, 'unknown models do not receive unverified reasoning controls');
 
 	await models.completeSimple(model, context);
 	assert.match(seen[1].headers.get(SESSION_HEADER) ?? '', /^anton-[0-9a-f-]{36}$/, 'a call outside a conversation gets a session of its own');
+});
+
+test('OpenCode Go turns DeepSeek V4.1 Flash thinking off for a brief unless an effort is chosen', async () => {
+	const id = 'deepseek-v4.1-flash';
+	const { reasoning, defaultReasoning } = toSubscriptionModel(id);
+	assert.deepEqual(reasoning, ['off', 'low', 'high', 'max']);
+	registerProvider(openCodeGoProvider(() => [{ ...glm, id: `opencode-go/${id}`, reasoning, defaultReasoning }], async () => 'sk-go'));
+	const brief = JSON.stringify({ summary: 'Renames a value.', chapters: [{ title: 'The rename', hunks: ['H1'] }] });
+	const seen = stubFetch({
+		[`${GO}/chat/completions`]: async (request) => {
+			const { reasoning_effort } = (await request.json()) as Record<string, unknown>;
+			const hasAnswer = reasoning_effort === 'none' || reasoning_effort === 'low';
+			const event = { id: 'c1', object: 'chat.completion.chunk', created: 0, model: id };
+			return new Response(
+				[
+					chunk({ ...event, choices: [{ index: 0, delta: { role: 'assistant', ...(hasAnswer ? { content: brief } : { reasoning_content: 'Still thinking' }) } }] }),
+					chunk({ ...event, choices: [{ index: 0, delta: {}, finish_reason: hasAnswer ? 'stop' : 'length' }] }),
+					...(!hasAnswer ? [chunk({ ...event, choices: [], usage: { prompt_tokens: 10_416, completion_tokens: 6_000, total_tokens: 16_416, completion_tokens_details: { reasoning_tokens: 6_000 } } })] : []),
+					'data: [DONE]\n\n',
+				].join(''),
+				{ headers: { 'Content-Type': 'text/event-stream' } },
+			);
+		},
+	});
+	const input = { model: `opencode-go/${id}`, prompt: 'Write a summary and walkthrough as JSON.', maxTokens: 6_000 };
+	assert.equal((await gatewayText.write({ ...input, reasoning: 'off' })).text, brief);
+	assert.equal((await gatewayText.write({ ...input, reasoning: 'low' })).text, brief);
+	await assert.rejects(gatewayText.write({ ...input, reasoning: 'high' }), /output token limit before writing an answer/);
+	const bodies = await Promise.all(seen.map(async (request) => (await request.json()) as Record<string, unknown>));
+	assert.deepEqual(bodies.map((body) => [body.model, body.max_tokens, body.reasoning_effort, body.thinking]), [
+		[id, 6_000, 'none', undefined],
+		[id, 6_000, 'low', undefined],
+		[id, 6_000, 'high', undefined],
+	]);
 });
 
 /** A key plan with every call to the vendor recorded. */

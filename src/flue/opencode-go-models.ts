@@ -5,6 +5,7 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { OPENCODE_GO_MODELS } from '@earendil-works/pi-ai/providers/opencode-go.models';
 import type { ModelInfo } from '../core/ports.ts';
+import { DEEPSEEK_V41_EFFORT, DEEPSEEK_V41_FLASH } from '../providers/opencode-go/plan.ts';
 
 // pi's `opencode-go` provider (0.83) sends neither a session id, which OpenCode now requires, nor a client name of its own,
 // and its model list falls behind the plan's.
@@ -32,8 +33,13 @@ function toPiModel(info: ModelInfo): GoModel {
 	const id = info.id.slice(`${GATEWAY}/`.length);
 	const api = apiFor(id);
 	const pi = known.find((model) => model.id === id);
+	const v41 = id === DEEPSEEK_V41_FLASH && api === 'openai-completions';
 	// A model newer than pi's catalog borrows the wire quirks of the last one served the same way.
-	const compat = (pi ?? known.findLast((model) => model.api === api))?.compat;
+	const sibling = v41 ? known.find((model) => model.id === 'deepseek-v4-flash') : known.findLast((model) => model.api === api);
+	const baseCompat = (pi ?? sibling)?.compat;
+	// Go's Chat Completions endpoint uses reasoning_effort: "none", not DeepSeek's native thinking toggle.
+	const compat = v41 ? { ...baseCompat, thinkingFormat: 'openai', supportsReasoningEffort: true } : baseCompat;
+	const thinkingLevelMap = v41 ? DEEPSEEK_V41_EFFORT : pi?.thinkingLevelMap;
 	return {
 		id,
 		name: info.name,
@@ -42,8 +48,8 @@ function toPiModel(info: ModelInfo): GoModel {
 		// pi's Anthropic client adds `/v1/messages` itself.
 		baseUrl: api === 'anthropic-messages' ? BASE_URL : `${BASE_URL}/v1`,
 		headers: CLIENT_HEADERS,
-		reasoning: info.reasoning.length > 0,
-		...(pi?.thinkingLevelMap ? { thinkingLevelMap: pi.thinkingLevelMap } : {}),
+		reasoning: v41 || info.reasoning.length > 0,
+		...(thinkingLevelMap ? { thinkingLevelMap } : {}),
 		input: info.vision ? ['text', 'image'] : ['text'],
 		cost: info.price,
 		contextWindow: info.contextLength,
