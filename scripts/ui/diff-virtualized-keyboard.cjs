@@ -84,15 +84,15 @@ async function check() {
 		assert.deepEqual(errors, [], `Browser errors detected: ${errors.join('; ')}`);
 		console.log(`Virtualized diff keyboard End+Enter passed (initial mounted=${initialState.mountedCount}, composer y=${Math.round(box.y)}).`);
 		await page.close();
-		for (const [diffStyle, overflow] of [['split', 'scroll'], ['unified', 'wrap']]) {
-			await checkContextFocus(browser, url, diffStyle, overflow);
+		for (const [diffStyle, overflow, colorScheme] of [['split', 'scroll', 'dark'], ['unified', 'wrap', 'light'], ['split', 'wrap', 'light']]) {
+			await checkContextFocus(browser, url, diffStyle, overflow, colorScheme);
 		}
 	} finally {
 		await browser.close();
 	}
 }
 
-async function checkContextFocus(browser, url, diffStyle, overflow) {
+async function checkContextFocus(browser, url, diffStyle, overflow, colorScheme) {
 	const path = 'src/collapsed-context.ts';
 	const oldLines = Array.from({ length: 1000 }, (_, i) => `export const line${i + 1} = 0;`);
 	const newLines = oldLines.slice();
@@ -101,7 +101,7 @@ async function checkContextFocus(browser, url, diffStyle, overflow) {
 		return [`@@ -${i - 3},9 +${i - 3},9 @@`, ...oldLines.slice(i - 4, i).map((line) => ` ${line}`), `-${oldLines[i]}`, `+${newLines[i]}`, ...oldLines.slice(i + 1, i + 5).map((line) => ` ${line}`)];
 	});
 	const patch = [`diff --git a/${path} b/${path}`, 'index 1111111..2222222 100644', `--- a/${path}`, `+++ b/${path}`, ...hunks, ''].join('\n');
-	const page = await browser.newPage({ viewport: { width: 1840, height: 490 }, reducedMotion: 'reduce' });
+	const page = await browser.newPage({ viewport: { width: 1840, height: 490 }, colorScheme, reducedMotion: 'reduce' });
 	try {
 		await page.addInitScript((prefs) => {
 			localStorage.setItem('anton.workspace-width', '1200');
@@ -114,6 +114,8 @@ async function checkContextFocus(browser, url, diffStyle, overflow) {
 		await region.locator(`pre[data-diff-type="${diffStyle === 'split' ? 'split' : 'single'}"][data-overflow="${overflow}"]`).waitFor();
 		const middle = region.locator('[data-expand-index="1"] [data-anton-context]');
 		const step = middle.getByRole('button', { name: 'Show 5 lines from the top of this gap' });
+		await step.waitFor();
+		await assertFlushContext(region);
 		await step.focus();
 		await page.keyboard.press('Enter');
 		await middle.getByRole('button', { name: 'Show all 386 unchanged lines' }).waitFor();
@@ -132,6 +134,32 @@ async function checkContextFocus(browser, url, diffStyle, overflow) {
 		console.log(`${diffStyle}/${overflow}: keyboard focus stays visible after middle and leading context expansion.`);
 	} finally {
 		await page.close();
+	}
+}
+
+async function assertFlushContext(region) {
+	const geometry = await region.locator('diffs-container').evaluate((host) => {
+		const root = host.shadowRoot;
+		const header = host.closest('[role="listitem"]').firstElementChild;
+		const probe = document.createElement('div');
+		probe.style.backgroundColor = 'var(--bg-raised)';
+		host.after(probe);
+		const raised = getComputedStyle(probe).backgroundColor;
+		probe.remove();
+		const bars = [...root.querySelectorAll('[data-separator-first] [data-anton-context], [data-expand-index="1"] [data-anton-context]')];
+		return bars.map((bar) => {
+			const separator = bar.parentElement;
+			const before = separator.hasAttribute('data-separator-first') ? header : separator.previousElementSibling;
+			const after = separator.nextElementSibling;
+			const rect = bar.getBoundingClientRect();
+			return { color: getComputedStyle(bar).backgroundColor, raised, height: rect.height, gapAbove: rect.top - before.getBoundingClientRect().bottom, gapBelow: after.getBoundingClientRect().top - rect.bottom };
+		});
+	});
+	assert.equal(geometry.length, 2, 'Expected leading and middle collapsed-context bars');
+	for (const { color, raised, height, gapAbove, gapBelow } of geometry) {
+		assert.equal(color, raised, 'Collapsed context uses Aura’s raised neutral surface');
+		assert.equal(height, 32, 'The bar still fits the separator height reserved by the virtualizer');
+		assert.ok(Math.abs(gapAbove) < 1 && Math.abs(gapBelow) < 1, `Expected flush edges, got ${gapAbove}px above and ${gapBelow}px below`);
 	}
 }
 

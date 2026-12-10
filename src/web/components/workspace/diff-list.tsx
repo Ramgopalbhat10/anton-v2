@@ -5,6 +5,7 @@ import type {
 	SelectedLineRange,
 	VirtualizedFileDiff as PierreVirtualizedFileDiffClass,
 } from '@pierre/diffs';
+import { DEFAULT_VIRTUAL_FILE_METRICS } from '@pierre/diffs';
 import { type DiffLineAnnotation, FileDiff as PierreFileDiff, useVirtualizer } from '@pierre/diffs/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, MessageSquare, MoreHorizontal, Plus, SlidersHorizontal, Undo2, X } from '@/lib/icons';
@@ -50,6 +51,8 @@ const TOOLBAR_COMPACT_WIDTH = 460;
 const TOOLBAR_TIGHT_WIDTH = 380;
 const STICKY_HEADER_HEIGHT = 32;
 const EMPTY_FOREIGN: never[] = [];
+// Match the gapless file and separator layout in ANTON_DIFF_LIST_UNSAFE_CSS.
+const DIFF_LIST_METRICS = { ...DEFAULT_VIRTUAL_FILE_METRICS, spacing: 0 };
 
 /** The element that scrolls an element vertically: a bounded diff's own scroller, or the page's main view. */
 function scrollerOf(element: Element): Element {
@@ -821,7 +824,7 @@ function DiffLines({
 	return (
 		<div
 			ref={diffContainerRef}
-			className={cn('anton-diff border-t border-(--line)', hasCommenting && 'outline-none focus-visible:shadow-(--focus-inset)')}
+			className={cn('anton-diff', hasCommenting && 'outline-none focus-visible:shadow-(--focus-inset)')}
 			{...keyboardProps}
 		>
 			{expandError ? (
@@ -834,6 +837,7 @@ function DiffLines({
 			) : null}
 			<PierreFileDiff
 				fileDiff={fileDiff}
+				metrics={DIFF_LIST_METRICS}
 				options={options}
 				selectedLines={hasCommenting ? activeSelection : undefined}
 				lineAnnotations={hasCommenting || foreign.length > 0 ? lineAnnotations : undefined}

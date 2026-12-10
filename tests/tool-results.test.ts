@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -20,6 +20,11 @@ const { CLOCK_AFTER_MS, startReplyClock } = await import('../src/services/replie
 const { primeIncognitoModel } = await import('../src/services/tasks/sessions.ts');
 const { recordSubagentEvent } = await import('../src/services/tasks/subagent-runs.ts');
 const { startReviewerRuns } = await import('../src/services/replies/reviewer-runs.ts');
+const { setProviders } = await import('../src/providers/index.ts');
+const { config } = await import('../src/config.ts');
+
+// Model priming reads the full catalog; these interceptor tests must not launch Claude Code.
+setProviders({ sandbox: {} as never, store: {} as never, git: {} as never, models: { name: 'test', list: async () => [] } });
 
 const project = await upsertProject('acme/demo', 'main');
 
@@ -145,6 +150,7 @@ test('pending notices ride on non-bash main-Coder tools, and skip ACP raw read/w
 	const acp = 'notice-acp';
 	await insertSession({ id: acp, projectId: project.id, title: 'ACP notice', model: 'devin/swe-2', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
 	await primeIncognitoModel(acp, { model: 'devin/swe-2' });
+	assert.equal(existsSync(config.claudeCode.configDir), false, 'priming the model must not launch the real Claude Code runtime');
 	await loadGate(acp);
 	startReplyClock(acp, Date.now() - CLOCK_AFTER_MS - 60_000);
 	const rawRead = result('1→const x = 1;');
