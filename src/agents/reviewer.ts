@@ -29,7 +29,7 @@ export function Reviewer({ id }: AgentProps) {
 	useSandbox({
 		async createSandbox() {
 			const [machine, secrets] = await Promise.all([machineFor(id), secretsToHide(id)]);
-			return machineSandbox(machine, repoDir(machine), () => false, secrets, 'You are reviewing: files cannot be changed. Describe the fix in your review instead.');
+			return machineSandbox(machine, repoDir(machine), () => false, secrets, 'You are reviewing: files cannot be changed. Describe the fix in your review instead.', undefined, { discovery: true });
 		},
 	});
 	useTool(postReviewTool(id));

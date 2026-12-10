@@ -67,16 +67,20 @@ function noting(id: string, factory: SandboxToolFactory): SandboxToolFactory {
 		}));
 }
 
-async function sandboxOf(id: string, machine: Machine): Promise<Sandbox> {
-	const secrets = await secretsToHide(id);
+async function sandboxOf(id: string, machine: Machine, hidden?: Promise<Record<string, string>>): Promise<Sandbox> {
+	const secrets = await (hidden ?? secretsToHide(id));
 	copySkillFilesSoon(id, machine, pluginSkillsFor(id), (error) => logProblem('warn', "Could not copy the skills' files into the sandbox", error, id));
-	return machineSandbox(machine, repoDir(machine), () => !isPlanning(id), secrets, undefined, () => elapsedNote(id) + jobNotice(id) + checkNotice(id));
+	return machineSandbox(machine, repoDir(machine), () => !isPlanning(id), secrets, undefined, () => elapsedNote(id) + jobNotice(id) + checkNotice(id), { discovery: true });
 }
 
 /** A chat's, plan's or review's sandbox, once it has one. A repository task outside plan mode and review uses `useTaskWorkspace`. */
 export function useWorkspace(id: string, chat: boolean, review: ReviewTask | null, profile: ToolProfile) {
 	useSandbox({
-		createSandbox: async () => sandboxOf(id, await machineFor(id)),
+		async createSandbox() {
+			const hidden = secretsToHide(id);
+			hidden.catch(() => undefined);
+			return sandboxOf(id, await machineFor(id), hidden);
+		},
 		tools: noting(id, sandboxTools(sightOf(id), profile)),
 	});
 	useBackgroundJobs(id);
