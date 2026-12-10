@@ -497,12 +497,33 @@ const NO_CONTEXT: RepoContext = { agents: [], claude: [], instructions: '' };
 const repoContexts = new Map<string, Promise<RepoContext>>();
 const KEEP_CONTEXTS = 50;
 
+/**
+ * Every file under a skill's folder is read for the prompt, one host call each. Read one at a time, a repository with a
+ * 67-file skill held each new thread 25 to 31 s before its brief reached the agent (prod, Dec 2026), on every new base commit.
+ */
+const REPO_READS_AT_ONCE = 16;
+
 async function readRepoContext(repo: string, sha: string): Promise<RepoContext> {
 	const git = getProviders().git;
 	const all = await git.tree(repo, sha);
 	const paths = all.filter((path) => /^\.(agents|claude)\/skills\//.test(path) || path === 'AGENTS.md' || path === 'CLAUDE.md');
+	const fetched = new Map<string, Promise<Uint8Array>>();
+	const fetch = (path: string) => {
+		let pending = fetched.get(path);
+		if (!pending) {
+			pending = git.file(repo, sha, path);
+			fetched.set(path, pending);
+		}
+		return pending;
+	};
+	let next = 0;
+	const prefetch = Promise.all(
+		Array.from({ length: Math.min(REPO_READS_AT_ONCE, paths.length) }, async () => {
+			while (next < paths.length) await fetch(paths[next++]!).catch(() => undefined);
+		}),
+	);
 	const known = new Set(paths);
-	const files: RepoFiles = { paths, read: async (path) => (known.has(path) ? git.file(repo, sha, path) : null) };
+	const files: RepoFiles = { paths, read: async (path) => (known.has(path) ? fetch(path) : null) };
 	const { agents, claude } = await readRepoSkills(files);
 	const parts: string[] = [];
 	for (const name of ['AGENTS.md', 'CLAUDE.md']) {
@@ -510,6 +531,7 @@ async function readRepoContext(repo: string, sha: string): Promise<RepoContext> 
 		if (bytes) parts.push(new TextDecoder().decode(bytes).trim());
 	}
 	const folders = Object.fromEntries([...agents, ...claude].filter((skill) => skill.folder).map((skill) => [skill.name, skill.folder!]));
+	await prefetch;
 	return { agents: agents.map(toMounted), claude: claude.map(toMounted), instructions: parts.join('\n\n').slice(0, MAX_INSTRUCTIONS), folders };
 }
 
