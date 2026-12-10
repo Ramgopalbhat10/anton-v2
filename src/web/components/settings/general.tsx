@@ -355,7 +355,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 						help={helper.help}
 						info={helper.info}
 						value={settings.agentModels[helper.agent]}
-						fallback={model}
+						{...(helper.agent === 'prePushReviewer' && settings.agentModels.reviewer ? { fallback: settings.agentModels.reviewer.model, fallbackLabel: "Reviewer's model" } : { fallback: model })}
 						disabled={save.isPending}
 						onChange={(choice) => edit({ agentModels: { ...settings.agentModels, [helper.agent]: choice } })}
 					/>
@@ -396,7 +396,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 				<SettingRow
 					title="Review before pushing"
 					help="A reviewer subagent reads each change first."
-					info="Before the agent pushes a code change, a reviewer subagent reads it with fresh eyes, once a reply, and the agent fixes the problems it confirms of the severities under Fix on its own. Catching them before the push is far cheaper than a fix round after the pull request's review."
+					info="Before the agent pushes a code change, a reviewer subagent reads it with fresh eyes, once a reply, and the agent fixes the problems it confirms of the severities under Fix on its own. Catching them before the push is far cheaper than a fix round after the pull request's review. Its model is under Helper agents › Pre-push reviewer."
 				>
 					<Switch
 						checked={settings.prePushReview ?? settings.reviewPullRequests}

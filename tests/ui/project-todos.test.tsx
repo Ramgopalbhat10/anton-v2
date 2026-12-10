@@ -69,7 +69,7 @@ const space: Space = {
 	coordinatorReasoning: null,
 	threadModel: null,
 	threadReasoning: null,
-	agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null },
+	agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 	maxParallel: 3,
 	autonomy: 'start',
 	state: 'active',

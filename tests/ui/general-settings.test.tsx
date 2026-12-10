@@ -15,7 +15,7 @@ const general = {
 	titleModel: null,
 	compactAt: 200_000,
 	claudeCodeCompactAt: 200_000,
-	agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null },
+	agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 };
 
 const api = vi.hoisted(() => ({
@@ -52,9 +52,9 @@ function page(settings: object = general, models: object[] = []) {
 
 describe('General settings', () => {
 	const gateway = { id: 'openrouter/acme/model', name: 'Gateway', vendor: 'Acme', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'high' };
-	const callers = ['default', 'title', 'explorer', 'tester', 'browser', 'computer', 'reviewer', 'webDigest', 'vision', 'compaction', 'replyCheck', 'reviewBrief', 'secondOpinion'];
+	const callers = ['default', 'title', 'explorer', 'tester', 'browser', 'computer', 'reviewer', 'prePushReviewer', 'webDigest', 'vision', 'compaction', 'replyCheck', 'reviewBrief', 'secondOpinion'];
 	it.each(callers)('round-trips routing in the %s picker without changing adjacent settings', async (caller) => {
-		const helpers = Object.fromEntries(callers.slice(2, 7).map((agent) => [agent, { model: gateway.id, reasoning: 'low' }]));
+		const helpers = Object.fromEntries(callers.slice(2, 8).map((agent) => [agent, { model: gateway.id, reasoning: 'low' }]));
 		const settings = { ...general, model: gateway.id, reasoning: 'low', titleModel: gateway.id, agentModels: helpers,
 			backgroundModels: { webDigest: gateway.id, vision: gateway.id, compaction: gateway.id, replyCheck: gateway.id, reviewBrief: gateway.id, secondOpinion: gateway.id },
 			backgroundReasoning: { webDigest: 'low', vision: 'low', compaction: 'low', replyCheck: 'low', reviewBrief: 'low', secondOpinion: 'low' } };
@@ -74,9 +74,21 @@ describe('General settings', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 		const routed = `${gateway.id}#sort=latency`;
 		const patch = caller === 'default' ? { model: routed } : caller === 'title' ? { titleModel: routed }
-			: callers.slice(2, 7).includes(caller) ? { agentModels: { ...helpers, [caller]: { model: routed, reasoning: 'low' } } }
+			: callers.slice(2, 8).includes(caller) ? { agentModels: { ...helpers, [caller]: { model: routed, reasoning: 'low' } } }
 			: { backgroundModels: { ...settings.backgroundModels, [caller]: routed } };
 		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, ...patch }));
+	});
+	it("runs the pre-push review on its own model, shown as the Reviewer's until one is picked", async () => {
+		const cheap = { ...gateway, id: 'openrouter/acme/cheap', name: 'Cheap' };
+		const reviewer = { model: gateway.id, reasoning: 'high' };
+		page({ ...general, agentModels: { ...general.agentModels, reviewer } }, [gateway, cheap]);
+		expect(await screen.findByText("Reviewer's model")).toBeTruthy();
+		fireEvent.click(screen.getByRole('switch', { name: 'Pre-push reviewer uses its own model' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledTimes(1));
+		const saved = api.saveGeneralSettings.mock.calls[0]![0].agentModels;
+		expect(saved.prePushReviewer).toEqual({ model: gateway.id, reasoning: null });
+		expect(saved.reviewer).toEqual(reviewer);
 	});
 	it('says what a background task runs on, and goes back to its default', async () => {
 		const gatewayModel = { id: 'openrouter/acme/model', name: 'Gateway', vendor: 'Acme', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: [], defaultReasoning: null };

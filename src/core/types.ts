@@ -15,7 +15,8 @@ export type Project = {
 /** `auth` is sent as a Bearer token; `headers` are extra HTTP headers sent with requests; `codeMode: false` keeps its tools in the agent's tool list rather than only in run_script. */
 export type McpServer = { name: string; url: string; auth: string | null; headers?: Record<string, string>; tools: string[]; codeMode?: boolean };
 
-export const HELPER_AGENTS = ['explorer', 'tester', 'browser', 'computer', 'reviewer'] as const;
+/** `reviewer` reviews pull requests; `prePushReviewer` is the subagent that reads a change before it is pushed, on the reviewer's model unless set. */
+export const HELPER_AGENTS = ['explorer', 'tester', 'browser', 'computer', 'reviewer', 'prePushReviewer'] as const;
 export type HelperAgent = (typeof HELPER_AGENTS)[number];
 export type AgentModel = { model: string; reasoning: Reasoning | null };
 

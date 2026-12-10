@@ -54,7 +54,7 @@ const general = {
 	titleModel: null,
 	compactAt: 200_000,
 	claudeCodeCompactAt: 200_000,
-	agentModels: { explorer: null, tester: { model: 'openrouter/acme/fast', reasoning: 'low' }, browser: null, computer: null, reviewer: null },
+	agentModels: { explorer: null, tester: { model: 'openrouter/acme/fast', reasoning: 'low' }, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 };
 
 const space = (patch: Partial<Space> = {}): Space => ({
@@ -68,7 +68,7 @@ const space = (patch: Partial<Space> = {}): Space => ({
 	coordinatorReasoning: null,
 	threadModel: null,
 	threadReasoning: null,
-	agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null },
+	agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 	maxParallel: 3,
 	autonomy: 'start',
 	state: 'active',
@@ -145,7 +145,7 @@ describe('Project settings', () => {
 		page(space());
 		// Tester has a model in Settings › General; the rest follow the thread's.
 		expect(await screen.findByText('Default · Fast')).toBeTruthy();
-		expect(screen.getAllByText("Default · thread's model").length).toBe(4);
+		expect(screen.getAllByText("Default · thread's model").length).toBe(5);
 
 		fireEvent.click(screen.getByRole('switch', { name: 'Explorer uses its own model' }));
 		// The first Save is the Project card's; each later card saves its own text.
@@ -154,17 +154,22 @@ describe('Project settings', () => {
 			expect(api.editSpace).toHaveBeenCalledWith(
 				'space_1',
 				expect.objectContaining({
-					agentModels: { explorer: { model: 'openrouter/acme/model', reasoning: null }, tester: null, browser: null, computer: null, reviewer: null },
+					agentModels: { explorer: { model: 'openrouter/acme/model', reasoning: null }, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 				}),
 			),
 		);
 	});
 
+	it("shows the pre-push reviewer following the project's Reviewer until it has a model of its own", async () => {
+		page(space({ agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: { model: 'openrouter/acme/model', reasoning: null }, prePushReviewer: null } }));
+		expect(await screen.findByText("Default · Reviewer's model")).toBeTruthy();
+	});
+
 	it('switches a helper back to the default', async () => {
-		page(space({ agentModels: { explorer: { model: 'openrouter/acme/model', reasoning: 'low' }, tester: null, browser: null, computer: null, reviewer: null } }));
+		page(space({ agentModels: { explorer: { model: 'openrouter/acme/model', reasoning: 'low' }, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null } }));
 		fireEvent.click(await screen.findByRole('switch', { name: 'Explorer uses its own model' }));
 		fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
-		await waitFor(() => expect(api.editSpace).toHaveBeenCalledWith('space_1', expect.objectContaining({ agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null } })));
+		await waitFor(() => expect(api.editSpace).toHaveBeenCalledWith('space_1', expect.objectContaining({ agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null } })));
 	});
 
 	it('reflects live notes updates when unedited and preserves unsaved edits', async () => {

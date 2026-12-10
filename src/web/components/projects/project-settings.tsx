@@ -74,6 +74,9 @@ function General({ space }: { space: Space }) {
 	/** What a helper follows with its switch off: the choice in Settings › General, else the thread's own model. */
 	const inherited = (agent: HelperAgent) => {
 		const choice = general.data?.agentModels?.[agent];
+		// Unset, the pre-push reviewer runs on the Reviewer's model, this project's or Settings › General's.
+		const reviewer = agent === 'prePushReviewer' && !choice && (agentModels.reviewer ?? general.data?.agentModels?.reviewer);
+		if (general.data && reviewer) return "Default · Reviewer's model";
 		return general.data ? (choice ? `Default · ${nameOf(choice.model)}` : "Default · thread's model") : 'Default';
 	};
 	return (

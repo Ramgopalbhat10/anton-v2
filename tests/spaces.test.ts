@@ -102,12 +102,12 @@ test('a project needs a name, and only known repositories', async () => {
 
 	// Each helper agent can have its own model for the project's threads; an unset one follows Settings › General.
 	const helpers = await spaces.editSpace(space.id, {
-		agentModels: { explorer: { model: 'openrouter/test/cheap', reasoning: 'low' }, tester: null, browser: null, computer: null, reviewer: null },
+		agentModels: { explorer: { model: 'openrouter/test/cheap', reasoning: 'low' }, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 	});
 	assert.deepEqual(helpers.agentModels.explorer, { model: 'openrouter/test/cheap', reasoning: 'low' });
 	assert.equal(helpers.agentModels.tester, null);
 	await assert.rejects(
-		() => spaces.editSpace(space.id, { agentModels: { explorer: null, tester: { model: 'openrouter/none/such', reasoning: null }, browser: null, computer: null, reviewer: null } }),
+		() => spaces.editSpace(space.id, { agentModels: { explorer: null, tester: { model: 'openrouter/none/such', reasoning: null }, browser: null, computer: null, reviewer: null, prePushReviewer: null } }),
 		/Unknown model/,
 	);
 	assert.equal((await spaces.spaceView(space.id)).agentModels.explorer?.model, 'openrouter/test/cheap', 'it is stored');
@@ -123,12 +123,12 @@ test("a project's threads run their helper agents on the project's models, else 
 		assert.equal(helperModelFor(thread.id, 'explorer'), null, 'nothing chosen anywhere: the thread’s own model');
 
 		await spaces.editSpace(space.id, {
-			agentModels: { explorer: { model: 'openrouter/test/cheap', reasoning: 'low' }, tester: null, browser: null, computer: null, reviewer: null },
+			agentModels: { explorer: { model: 'openrouter/test/cheap', reasoning: 'low' }, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 		});
 		await primeAgent(thread.id);
 		assert.deepEqual(helperModelFor(thread.id, 'explorer'), { model: 'openrouter/test/cheap', reasoning: 'low' }, "the project's own choice");
 		// A helper the project leaves alone follows Settings › General; a level unset there runs the model's default.
-		await setGeneralSettings({ ...before, agentModels: { explorer: null, tester: { model: 'openrouter/test/strong', reasoning: null }, browser: null, computer: null, reviewer: null } });
+		await setGeneralSettings({ ...before, agentModels: { explorer: null, tester: { model: 'openrouter/test/strong', reasoning: null }, browser: null, computer: null, reviewer: null, prePushReviewer: null } });
 		await primeAgent(thread.id);
 		assert.deepEqual(helperModelFor(thread.id, 'tester'), { model: 'openrouter/test/strong', reasoning: 'high' });
 		// A task of its own, not a thread, sees only the global choice.
@@ -136,6 +136,33 @@ test("a project's threads run their helper agents on the project's models, else 
 		await primeAgent(loose.id);
 		assert.equal(helperModelFor(loose.id, 'explorer'), null);
 		assert.deepEqual(helperModelFor(loose.id, 'tester'), { model: 'openrouter/test/strong', reasoning: 'high' });
+	} finally {
+		await setGeneralSettings(before);
+	}
+});
+
+test('the pre-push reviewer runs on its own model, else on the Reviewer\'s', async () => {
+	const { primeAgent, helperModelFor } = await import('../src/services/tasks/agent-runner.ts');
+	const { generalSettings, setGeneralSettings } = await import('../src/services/models/general.ts');
+	const before = await generalSettings();
+	const none = { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null };
+	try {
+		const space = await spaces.createSpace({ name: 'Pre-push', repoIds: [api.id] });
+		const thread = await spaces.startThread(space.id, { title: 'Work', brief: 'Do work' });
+		await setGeneralSettings({ ...before, agentModels: { ...none, reviewer: { model: 'openrouter/test/strong', reasoning: null } } });
+		await primeAgent(thread.id);
+		assert.equal(helperModelFor(thread.id, 'prePushReviewer')?.model, 'openrouter/test/strong', "unset, it follows the Reviewer as before");
+
+		await setGeneralSettings({ ...before, agentModels: { ...none, reviewer: { model: 'openrouter/test/strong', reasoning: null }, prePushReviewer: { model: 'openrouter/test/cheap', reasoning: 'low' } } });
+		await primeAgent(thread.id);
+		assert.deepEqual(helperModelFor(thread.id, 'prePushReviewer'), { model: 'openrouter/test/cheap', reasoning: 'low' });
+		assert.equal(helperModelFor(thread.id, 'reviewer')?.model, 'openrouter/test/strong', 'the pull request review keeps its own');
+
+		// A project's Reviewer is still a fallback when nothing picks a pre-push model.
+		await setGeneralSettings({ ...before, agentModels: none });
+		await spaces.editSpace(space.id, { agentModels: { ...none, reviewer: { model: 'openrouter/test/cheap', reasoning: null } } });
+		await primeAgent(thread.id);
+		assert.equal(helperModelFor(thread.id, 'prePushReviewer')?.model, 'openrouter/test/cheap');
 	} finally {
 		await setGeneralSettings(before);
 	}

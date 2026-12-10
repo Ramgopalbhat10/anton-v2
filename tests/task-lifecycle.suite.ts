@@ -980,7 +980,7 @@ test('General settings decide how a new task starts when the launcher does not s
 		titleModel: null,
 		compactAt: null,
 		claudeCodeCompactAt: 200_000,
-		agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null },
+		agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
 		backgroundModels: { webDigest: 'openrouter/plain/no-reasoning', vision: null, compaction: 'openrouter/plain/no-reasoning', replyCheck: null, reviewBrief: null, secondOpinion: null },
 		backgroundReasoning: { webDigest: 'low', vision: 'high', compaction: 'medium', replyCheck: null, reviewBrief: null, secondOpinion: null },
 	});
@@ -1010,11 +1010,11 @@ test('General settings decide how a new task starts when the launcher does not s
 
 	// Each helper agent can have its own model; the others keep the task's.
 	const { agentSettingsNow, primeAgent } = await import('../src/services/tasks/agent-runner.ts');
-	const agentModels = { explorer: { model: 'openrouter/plain/no-reasoning', reasoning: null }, tester: null, browser: null, computer: null, reviewer: { model: 'openrouter/moonshotai/kimi-k2.6', reasoning: 'high' as const } };
+	const agentModels = { explorer: { model: 'openrouter/plain/no-reasoning', reasoning: null }, tester: null, browser: null, computer: null, reviewer: { model: 'openrouter/moonshotai/kimi-k2.6', reasoning: 'high' as const }, prePushReviewer: null };
 	await assert.rejects(() => setGeneralSettings({ ...before, agentModels: { ...agentModels, tester: { model: 'openrouter/nobody/unknown', reasoning: null } } }), /Unknown model/);
 	await setGeneralSettings({ ...before, agentModels });
 	await primeAgent(other.id);
-	assert.deepEqual(agentSettingsNow().models, { explorer: { model: 'openrouter/plain/no-reasoning', reasoning: 'off' }, tester: null, browser: null, computer: null, reviewer: { model: 'openrouter/moonshotai/kimi-k2.6', reasoning: 'high' } });
+	assert.deepEqual(agentSettingsNow().models, { explorer: { model: 'openrouter/plain/no-reasoning', reasoning: 'off' }, tester: null, browser: null, computer: null, reviewer: { model: 'openrouter/moonshotai/kimi-k2.6', reasoning: 'high' }, prePushReviewer: null });
 	await setGeneralSettings(before);
 });
 

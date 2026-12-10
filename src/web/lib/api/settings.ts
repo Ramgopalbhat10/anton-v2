@@ -92,7 +92,7 @@ export type GeneralSettings = {
 /** Work Anton has a model do behind the agents: reading long web results, seeing the screen, summarizing on compaction, checking a change against its request. */
 export type BackgroundTask = 'webDigest' | 'vision' | 'compaction' | 'replyCheck' | 'reviewBrief' | 'secondOpinion';
 
-export type HelperAgent = 'explorer' | 'tester' | 'browser' | 'computer' | 'reviewer';
+export type HelperAgent = 'explorer' | 'tester' | 'browser' | 'computer' | 'reviewer' | 'prePushReviewer';
 export type Guardrails = { hideSecrets: boolean };
 /** Variable names only; values never leave the server. */
 export type SecretsView = { shared: string[]; repos: Array<{ projectId: string; repo: string; names: string[] }> };
