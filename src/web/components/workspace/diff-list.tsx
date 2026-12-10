@@ -193,8 +193,7 @@ const COMMENT_MARKDOWN = 'text-small leading-[18px] break-words text-(--text) [&
 
 /**
  * Pierre scrolls each code column sideways inside its shadow root, so a long file's own scrollbar sits at its very end.
- * This bar stands in for it: it sticks to the bottom of the scroller while any of the file is in view, and drives the
- * columns (Pierre keeps split columns in step itself). The columns' own bars are hidden by ANTON_DIFF_LIST_UNSAFE_CSS.
+ * This bar sticks to the bottom of the scroller and mirrors the columns. Their own bars are hidden by ANTON_DIFF_LIST_UNSAFE_CSS.
  */
 function StickyScrollbar({ path, container, rendered }: { path: string; container: RefObject<HTMLDivElement | null>; rendered: RefObject<(() => void) | null> }) {
 	const bar = useRef<HTMLDivElement>(null);
@@ -202,94 +201,100 @@ function StickyScrollbar({ path, container, rendered }: { path: string; containe
 	useEffect(() => {
 		const element = bar.current;
 		const inner = track.current;
-		if (!element || !inner) return;
-		let shadow: ShadowRoot | null = null;
-		let columns: HTMLElement[] = [];
+		const file = container.current;
+		if (!element || !inner || !file) return;
+		let columns: { node: HTMLElement; content: Element | null; width: number; range: number }[] = [];
 		let frame = 0;
-		// The widest column's offset the bar last set, and until when Pierre may still copy a narrower column over it.
-		let aimed = { left: 0, until: 0 };
-		const widest = () => columns.reduce<HTMLElement | null>((best, column) => (!best || column.scrollWidth - column.clientWidth > best.scrollWidth - best.clientWidth ? column : best), null);
-		// The bar's range stands for the column's: its thumb is as long, relative to the bar, as the column's view is to its lines.
-		const ranges = (column: HTMLElement) => ({ code: column.scrollWidth - column.clientWidth, bar: element.scrollWidth - element.clientWidth });
-		// Always the widest column: a narrower one clamps the offset it is given, and read back as a share of its own range it would push the bar on.
-		const onCodeScroll = () => {
-			const column = widest();
-			if (!column) return;
-			// Pierre follows whichever column scrolled last for 300 ms and ignores the other. If that was a narrower one, the offset the
-			// bar clamped it to is copied onto the widest: that copy leaves the two equal with the narrower at its end, so set it back.
-			if (performance.now() < aimed.until && aimed.left - column.scrollLeft > 1) {
-				const copied = columns.some((other) => other !== column && Math.abs(other.scrollLeft - column.scrollLeft) <= 1 && other.scrollWidth - other.clientWidth - other.scrollLeft <= 1);
-				if (copied) {
-					column.scrollLeft = aimed.left;
-					return;
-				}
+		let codeRange = 0;
+		let barRange = 0;
+		let codeLeft = 0;
+		let barLeft = 0;
+		const moveCode = (left: number) => {
+			codeLeft = Math.max(0, Math.min(left, codeRange));
+			for (const { node, range } of columns) {
+				const target = Math.min(codeLeft, range);
+				if (Math.abs(node.scrollLeft - target) >= 1) node.scrollLeft = target;
 			}
-			const range = ranges(column);
-			if (range.code <= 0 || range.bar <= 0) return;
-			const left = (column.scrollLeft * range.bar) / range.code;
-			if (Math.abs(element.scrollLeft - left) > 1) element.scrollLeft = left;
 		};
-		const onBarScroll = () => {
-			const column = widest();
+		const moveBar = () => {
+			const target = (codeLeft * barRange) / codeRange;
+			if (Math.abs(element.scrollLeft - target) >= 1) element.scrollLeft = target;
+			barLeft = element.scrollLeft;
+		};
+		const followBar = () => {
+			const left = element.scrollLeft;
+			if (!barRange || left === barLeft) return false;
+			barLeft = left;
+			moveCode((left * codeRange) / barRange);
+			return true;
+		};
+		const onCodeScroll = (event: Event) => {
+			// A column can report the previous frame's movement before the browser delivers the bar's newer scroll event.
+			if (!barRange || followBar()) return;
+			const column = columns.find(({ node }) => node === event.currentTarget);
 			if (!column) return;
-			const range = ranges(column);
-			if (range.code <= 0 || range.bar <= 0) return;
-			const left = (element.scrollLeft * range.code) / range.bar;
-			aimed = { left, until: performance.now() + 400 };
-			// Every column, as Pierre may be ignoring the widest; the widest first, so its scroll event is the one Pierre follows when it is not.
-			for (const each of [column, ...columns.filter((other) => other !== column)]) {
-				const to = Math.min(left, each.scrollWidth - each.clientWidth);
-				if (Math.abs(each.scrollLeft - to) > 1) each.scrollLeft = to;
+			const left = column.node.scrollLeft;
+			if (Math.abs(left - Math.min(codeLeft, column.range)) < 1) {
+				// Don't echo our own writes. Pierre may have copied a clamped offset from this column to the wider one.
+				if (column.range < codeLeft) moveCode(codeLeft);
+				return;
 			}
+			moveCode(left);
+			moveBar();
 		};
 		const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
-		const mutations = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
-		const bind = () => {
-			const root = container.current?.querySelector('diffs-container')?.shadowRoot ?? null;
-			if (root !== shadow) {
-				mutations?.disconnect();
-				shadow = root;
-				// Virtualized lines mount as the file scrolls by, and a longer one widens the columns without resizing them.
-				if (root) mutations?.observe(root, { childList: true, subtree: true });
-			}
-			const found = shadow ? [...shadow.querySelectorAll<HTMLElement>('[data-code]')] : [];
-			if (found.length === columns.length && found.every((column, at) => column === columns[at])) return;
-			for (const column of columns) {
-				column.removeEventListener('scroll', onCodeScroll);
-				sizes?.unobserve(column);
-			}
-			columns = found;
-			for (const column of columns) {
-				column.addEventListener('scroll', onCodeScroll, { passive: true });
-				sizes?.observe(column);
-			}
-		};
 		const measure = () => {
 			frame = 0;
-			bind();
-			const column = widest();
-			const overflowing = Boolean(column && column.clientWidth > 0 && column.scrollWidth - column.clientWidth > 1);
-			element.dataset.overflowing = String(overflowing);
-			if (!column || !overflowing) return;
-			const width = `${Math.round((element.clientWidth * column.scrollWidth) / column.clientWidth)}px`;
+			const shadow = file.querySelector('diffs-container')?.shadowRoot;
+			const next = [...(shadow?.querySelectorAll<HTMLElement>('[data-overflow="scroll"] > [data-code]') ?? [])].map((node) => {
+				const width = node.clientWidth;
+				return { node, content: node.querySelector(':scope > [data-content]'), width, range: node.scrollWidth - width };
+			});
+			const rebound = next.length !== columns.length || next.some(({ node, content }, i) => node !== columns[i]?.node || content !== columns[i]?.content);
+			if (rebound) {
+				for (const { node, content } of columns) {
+					node.removeEventListener('scroll', onCodeScroll);
+					sizes?.unobserve(node);
+					if (content) sizes?.unobserve(content);
+				}
+				for (const { node, content } of next) {
+					node.addEventListener('scroll', onCodeScroll, { passive: true });
+					sizes?.observe(node);
+					// A newly rendered long line can widen the content without resizing its scroll container.
+					if (content) sizes?.observe(content);
+				}
+			}
+			const widest = next.reduce<(typeof next)[number] | undefined>((best, column) => (!best || column.range > best.range ? column : best), undefined);
+			const view = file.clientWidth;
+			// Give the native thumb the same visible-to-total ratio as the widest column.
+			const range = widest && widest.width > 0 && widest.range > 1 ? Math.round((view * widest.range) / widest.width) : 0;
+			const width = `${view + range}px`;
 			if (inner.style.width !== width) inner.style.width = width;
-			const range = ranges(column);
-			if (range.code > 0 && range.bar > 0) element.scrollLeft = (column.scrollLeft * range.bar) / range.code;
+			if (!rebound && range === barRange && next.every((column, i) => column.range === columns[i]?.range)) return;
+			columns = next;
+			codeRange = widest?.range ?? 0;
+			barRange = range;
+			element.dataset.overflowing = String(barRange > 0);
+			if (!barRange) {
+				codeLeft = barLeft = 0;
+				return;
+			}
+			moveCode(Math.max(0, ...columns.map(({ node }) => node.scrollLeft)));
+			moveBar();
 		};
 		function schedule() {
 			if (!frame) frame = requestAnimationFrame(measure);
 		}
 		rendered.current = schedule;
-		element.addEventListener('scroll', onBarScroll, { passive: true });
-		sizes?.observe(element);
+		element.addEventListener('scroll', followBar, { passive: true });
+		sizes?.observe(file);
 		schedule();
 		return () => {
 			if (rendered.current === schedule) rendered.current = null;
 			cancelAnimationFrame(frame);
-			element.removeEventListener('scroll', onBarScroll);
-			for (const column of columns) column.removeEventListener('scroll', onCodeScroll);
+			element.removeEventListener('scroll', followBar);
+			for (const { node } of columns) node.removeEventListener('scroll', onCodeScroll);
 			sizes?.disconnect();
-			mutations?.disconnect();
 		};
 	}, [container, rendered]);
 	return (
