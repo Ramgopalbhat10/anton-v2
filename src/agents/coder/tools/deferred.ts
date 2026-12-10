@@ -5,7 +5,7 @@ import { CALL_TOOL, LOAD_TOOLS } from '../../../core/deferred-calls.ts';
 import { logProblem } from '../../../core/log.ts';
 
 /**
- * The lean harness (`ANTON_HARNESS=lean`) keeps rarely used tools out of the tool list: a render collects them here, and
+ * The Coder keeps rarely used tools out of the tool list (incognito excepted): a render collects them here, and
  * the agent reads their arguments with load_tools and calls them through call_tool. The tool list then never changes
  * mid-task, so a prompt cache that starts with the tools (every provider's) is never rewritten to add one.
  */

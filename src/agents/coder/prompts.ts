@@ -314,9 +314,9 @@ export const PLAN_PROMPT = [
 ].join(' ');
 
 /*
- * The lean harness (`ANTON_HARNESS=lean`): the same facts and boundaries as the prompts above, with the finish criteria in
- * place of step lists, and each held-back tool's how-to moved into what load_tools shows for it. Kept apart so the full
- * prompts stay byte for byte as tests/fixtures/edit-profile-prompts.json pins them.
+ * The lean prompts, which every task but an incognito one gets: the same facts and boundaries as the prompts above, with
+ * the finish criteria in place of step lists, and each held-back tool's how-to moved into what load_tools shows for it.
+ * The prompts above stay for incognito chats, byte for byte as tests/fixtures/edit-profile-prompts.json pins them.
  */
 
 const LEAN_FILES = `Save deliverables (screenshots, reports, exports) to ${OUTPUTS} and link them by path, e.g. [diagram.png](${OUTPUTS}/diagram.png); put scratch scripts and logs in /tmp.`;

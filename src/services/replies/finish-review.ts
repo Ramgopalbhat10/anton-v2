@@ -18,7 +18,6 @@ import { backgroundModel } from '../models/general.ts';
 import { isAgentProgram } from '../../core/background-gateways.ts';
 import { passedJobs } from '../sandbox/background-jobs.ts';
 import { passedChecks, passedNote } from './passed-checks.ts';
-import { config } from '../../config.ts';
 
 /*
  * A fresh read of only the request and the diff before the reply ends, listing what the request asks that the change does
@@ -81,7 +80,6 @@ export function startFinishReview(id: string): void {
 	changeGate(id, ({ review }) => {
 		review.reviews = 0;
 		review.extra = 0;
-		review.selfChecked = false;
 		review.workChecked = false;
 		review.start = review.seen;
 		review.startFiles = review.files;
@@ -92,7 +90,6 @@ export function startFinishReview(id: string): void {
 export function reopenFinishReview(id: string): void {
 	changeGate(id, ({ review }) => {
 		review.extra = Math.max(review.extra, review.reviews + 1 - MAX_REVIEWS);
-		review.selfChecked = false;
 		review.workChecked = false;
 	});
 }
@@ -285,16 +282,6 @@ const SETTLE =
 	'If you are about to report a caveat or a judgement call (a reading of the request you chose, a convention you assumed, a weakness you know of), settle it first from what you have: ' +
 	'the data, documents, examples, existing code and tests, trying each reading against them where that can decide it. Report as open only what nothing there settles.';
 
-export const selfCheck = (request: string, passed: readonly string[] = []) =>
-	[
-		'Before you end, check your change against the request with fresh eyes. Here it is again:',
-		'',
-		...requestLines(request),
-		'',
-		'Read your diff (git diff, new files included) against it, item by item: each named function, option, flag, field, message, output format, default, error or fallback path and edge case. ' +
-			`Do whatever is missing or done differently from what the request says, and run the tests that cover what you change. ${SETTLE} ${passedNote(passed)} If the change already does everything, end your reply without repeating your answer.`,
-	].join('\n');
-
 export const selfCheckWork = (request: string) =>
 	[
 		'Before you end, check your work against the request with fresh eyes. Here it is again:',
@@ -314,11 +301,6 @@ type Deps = {
 	checker?: () => string | null;
 	/** The checks that passed since the last file change. */
 	passed?: (id: string) => string[];
-	/**
-	 * Whether the agent may be sent back to check its own change. The lean harness never does: across 129 such send-backs
-	 * in prod (Nov to Dec 2026) 8 changed a file, none on Claude or GPT models.
-	 */
-	selfCheck?: () => boolean;
 };
 
 const isChat = async (id: string): Promise<boolean> => {
@@ -336,7 +318,7 @@ export async function taskPatch(id: string): Promise<string | null> {
 	return (await changesView(id, 'branch')).patch;
 }
 
-const defaultDeps: Deps = { patch: taskPatch, chat: isChat, covers: coversRequest, checker: () => backgroundModel('replyCheck'), passed: (id) => passedChecks(id, passedJobs(id)), selfCheck: () => config.harness !== 'lean' };
+const defaultDeps: Deps = { patch: taskPatch, chat: isChat, covers: coversRequest, checker: () => backgroundModel('replyCheck'), passed: (id) => passedChecks(id, passedJobs(id)) };
 
 /**
  * Reviewed when this request and change were not, up to `MAX_REVIEWS` a reply. Never on `ask` or `propose_plan`, nor on a change
@@ -356,7 +338,6 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 	// A task on an agent program (Claude Code, Cursor) is not asked through it: that is a slow start on the plan's limits.
 	const checker = writer?.runs(model) && !isAgentProgram(model) ? model : writer && helper && helper !== 'off' && writer.runs(helper) ? helper : null;
 	const passed = () => deps.passed?.(id) ?? [];
-	let byHelper = false;
 	try {
 		const patch = await deps.patch(id);
 		// A machine that is not running says nothing of the change, so what was seen last stands.
@@ -383,19 +364,9 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 			state.review.reviewed = [...state.review.reviewed.filter((kept) => kept !== digest), digest].slice(-KEEP_REVIEWED);
 		};
 		if (!writer || !checker) {
-			if (review.selfChecked || signal?.aborted) return null;
-			if (deps.selfCheck?.() === false) {
-				changeGate(id, remember);
-				return null;
-			}
-			// The agent's own check is a whole round of its conversation; a small diff the decision model is sure of skips it.
-			const covered = (await deps.covers?.(id, request, patch, signal)) ?? false;
-			if (signal?.aborted) return null;
-			changeGate(id, (state) => {
-				state.review.selfChecked = true;
-				remember(state);
-			});
-			return covered ? null : selfCheck(request, passed());
+			// No reviewer model: the agent is not sent back to check its own change. Across 129 such rounds (Nov–Dec 2026) it changed a file 8 times, and never on Claude or GPT.
+			changeGate(id, remember);
+			return null;
 		}
 		if (review.reviews >= MAX_REVIEWS + review.extra || signal?.aborted) return null;
 		// A small diff the fast decision model is sure covers the request skips the slower full LLM review.
@@ -409,7 +380,6 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 		const before = review.startFiles;
 		const changed = (path: string) => !before?.[path] || before[path] !== files[path];
 		let answer: Awaited<ReturnType<typeof writer.write>>;
-		byHelper = checker !== model;
 		try {
 			answer = await writer.write({ model: checker, prompt: reviewPrompt(request, reviewPatch(patch, changed)), maxTokens: MAX_TOKENS, reasoning: 'off', timeoutMs: REVIEW_MS }, signal);
 		} finally {
@@ -430,11 +400,6 @@ export async function finishReview(id: string, calls: readonly Call[], signal?: 
 	} catch (error) {
 		if (signal?.aborted) return null;
 		logProblem('warn', 'The change was not reviewed', error, id);
-		// The background model failed where the agent would have checked its own change: it still gets that check, once.
-		if (!byHelper || gate(id).review.selfChecked || deps.selfCheck?.() === false) return null;
-		changeGate(id, (state) => {
-			state.review.selfChecked = true;
-		});
-		return selfCheck(request, passed());
+		return null;
 	}
 }

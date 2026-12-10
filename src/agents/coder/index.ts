@@ -196,8 +196,9 @@ export function Coder({ id }: AgentProps) {
 	// A repository task gets its sandbox on first use, so its prompt and tools offer it from the start.
 	const sandboxed = repoTask || workspace;
 	watchRepoCheck(id, repoTask && !planning && !runsOnHost(id));
-	const lean = config.harness === 'lean' && !incognito;
-	// From here the tools mounted with mountTool are held for call_tool on the lean harness; stopDeferring below ends it.
+	// Incognito keeps the long prompt and its tool list: it mounts few of the held-back tools and saves nothing to trace.
+	const lean = !incognito;
+	// From here the tools mounted with mountTool are held for call_tool; stopDeferring below ends it.
 	startDeferring(lean);
 	if (repoTask) useTaskWorkspace(id, profile);
 	else if (workspace) useWorkspace(id, chat, review, profile);
