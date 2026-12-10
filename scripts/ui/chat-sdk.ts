@@ -250,7 +250,7 @@ function videoTurn(): Pick<Conversation, 'messages' | 'settlements'> {
 			{ id: 'video-u', role: 'user', purpose: 'user', display: 'visible', submissionId: 'video', parts: [text('Show me the video exports.')] },
 			{
 				id: 'video-a', role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: 'video',
-				parts: [text(`The WebM and MP4 exports are ready: ${links}.`)],
+				parts: [text(`The video exports are ready: ${links}.`)],
 				metadata: { usage: { inputTokens: 100, outputTokens: 50, cost: 0 } },
 			},
 		],

@@ -14,6 +14,7 @@ import type { Plugin } from 'vite';
 import * as v from 'valibot';
 import type { SpaceTodo } from '../../src/core/space-todos.ts';
 import { hunkId, isTestPath, splitPatch } from '../../src/core/patch-hunks.ts';
+import { videoContentType } from '../../src/core/outputs.ts';
 import { CREATE_TODO, EDIT_TODO } from '../../src/routes/space-todo-input.ts';
 import { videoResponse } from '../../src/routes/video-response.ts';
 import { PHASES, runsAt, SESSION_ID } from './scenario.ts';
@@ -25,7 +26,7 @@ const MAX_TODO_BODY_BYTES = 256 * 1024;
 const viewerArtifacts = new Map<string, { type: string; body: string | Buffer }>(staticViewerArtifacts);
 for (const path of viewerVideoPaths) {
 	const name = path.split('/').pop()!;
-	viewerArtifacts.set(path, { type: name.endsWith('.webm') ? 'video/webm' : 'video/mp4', body: readFileSync(new URL(`../ui/fixtures/${name}`, import.meta.url)) });
+	viewerArtifacts.set(path, { type: videoContentType(path)!, body: readFileSync(new URL(`../ui/fixtures/${name}`, import.meta.url)) });
 }
 
 function walk(dir: string, out: string[], limit: number) {

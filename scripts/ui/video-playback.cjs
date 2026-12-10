@@ -24,13 +24,17 @@ async function check() {
 	try {
 		const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', colorScheme: 'dark' });
 		page.setDefaultTimeout(5000);
-		const requests = [];
-		page.on('request', (request) => { if (request.resourceType() === 'media') requests.push(request.url()); });
+		let mediaRequests = 0;
+		let ffmpegRequests = 0;
+		page.on('request', (request) => {
+			if (request.resourceType() === 'media') mediaRequests++;
+			if (request.url().includes('ffmpeg-core.wasm')) ffmpegRequests++;
+		});
 		await page.goto(new URL('/agents/perf-task?turns=0&video', url).href);
 		const cards = page.getByRole('list', { name: 'Files from this reply' });
 		const openCard = (index) => cards.getByText(names[index], { exact: true }).click();
 		await cards.waitFor();
-		assert.equal(requests.length, 0, 'Thumbnails do not fetch videos');
+		assert.equal(mediaRequests, 0, 'Thumbnails do not fetch videos');
 		const [response] = await Promise.all([
 			page.waitForResponse((result) => new URL(result.url()).searchParams.get('path') === viewerVideoPaths[0]),
 			openCard(0),
@@ -79,7 +83,20 @@ async function check() {
 		await page.goto(new URL('/artifacts', url).href);
 		await page.getByRole('link', { name: new RegExp(`${names[0]}, video from`) }).click();
 		await ready(page.getByRole('complementary', { name: `${names[0]}, picked` }).locator('video'));
-		console.log('Video playback passed: native play/pause, seeking, WebM and MP4, Library, Artifacts sidebar and 320px layout.');
+		await page.goto(new URL('/agents/perf-task?turns=0&video', url).href);
+		await openCard(2);
+		const avi = page.getByRole('complementary', { name: `Viewing ${names[2]}` });
+		const prepare = avi.getByRole('button', { name: 'Prepare video' });
+		await prepare.waitFor();
+		assert.equal(ffmpegRequests, 0, 'The converter is never loaded before Prepare video');
+		await prepare.click();
+		page.setDefaultTimeout(30_000);
+		const converted = avi.locator('video[src^="blob:"]');
+		await ready(converted);
+		await toggle(converted);
+		const prepared = await converted.elementHandle();
+		await page.waitForFunction((player) => player.currentTime > 0.15 && player.videoWidth > 0, prepared);
+		console.log('Video playback passed: WebM and MP4 natively, AVI after preparation, native play/pause and seeking, Library, Artifacts sidebar and 320px layout.');
 	} finally {
 		await browser.close();
 	}

@@ -71,33 +71,91 @@ export function PdfPreview({ url, path }: { url: string; path: string }) {
 }
 
 export function VideoPreview({ url, path }: { url: string; path: string }) {
-	const [failed, setFailed] = useState(false);
+	const [phase, setPhase] = useState<'native' | 'offer' | 'preparing' | 'converted' | 'too-large' | 'failed'>('native');
+	const [convertedUrl, setConvertedUrl] = useState<string>();
+	const preparedUrl = useRef<string | undefined>(undefined);
+	const job = useRef<AbortController | null>(null);
+	const stage = useRef<HTMLDivElement>(null);
 	const player = useRef<HTMLVideoElement>(null);
+	useEffect(() => {
+		const box = stage.current;
+		if (!box) return;
+		// A docked artifact can cover the Library without unmounting it. Don't play behind the viewer.
+		const observer = new ResizeObserver(([entry]) => {
+			const video = player.current;
+			if (entry?.contentRect.width === 0 && video && !video.paused) video.pause();
+		});
+		observer.observe(box);
+		return () => {
+			observer.disconnect();
+			job.current?.abort();
+			if (preparedUrl.current) URL.revokeObjectURL(preparedUrl.current);
+		};
+	}, []);
 	useEffect(() => {
 		const video = player.current;
 		if (!video) return;
-		// A docked artifact can cover the Library without unmounting it. Don't play behind the viewer.
-		const observer = new ResizeObserver(([entry]) => {
-			if (entry?.contentRect.width === 0 && !video.paused) video.pause();
-		});
-		observer.observe(video);
-		return () => observer.disconnect();
-	}, [failed]);
+		const onError = () => {
+			const error = video.error;
+			if (phase === 'converted' || (error && error.code === error.MEDIA_ERR_NETWORK)) {
+				if (preparedUrl.current) URL.revokeObjectURL(preparedUrl.current);
+				preparedUrl.current = undefined;
+				setConvertedUrl(undefined);
+				setPhase('failed');
+			} else setPhase('offer');
+		};
+		// Attach before the browser starts probing the media in a newly portaled viewer.
+		video.addEventListener('error', onError);
+		video.src = (phase === 'converted' ? convertedUrl : url) ?? '';
+		return () => video.removeEventListener('error', onError);
+	}, [url, phase, convertedUrl]);
+	function prepare() {
+		if (job.current) return;
+		const controller = new AbortController();
+		job.current = controller;
+		setPhase('preparing');
+		void (async () => {
+			try {
+				const { convertVideo } = await import('@/lib/video-compatibility');
+				controller.signal.throwIfAborted();
+				const blob = await convertVideo(url, controller.signal);
+				if (controller.signal.aborted) return;
+				preparedUrl.current = URL.createObjectURL(blob);
+				setConvertedUrl(preparedUrl.current);
+				setPhase('converted');
+			} catch (error) {
+				if (!controller.signal.aborted) setPhase(error instanceof RangeError ? 'too-large' : 'failed');
+			} finally {
+				if (job.current === controller) job.current = null;
+			}
+		})();
+	}
 	return (
-		<div className="flex h-full min-h-0 items-center justify-center p-3">
-			{failed ? (
-				<p role="status" className="m-0 max-w-[320px] text-center text-small text-(--text-3)">This video couldn’t play here. Download it to try another player.</p>
-			) : (
+		<div ref={stage} className="flex h-full min-h-0 items-center justify-center p-3">
+			{phase === 'native' || phase === 'converted' ? (
 				<video
 					ref={player}
-					src={url}
 					aria-label={nameOf(path)}
 					controls
 					playsInline
 					preload="metadata"
-					onError={() => setFailed(true)}
 					className="block max-h-full w-full rounded-control bg-black object-contain"
 				/>
+			) : (
+				<div className="flex max-w-[320px] flex-col items-center gap-2.5 text-center text-small text-(--text-3)">
+					<p role="status" className="m-0">
+						{phase === 'offer' ? 'This format needs to be converted before your browser can play it.'
+							: phase === 'preparing' ? 'Preparing video for playback…'
+								: phase === 'too-large' ? 'This video is too large to convert here. Download it to try another player.'
+									: 'This video couldn’t play here. Download it to try another player.'}
+					</p>
+					{phase === 'offer' && <button className="sg-btn sg-btn--secondary sg-btn--sm" type="button" onClick={prepare}>Prepare video</button>}
+					{phase === 'preparing' && <button className="sg-btn sg-btn--secondary sg-btn--sm" type="button" onClick={() => {
+						job.current?.abort();
+						job.current = null;
+						setPhase('offer');
+					}}>Cancel</button>}
+				</div>
 			)}
 		</div>
 	);
