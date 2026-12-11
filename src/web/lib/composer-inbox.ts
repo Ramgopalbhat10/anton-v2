@@ -3,7 +3,9 @@ import type { ImageAttachment } from '@/lib/attachments';
 import type { PickedElement } from '@/lib/api/workspace';
 
 /** What other panels hand to a task's composer (a picked element, a drawing, text from a page), taken into its draft as it arrives. */
-export type InboxItem = { kind: 'element'; id: string; element: PickedElement } | { kind: 'image'; image: ImageAttachment } | { kind: 'text'; text: string };
+export type InboxItem = { kind: 'element'; id: string; element: PickedElement } | { kind: 'image'; image: ImageAttachment } | { kind: 'text'; text: string }
+	/** A send that did not go, put back as the composer's own failed sends are: beside what was added since, over the image limit if need be, with why. */
+	| { kind: 'returned'; text: string; images: ImageAttachment[]; notice: string };
 
 const inboxes = new Map<string, InboxItem[]>();
 const listeners = new Set<() => void>();

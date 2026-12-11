@@ -39,7 +39,7 @@ const { ThreadChip, ThreadRow, ThreadPeek, nextSteps } = await import('@/compone
 const { InlineLinks, Markdown } = await import('@/components/content/markdown');
 const { ProjectSidebarBody, ProjectSwitcher } = await import('@/components/projects/project-sidebar-body');
 const { parseReports, groupByState, useThreads } = await import('@/lib/spaces');
-const { StateSplit, countKinds, activity, ProjectPulse, BurnCard, ticks, tickLabel } = await import('@/components/projects/project-viz');
+const { StateSplit, countKinds, activity, dailyActivity, ProjectPulse, BurnCard, ticks, tickLabel } = await import('@/components/projects/project-viz');
 const { ProjectRoutines } = await import('@/components/projects/project-panel');
 const { ProjectIcon, parseIcon } = await import('@/components/marks/project-icon');
 const { IconPicker, suggestIcon } = await import('@/components/marks/project-icon-picker');
@@ -170,6 +170,15 @@ describe('threads', () => {
 		const router = withProjectsPage();
 		await userEvent.click(await screen.findByRole('link', { name: 'Open thread Pick a name' }));
 		expect(router.state.location.pathname).toBe('/projects/space_1/threads/asks');
+	});
+
+	it('shows a project card\'s threads by state, its last two weeks, and two of its open threads', async () => {
+		withProjectsPage();
+		const split = await screen.findByRole('img', { name: '1 needs you, 1 working, 1 review, 1 done' });
+		const card = split.closest('.in-card') as HTMLElement;
+		for (const label of ['Needs you', 'Working', 'Review', 'Done']) expect(within(card).getAllByText(label).length).toBeGreaterThan(0);
+		expect(within(card).getByRole('img', { name: /^Activity over the last 14 days/ })).toBeTruthy();
+		expect(within(card).getAllByRole('link', { name: /^Open thread / })).toHaveLength(2);
 	});
 
 	it('offers the next step each state calls for', () => {
@@ -1242,6 +1251,12 @@ describe('threads', () => {
 		expect(options.map((option) => option.getAttribute('aria-label'))).toContain('Card');
 		await userEvent.click(screen.getByRole('option', { name: 'Card' }));
 		expect(onChange).toHaveBeenLastCalledWith('credit-card');
+	});
+
+	it('counts a project\'s events on each of the last days, today last', () => {
+		const now = Date.parse('2026-10-03T12:00:00Z');
+		const bars = dailyActivity([thread({ createdAt: '2026-09-30T12:00:00Z', lastInputAt: '2026-10-03T11:00:00Z', checkpointAt: '2026-10-03T11:30:00Z' })], now, 7);
+		expect(bars).toEqual([0, 0, 0, 1, 0, 0, 2]);
 	});
 
 	it('bins recent activity, the current stretch last', () => {

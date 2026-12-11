@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
 	switchToFallbackModel: vi.fn(async () => ({})),
 	files: vi.fn(async () => ({ source: 'live', at: null, paths: ['src/app.ts'], changes: [] })),
 	settledReply: vi.fn(async (): Promise<{ metadata: Record<string, unknown> | null }> => ({ metadata: null })),
+	wakeSession: vi.fn(async () => undefined),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 // The thread is shown without a router here; a page's link to Artifacts is a plain link to where it goes.
@@ -41,6 +42,7 @@ const { Thread } = await import('@/components/thread/thread');
 const { OutputViewerHost } = await import('@/components/content/output-viewer');
 const { closeViewer } = await import('@/lib/viewer');
 const { setPendingPrompt } = await import('@/lib/pending-prompt');
+const { addToComposer } = await import('@/lib/composer-inbox');
 const { forgetOpeningPrompt, openingPrompt } = await import('@/lib/starting');
 const { taskStatus } = await import('@/lib/working');
 
@@ -518,6 +520,38 @@ describe('Thread', () => {
 		const flue = agent([]);
 		show(flue);
 		await waitFor(() => expect(flue.sendMessage).toHaveBeenCalledWith('Start here'));
+	});
+
+	it('puts a failed handover\'s images back beside newer ones, leaving the limit for you to settle', async () => {
+		const png = (id: string) => ({ id, filename: `${id}.png`, mimeType: 'image/png', data: 'cG5n', preview: 'data:image/png;base64,cG5n' });
+		setPendingPrompt('s1', 'Review the original screenshot', [png('original')]);
+		let reject: (error: Error) => void = () => undefined;
+		const flue = agent([user('u1', 'Hi'), assistant('a1', [{ type: 'text', text: 'Hello.' }])], {
+			sendMessage: vi.fn(() => new Promise<void>((_, fail) => (reject = fail))),
+		});
+		show(flue, {}, [{ id: 'openrouter/test/model', name: 'Test Model', vendor: 'Test', vision: true, reasoning: [] }]);
+		await waitFor(() => expect(flue.sendMessage).toHaveBeenCalled());
+		for (const id of ['new-0', 'new-1', 'new-2', 'new-3']) addToComposer('s1', { kind: 'image', image: png(id) });
+		await screen.findByRole('button', { name: 'Remove new-3.png' });
+		reject(new Error('Mock submission rejected'));
+		expect(await screen.findByRole('button', { name: 'Remove original.png' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Remove new-3.png' })).toBeTruthy();
+		expect(await screen.findByText('Remove 1 image to send (up to 4 per message).')).toBeTruthy();
+		expect(screen.getByRole('textbox').textContent).toBe('Review the original screenshot');
+	});
+
+	it('puts a handed-over message back in the composer, with why, when it is not accepted', async () => {
+		setPendingPrompt('s1', 'Approved. Build it.');
+		const flue = agent([user('u1', 'Plan the billing page'), assistant('a1', [{ type: 'text', text: 'Here is the plan.' }])], {
+			sendMessage: vi.fn(async () => {
+				throw new Error('The agent is offline');
+			}),
+		});
+		show(flue);
+		await waitFor(() => expect(flue.sendMessage).toHaveBeenCalledWith('Approved. Build it.'));
+		const box = await screen.findByRole('textbox');
+		await waitFor(() => expect(box.textContent).toBe('Approved. Build it.'));
+		expect(await screen.findByText('Not sent: The agent is offline')).toBeTruthy();
 	});
 
 	it('shows the opening prompt, project images, and attached files while handingBrief is in flight, and keeps them until messages arrive', async () => {

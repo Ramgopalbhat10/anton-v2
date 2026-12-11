@@ -14,6 +14,7 @@ import type { Space } from '@/lib/api/spaces';
 import { age, dollars, elapsed, tokens, when } from '@/lib/format';
 import { stateOf, threadActiveAt, threadLine } from '@/lib/spaces';
 import { cn } from '@/lib/utils';
+import { dayKey, lastDays } from '@/components/kit/charts';
 
 export { KIND_LABEL, KINDS };
 
@@ -82,12 +83,35 @@ export function ActivityBars({ bars, height = 32, className }: { bars: number[];
 }
 
 /** A day is empty, quiet or busy, so the strip reads as a rhythm, never as a chart to measure. */
-export function ActivityStrip({ bars, className }: { bars: number[]; className?: string }) {
+/** Events in the project (threads started, given messages, saved, resolved) on each of the last `days` days, oldest first. */
+export function dailyActivity(threads: Session[], now: number, days = 14): number[] {
+	const keys = lastDays(days, new Date(now));
+	const at = new Map(keys.map((key, index) => [key, index]));
+	const bars = keys.map(() => 0);
+	for (const thread of threads) {
+		for (const iso of [thread.createdAt, thread.lastInputAt, thread.checkpointAt, thread.resolvedAt]) {
+			const index = iso ? at.get(dayKey(new Date(iso))) : undefined;
+			if (index !== undefined) bars[index] += 1;
+		}
+	}
+	return bars;
+}
+
+/** A day a bar, its height in proportion to the busiest day; today in the accent. */
+export function DaySpark({ bars, className }: { bars: number[]; className?: string }) {
 	const max = Math.max(...bars, 1);
+	const total = bars.reduce((sum, bar) => sum + bar, 0);
 	return (
-		<div role="img" aria-label={`Activity: ${bars.reduce((sum, bar) => sum + bar, 0)} events`} className={cn('flex h-3.5 gap-[2px]', className)}>
+		<div role="img" aria-label={`Activity over the last ${bars.length} days: ${total} ${total === 1 ? 'event' : 'events'}`} className={cn('flex h-6 items-end gap-[2px]', className)}>
 			{bars.map((bar, index) => (
-				<span key={index} className={cn('min-w-0 flex-1 rounded-mark', bar === 0 ? 'bg-(--bg-active)' : bar / max > 0.5 ? 'bg-(--accent)' : 'bg-(--accent-soft)')} />
+				<span
+					key={index}
+					className="w-1 shrink-0 rounded-mark"
+					style={{
+						height: 3 + Math.round((bar / max) * 21),
+						background: bar === 0 ? 'var(--bg-active)' : index === bars.length - 1 ? 'var(--accent)' : 'color-mix(in srgb, var(--accent) 55%, transparent)',
+					}}
+				/>
 			))}
 		</div>
 	);

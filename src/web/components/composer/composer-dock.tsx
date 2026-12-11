@@ -150,7 +150,6 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 		document.addEventListener('pointerdown', away);
 		return () => document.removeEventListener('pointerdown', away);
 	}, [open]);
-	if (!any) return <>{children}</>;
 	const toggle = (section: Section) => setOpen(open === section ? null : section);
 	const close = () => setOpen(null);
 	const escape = (event: KeyboardEvent) => {
@@ -161,7 +160,8 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 	};
 	const review = shown.bugs || shown.queue;
 	return (
-		<div ref={root} role="group" aria-label="What the task has in hand" onKeyDown={escape} className="@container/dock relative">
+		// The composer stays at one place in the tree whether or not the dock shows: moving it would remount it and lose its draft.
+		<div ref={root} role={any ? 'group' : undefined} aria-label={any ? 'What the task has in hand' : undefined} onKeyDown={escape} className={any ? '@container/dock relative' : undefined}>
 			{open ? (
 				<div
 					id={drawerId}
@@ -266,64 +266,66 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 				</div>
 			) : null}
 			{/* A ledge tucked under the composer: the same width and corners, so the two read as one piece. */}
-			<div className="-mb-3 rounded-t-dialog bg-(--bg-app) pb-3 shadow-[inset_0_0_0_1px_var(--line)]">
-				<div className="flex h-10 min-w-0 items-center gap-1 overflow-x-auto px-1.5 [scrollbar-width:none]">
-					<div className="flex min-w-0 flex-1 items-center">
-						{shown.todos ? (
-							<Chip section="todos" open={open} controls={drawerId} onToggle={toggle} label={`To-dos: ${done} of ${todos.length} done${current ? `. Now: ${current.content}` : ''}`} grow>
-								<TodoProgress done={done} total={todos.length} />
-								<span className="in-num text-(--text-3)">
-									{done}/{todos.length}
+			{any ? (
+				<div className="-mb-3 rounded-t-dialog bg-(--bg-app) pb-3 shadow-[inset_0_0_0_1px_var(--line)]">
+					<div className="flex h-10 min-w-0 items-center gap-1 overflow-x-auto px-1.5 [scrollbar-width:none]">
+						<div className="flex min-w-0 flex-1 items-center">
+							{shown.todos ? (
+								<Chip section="todos" open={open} controls={drawerId} onToggle={toggle} label={`To-dos: ${done} of ${todos.length} done${current ? `. Now: ${current.content}` : ''}`} grow>
+									<TodoProgress done={done} total={todos.length} />
+									<span className="in-num text-(--text-3)">
+										{done}/{todos.length}
+									</span>
+									{current ? <span className="hidden min-w-0 truncate text-(--text) @md/dock:inline">{current.content}</span> : null}
+								</Chip>
+							) : null}
+						</div>
+						{shown.changes ? (
+							<Chip section="changes" open={open} controls={drawerId} onToggle={toggle} label={`Changes: ${changed.length} ${changed.length === 1 ? 'file' : 'files'}, ${added} additions, ${removed} deletions`}>
+								<Icon icon={FileDiff} size={13} className="text-(--text-3)" />
+								<span className="in-num hidden @lg/dock:inline">{changed.length === 1 ? '1 file' : `${changed.length} files`}</span>
+								<span className="in-num text-micro">
+									<DiffStat added={added} removed={removed} />
 								</span>
-								{current ? <span className="hidden min-w-0 truncate text-(--text) @md/dock:inline">{current.content}</span> : null}
 							</Chip>
 						) : null}
+						{shown.changes && review ? <Divider /> : null}
+						{shown.bugs ? (
+							<Chip section="bugs" open={open} controls={drawerId} onToggle={toggle} label={`Open findings: ${bugs.length}${fixing ? `, Anton is fixing ${fixing}` : ''}`}>
+								<SeverityBars severity={bugs[0].severity} decorative />
+								<span className="in-num">
+									{bugs.length}
+									<span className="hidden @lg/dock:inline"> {bugs.length === 1 ? 'bug' : 'bugs'}</span>
+								</span>
+							</Chip>
+						) : null}
+						{shown.queue ? (
+							<Chip
+								section="queue"
+								open={open}
+								controls={drawerId}
+								onToggle={toggle}
+								tone={fixes.waiting ? 'attention' : 'accent'}
+								label={`Queued fixes: ${fixes.queue.length}${fixes.waiting ? ', waiting for you' : ''}`}
+							>
+								<Icon icon={Wrench} size={13} />
+								<span className="in-num">
+									{fixes.queue.length}
+									<span className="hidden @lg/dock:inline"> queued</span>
+								</span>
+							</Chip>
+						) : null}
+						{shown.changes ? (
+							<>
+								<Divider />
+								<Btn size="xs" variant="ghost" icon={ArrowUpRight} onClick={() => showPanel('Changes')} aria-label="View changes" className="shrink-0 text-(--accent-text)">
+									<span className="hidden @xl/dock:inline">View changes</span>
+								</Btn>
+							</>
+						) : null}
 					</div>
-					{shown.changes ? (
-						<Chip section="changes" open={open} controls={drawerId} onToggle={toggle} label={`Changes: ${changed.length} ${changed.length === 1 ? 'file' : 'files'}, ${added} additions, ${removed} deletions`}>
-							<Icon icon={FileDiff} size={13} className="text-(--text-3)" />
-							<span className="in-num hidden @lg/dock:inline">{changed.length === 1 ? '1 file' : `${changed.length} files`}</span>
-							<span className="in-num text-micro">
-								<DiffStat added={added} removed={removed} />
-							</span>
-						</Chip>
-					) : null}
-					{shown.changes && review ? <Divider /> : null}
-					{shown.bugs ? (
-						<Chip section="bugs" open={open} controls={drawerId} onToggle={toggle} label={`Open findings: ${bugs.length}${fixing ? `, Anton is fixing ${fixing}` : ''}`}>
-							<SeverityBars severity={bugs[0].severity} decorative />
-							<span className="in-num">
-								{bugs.length}
-								<span className="hidden @lg/dock:inline"> {bugs.length === 1 ? 'bug' : 'bugs'}</span>
-							</span>
-						</Chip>
-					) : null}
-					{shown.queue ? (
-						<Chip
-							section="queue"
-							open={open}
-							controls={drawerId}
-							onToggle={toggle}
-							tone={fixes.waiting ? 'attention' : 'accent'}
-							label={`Queued fixes: ${fixes.queue.length}${fixes.waiting ? ', waiting for you' : ''}`}
-						>
-							<Icon icon={Wrench} size={13} />
-							<span className="in-num">
-								{fixes.queue.length}
-								<span className="hidden @lg/dock:inline"> queued</span>
-							</span>
-						</Chip>
-					) : null}
-					{shown.changes ? (
-						<>
-							<Divider />
-							<Btn size="xs" variant="ghost" icon={ArrowUpRight} onClick={() => showPanel('Changes')} aria-label="View changes" className="shrink-0 text-(--accent-text)">
-								<span className="hidden @xl/dock:inline">View changes</span>
-							</Btn>
-						</>
-					) : null}
 				</div>
-			</div>
+			) : null}
 			{children}
 		</div>
 	);
