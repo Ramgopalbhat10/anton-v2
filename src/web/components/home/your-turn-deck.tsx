@@ -53,7 +53,7 @@ const BTN_LINK = 'sg-btn sg-btn--md';
 
 function Body({ session, kind }: { session: Session; kind: TurnKind }) {
 	if (kind === 'question' && session.asking) {
-		return <p className="m-0 line-clamp-4 text-h3 leading-6 text-pretty text-(--text)">“{plainPreview(session.asking)}”</p>;
+		return <p className="m-0 line-clamp-4 text-body leading-5 text-pretty text-(--text)">“{plainPreview(session.asking)}”</p>;
 	}
 	if (kind === 'plan' && session.plan) {
 		const steps = planSteps(session.plan);
