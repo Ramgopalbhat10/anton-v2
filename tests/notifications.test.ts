@@ -201,3 +201,22 @@ test('task events before since stay out of the recap', async () => {
 	const { events } = await notifications.taskEventsSince(new Date(Date.now() - 3_600_000).toISOString());
 	assert.deepEqual(events, []);
 });
+
+test('the recap returns every task in a busy period: one event per task and tile, with no row cap', async () => {
+	const db = await appDb();
+	const at = (ms: number) => new Date(Date.now() - ms).toISOString();
+	const row = (id: string, kind: string, sessionId: string, ms: number) => ({
+		sql: 'INSERT INTO task_events (id, kind, session_id, space_id, title, url, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?)',
+		args: [id, kind, sessionId, sessionId, `/agents/${sessionId}`, at(ms)],
+	});
+	// One noisy task finishing 2,500 times must not push the others out.
+	await db.batch(Array.from({ length: 2500 }, (_, index) => row(`noisy-${index}`, 'done', 'noisy', 1000 + index)), 'write');
+	await db.batch(Array.from({ length: 2001 }, (_, index) => row(`quiet-${index}`, 'done', `quiet-${index}`, 10_000 + index)), 'write');
+	await db.batch([row('noisy-ask', 'question', 'noisy', 500), row('noisy-ask-2', 'plan', 'noisy', 600), row('old-fail', 'failed', 'quiet-0', 900_000)], 'write');
+	const { events } = await notifications.taskEventsSince(at(3_600_000));
+	const done = events.filter((event) => event.kind === 'done');
+	assert.equal(done.length, 2002);
+	assert.equal(done.find((event) => event.sessionId === 'noisy')?.id, 'noisy-0');
+	assert.deepEqual(events.filter((event) => event.sessionId === 'noisy' && event.kind !== 'done').map((event) => event.id), ['noisy-ask']);
+	assert.ok(events.some((event) => event.id === 'old-fail'));
+});

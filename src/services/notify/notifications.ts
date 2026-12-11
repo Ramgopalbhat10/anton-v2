@@ -104,7 +104,7 @@ export async function notificationsView(): Promise<{ notifications: Notification
 }
 
 export async function taskEventsSince(since: string): Promise<{ events: TaskEventView[] }> {
-	const events = (await listTaskEvents(since, 2000)).flatMap((record) =>
+	const events = (await listTaskEvents(since)).flatMap((record) =>
 		isKind(record.kind)
 			? [{ id: record.id, kind: record.kind, sessionId: record.sessionId, spaceId: record.spaceId, title: record.title, url: record.url, createdAt: record.createdAt }]
 			: [],

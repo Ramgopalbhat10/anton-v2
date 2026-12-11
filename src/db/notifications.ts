@@ -85,9 +85,14 @@ export async function listNotificationRecords(limit: number): Promise<Notificati
 	return (await db.execute({ sql: 'SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?', args: [limit] })).rows.map(toRecord);
 }
 
-export async function listTaskEvents(since: string, limit: number): Promise<TaskEventRecord[]> {
+/** Matches the Recap's tiles in recap.tsx; any other kind stored here is a failure. */
+const RECAP_TILE = `CASE kind WHEN 'merged' THEN 'merged' WHEN 'done' THEN 'finished' WHEN 'question' THEN 'asked' WHEN 'plan' THEN 'asked' WHEN 'approval' THEN 'asked' ELSE 'failed' END`;
+
+/** The latest event of each task in each Recap tile since `since`. Uncapped: deduplicating first bounds it by tasks, not by how noisy one task is. */
+export async function listTaskEvents(since: string): Promise<TaskEventRecord[]> {
 	const db = await appDb();
-	return (await db.execute({ sql: 'SELECT * FROM task_events WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?', args: [since, limit] })).rows.map(toEventRecord);
+	const sql = `SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY COALESCE(session_id, 'event:' || id), ${RECAP_TILE} ORDER BY created_at DESC, id DESC) AS nth FROM task_events WHERE created_at >= ?) WHERE nth = 1 ORDER BY created_at DESC`;
+	return (await db.execute({ sql, args: [since] })).rows.map(toEventRecord);
 }
 
 export async function setNotificationsRead(which: { ids?: string[]; sessionId?: string; all?: boolean }, readAt: string | null): Promise<number> {
