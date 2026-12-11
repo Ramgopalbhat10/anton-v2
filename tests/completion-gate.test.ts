@@ -262,6 +262,7 @@ test('evaluateCompletion performs zero state mutations and overlaps with finishR
 	assert.equal(gate('par-gate').round, undefined, 'evaluateCompletion never mutates gate(id).round');
 
 	// Start both as the caller does. Finish review while the completion decision is still blocked.
+	// Assert ordering explicitly so runner speed does not affect the test.
 	noteRequest('par-gate', 'Add durable wait APIs.');
 	startFinishReview('par-gate');
 	const evaluation = evaluateCompletion('par-gate', pebbleCalls, repo, pebble());
