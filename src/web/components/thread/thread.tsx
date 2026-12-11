@@ -420,8 +420,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 		if (!agent.historyReady) sentEarly.current = sent;
 		// It was taken from storage to send it; one the agent does not take goes back to the composer, as a failed send from it would.
 		void sent.catch((error: unknown) => {
-			for (const image of pending.images) addToComposer(sessionId, { kind: 'image', image });
-			addToComposer(sessionId, { kind: 'text', text: pending.prompt, notice: `Not sent: ${error instanceof Error ? error.message : String(error)}` });
+			addToComposer(sessionId, { kind: 'returned', text: pending.prompt, images: pending.images, notice: `Not sent: ${error instanceof Error ? error.message : String(error)}` });
 		});
 	}, [agent.historyReady, agent.sendMessage, sessionId]);
 	// Its history may have been read before the message made the conversation, which then reads as absent and

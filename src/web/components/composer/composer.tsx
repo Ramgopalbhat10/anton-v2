@@ -139,7 +139,7 @@ const ComposerCard = memo(function ComposerCard({
 	const queryClient = useQueryClient();
 	const [text, setText] = useState('');
 	const attachments = useAttachments();
-	const { images, addImages, setNotice } = attachments;
+	const { images, addImages, restore, setNotice } = attachments;
 	const [elements, setElements] = useState<Element[]>([]);
 	const [sending, setSending] = useState<string | null>(null);
 	const inbox = useInbox(sessionId);
@@ -149,12 +149,15 @@ const ComposerCard = memo(function ComposerCard({
 		const picked = items.filter((item): item is Element => item.kind === 'element');
 		const drawn = items.flatMap((item) => (item.kind === 'image' ? [item.image] : []));
 		if (picked.length) setElements((current) => [...current, ...picked]);
-		const handed = items.flatMap((item) => (item.kind === 'text' ? [item.text] : []));
+		const returned = items.filter((item) => item.kind === 'returned');
+		const handed = items.flatMap((item) => (item.kind === 'text' || item.kind === 'returned' ? [item.text] : []));
 		if (handed.length) setText((current) => [current.trimEnd(), ...handed].filter(Boolean).join('\n\n'));
 		if (drawn.length) addImages(drawn);
-		const notice = items.findLast((item) => item.kind === 'text' && item.notice);
-		if (notice?.kind === 'text' && notice.notice) setNotice(notice.notice);
-	}, [inbox, sessionId, addImages, setNotice]);
+		if (returned.length) {
+			restore({ images: returned.flatMap((item) => item.images), files: [] });
+			setNotice(returned[returned.length - 1].notice);
+		}
+	}, [inbox, sessionId, addImages, restore, setNotice]);
 	// Typing to a task whose sandbox is stopped starts it, so it is up when the message is sent; the server decides if it needs one.
 	useSessionWake(sessionId, text.trim().length > 0, isStopped && !working);
 	const blind = images.length > 0 && model !== undefined && !model.vision;
