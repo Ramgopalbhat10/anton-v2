@@ -179,6 +179,26 @@ describe('home: recap', () => {
 		await waitFor(() => expect(router.state.location.pathname).toBe('/agents/f'));
 	});
 
+	it('moves the period with the arrow keys, as one Tab stop', async () => {
+		api.notifications.mockResolvedValue({ notifications: [], unread: {} });
+		mount([asking]);
+		const recap = within(await screen.findByRole('region', { name: 'Recap' }));
+		const today = recap.getByRole('radio', { name: 'Today' });
+		expect(recap.getAllByRole('radio').map((radio) => radio.tabIndex)).toEqual([0, -1, -1]);
+		today.focus();
+		await userEvent.keyboard('{ArrowRight}');
+		const week = recap.getByRole('radio', { name: 'This week' });
+		expect(document.activeElement).toBe(week);
+		expect(week.getAttribute('aria-checked')).toBe('true');
+		await userEvent.keyboard('{End}');
+		expect(recap.getByRole('radio', { name: 'This month' }).getAttribute('aria-checked')).toBe('true');
+		await userEvent.keyboard('{ArrowRight}');
+		expect(document.activeElement).toBe(today);
+		expect(today.getAttribute('aria-checked')).toBe('true');
+		await userEvent.tab();
+		expect(document.activeElement?.getAttribute('role')).not.toBe('radio');
+	});
+
 	it('says so when nothing happened in the period', async () => {
 		api.notifications.mockResolvedValue({ notifications: [], unread: {} });
 		mount([asking]);
