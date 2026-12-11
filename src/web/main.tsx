@@ -24,7 +24,6 @@ import { type PanelName, panels } from '@/components/workspace/panels';
 import { api } from '@/lib/api';
 import { CATEGORIES } from '@/lib/artifacts';
 import { installReturnRefetch } from '@/lib/live-updates';
-import { trackPresence } from '@/lib/away';
 import { persistQueries } from '@/lib/persist';
 import { taskQueries } from '@/lib/task-queries';
 import { appQueryClient } from '@/lib/task-sync';
@@ -292,7 +291,6 @@ declare module '@tanstack/react-router' {
 
 const el = document.getElementById('root');
 if (!el) throw new Error('root missing');
-trackPresence();
 // The lists kept from last time are drawn in the first frame (waiting a moment at most), then read again.
 void persistQueries(queryClient).finally(() =>
 	createRoot(el).render(

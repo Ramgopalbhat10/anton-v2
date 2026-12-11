@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ChevronLeft, ChevronRight, CircleX, GitMerge, type IconComponent, ListChecks, MessageCircleQuestion, OctagonAlert } from '@/lib/icons';
-import { type KeyboardEvent, memo, type PointerEvent, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useRef, useState } from 'react';
 import { Heading, TaskLink, Where } from '@/components/home/parts';
 import { Badge, Btn, Icon, IconBtn } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -47,7 +47,8 @@ export function planSteps(plan: string): string[] {
 const SHOWN_STEPS = 3;
 /** Cards past the third sit hidden at the back of the stack. */
 const DEPTH = 3;
-const SETTLE_MS = 420;
+/** As long as `home-deck-swipe` in instrument.css. */
+const SETTLE_MS = 560;
 const SWIPE_PX = 90;
 const BTN_LINK = 'sg-btn sg-btn--md';
 
@@ -214,8 +215,8 @@ function Card({ session, pos, sinking, lifting, front, answering, onAnswer }: { 
 }
 
 /**
- * What waits on you, as a stack of cards. Next lets the front card sink into the stack and fade while the one behind
- * steps forward; it then re-forms at the back. Previous lands the back card on top. Nothing travels sideways.
+ * What waits on you, as a stack of cards. Next raises, tilts and fades the front card while the one behind zooms
+ * forward, and the old card returns at the back; Previous drops the back card in from above onto the top.
  */
 export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions: Session[] }) {
 	const [frontId, setFrontId] = useState<string | null>(null);
@@ -230,14 +231,6 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 	const start = Math.max(0, sessions.findIndex((session) => session.id === frontId));
 	const order = [...sessions.slice(start), ...sessions.slice(0, start)];
 	const front = order[0];
-
-	// The lifting card is drawn once above the stack with no transition, then let go so it settles into place.
-	useLayoutEffect(() => {
-		if (!lifting) return;
-		[...(deck.current?.children ?? [])].find((card) => card instanceof HTMLElement && card.dataset.id === lifting)?.getBoundingClientRect();
-		const frame = requestAnimationFrame(() => setLifting(null));
-		return () => cancelAnimationFrame(frame);
-	}, [lifting]);
 
 	const settle = (then: () => void) => {
 		settling.current = true;
@@ -269,7 +262,7 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 		setLifting(back.id);
 		setFrontId(back.id);
 		announce(back);
-		settle(() => undefined);
+		settle(() => setLifting(null));
 	};
 
 	const onKeyDown = (event: KeyboardEvent) => {
@@ -349,7 +342,13 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 				onPointerUp={onPointerUp}
 				onPointerCancel={onPointerUp}
 				className="home-deck"
-				style={{ paddingBottom: count > 2 ? 20 : count === 2 ? 10 : 0 }}
+				style={
+					{
+						paddingBottom: count > 2 ? 20 : count === 2 ? 10 : 0,
+						'--back': count > 2 ? 'translateY(20px) scale(0.91)' : 'translateY(10px) scale(0.955)',
+						'--back-bg': `color-mix(in srgb, var(--bg-surface) ${count > 2 ? 80 : 92}%, var(--bg-app))`,
+					} as CSSProperties
+				}
 			>
 				{/* Drawn in a fixed order, with depth from `data-pos`: moving a node in the DOM would cut its transition short. */}
 				{sessions.map((session) => (

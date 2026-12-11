@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { ArrowRight } from '@/lib/icons';
 import { memo, type ReactNode, useMemo } from 'react';
 import { Insights } from '@/components/home/activity-outcomes';
-import { AwayRecap } from '@/components/home/away-recap';
+import { Recap } from '@/components/home/recap';
 import { Heading, MORE, TaskLink, Where } from '@/components/home/parts';
 import { YourTurnDeck } from '@/components/home/your-turn-deck';
 import { PrStatus } from '@/components/marks/pr-status';
@@ -12,7 +12,6 @@ import { StatusDot } from '@/components/kit/instrument';
 import { TaskStatusIcon } from '@/components/marks/task-status';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import type { Session } from '@/lib/api/sessions';
-import { useAway } from '@/lib/away';
 import { dollars, when } from '@/lib/format';
 import { activeAt } from '@/lib/task-view';
 import { stateOf } from '@/lib/spaces';
@@ -40,8 +39,6 @@ function CardRow({ session, note, children }: { session: Session; note?: string 
 	);
 }
 
-const AGE = 'in-num w-7 shrink-0 text-right text-small text-(--text-3)';
-
 const Running = memo(function Running({ sessions }: { sessions: Session[] }) {
 	const shown = sessions.slice(0, SHOWN);
 	return (
@@ -61,34 +58,6 @@ const Running = memo(function Running({ sessions }: { sessions: Session[] }) {
 							{when(session.lastInputAt ?? session.createdAt)}
 						</span>
 					</CardRow>
-				))}
-			</div>
-		</section>
-	);
-});
-
-const Recent = memo(function Recent({ sessions }: { sessions: Session[] }) {
-	return (
-		<section aria-label="Recent">
-			<Heading title="Recent">
-				<Link to="/tasks" className={MORE}>
-					All tasks <Icon icon={ArrowRight} size={12} />
-				</Link>
-			</Heading>
-			<div className="-mx-2 flex flex-col">
-				{sessions.map((session) => (
-					<TaskLink
-						key={session.id}
-						session={session}
-						className="group/row flex h-9 min-w-0 items-center gap-2.5 rounded-control px-2 outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
-					>
-						<TaskStatusIcon session={session} size={14} />
-						<span className="min-w-0 flex-1 truncate text-body text-(--text)">{session.title}</span>
-						<span className="hidden max-w-[40%] min-w-0 items-center gap-1.5 text-small text-(--text-3) sm:flex">
-							<Where session={session} />
-						</span>
-						<span className={AGE}>{when(activeAt(session))}</span>
-					</TaskLink>
 				))}
 			</div>
 		</section>
@@ -134,7 +103,7 @@ export function homeSummary(sessions: Session[]): string {
 
 export function HomeDashboard() {
 	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: SAFETY_NET_MS });
-	const { needs, running, recent, all } = useMemo(() => {
+	const { needs, running, all } = useMemo(() => {
 		const all = sessions.data?.sessions ?? [];
 		const byActive = [...all].sort((a, b) => {
 			const ta = activeAt(a);
@@ -143,18 +112,15 @@ export function HomeDashboard() {
 		});
 		const needs = byActive.filter(needsYou);
 		const running = byActive.filter((session) => isRunning(session) && !needsYou(session));
-		const listed = new Set([...needs, ...running].map((session) => session.id));
-		return { needs, running, recent: byActive.filter((session) => !listed.has(session.id)).slice(0, SHOWN), all };
+		return { needs, running, all };
 	}, [sessions.data]);
-	const away = useAway();
 	if (!sessions.data) return null;
 	if (all.length === 0) return <FirstRun />;
 	return (
 		<div className="flex flex-col gap-7">
-			{away ? <AwayRecap away={away} /> : null}
 			{needs.length ? <YourTurnDeck sessions={needs} /> : null}
+			<Recap />
 			{running.length ? <Running sessions={running} /> : null}
-			{recent.length ? <Recent sessions={recent} /> : null}
 			<Insights sessions={all} />
 		</div>
 	);
