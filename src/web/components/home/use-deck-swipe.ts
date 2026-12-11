@@ -130,13 +130,15 @@ export function useDeckSwipe(ids: string[], front: number, select: (index: numbe
 			finish();
 			return;
 		}
+		swipe.target = side;
 		if (side) {
 			// Hide the outgoing controls from focus without making the card itself ungrabbable.
 			const face = faceOf(swipe.card);
 			if (face.contains(document.activeElement)) deck.current?.focus({ preventScroll: true });
+			// Focus dispatches synchronously; don't animate a swipe a focus handler has already settled.
+			if (motion.current !== swipe) return;
 			face.inert = true;
 		}
-		swipe.target = side;
 		const end = side * Math.max(swipe.exit, Math.abs(swipe.x));
 		const offset = swipe.x - end;
 		const speed = Math.max(-2.6, Math.min(2.6, velocity));

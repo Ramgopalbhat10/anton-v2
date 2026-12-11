@@ -274,7 +274,8 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 				aria-label="Tasks waiting on you"
 				aria-keyshortcuts={count > 1 ? 'ArrowLeft ArrowRight' : undefined}
 				onFocus={(event) => {
-					if (event.target === event.currentTarget && event.currentTarget.matches(':focus-visible')) settleForFocus();
+					const { target, currentTarget, relatedTarget } = event;
+					if (target === currentTarget && !currentTarget.contains(relatedTarget) && currentTarget.matches(':focus-visible')) settleForFocus();
 				}}
 				onKeyDown={onKeyDown}
 				{...pointerHandlers}

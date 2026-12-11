@@ -139,8 +139,21 @@ async function mobile(browser, url) {
 	await touch('touchCancel');
 	await settled(deck, first);
 
+	const answer = deck.getByRole('button', { name: 'Answer', exact: true });
+	await deck.focus();
+	await page.keyboard.press('Tab');
+	assert(await answer.evaluate((button) => button === document.activeElement), 'The outgoing action has keyboard focus before the touch swipe');
 	await dragLeft();
 	await touch('touchEnd');
+	const front = deck.locator('[data-front]');
+	await deck.locator(`[data-front][data-id="${second}"]`).waitFor();
+	await page.keyboard.press('ArrowLeft');
+	assert.equal(await front.getAttribute('data-id'), first);
+	assert.deepEqual(await pose(front), { x: 0, scale: 1, tilt: 0 }, 'Returning to the original card clears its outgoing transform');
+	assert.equal(await deck.locator('[data-swipe]').count(), 0, 'Neither card keeps a swipe layer after the turn');
+	await page.keyboard.press('Tab');
+	assert(await answer.evaluate((button) => button === document.activeElement), 'The restored card’s controls are back in the tab order');
+	await page.keyboard.press('ArrowRight');
 	await settled(deck, second);
 
 	await touch('touchStart');
