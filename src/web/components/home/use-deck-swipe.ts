@@ -1,4 +1,5 @@
 import { type PointerEvent, useCallback, useLayoutEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 type Side = -1 | 1;
 type Sample = { x: number; at: number };
@@ -21,12 +22,15 @@ type Swipe = {
 const step = (index: number, side: Side | 0, count: number) => (index - side + count) % count;
 const depthTransform = (depth: number) => `translateY(${10 * depth}px) scale(${1 - 0.045 * depth})`;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const faceOf = (card: HTMLElement) => card.firstElementChild as HTMLElement;
 
 function resetCard(card: HTMLElement) {
 	delete card.dataset.swipe;
 	card.style.removeProperty('transform');
 	card.style.removeProperty('transform-origin');
-	(card.firstElementChild as HTMLElement).style.removeProperty('opacity');
+	const face = faceOf(card);
+	face.style.removeProperty('opacity');
+	face.inert = false;
 }
 
 function paint(swipe: Swipe, x: number) {
@@ -46,7 +50,7 @@ function paint(swipe: Swipe, x: number) {
 	const progress = Math.min(1, distance / (width * 0.62));
 	preview.dataset.swipe = 'in';
 	preview.style.transform = depthTransform(1 - progress);
-	(preview.firstElementChild as HTMLElement).style.opacity = String(Math.min(1, progress * 2.4));
+	faceOf(preview).style.opacity = String(Math.min(1, progress * 2.4));
 	const fill = String(Math.min(1, Math.max(0, (distance / width - 0.62) / 0.34)));
 	if (layers.length === 2) {
 		layers[0].style.transform = depthTransform(2 - progress);
@@ -117,7 +121,6 @@ export function useDeckSwipe(ids: string[], front: number, select: (index: numbe
 
 	const settle = (swipe: Swipe, side: Side | 0, velocity = 0) => {
 		cancelAnimationFrame(swipe.frame);
-		swipe.target = side;
 		const finish = () => {
 			if (side) selectCard.current(step(swipe.index, side, ids.length));
 			else clear();
@@ -127,6 +130,13 @@ export function useDeckSwipe(ids: string[], front: number, select: (index: numbe
 			finish();
 			return;
 		}
+		if (side) {
+			// Hide the outgoing controls from focus without making the card itself ungrabbable.
+			const face = faceOf(swipe.card);
+			if (face.contains(document.activeElement)) deck.current?.focus({ preventScroll: true });
+			face.inert = true;
+		}
+		swipe.target = side;
 		const end = side * Math.max(swipe.exit, Math.abs(swipe.x));
 		const offset = swipe.x - end;
 		const speed = Math.max(-2.6, Math.min(2.6, velocity));
@@ -170,6 +180,17 @@ export function useDeckSwipe(ids: string[], front: number, select: (index: numbe
 			}
 		}
 		select(step(from, side, ids.length));
+	};
+
+	const settleForFocus = () => {
+		const swipe = motion.current;
+		if (!swipe || drag.current?.tracking) return;
+		const side = swipe.target;
+		// Tab must see the new card's DOM before the browser chooses its next stop.
+		flushSync(() => {
+			clear();
+			if (side) selectCard.current(step(swipe.index, side, ids.length));
+		});
 	};
 
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -230,7 +251,7 @@ export function useDeckSwipe(ids: string[], front: number, select: (index: numbe
 	};
 
 	return {
-		deck, turn,
+		deck, turn, settleForFocus,
 		onPointerDown, onPointerMove,
 		onPointerUp: (event: PointerEvent<HTMLDivElement>) => endPointer(event, false),
 		onPointerCancel: (event: PointerEvent<HTMLDivElement>) => endPointer(event, true),

@@ -34,6 +34,31 @@ const pose = (card) => card.evaluate((node) => {
 	return { x: m41, scale: a, tilt: b };
 });
 
+async function tabDuringTurn(browser, url) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' });
+	await page.clock.install();
+	const deck = await open(page, url, 4);
+	await settled(deck, first);
+	await next(page).click();
+	await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 20));
+	assert.equal(await deck.locator('[data-swipe="out"]').getAttribute('data-id', { timeout: 1000 }), first, 'Tabbing starts before the spring finishes');
+	await page.keyboard.press('Tab');
+	assert(await deck.evaluate((node) => node === document.activeElement), 'The first Tab enters the carousel');
+	await page.keyboard.press('Tab');
+	assert.deepEqual(await deck.evaluate(() => [document.activeElement.closest('article')?.dataset.id, document.activeElement.textContent]), [second, 'Approve and build'], 'The second Tab reaches the next card’s first action, not the outgoing card');
+	await page.clock.runFor(320);
+	assert(await deck.getByRole('button', { name: 'Approve and build' }).evaluate((button) => button === document.activeElement), 'The old spring cannot move focus later');
+
+	await page.keyboard.press('Shift+Tab');
+	const { x, y } = await grab(page, deck);
+	await page.mouse.move(x + 190, y);
+	await page.mouse.up();
+	assert(await deck.evaluate((node) => node === document.activeElement), 'The carousel can already have focus when a swipe is released');
+	await page.keyboard.press('Tab');
+	assert(await deck.getByRole('button', { name: 'Answer', exact: true }).evaluate((button) => button === document.activeElement), 'Tab also finishes a committed swipe when focus is already in the carousel');
+	await page.close();
+}
+
 async function desktop(browser, url) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' });
 	const deck = await open(page, url, 4);
@@ -150,10 +175,11 @@ async function check() {
 	assert(url, 'Pass the running UI fixture URL');
 	const browser = await chromium.launch({ executablePath: process.env.PERF_CHROMIUM });
 	try {
+		await tabDuringTurn(browser, url);
 		await desktop(browser, url);
 		await mobile(browser, url);
 		await reduced(browser, url);
-		console.log('Home deck passed: direct drag, reversal, release, interruption, controls, touch cancel and scrolling, and reduced motion.');
+		console.log('Home deck passed: direct drag, release and interruption, focus during turns, touch cancel and scrolling, and reduced motion.');
 	} finally {
 		await browser.close();
 	}

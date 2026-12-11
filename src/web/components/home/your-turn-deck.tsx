@@ -220,7 +220,7 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 	const index = Math.max(0, sessions.findIndex((session) => session.id === frontId));
 	const front = sessions[index];
 
-	const { deck, turn, ...pointerHandlers } = useDeckSwipe(sessions.map((session) => session.id), index, (at) => {
+	const { deck, turn, settleForFocus, ...pointerHandlers } = useDeckSwipe(sessions.map((session) => session.id), index, (at) => {
 		const session = sessions[at];
 		// Keep focus in the carousel when the card holding it goes inert.
 		const active = document.activeElement;
@@ -231,6 +231,7 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 	}, answering !== front?.id);
 
 	const onKeyDown = (event: KeyboardEvent) => {
+		if (event.key === 'Tab' && !event.defaultPrevented) settleForFocus();
 		const target = event.target as HTMLElement;
 		if (count < 2 || target.closest('textarea, input, [contenteditable]')) return;
 		if (event.key === 'ArrowRight' || event.key === 'j') {
@@ -272,6 +273,9 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 				aria-roledescription="carousel"
 				aria-label="Tasks waiting on you"
 				aria-keyshortcuts={count > 1 ? 'ArrowLeft ArrowRight' : undefined}
+				onFocus={(event) => {
+					if (event.target === event.currentTarget && event.currentTarget.matches(':focus-visible')) settleForFocus();
+				}}
 				onKeyDown={onKeyDown}
 				{...pointerHandlers}
 				data-draggable={count > 1 && answering !== front.id ? '' : undefined}
