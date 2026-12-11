@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecapEvent } from '@/lib/api/notify';
@@ -48,7 +48,6 @@ function mount(sessions: Session[]) {
 
 /** The front card: the one card a screen reader is not told to skip. */
 const front = () => screen.getByRole('article');
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
 
 beforeEach(() => {
 	api.recap.mockReset();
@@ -72,18 +71,21 @@ describe('home: your turn deck', () => {
 		expect(deck.querySelectorAll('[inert]')).toHaveLength(2);
 
 		fireEvent.keyDown(deck, { key: 'ArrowRight' });
-		await waitFor(() => expect(front().getAttribute('aria-label')).toBe('Plan to approve: Split the docs by version'));
-		expect(deck.querySelector('.is-sinking')?.getAttribute('data-id')).toBe('err');
+		expect(front().getAttribute('aria-label')).toBe('Plan to approve: Split the docs by version');
 		expect(screen.getByText('Plan to approve: Split the docs by version. 2 of 3.')).toBeTruthy();
-		await settle();
-		expect(deck.querySelector('.is-sinking')).toBeNull();
-		expect(deck.querySelector('[data-id="err"]')?.getAttribute('data-pos')).toBe('2');
 
+		// Repeated keys don't wait for a previously selected card to settle.
+		fireEvent.keyDown(deck, { key: 'ArrowRight' });
+		expect(front().getAttribute('aria-label')).toBe('Question: Name the invoices table');
+		fireEvent.keyDown(deck, { key: 'ArrowRight' });
+		expect(front().getAttribute('aria-label')).toBe('Failed: Fix the failing checks');
 		fireEvent.keyDown(deck, { key: 'ArrowLeft' });
-		await waitFor(() => expect(front().getAttribute('aria-label')).toBe('Failed: Fix the failing checks'));
-		await settle();
-		await userEvent.click(screen.getByRole('button', { name: 'Previous card' }));
-		await waitFor(() => expect(front().getAttribute('aria-label')).toBe('Question: Name the invoices table'));
+		expect(front().getAttribute('aria-label')).toBe('Question: Name the invoices table');
+		expect(deck.querySelector('[data-swipe]')).toBeNull();
+		const previous = screen.getByRole('button', { name: 'Previous card' });
+		previous.focus();
+		await userEvent.keyboard('{Enter}');
+		expect(front().getAttribute('aria-label')).toBe('Plan to approve: Split the docs by version');
 	});
 
 	it('keeps focus in the deck when a card it was on turns away', async () => {

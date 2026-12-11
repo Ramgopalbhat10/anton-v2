@@ -190,6 +190,12 @@ const spaceThreads = [
 	thread('th-mobile-shell', 'space-mobile', 'App shell and navigation', 'resolved', { ...onRepo('p-mobile', 'acme/mobile', 'app-shell'), resolvedAt: ago(60 * 24 * 20), lastInputAt: ago(60 * 24 * 20), lastReply: 'Shell is in with tab navigation.' }),
 	thread('th-mobile-theme', 'space-mobile', 'Dark theme pass', 'resolved', { ...onRepo('p-mobile', 'acme/mobile', 'dark-theme'), resolvedAt: ago(60 * 24 * 18), lastInputAt: ago(60 * 24 * 18), lastReply: 'Theme tokens applied across screens.' }),
 ];
+const deckThreads = [
+	spaceThreads[0],
+	thread('deck-docs', 'space-docs', 'Split the docs by version', 'waiting', { planMode: true, plan: '1. Move the v1 pages\n2. Add a version switcher\n3. Build both in CI\n4. Fix links', lastInputAt: ago(45) }),
+	thread('deck-checks', 'space-billing', 'Fix the failing checks', 'waiting', { status: 'error', errorMessage: 'Sandbox stopped: the install ran past 300 s', lastInputAt: ago(49) }),
+	thread('deck-webhooks', 'space-billing', 'Choose a retry limit', 'waiting', { asking: 'How many times should we retry before sending a webhook to the dead-letter queue?', lastInputAt: ago(53) }),
+].map((item) => ({ ...item, checkpointAt: item.lastInputAt }));
 const counts = (threads: typeof spaceThreads) =>
 	threads.reduce(
 		(acc, item) => {
@@ -618,11 +624,16 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/sessions/th-api/findings') return json(res, { findings: findings.map((item) => ({ ...item, prUrl: item.source === 'pr' ? pull.url : null })) });
 		// Any other task (an incognito chat's, one the UI fixture opens) is answered as the scripted one.
 		const other = path.match(/^\/api\/sessions\/([^/]+)(\/.*)?$/);
-		if (other && other[1] !== SESSION_ID && !other[2]) return json(res, spaceThreads.find((item) => item.id === other[1]) ?? { ...session, working, id: other[1] });
+		if (other && other[1] !== SESSION_ID && !other[2]) return json(res, spaceThreads.find((item) => item.id === other[1]) ?? deckThreads.find((item) => item.id === other[1]) ?? { ...session, working, id: other[1] });
 		if (other && other[1] !== SESSION_ID) path = `${task}${other[2]}`;
 		if (path === '/api/health') return json(res, { ok: true, openRouter: true, providers: { sandbox: 'local', store: 'disk', git: 'github' } });
 		if (path === '/api/runners') return json(res, { sandbox: 'modal', host: true });
-		if (path === '/api/sessions') return json(res, { sessions: [{ ...session }, ...spaceThreads, ...others] });
+		if (path === '/api/sessions') {
+			const referer = new URL(req.headers.referer ?? '/', url);
+			const deck = !working && referer.pathname === '/' ? Number(referer.searchParams.get('deck')) : 0;
+			const threads = deck > 0 ? [...deckThreads.slice(0, deck), ...spaceThreads.slice(1)] : spaceThreads;
+			return json(res, { sessions: [{ ...session }, ...threads, ...others] });
+		}
 		if (path === task) return json(res, { ...session, working: workingNow });
 		if (path === `${task}/files`) return json(res, { source: 'live', at: null, paths: tree, changes: changed });
 		if (path === `${task}/file`) {
