@@ -34,6 +34,7 @@ export const PERSISTED: ReadonlySet<string> = new Set([
 	'space-todos',
 	'projects',
 	'notifications',
+	'recap',
 	'artifacts',
 	'budget',
 	'usage',

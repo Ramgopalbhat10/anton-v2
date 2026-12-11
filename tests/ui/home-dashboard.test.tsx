@@ -3,7 +3,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppNotification } from '@/lib/api/notify';
+import type { RecapEvent } from '@/lib/api/notify';
 import type { Session } from '@/lib/api/sessions';
 import { session } from './render';
 
@@ -13,15 +13,15 @@ const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).
 const api = vi.hoisted(() => ({
 	sessions: vi.fn(),
 	notifications: vi.fn(),
+	recap: vi.fn(),
 	spaces: vi.fn(async () => ({ spaces: [] })),
 	editSession: vi.fn(),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 const { HomeDashboard } = await import('@/components/pages/home-dashboard');
 const { activityView, level, outcomeCounts } = await import('@/components/home/activity-outcomes');
-const { recapGroups, recapSentence } = await import('@/components/home/away-recap');
+const { periodStart, recapGroups, recapSentence } = await import('@/components/home/recap');
 const { planSteps, turnOf } = await import('@/components/home/your-turn-deck');
-const away = await import('@/lib/away');
 const { PLAN_APPROVED } = await import('@/lib/plan-approval');
 
 const asking = session({ id: 'ask', title: 'Name the invoices table', asking: 'Which name should the new table use?', createdAt: hoursAgo(3) });
@@ -48,14 +48,18 @@ function mount(sessions: Session[]) {
 
 /** The front card: the one card a screen reader is not told to skip. */
 const front = () => screen.getByRole('article');
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 450)));
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+
+beforeEach(() => {
+	api.recap.mockReset();
+	api.recap.mockResolvedValue({ events: [] });
+});
 
 describe('home: your turn deck', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		localStorage.clear();
 		sessionStorage.clear();
-		away.dismissAway();
 		api.notifications.mockResolvedValue({ notifications: [], unread: {} });
 	});
 
@@ -123,115 +127,122 @@ describe('home: your turn deck', () => {
 	});
 });
 
-const note = (patch: Partial<AppNotification>): AppNotification => ({
+const note = (patch: Partial<RecapEvent>): RecapEvent => ({
 	id: 'n',
 	kind: 'done',
-	category: 'done',
-	sessionId: 's1',
+	sessionId: patch.id ?? 's1',
 	spaceId: null,
 	title: 'Task',
-	body: '',
 	url: '/agents/s1',
 	createdAt: hoursAgo(1),
-	read: false,
 	...patch,
 });
 
-describe('home: while you were away', () => {
+describe('home: recap', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		localStorage.clear();
-		away.dismissAway();
 	});
 
-	it('opens a recap only after a gap of six hours, stretching a recap still showing', () => {
-		const at = Date.now();
-		const iso = (ms: number) => new Date(ms).toISOString();
-		away.markSeen(at);
-		away.markSeen(at + away.AWAY_MS - 1);
-		expect(away.awayStretch()).toBeNull();
-		expect(localStorage.getItem('anton.seenAt')).toBe(String(at + away.AWAY_MS - 1));
-		away.markSeen(at + 2 * away.AWAY_MS);
-		expect(away.awayStretch()).toEqual({ since: iso(at + away.AWAY_MS - 1), until: iso(at + 2 * away.AWAY_MS) });
-		away.markSeen(at + 4 * away.AWAY_MS);
-		expect(away.awayStretch()).toEqual({ since: iso(at + away.AWAY_MS - 1), until: iso(at + 4 * away.AWAY_MS) });
-		away.dismissAway();
-		expect(away.awayStretch()).toBeNull();
-	});
-
-	it('keeps the gap when a tab hidden for hours is closed', () => {
-		vi.useFakeTimers({ toFake: ['Date'] });
-		try {
-			Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-			away.trackPresence();
-			localStorage.setItem('anton.seenAt', '1000');
-			vi.setSystemTime(1000 + 2 * away.AWAY_MS);
-			window.dispatchEvent(new Event('pagehide'));
-			expect(localStorage.getItem('anton.seenAt')).toBe('1000');
-		} finally {
-			Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
-			vi.useRealTimers();
-		}
-	});
-
-	it('opens the recap when you come back to a window left open and untouched overnight', () => {
-		vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
-		try {
-			const night = 1_000_000_000;
-			vi.setSystemTime(night);
-			away.trackPresence();
-			localStorage.setItem('anton.seenAt', String(night));
-			// Eight hours with the window still visible and no one at it.
-			vi.advanceTimersByTime(8 * 3_600_000);
-			expect(away.awayStretch()).toBeNull();
-			expect(localStorage.getItem('anton.seenAt')).toBe(String(night));
-			window.dispatchEvent(new Event('pointermove'));
-			expect(away.awayStretch()).toEqual({ since: new Date(night).toISOString(), until: new Date(night + 8 * 3_600_000).toISOString() });
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it('sums up the Inbox since you left, and lists a tile’s tasks', async () => {
-		localStorage.setItem('anton.seenAt', String(now.getTime() - 10 * 3_600_000));
-		away.markSeen(now.getTime());
-		api.notifications.mockResolvedValue({
-			notifications: [
-				note({ id: 'm1', kind: 'merged', title: 'Rename usage columns', url: '/agents/m1' }),
-				note({ id: 'm2', kind: 'merged', title: 'Cap downloads', url: '/agents/m2' }),
-				note({ id: 'q', kind: 'question', title: 'Name the table', url: '/agents/q' }),
-				note({ id: 'f', kind: 'failed', title: 'Fix checks', url: '/agents/f' }),
-				note({ id: 'old', kind: 'done', title: 'Before you left', createdAt: hoursAgo(30) }),
-			],
-			unread: {},
-		});
+	it('sums up today by default, lists a tile’s tasks, and widens to this week and this month', async () => {
+		const day = 86_400_000;
+		const startOfToday = Date.parse(periodStart('today'));
+		const startOfWeek = Date.parse(periodStart('week'));
+		const startOfMonth = Date.parse(periodStart('month'));
+		const at = (ms: number) => new Date(ms).toISOString();
+		// Earlier this week but not today, and earlier this month but not this week, when the calendar allows it.
+		const thisWeek = startOfWeek < startOfToday ? at(startOfToday - 1) : null;
+		const thisMonth = startOfMonth < startOfWeek ? at(startOfWeek - 1) : null;
+		const events = [
+			note({ id: 'm1', kind: 'merged', title: 'Rename usage columns', url: '/agents/m1', createdAt: at(startOfToday + 1000) }),
+			note({ id: 'q', kind: 'question', title: 'Name the table', url: '/agents/q', createdAt: at(startOfToday + 2000) }),
+			note({ id: 'f', kind: 'failed', title: 'Fix checks', url: '/agents/f', createdAt: at(startOfToday + 3000) }),
+			...(thisWeek ? [note({ id: 'w', kind: 'done', title: 'Earlier this week', createdAt: thisWeek })] : []),
+			...(thisMonth ? [note({ id: 'mo', kind: 'done', title: 'Earlier this month', createdAt: thisMonth })] : []),
+			note({ id: 'old', kind: 'done', title: 'Last month', createdAt: at(startOfMonth - day) }),
+		];
+		api.recap.mockImplementation(async (since: string) => ({ events: events.filter((event) => event.createdAt >= since) }));
 		const router = mount([asking]);
-		const recap = await screen.findByRole('region', { name: /2 pull requests merged and 1 task asked for you\. One task failed\./ });
-		expect(within(recap).getByRole('button', { name: /Merged\s*2/ }).getAttribute('aria-pressed')).toBe('true');
-		expect(within(recap).getByRole('button', { name: /Finished\s*0/ }).hasAttribute('disabled')).toBe(true);
-		expect(within(recap).queryByText('Before you left')).toBeNull();
-		await userEvent.click(within(recap).getByRole('button', { name: /Failed\s*1/ }));
-		await userEvent.click(within(recap).getByRole('link', { name: /Fix checks/ }));
+		const recap = within(await screen.findByRole('region', { name: 'Recap' }));
+		expect(recap.getByRole('radio', { name: 'Today' }).getAttribute('aria-checked')).toBe('true');
+		await recap.findByText(/1 pull request merged and 1 task asked for you\./);
+		expect(recap.getByText('One task failed.')).toBeTruthy();
+		expect(recap.getByRole('button', { name: /Finished\s*0/ }).hasAttribute('disabled')).toBe(true);
+
+		await userEvent.click(recap.getByRole('radio', { name: 'This week' }));
+		await recap.findByRole('button', { name: new RegExp(`Finished\\s*${thisWeek ? 1 : 0}`) });
+		await userEvent.click(recap.getByRole('radio', { name: 'This month' }));
+		await recap.findByRole('button', { name: new RegExp(`Finished\\s*${(thisWeek ? 1 : 0) + (thisMonth ? 1 : 0)}`) });
+		expect(recap.queryByText('Last month')).toBeNull();
+
+		await userEvent.click(recap.getByRole('button', { name: /Failed\s*1/ }));
+		await userEvent.click(recap.getByRole('link', { name: /Fix checks/ }));
 		await waitFor(() => expect(router.state.location.pathname).toBe('/agents/f'));
 	});
 
-	it('goes away when dismissed', async () => {
-		localStorage.setItem('anton.seenAt', String(now.getTime() - 10 * 3_600_000));
-		away.markSeen(now.getTime());
-		api.notifications.mockResolvedValue({ notifications: [note({ id: 'd', title: 'Prune retries' })], unread: {} });
+	it('moves the period with the arrow keys, as one Tab stop', async () => {
 		mount([asking]);
-		await userEvent.click(await screen.findByRole('button', { name: 'Dismiss the recap' }));
-		expect(screen.queryByRole('region', { name: /finished/ })).toBeNull();
+		const recap = within(await screen.findByRole('region', { name: 'Recap' }));
+		const today = recap.getByRole('radio', { name: 'Today' });
+		expect(recap.getAllByRole('radio').map((radio) => radio.tabIndex)).toEqual([0, -1, -1]);
+		today.focus();
+		await userEvent.keyboard('{ArrowRight}');
+		const week = recap.getByRole('radio', { name: 'This week' });
+		expect(document.activeElement).toBe(week);
+		expect(week.getAttribute('aria-checked')).toBe('true');
+		await userEvent.keyboard('{End}');
+		expect(recap.getByRole('radio', { name: 'This month' }).getAttribute('aria-checked')).toBe('true');
+		await userEvent.keyboard('{ArrowRight}');
+		expect(document.activeElement).toBe(today);
+		expect(today.getAttribute('aria-checked')).toBe('true');
+		await userEvent.tab();
+		expect(document.activeElement?.getAttribute('role')).not.toBe('radio');
+	});
+
+	it('says so when nothing happened in the period', async () => {
+		mount([asking]);
+		expect(await screen.findByText('Nothing finished, merged or failed today.')).toBeTruthy();
+	});
+
+	it('starts a week on Monday and a month on the first, in local time', () => {
+		const thursday = new Date(2026, 11, 10, 15, 30);
+		expect(periodStart('today', thursday)).toBe(new Date(2026, 11, 10).toISOString());
+		expect(periodStart('week', thursday)).toBe(new Date(2026, 11, 7).toISOString());
+		expect(periodStart('month', thursday)).toBe(new Date(2026, 11, 1).toISOString());
+		expect(periodStart('week', new Date(2026, 11, 6, 9))).toBe(new Date(2026, 10, 30).toISOString());
 	});
 
 	it('words the sentence by what happened', () => {
 		const stretch = { since: hoursAgo(12), until: hoursAgo(0.5) };
-		const groups = (kinds: AppNotification['kind'][]) => recapGroups(kinds.map((kind, index) => note({ id: String(index), kind })), stretch);
+		const groups = (kinds: RecapEvent['kind'][]) => recapGroups(kinds.map((kind, index) => note({ id: String(index), kind })), stretch);
 		expect(recapSentence(groups(['done']))).toEqual({ lead: '1 task finished.', aside: null });
 		expect(recapSentence(groups(['merged', 'done', 'done', 'plan']))).toEqual({ lead: '1 pull request merged, 2 tasks finished and 1 task asked for you.', aside: null });
 		expect(recapSentence(groups(['checks-failed', 'failed']))).toEqual({ lead: '2 tasks failed.', aside: null });
-		// What arrived after you came back is not part of the recap.
 		expect(recapGroups([note({ id: 'late', kind: 'merged', createdAt: hoursAgo(0.1) })], stretch).merged).toEqual([]);
+		expect(
+			recapGroups(
+				[
+					note({ id: 'cf', kind: 'checks-failed', sessionId: 'same', createdAt: hoursAgo(2) }),
+					note({ id: 'f', kind: 'failed', sessionId: 'same', createdAt: hoursAgo(1) }),
+				],
+				stretch,
+			).failed,
+		).toHaveLength(1);
+	});
+
+	it('counts two finished moments of one task once and lists its latest', async () => {
+		const start = Date.parse(periodStart('today'));
+		const at = (ms: number) => new Date(ms).toISOString();
+		const events = [
+			note({ id: 'first-finish', kind: 'done', sessionId: 'same', title: 'First finish', url: '/agents/same', createdAt: at(start + 1000) }),
+			note({ id: 'second-finish', kind: 'done', sessionId: 'same', title: 'Second finish', url: '/agents/same', createdAt: at(start + 2000) }),
+		];
+		api.recap.mockImplementation(async (since: string) => ({ events: events.filter((event) => event.createdAt >= since) }));
+		mount([asking]);
+		const recap = within(await screen.findByRole('region', { name: 'Recap' }));
+		await userEvent.click(await recap.findByRole('button', { name: /Finished\s*1/ }));
+		expect(recap.getByRole('link', { name: /Second finish/ })).toBeTruthy();
+		expect(recap.queryByRole('link', { name: /First finish/ })).toBeNull();
 	});
 });
 

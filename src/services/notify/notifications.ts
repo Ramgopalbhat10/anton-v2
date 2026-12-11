@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { announce } from '../../core/changes.ts';
 import type { SessionRecord } from '../../core/types.ts';
 import { listApprovals } from '../../db/mail-approvals.ts';
-import { deleteNotificationsOf, insertNotification, listNotificationRecords, type NotificationRecord, setNotificationsRead } from '../../db/notifications.ts';
+import { deleteNotificationsOf, insertNotification, listNotificationRecords, listTaskEvents, type NotificationRecord, setNotificationsRead } from '../../db/notifications.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { listToolApprovals } from '../../db/tool-approvals.ts';
 import { logProblem } from '../../core/log.ts';
@@ -25,6 +25,8 @@ export const NOTIFICATION_KINDS = [
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
+const RECAP_KINDS: ReadonlySet<NotificationKind> = new Set(['merged', 'done', 'question', 'plan', 'approval', 'failed', 'checks-failed', 'sandbox-failed']);
+
 export type NotificationCategory = 'needs-you' | 'replies' | 'done' | 'failures' | 'sandboxes';
 
 export const CATEGORY_OF: Record<NotificationKind, NotificationCategory> = {
@@ -40,6 +42,16 @@ export const CATEGORY_OF: Record<NotificationKind, NotificationCategory> = {
 	'sandbox-ready': 'sandboxes',
 	'sandbox-stopped': 'sandboxes',
 	'sandbox-failed': 'failures',
+};
+
+export type TaskEventView = {
+	id: string;
+	kind: NotificationKind;
+	sessionId: string | null;
+	spaceId: string | null;
+	title: string;
+	url: string;
+	createdAt: string;
 };
 
 export type NotificationView = {
@@ -91,6 +103,15 @@ export async function notificationsView(): Promise<{ notifications: Notification
 	return { notifications, unread };
 }
 
+export async function taskEventsSince(since: string): Promise<{ events: TaskEventView[] }> {
+	const events = (await listTaskEvents(since)).flatMap((record) =>
+		isKind(record.kind)
+			? [{ id: record.id, kind: record.kind, sessionId: record.sessionId, spaceId: record.spaceId, title: record.title, url: record.url, createdAt: record.createdAt }]
+			: [],
+	);
+	return { events };
+}
+
 /** Replaces the row with the same key. Never throws. */
 export async function notifyTask(task: SessionRecord, slot: 'reply' | 'sandbox' | 'pr' | 'budget', kind: NotificationKind, body: string): Promise<void> {
 	try {
@@ -107,6 +128,7 @@ export async function notifyTask(task: SessionRecord, slot: 'reply' | 'sandbox' 
 				createdAt: new Date().toISOString(),
 			},
 			KEEP,
+			RECAP_KINDS.has(kind),
 		);
 		announce({ kind: 'notifications' });
 	} catch (error) {

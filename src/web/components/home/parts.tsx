@@ -16,10 +16,10 @@ export function TaskLink({ session, children, className, 'aria-label': label }: 
 	);
 }
 
-export function Heading({ title, aside, children }: { title: string; aside?: ReactNode; children?: ReactNode }) {
+export function Heading({ title, id, aside, children }: { title: string; id?: string; aside?: ReactNode; children?: ReactNode }) {
 	return (
 		<div className="mb-2 flex h-5 items-center gap-2">
-			<h2 className="m-0 text-body-lg leading-5 font-semibold text-(--text)">{title}</h2>
+			<h2 id={id} className="m-0 text-body-lg leading-5 font-semibold text-(--text)">{title}</h2>
 			{aside}
 			<span className="flex-1" />
 			{children}

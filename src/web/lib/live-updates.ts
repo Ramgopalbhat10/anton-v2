@@ -39,7 +39,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 	if (change.kind === 'setup') return [['setup'], ['connections'], ['subscriptions'], ['models'], ['health'], ['compute']];
 	if (change.kind === 'models') return [['models']];
 	if (change.kind === 'catalog') return [['catalog']];
-	if (change.kind === 'notifications') return [['notifications']];
+	if (change.kind === 'notifications') return [['notifications'], ['recap']];
 	if (change.kind === 'projects') return [['projects']];
 	if (change.kind === 'general') return [['general-settings']];
 	if (change.kind === 'connectors') return [['connectors'], ['connections'], ['sealed-secrets'], ['mcp-tools']];
@@ -153,6 +153,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'budget',
 	'usage',
 	'notifications',
+	'recap',
 	'setup',
 	'connectors',
 	'sealed-secrets',

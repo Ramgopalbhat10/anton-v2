@@ -1139,26 +1139,84 @@
 	transition: none;
 	cursor: grabbing;
 }
-/* Next: the front card sinks into the stack and fades in place, over the card stepping forward under it. */
+/* Next, a stacked-card swipe: the front card rises, tilts and fades out above the stack while the one behind
+   zooms forward into its place (the data-pos transition), then the card fades back in at the back of the deck.
+   --back and --back-bg (set on the deck) are where the back card rests, so the animation ends where its data-pos
+   already is. Previous plays the same path in reverse: the back card drops in from above and straightens. */
 .home-deck-card.is-sinking {
-	z-index: 4;
 	visibility: visible;
-	transform: translateY(16px) scale(0.94);
-	opacity: 0;
-	transition:
-		transform 380ms var(--ease),
-		opacity 220ms var(--ease);
+	animation: home-deck-swipe 560ms linear both;
 }
-/* Previous: the back card starts just above the stack, unseen, and lands on top. */
 .home-deck-card.is-lifting {
-	z-index: 4;
 	visibility: visible;
-	transform: translateY(-10px) scale(1.025);
-	opacity: 0;
+	animation: home-deck-swipe 560ms linear reverse both;
+}
+.home-deck-card.is-sinking > *,
+.home-deck-card.is-lifting > * {
+	animation: home-deck-face 560ms linear both;
 	transition: none;
+}
+.home-deck-card.is-lifting > * {
+	animation-direction: reverse;
+}
+@keyframes home-deck-swipe {
+	/* Each stop eases into the next; the whole runs linear so the fade trails the lift instead of snapping out. */
+	0% {
+		z-index: 4;
+		transform: none;
+		opacity: 1;
+		background: var(--bg-surface);
+		animation-timing-function: cubic-bezier(0.3, 0.5, 0.5, 1);
+	}
+	30% {
+		z-index: 4;
+		transform: translateY(-9%) rotate(-3deg) scale(1.01);
+		opacity: 0.75;
+		background: var(--bg-surface);
+		animation-timing-function: cubic-bezier(0.4, 0, 0.7, 1);
+	}
+	60% {
+		z-index: 4;
+		transform: translateY(-16%) rotate(-6deg) scale(1.02);
+		opacity: 0;
+		background: var(--bg-surface);
+	}
+	61% {
+		z-index: 0;
+		transform: var(--back);
+		opacity: 0;
+		background: var(--back-bg);
+		animation-timing-function: var(--ease);
+	}
+	100% {
+		z-index: 0;
+		transform: var(--back);
+		opacity: 1;
+		background: var(--back-bg);
+	}
+}
+@keyframes home-deck-face {
+	0%,
+	60% {
+		opacity: 1;
+	}
+	61%,
+	100% {
+		opacity: 0;
+	}
+}
+/* The card behind zooms up into the front over the whole swipe, rather than arriving before the old one has gone. */
+.home-deck:has(.is-sinking) .home-deck-card[data-pos='0'],
+.home-deck:has(.is-lifting) .home-deck-card[data-pos='1'] {
+	transition:
+		transform 520ms cubic-bezier(0.25, 0.8, 0.3, 1) 40ms,
+		opacity 300ms var(--ease),
+		visibility 0s;
 }
 @media (prefers-reduced-motion: reduce) {
 	.home-deck-card,
+	.home-deck:has(.is-sinking) .home-deck-card[data-pos='0'],
+	.home-deck:has(.is-lifting) .home-deck-card[data-pos='1'],
 	.home-deck-card[data-pos='3'],
 	.home-deck-card.is-sinking {
 		transition:
@@ -1166,7 +1224,9 @@
 			visibility 0s;
 	}
 	.home-deck-card.is-sinking,
-	.home-deck-card.is-lifting {
-		transform: none;
+	.home-deck-card.is-lifting,
+	.home-deck-card.is-sinking > *,
+	.home-deck-card.is-lifting > * {
+		animation: none;
 	}
 }

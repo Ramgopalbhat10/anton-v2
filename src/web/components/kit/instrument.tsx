@@ -1,6 +1,6 @@
 import type { IconComponent } from '@/lib/icons';
 import { X } from '@/lib/icons';
-import { Fragment, type ReactNode } from 'react';
+import { Children, createContext, Fragment, isValidElement, type KeyboardEvent, type ReactNode, useContext } from 'react';
 import { Icon } from '@/components/kit/signal';
 import { useDragScroll } from '@/lib/drag-scroll';
 import { cn } from '@/lib/utils';
@@ -449,11 +449,31 @@ export function Count({ children, tone = 'neutral', className }: { children: Rea
 	);
 }
 
+const RADIO_STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
+/** A radiogroup is one Tab stop at its checked segment; the arrows (wrapping), Home and End move and check, as native radios do. */
+function onRadioKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+	const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')];
+	const at = radios.indexOf(document.activeElement as HTMLButtonElement);
+	if (at < 0 || !radios.length) return;
+	const to = event.key === 'Home' ? 0 : event.key === 'End' ? radios.length - 1 : event.key in RADIO_STEP ? (at + RADIO_STEP[event.key] + radios.length) % radios.length : -1;
+	if (to < 0) return;
+	event.preventDefault();
+	radios[to].focus();
+	radios[to].click();
+}
+
+/** Whether a segment in the group is on: with none checked, every radio stays a Tab stop so the group can still be reached. */
+const SegmentedChecked = createContext(false);
+
 export function Segmented({ children, label, className, role = 'tablist' }: { children: ReactNode; label: string; className?: string; role?: 'tablist' | 'radiogroup' | 'group' }) {
+	const checked = Children.toArray(children).some((child) => isValidElement<{ on?: boolean }>(child) && child.props.on === true);
 	return (
-		<div role={role} aria-label={label} className={cn('inline-flex min-w-0 items-center gap-0.5 rounded-control bg-(--bg-hover) p-0.5 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
-			{children}
-		</div>
+		<SegmentedChecked.Provider value={checked}>
+			<div role={role} aria-label={label} onKeyDown={role === 'radiogroup' ? onRadioKeyDown : undefined} className={cn('inline-flex min-w-0 items-center gap-0.5 rounded-control bg-(--bg-hover) p-0.5 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
+				{children}
+			</div>
+		</SegmentedChecked.Provider>
 	);
 }
 
@@ -475,12 +495,14 @@ export function SegmentedItem({
 	className?: string;
 	title?: string;
 }) {
+	const checked = useContext(SegmentedChecked);
 	const state = role === 'tab' ? { 'aria-selected': on } : role === 'radio' ? { 'aria-checked': on } : { 'aria-pressed': on };
 	return (
 		<button
 			type="button"
 			role={role === 'button' ? undefined : role}
 			{...state}
+			tabIndex={role === 'radio' && checked && !on ? -1 : undefined}
 			title={title}
 			onClick={onClick}
 			className={cn(

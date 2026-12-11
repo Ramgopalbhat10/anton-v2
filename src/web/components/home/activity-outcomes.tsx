@@ -58,11 +58,12 @@ const FILL = ['var(--bg-active)', 'color-mix(in srgb, var(--accent) 30%, transpa
 
 const tasksWord = (count: number) => `${count === 0 ? 'No' : count} ${count === 1 ? 'task' : 'tasks'}`;
 
+/** One of the facts under the heatmap, in a row of equal sections split by a rule. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
 	return (
-		<div className="flex flex-col">
-			<span className="text-micro text-(--text-3)">{label}</span>
-			<span className="text-body font-medium text-(--text)">{children}</span>
+		<div className="flex min-w-0 flex-col gap-0.5 px-3 first:pl-0 not-first:border-l not-first:border-(--line)">
+			<dt className="truncate text-micro text-(--text-3)">{label}</dt>
+			<dd className="in-num m-0 truncate text-body font-medium text-(--text)">{children}</dd>
 		</div>
 	);
 }
@@ -83,70 +84,68 @@ const Activity = memo(function Activity({ sessions }: { sessions: Session[] }) {
 		setActive((index) => Math.min(last, Math.max(0, index === null ? last : index + step)));
 	}
 	return (
-		<section aria-label="Activity" className="in-card @container/activity flex min-w-0 flex-col gap-3 px-4 py-3.5">
-			<div className="flex items-center gap-2">
+		<section aria-label="Activity" className="in-card flex min-w-0 flex-col gap-3 px-4 py-3.5">
+			<div className="flex min-w-0 items-center gap-2">
 				<h2 className="m-0 text-body-lg font-semibold text-(--text)">Activity</h2>
-				<span className="in-num text-small text-(--text-3)">
+				<span className="in-num truncate text-small text-(--text-3)">
 					{tasksWord(view.total)} in {WEEKS} weeks
 				</span>
+				<span className="flex-1" />
+				{/* The day under the pointer or the arrow keys, on screen; today until one is picked. The live region below says it aloud. */}
+				<span aria-hidden className={cn('in-num shrink-0 text-small', current ? 'text-(--text)' : 'text-(--text-3)')}>
+					{shown ? `${shortDay(shown.key)}: ${tasksWord(shown.count)}` : ''}
+				</span>
 			</div>
-			<div className="flex min-w-0 flex-col gap-3 @min-[23rem]/activity:flex-row @min-[23rem]/activity:gap-5">
-				<div className="flex shrink-0 gap-2">
-					<div aria-hidden className="grid grid-rows-7 gap-[3px] pt-px text-nano leading-3 text-(--text-4)">
-						{WEEKDAYS.map((day, index) => (
-							<span key={day} className="h-3">
-								{index % 2 === 0 && index < 6 ? day.slice(0, 3) : ''}
-							</span>
-						))}
-					</div>
-					<div className="flex flex-col gap-1.5">
-						<div
-							role="figure"
-							aria-label={`Tasks started each day over the last ${WEEKS} weeks. Use the arrow keys to read a day.`}
-							tabIndex={0}
-							onKeyDown={onKeyDown}
-							onBlur={() => setActive(null)}
-							onPointerLeave={() => setActive(null)}
-							className="grid grid-flow-col grid-rows-7 gap-[3px] rounded-inner outline-none focus-visible:shadow-(--focus)"
-						>
-							{view.days.map((day, index) => (
-								<span
-									key={day.key}
-									title={day.future ? undefined : `${tasksWord(day.count)} · ${shortDay(day.key)}`}
-									onPointerEnter={() => (day.future ? undefined : setActive(index))}
-									className={cn('size-3 rounded-mark transition-transform duration-(--t-fast)', active === index && 'scale-125 shadow-[0_0_0_2px_var(--bg-surface),0_0_0_3px_var(--line-focus)]')}
-									style={{ background: day.future ? 'transparent' : FILL[level(day.count, peak)] }}
-								/>
-							))}
-						</div>
-						<div aria-hidden className="relative h-3 text-nano leading-3 text-(--text-4)">
-							{view.months.map((month) => (
-								<span key={`${month.week}-${month.label}`} className="absolute whitespace-nowrap" style={{ left: month.week * 15 }}>
-									{month.label}
-								</span>
-							))}
-						</div>
-						{/* The day under the pointer or the arrow keys, on screen; today until one is picked. The live region below says it aloud. */}
-						<span aria-hidden className={cn('in-num h-4 text-small leading-4', current ? 'text-(--text)' : 'text-(--text-3)')}>
-							{shown ? `${shortDay(shown.key)}: ${tasksWord(shown.count)}` : ''}
+			<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1.5">
+				<div aria-hidden className="grid grid-rows-7 gap-[3px] text-nano leading-3 text-(--text-4)">
+					{WEEKDAYS.map((day, index) => (
+						<span key={day} className="flex items-center">
+							{index % 2 === 0 && index < 6 ? day.slice(0, 3) : ''}
 						</span>
-					</div>
+					))}
 				</div>
-				<div className="flex min-w-0 flex-1 flex-col gap-2.5">
-					<div className="flex flex-col">
-						<span className="text-micro text-(--text-3)">This week</span>
-						<span className="in-num text-h2 leading-6 font-semibold tracking-[-0.02em] text-(--text)">{view.thisWeek}</span>
-						{delta ? (
-							<span className="in-num text-small text-(--text-3)">
-								{delta > 0 ? '+' : '−'}
-								{Math.abs(delta)} on last week
-							</span>
-						) : null}
-					</div>
-					{view.busiest ? <Fact label="Busiest day">{view.busiest}</Fact> : null}
-					<Fact label="Longest run">{view.longest ? `${view.longest} ${view.longest === 1 ? 'day' : 'days in a row'}` : 'Not started yet'}</Fact>
+				<div
+					role="figure"
+					aria-label={`Tasks started each day over the last ${WEEKS} weeks. Use the arrow keys to read a day.`}
+					tabIndex={0}
+					onKeyDown={onKeyDown}
+					onBlur={() => setActive(null)}
+					onPointerLeave={() => setActive(null)}
+					className="grid grid-flow-col grid-rows-[repeat(7,14px)] gap-[3px] rounded-inner outline-none focus-visible:shadow-(--focus)"
+					style={{ gridTemplateColumns: `repeat(${WEEKS}, minmax(0, 1fr))` }}
+				>
+					{view.days.map((day, index) => (
+						<span
+							key={day.key}
+							title={day.future ? undefined : `${tasksWord(day.count)} · ${shortDay(day.key)}`}
+							onPointerEnter={() => (day.future ? undefined : setActive(index))}
+							className={cn('rounded-mark transition-shadow duration-(--t-fast)', active === index && 'shadow-[0_0_0_2px_var(--bg-surface),0_0_0_3px_var(--line-focus)]')}
+							style={{ background: day.future ? 'transparent' : FILL[level(day.count, peak)] }}
+						/>
+					))}
+				</div>
+				<span />
+				<div aria-hidden className="relative h-3 text-nano leading-3 text-(--text-4)">
+					{view.months.map((month) => (
+						<span key={`${month.week}-${month.label}`} className="absolute whitespace-nowrap" style={{ left: `${(month.week / WEEKS) * 100}%` }}>
+							{month.label}
+						</span>
+					))}
 				</div>
 			</div>
+			<dl className="m-0 grid grid-cols-3 border-t border-(--line) pt-3">
+				<Fact label="This week">
+					{view.thisWeek}
+					{delta ? (
+						<span className="ml-1.5 text-small font-normal text-(--text-3)">
+							{delta > 0 ? '+' : '−'}
+							{Math.abs(delta)} on last week
+						</span>
+					) : null}
+				</Fact>
+				<Fact label="Busiest day">{view.busiest ?? '—'}</Fact>
+				<Fact label="Longest run">{view.longest ? `${view.longest} ${view.longest === 1 ? 'day' : 'days'}` : '—'}</Fact>
+			</dl>
 			<div aria-live="polite" className="sr-only">
 				{current ? `${shortDay(current.key)}: ${tasksWord(current.count)}` : ''}
 			</div>
