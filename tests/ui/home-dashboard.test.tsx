@@ -3,7 +3,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppNotification } from '@/lib/api/notify';
+import type { RecapEvent } from '@/lib/api/notify';
 import type { Session } from '@/lib/api/sessions';
 import { session } from './render';
 
@@ -13,6 +13,7 @@ const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).
 const api = vi.hoisted(() => ({
 	sessions: vi.fn(),
 	notifications: vi.fn(),
+	recap: vi.fn(),
 	spaces: vi.fn(async () => ({ spaces: [] })),
 	editSession: vi.fn(),
 }));
@@ -48,6 +49,11 @@ function mount(sessions: Session[]) {
 /** The front card: the one card a screen reader is not told to skip. */
 const front = () => screen.getByRole('article');
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+
+beforeEach(() => {
+	api.recap.mockReset();
+	api.recap.mockResolvedValue({ events: [] });
+});
 
 describe('home: your turn deck', () => {
 	beforeEach(() => {
@@ -121,17 +127,14 @@ describe('home: your turn deck', () => {
 	});
 });
 
-const note = (patch: Partial<AppNotification>): AppNotification => ({
+const note = (patch: Partial<RecapEvent>): RecapEvent => ({
 	id: 'n',
 	kind: 'done',
-	category: 'done',
-	sessionId: 's1',
+	sessionId: patch.id ?? 's1',
 	spaceId: null,
 	title: 'Task',
-	body: '',
 	url: '/agents/s1',
 	createdAt: hoursAgo(1),
-	read: false,
 	...patch,
 });
 
@@ -150,17 +153,15 @@ describe('home: recap', () => {
 		// Earlier this week but not today, and earlier this month but not this week, when the calendar allows it.
 		const thisWeek = startOfWeek < startOfToday ? at(startOfToday - 1) : null;
 		const thisMonth = startOfMonth < startOfWeek ? at(startOfWeek - 1) : null;
-		api.notifications.mockResolvedValue({
-			notifications: [
-				note({ id: 'm1', kind: 'merged', title: 'Rename usage columns', url: '/agents/m1', createdAt: at(startOfToday + 1000) }),
-				note({ id: 'q', kind: 'question', title: 'Name the table', url: '/agents/q', createdAt: at(startOfToday + 2000) }),
-				note({ id: 'f', kind: 'failed', title: 'Fix checks', url: '/agents/f', createdAt: at(startOfToday + 3000) }),
-				...(thisWeek ? [note({ id: 'w', kind: 'done', title: 'Earlier this week', createdAt: thisWeek })] : []),
-				...(thisMonth ? [note({ id: 'mo', kind: 'done', title: 'Earlier this month', createdAt: thisMonth })] : []),
-				note({ id: 'old', kind: 'done', title: 'Last month', createdAt: at(startOfMonth - day) }),
-			],
-			unread: {},
-		});
+		const events = [
+			note({ id: 'm1', kind: 'merged', title: 'Rename usage columns', url: '/agents/m1', createdAt: at(startOfToday + 1000) }),
+			note({ id: 'q', kind: 'question', title: 'Name the table', url: '/agents/q', createdAt: at(startOfToday + 2000) }),
+			note({ id: 'f', kind: 'failed', title: 'Fix checks', url: '/agents/f', createdAt: at(startOfToday + 3000) }),
+			...(thisWeek ? [note({ id: 'w', kind: 'done', title: 'Earlier this week', createdAt: thisWeek })] : []),
+			...(thisMonth ? [note({ id: 'mo', kind: 'done', title: 'Earlier this month', createdAt: thisMonth })] : []),
+			note({ id: 'old', kind: 'done', title: 'Last month', createdAt: at(startOfMonth - day) }),
+		];
+		api.recap.mockImplementation(async (since: string) => ({ events: events.filter((event) => event.createdAt >= since) }));
 		const router = mount([asking]);
 		const recap = within(await screen.findByRole('region', { name: 'Recap' }));
 		expect(recap.getByRole('radio', { name: 'Today' }).getAttribute('aria-checked')).toBe('true');
@@ -169,9 +170,9 @@ describe('home: recap', () => {
 		expect(recap.getByRole('button', { name: /Finished\s*0/ }).hasAttribute('disabled')).toBe(true);
 
 		await userEvent.click(recap.getByRole('radio', { name: 'This week' }));
-		expect(recap.getByRole('button', { name: new RegExp(`Finished\\s*${thisWeek ? 1 : 0}`) })).toBeTruthy();
+		await recap.findByRole('button', { name: new RegExp(`Finished\\s*${thisWeek ? 1 : 0}`) });
 		await userEvent.click(recap.getByRole('radio', { name: 'This month' }));
-		expect(recap.getByRole('button', { name: new RegExp(`Finished\\s*${(thisWeek ? 1 : 0) + (thisMonth ? 1 : 0)}`) })).toBeTruthy();
+		await recap.findByRole('button', { name: new RegExp(`Finished\\s*${(thisWeek ? 1 : 0) + (thisMonth ? 1 : 0)}`) });
 		expect(recap.queryByText('Last month')).toBeNull();
 
 		await userEvent.click(recap.getByRole('button', { name: /Failed\s*1/ }));
@@ -180,7 +181,6 @@ describe('home: recap', () => {
 	});
 
 	it('moves the period with the arrow keys, as one Tab stop', async () => {
-		api.notifications.mockResolvedValue({ notifications: [], unread: {} });
 		mount([asking]);
 		const recap = within(await screen.findByRole('region', { name: 'Recap' }));
 		const today = recap.getByRole('radio', { name: 'Today' });
@@ -200,7 +200,6 @@ describe('home: recap', () => {
 	});
 
 	it('says so when nothing happened in the period', async () => {
-		api.notifications.mockResolvedValue({ notifications: [], unread: {} });
 		mount([asking]);
 		expect(await screen.findByText('Nothing finished, merged or failed today.')).toBeTruthy();
 	});
@@ -215,11 +214,35 @@ describe('home: recap', () => {
 
 	it('words the sentence by what happened', () => {
 		const stretch = { since: hoursAgo(12), until: hoursAgo(0.5) };
-		const groups = (kinds: AppNotification['kind'][]) => recapGroups(kinds.map((kind, index) => note({ id: String(index), kind })), stretch);
+		const groups = (kinds: RecapEvent['kind'][]) => recapGroups(kinds.map((kind, index) => note({ id: String(index), kind })), stretch);
 		expect(recapSentence(groups(['done']))).toEqual({ lead: '1 task finished.', aside: null });
 		expect(recapSentence(groups(['merged', 'done', 'done', 'plan']))).toEqual({ lead: '1 pull request merged, 2 tasks finished and 1 task asked for you.', aside: null });
 		expect(recapSentence(groups(['checks-failed', 'failed']))).toEqual({ lead: '2 tasks failed.', aside: null });
 		expect(recapGroups([note({ id: 'late', kind: 'merged', createdAt: hoursAgo(0.1) })], stretch).merged).toEqual([]);
+		expect(
+			recapGroups(
+				[
+					note({ id: 'cf', kind: 'checks-failed', sessionId: 'same', createdAt: hoursAgo(2) }),
+					note({ id: 'f', kind: 'failed', sessionId: 'same', createdAt: hoursAgo(1) }),
+				],
+				stretch,
+			).failed,
+		).toHaveLength(1);
+	});
+
+	it('counts two finished moments of one task once and lists its latest', async () => {
+		const start = Date.parse(periodStart('today'));
+		const at = (ms: number) => new Date(ms).toISOString();
+		const events = [
+			note({ id: 'first-finish', kind: 'done', sessionId: 'same', title: 'First finish', url: '/agents/same', createdAt: at(start + 1000) }),
+			note({ id: 'second-finish', kind: 'done', sessionId: 'same', title: 'Second finish', url: '/agents/same', createdAt: at(start + 2000) }),
+		];
+		api.recap.mockImplementation(async (since: string) => ({ events: events.filter((event) => event.createdAt >= since) }));
+		mount([asking]);
+		const recap = within(await screen.findByRole('region', { name: 'Recap' }));
+		await userEvent.click(await recap.findByRole('button', { name: /Finished\s*1/ }));
+		expect(recap.getByRole('link', { name: /Second finish/ })).toBeTruthy();
+		expect(recap.queryByRole('link', { name: /First finish/ })).toBeNull();
 	});
 });
 

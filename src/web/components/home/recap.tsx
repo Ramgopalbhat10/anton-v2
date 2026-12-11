@@ -1,3 +1,4 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { GitMerge } from '@/lib/icons';
 import { memo, type ReactNode, useState } from 'react';
@@ -5,8 +6,8 @@ import { Glyph } from '@/components/marks/thread-glyph';
 import { Heading } from '@/components/home/parts';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Icon } from '@/components/kit/signal';
-import { useNotifications } from '@/components/shell/notifications';
-import type { AppNotification, NotificationKind } from '@/lib/api/notify';
+import { api } from '@/lib/api';
+import type { NotificationKind } from '@/lib/api/notify';
 import { clock, when } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -45,21 +46,32 @@ const GROUPS: Array<{ id: RecapGroup; label: string; mark: ReactNode }> = [
 	{ id: 'failed', label: 'Failed', mark: <Glyph kind="failed" size={13} /> },
 ];
 
-/** What happened in a stretch, from the Inbox's rows: one row per moment in a task, so nothing is counted twice. */
-export function recapGroups(notifications: AppNotification[], { since, until }: Stretch): Record<RecapGroup, AppNotification[]> {
-	const groups: Record<RecapGroup, AppNotification[]> = { merged: [], finished: [], asked: [], failed: [] };
-	for (const notification of notifications) {
-		const group = GROUP_OF[notification.kind];
-		if (group && notification.createdAt >= since && notification.createdAt <= until) groups[group].push(notification);
+type RecapItem = { id: string; kind: NotificationKind; sessionId: string | null; createdAt: string };
+
+/** What happened in a stretch: the list rows and counts are distinct tasks, each counted once in a group by its latest event there. */
+export function recapGroups<T extends RecapItem>(events: T[], { since, until }: Stretch): Record<RecapGroup, T[]> {
+	const groups: Record<RecapGroup, T[]> = { merged: [], finished: [], asked: [], failed: [] };
+	for (const event of events) {
+		const group = GROUP_OF[event.kind];
+		if (group && event.createdAt >= since && event.createdAt <= until) groups[group].push(event);
 	}
-	for (const list of Object.values(groups)) list.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+	for (const id of Object.keys(groups) as RecapGroup[]) {
+		const sorted = groups[id].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+		const seen = new Set<string>();
+		groups[id] = sorted.filter((event) => {
+			const key = event.sessionId === null ? `event:${event.id}` : `session:${event.sessionId}`;
+			if (seen.has(key)) return false;
+			seen.add(key);
+			return true;
+		});
+	}
 	return groups;
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** The recap in one sentence: what landed and what asked for you first, a failure after it in a quieter voice. */
-export function recapSentence(groups: Record<RecapGroup, AppNotification[]>, empty = 'Nothing happened.'): { lead: string; aside: string | null } {
+export function recapSentence(groups: Record<RecapGroup, RecapItem[]>, empty = 'Nothing happened.'): { lead: string; aside: string | null } {
 	const merged = groups.merged.length;
 	const finished = groups.finished.length;
 	const asked = groups.asked.length;
@@ -77,11 +89,12 @@ export function recapSentence(groups: Record<RecapGroup, AppNotification[]>, emp
 
 /** Home's recap of your work today, this week or this month. */
 export const Recap = memo(function Recap() {
-	const { data } = useNotifications();
 	const [period, setPeriod] = useState<RecapPeriod>('today');
 	const [picked, setPicked] = useState<RecapGroup | null>(null);
+	const since = periodStart(period);
+	const { data } = useQuery({ queryKey: ['recap', since], queryFn: () => api.recap(since), placeholderData: keepPreviousData });
 	const words = PERIODS.find((entry) => entry.id === period)?.words ?? '';
-	const groups = recapGroups(data?.notifications ?? [], { since: periodStart(period), until: new Date().toISOString() });
+	const groups = recapGroups(data?.events ?? [], { since, until: new Date().toISOString() });
 	const first = GROUPS.find((group) => groups[group.id].length)?.id ?? null;
 	const shown = picked && groups[picked].length ? picked : first;
 	const { lead, aside } = recapSentence(groups, `Nothing finished, merged or failed ${words}.`);

@@ -57,9 +57,20 @@ export type AppNotification = {
 };
 export type NotificationsView = { notifications: AppNotification[]; unread: Record<NotificationCategory, number> };
 
+export type RecapEvent = {
+	id: string;
+	kind: NotificationKind;
+	sessionId: string | null;
+	spaceId: string | null;
+	title: string;
+	url: string;
+	createdAt: string;
+};
+
 export const notifyApi = {
 	push: () => json<PushView>('/api/push'),
 	notifications: () => json<NotificationsView>('/api/notifications'),
+	recap: (since: string) => json<{ events: RecapEvent[] }>(`/api/recap?since=${encodeURIComponent(since)}`),
 	/** Marks rows read, or unread with `read: false`: the ones named, a task's, or all. */
 	readNotifications: (which: { ids?: string[]; sessionId?: string; all?: boolean; read?: boolean }) => post<NotificationsView>('/api/notifications/read', which),
 	addPushDevice: (subscription: PushSubscriptionJson & { name: string }) => post<PushView>('/api/push/devices', subscription),

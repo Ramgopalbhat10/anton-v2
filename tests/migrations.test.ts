@@ -127,3 +127,20 @@ test('repositories added before the check command have none, so nothing runs for
 	assert.deepEqual(rows, [{ id: 'p1', setup_script: 'npm ci', check_command: '' }]);
 	db.close();
 });
+
+test('recap events backfill only the kinds the recap counts', async () => {
+	const db = createClient({ url: `file:${path.join(dir, 'recap.db')}` });
+	const created = migrations.findIndex((statements) => statements.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS notifications'))) + 1;
+	await migrate(db, created);
+	const kinds = ['merged', 'done', 'question', 'plan', 'approval', 'failed', 'checks-failed', 'sandbox-failed', 'replied', 'sandbox-ready'];
+	for (const kind of kinds) {
+		await db.execute({
+			sql: `INSERT INTO notifications (id, key, kind, session_id, space_id, title, body, url, created_at) VALUES (?, ?, ?, ?, NULL, ?, '', ?, '2026-10-01T00:00:00.000Z')`,
+			args: [`ntf_${kind}`, `reply:${kind}`, kind, `task_${kind}`, `Task ${kind}`, `/agents/task_${kind}`],
+		});
+	}
+	await migrate(db);
+	const rows = (await db.execute('SELECT kind FROM task_events ORDER BY kind')).rows.map((row) => row.kind);
+	assert.deepEqual(rows, ['approval', 'checks-failed', 'done', 'failed', 'merged', 'plan', 'question', 'sandbox-failed']);
+	db.close();
+});

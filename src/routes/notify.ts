@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
-import { markNotifications, notificationsView } from '../services/notify/notifications.ts';
+import { markNotifications, notificationsView, taskEventsSince } from '../services/notify/notifications.ts';
 import { addDevice, notePresence, pushView, removeDevice, sendTest, setPushOptions } from '../services/notify/push.ts';
+import { InvalidInputError } from '../core/errors.ts';
 import { body } from './shared.ts';
 
 const app = new Hono();
@@ -25,6 +26,11 @@ app.delete('/api/push/devices/:id', async (c) => c.json(await removeDevice(c.req
 app.post('/api/push/test', async (c) => c.json(await sendTest((await body(c, v.object({ device: v.optional(v.string()) }))).device)));
 app.put('/api/push/options', async (c) => c.json(await setPushOptions(await body(c, v.object({ finished: v.boolean() })))));
 app.get('/api/notifications', async (c) => c.json(await notificationsView()));
+app.get('/api/recap', async (c) => {
+	const since = c.req.query('since');
+	if (!since || !Number.isFinite(Date.parse(since))) throw new InvalidInputError('since must be a valid date');
+	return c.json(await taskEventsSince(new Date(since).toISOString()));
+});
 app.post('/api/notifications/read', async (c) => {
 	const input = await body(
 		c,

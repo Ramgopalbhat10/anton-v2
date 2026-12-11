@@ -256,6 +256,15 @@ export const migrations: string[][] = [
 	[`ALTER TABLE pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`],
 	// 62: why the automatic review left a task's pull request head out, shown on its pull request card.
 	[`ALTER TABLE sessions ADD COLUMN review_skip_json TEXT`],
+	// 63: every recap-worthy task moment, even after its inbox row is replaced.
+	[
+		`CREATE TABLE IF NOT EXISTS task_events (id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_id TEXT, space_id TEXT, title TEXT NOT NULL, url TEXT NOT NULL, created_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS task_events_created ON task_events (created_at)`,
+		`CREATE INDEX IF NOT EXISTS task_events_session ON task_events (session_id)`,
+		`INSERT OR IGNORE INTO task_events (id, kind, session_id, space_id, title, url, created_at)
+			SELECT id, kind, session_id, space_id, title, url, created_at FROM notifications
+			WHERE kind IN ('merged','done','question','plan','approval','failed','checks-failed','sandbox-failed')`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {
