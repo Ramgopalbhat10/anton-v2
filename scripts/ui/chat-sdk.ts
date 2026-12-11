@@ -11,7 +11,7 @@
  * opened through `window.__chat` (see `ChatControls`).
  */
 import { answerText } from '../perf/scenario.ts';
-import { pageFixturePath } from './artifact-fixture.ts';
+import { pageFixturePath, viewerVideoPaths } from './artifact-fixture.ts';
 
 type Part = Record<string, unknown> & { type: string };
 type Message = { id: string; role: string; purpose: string; display: string; submissionId?: string; parts: Part[]; metadata?: Record<string, unknown> };
@@ -243,6 +243,21 @@ function pageTurn(): Pick<Conversation, 'messages' | 'settlements'> {
 	};
 }
 
+function videoTurn(): Pick<Conversation, 'messages' | 'settlements'> {
+	const links = viewerVideoPaths.map((path) => `[${path.split('/').pop()}](../outputs/${path})`).join(' and ');
+	return {
+		messages: [
+			{ id: 'video-u', role: 'user', purpose: 'user', display: 'visible', submissionId: 'video', parts: [text('Show me the video exports.')] },
+			{
+				id: 'video-a', role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: 'video',
+				parts: [text(`The video exports are ready: ${links}.`)],
+				metadata: { usage: { inputTokens: 100, outputTokens: 50, cost: 0 } },
+			},
+		],
+		settlements: [{ submissionId: 'video', outcome: 'completed' }],
+	};
+}
+
 function turnsFromUrl(): number {
 	const turns = Number(new URLSearchParams(location.search).get('turns') ?? 8);
 	return Number.isFinite(turns) && turns >= 0 ? Math.min(Math.floor(turns), 200) : 8;
@@ -253,12 +268,12 @@ export function createFlueClient({ url }: { url: string }) {
 	const params = new URLSearchParams(location.search);
 	const coordinator = url.includes('/coordinator/');
 	const todos = coordinator && params.has('joined-todos') ? joinedTodos(params.get('joined-todos') === 'inferred') : { messages: [], settlements: [] };
-	const showDiff = params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : { messages: [], settlements: [] };
+	const fixtureTurn = params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : params.has('video') ? videoTurn() : { messages: [], settlements: [] };
 	if (params.has('bugs')) void fetch('/__fixture/bugs', { method: 'POST' });
 	let conversation: Conversation = {
 		conversationId: url,
-		messages: [...startingTurns(turns), ...(coordinator ? [...coordinatorTurn(), ...(params.has('reports') ? reportTurns(params.get('reports') === 'deleted') : [])] : []), ...todos.messages, ...(params.has('approvals') ? approvalTurn() : []), ...showDiff.messages],
-		settlements: [...Array.from({ length: turns }, (_, index) => ({ submissionId: `s${index}`, outcome: 'completed' })), { submissionId: 'st', outcome: 'completed' }, ...todos.settlements, ...showDiff.settlements],
+		messages: [...startingTurns(turns), ...(coordinator ? [...coordinatorTurn(), ...(params.has('reports') ? reportTurns(params.get('reports') === 'deleted') : [])] : []), ...todos.messages, ...(params.has('approvals') ? approvalTurn() : []), ...fixtureTurn.messages],
+		settlements: [...Array.from({ length: turns }, (_, index) => ({ submissionId: `s${index}`, outcome: 'completed' })), { submissionId: 'st', outcome: 'completed' }, ...todos.settlements, ...fixtureTurn.settlements],
 	};
 	let snapshot: Snapshot = { conversation, offset: '0', phase: 'live', error: undefined };
 	const listeners = new Set<() => void>();

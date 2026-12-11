@@ -303,11 +303,12 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 			// Keys typed into the composer beside it are the composer's.
 			if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
 			if (event.key === 'Escape') {
+				if (document.fullscreenElement instanceof HTMLVideoElement) return;
 				event.stopPropagation();
 				if (marking) setMarkingViewer(null);
 				else closeViewer();
 			} else if (!marking && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-				if (event.target instanceof Element && event.target.closest('.sg-source-scroll')) return;
+				if (event.target instanceof Element && event.target.closest('.sg-source-scroll, video')) return;
 				stepViewer(event.key === 'ArrowLeft' ? -1 : 1);
 			}
 		};

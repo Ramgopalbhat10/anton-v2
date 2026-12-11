@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { CodeBlock } from '@/components/content/code-block';
 import { HtmlFrame } from '@/components/content/html-frame';
 import { EmptyLine, Spinner } from '@/components/kit/signal';
@@ -70,6 +70,97 @@ export function PdfPreview({ url, path }: { url: string; path: string }) {
 	return <iframe src={url} title={path} className="block h-full w-full border-0 bg-white" />;
 }
 
+export function VideoPreview({ url, path }: { url: string; path: string }) {
+	const [phase, setPhase] = useState<'native' | 'offer' | 'preparing' | 'converted' | 'too-large' | 'failed'>('native');
+	const [convertedUrl, setConvertedUrl] = useState<string>();
+	const preparedUrl = useRef<string | undefined>(undefined);
+	const job = useRef<AbortController | null>(null);
+	const stage = useRef<HTMLDivElement>(null);
+	const player = useRef<HTMLVideoElement>(null);
+	useEffect(() => {
+		const box = stage.current;
+		if (!box) return;
+		// A docked artifact can cover the Library without unmounting it. Don't play behind the viewer.
+		const observer = new ResizeObserver(([entry]) => {
+			const video = player.current;
+			if (entry?.contentRect.width === 0 && video && !video.paused) video.pause();
+		});
+		observer.observe(box);
+		return () => {
+			observer.disconnect();
+			job.current?.abort();
+			if (preparedUrl.current) URL.revokeObjectURL(preparedUrl.current);
+		};
+	}, []);
+	useEffect(() => {
+		const video = player.current;
+		if (!video) return;
+		const onError = () => {
+			const error = video.error;
+			if (phase === 'converted' || (error && error.code === error.MEDIA_ERR_NETWORK)) {
+				if (preparedUrl.current) URL.revokeObjectURL(preparedUrl.current);
+				preparedUrl.current = undefined;
+				setConvertedUrl(undefined);
+				setPhase('failed');
+			} else setPhase('offer');
+		};
+		// Attach before the browser starts probing the media in a newly portaled viewer.
+		video.addEventListener('error', onError);
+		video.src = (phase === 'converted' ? convertedUrl : url) ?? '';
+		return () => video.removeEventListener('error', onError);
+	}, [url, phase, convertedUrl]);
+	function prepare() {
+		if (job.current) return;
+		const controller = new AbortController();
+		job.current = controller;
+		setPhase('preparing');
+		void (async () => {
+			try {
+				const { convertVideo } = await import('@/lib/video-compatibility');
+				controller.signal.throwIfAborted();
+				const blob = await convertVideo(url, controller.signal);
+				if (controller.signal.aborted) return;
+				preparedUrl.current = URL.createObjectURL(blob);
+				setConvertedUrl(preparedUrl.current);
+				setPhase('converted');
+			} catch (error) {
+				if (!controller.signal.aborted) setPhase(error instanceof RangeError ? 'too-large' : 'failed');
+			} finally {
+				if (job.current === controller) job.current = null;
+			}
+		})();
+	}
+	return (
+		<div ref={stage} className="flex h-full min-h-0 items-center justify-center p-3">
+			{phase === 'native' || phase === 'converted' ? (
+				<video
+					ref={player}
+					aria-label={nameOf(path)}
+					controls
+					playsInline
+					preload="metadata"
+					className="block max-h-full w-full rounded-control bg-black object-contain"
+				/>
+			) : (
+				<div className="flex max-w-[320px] flex-col items-center gap-2.5 text-center text-small text-(--text-3)">
+					<p role="status" className="m-0">
+						{phase === 'offer' ? 'This format needs to be converted before your browser can play it.'
+							: phase === 'preparing' ? 'Preparing video for playback…'
+								: phase === 'too-large' ? 'This video is too large to convert here. Download it to try another player.'
+									: 'This video couldn’t play here. Download it to try another player.'}
+					</p>
+					{phase === 'offer' && <button className="sg-btn sg-btn--secondary sg-btn--sm" type="button" onClick={prepare}>Prepare video</button>}
+					{phase === 'preparing' && <button className="sg-btn sg-btn--secondary sg-btn--sm" type="button" onClick={() => {
+						job.current?.abort();
+						job.current = null;
+						setPhase('offer');
+					}}>Cancel</button>}
+				</div>
+			)}
+		</div>
+	);
+}
+
 export const PREVIEWS: Record<Kind, (props: { sessionId: string; path: string }) => ReactNode> = {
 	page: ({ sessionId, path }) => (
 		<div className="p-3">
@@ -78,6 +169,10 @@ export const PREVIEWS: Record<Kind, (props: { sessionId: string; path: string })
 	),
 	image: ({ sessionId, path }) => <img src={outputUrl(sessionId, path)} alt={path} className="block max-w-full" />,
 	pdf: ({ sessionId, path }) => <PdfPreview url={outputUrl(sessionId, path)} path={path} />,
+	video: ({ sessionId, path }) => {
+		const url = outputUrl(sessionId, path);
+		return <VideoPreview key={url} url={url} path={path} />;
+	},
 	table: ({ sessionId, path }) => (
 		<TextFile sessionId={sessionId} path={path} render={(text) => <Table text={text} separator={/\.tsv$/i.test(path) ? '\t' : ','} />} />
 	),

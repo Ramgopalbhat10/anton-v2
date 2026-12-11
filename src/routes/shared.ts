@@ -3,6 +3,8 @@ import * as v from 'valibot';
 import { InvalidInputError } from '../core/errors.ts';
 import { REASONING_LEVELS } from '../core/ports.ts';
 import { ROUTE_SORTS } from '../core/model-route.ts';
+import { videoContentType } from '../core/outputs.ts';
+import { videoResponse } from './video-response.ts';
 
 export const REASONING = v.picklist(REASONING_LEVELS);
 export const RUN_ON = v.picklist(['sandbox', 'host']);
@@ -38,13 +40,20 @@ const INLINE_TYPES: Record<string, string> = {
 	svg: 'image/svg+xml',
 	pdf: 'application/pdf',
 };
-export const contentType = (path: string) => INLINE_TYPES[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
+export function contentType(path: string) {
+	const extension = path.split('.').pop()?.toLowerCase() ?? '';
+	return videoContentType(path) ?? (Object.hasOwn(INLINE_TYPES, extension) ? INLINE_TYPES[extension]! : 'application/octet-stream');
+}
 
 // An opened SVG could run script on Anton's origin; served sandboxed it only draws.
 const SVG_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 
 export function bytes(c: Context, data: Uint8Array | null, type = 'application/octet-stream') {
 	if (!data) return c.json({ error: 'Not found' }, 404);
+	if (type.startsWith('video/')) {
+		// There is no validator for these mutable paths, so an If-Range request gets the whole file.
+		return videoResponse(data, type, c.req.method === 'GET' && !c.req.header('if-range') ? c.req.header('range') : undefined);
+	}
 	return c.body(data as Uint8Array<ArrayBuffer>, 200, {
 		'Content-Type': type,
 		'X-Content-Type-Options': 'nosniff',

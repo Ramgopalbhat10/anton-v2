@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileTree, useFileTree } from '@pierre/trees/react';
 import type { IconComponent } from '@/lib/icons';
-import { AppWindow, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, Image, LayoutGrid, List as List_, MoreVertical, Plus, Sheet, Trash2 } from '@/lib/icons';
+import { AppWindow, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, Image, LayoutGrid, List as List_, MoreVertical, Play, Plus, Sheet, Trash2 } from '@/lib/icons';
 import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { frameUrl, PageThumbnail } from '@/components/content/html-frame';
 import { LibraryArt } from '@/components/marks/illustrations';
@@ -13,7 +13,7 @@ import type { Output } from '@/lib/api/outputs';
 import { age, fileSize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { refreshBySource, taskQueries } from '@/lib/task-queries';
-import { PdfPreview, plain, PREVIEWS, SourceAt, Table, TextAt } from '@/components/content/file-previews';
+import { PdfPreview, plain, PREVIEWS, SourceAt, Table, TextAt, VideoPreview } from '@/components/content/file-previews';
 import { type Kind, kindOf, type LibrarySource, nameOf, type Place, PROJECT_FOLDER, spacePlace, taskPlace } from '@/lib/library';
 
 const size = fileSize;
@@ -25,6 +25,7 @@ function PreviewAt({ place, code }: { place: Place; code: boolean }) {
 	if (kind === 'page') return PREVIEWS.page({ sessionId: place.sessionId!, path: place.path });
 	if (kind === 'image') return <img src={place.url} alt={place.path} className="block max-w-full" />;
 	if (kind === 'pdf') return <PdfPreview url={place.url} path={place.path} />;
+	if (kind === 'video') return <VideoPreview key={place.url} url={place.url} path={place.path} />;
 	if (kind === 'table') return <TextAt place={place} render={(text) => <Table text={text} separator={/\.tsv$/i.test(place.path) ? '\t' : ','} />} />;
 	if (kind === 'text') return <TextAt place={place} render={plain} />;
 	return PREVIEWS.other({ sessionId: '', path: place.path });
@@ -35,15 +36,15 @@ function Preview({ library, output, onBack }: { library: LibrarySource; output: 
 	const [code, setCode] = useState(false);
 	const place = library.place(output.path);
 	const live = kind === 'page' && Boolean(place.sessionId);
-	const pdf = kind === 'pdf';
+	const fills = kind === 'pdf' || kind === 'video';
 	return (
-		<div className={cn('flex flex-col gap-2', pdf && 'h-full min-h-0')}>
+		<div className={cn('flex flex-col gap-2', fills && 'h-full min-h-0')}>
 			<div className="flex h-8 shrink-0 items-center gap-2">
 				<Btn variant="ghost" size="xs" icon={ChevronLeft} onClick={onBack}>
 					Library
 				</Btn>
 			</div>
-			<div className={cn('in-well overflow-hidden bg-(--bg-app)', pdf && 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)]')}>
+			<div className={cn('in-well overflow-hidden bg-(--bg-app)', fills && 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)]')}>
 				<div className="flex h-9 items-center gap-2 border-b border-(--line) bg-[linear-gradient(180deg,var(--bg-surface),var(--bg-surface))] pr-1.5 pl-3">
 					<Icon icon={ICONS[kindOf(output.path)]} size={13} className={KIND_TONE[kindOf(output.path)]} />
 					<div className="min-w-0 flex-1 truncate text-small text-(--text)">{output.path}</div>
@@ -79,12 +80,13 @@ function Preview({ library, output, onBack }: { library: LibrarySource; output: 
 	);
 }
 
-const ICONS: Record<Kind, typeof FileText> = { page: AppWindow, image: Image, pdf: FileText, table: Sheet, text: FileText, other: FileText };
+const ICONS: Record<Kind, typeof FileText> = { page: AppWindow, image: Image, pdf: FileText, video: Play, table: Sheet, text: FileText, other: FileText };
 
 const KIND_TONE: Record<Kind, string> = {
 	page: 'text-(--data-2)',
 	image: 'text-(--data-5)',
 	pdf: 'text-(--data-3)',
+	video: 'text-(--data-5)',
 	table: 'text-(--data-4)',
 	text: 'text-(--data-1)',
 	other: 'text-(--text-3)',
@@ -95,6 +97,7 @@ const TYPES: Array<{ key: 'all' | Kind; label: string }> = [
 	{ key: 'all', label: 'All types' },
 	{ key: 'page', label: 'Apps' },
 	{ key: 'image', label: 'Images' },
+	{ key: 'video', label: 'Videos' },
 	{ key: 'pdf', label: 'PDFs' },
 	{ key: 'table', label: 'Tables' },
 	{ key: 'text', label: 'Text and code' },

@@ -12,12 +12,16 @@ import { session } from './render';
 const picture = { sessionId: 's1', path: `images/${'long-filename-'.repeat(15)}.png` };
 const document = { sessionId: 's1', path: 'reports/resume.pdf' };
 const source = { sessionId: 's1', path: 'scripts/example.js' };
+const clip = { sessionId: 's1', path: 'videos/drag.WebM' };
+const secondClip = { sessionId: 's1', path: 'videos/demo.OGG' };
 const sourceText = 'const first = 1;\r\n\r\n\tconst third = 3;\r\n';
-const items = [picture, document, source];
+const items = [picture, document, source, clip, secondClip];
 const terminal = vi.hoisted(() => ({ connect: vi.fn(), close: vi.fn(), dispose: vi.fn() }));
+const convertVideo = vi.hoisted(() => vi.fn<(url: string, signal: AbortSignal) => Promise<Blob>>());
 
 vi.mock('@flue/react', () => ({ useFlueAgent: () => ({ messages: [], settlements: [], status: 'idle', historyReady: true, refresh: vi.fn(), sendMessage: vi.fn() }) }));
 vi.mock('@/components/thread/thread', () => ({ Thread: () => <OutputCards items={items} composer="s1" /> }));
+vi.mock('@/lib/video-compatibility', () => ({ convertVideo }));
 vi.mock('@xterm/xterm', () => ({ Terminal: class {
 	cols = 80;
 	rows = 24;
@@ -161,6 +165,57 @@ describe('artifact viewer layout', () => {
 		fireEvent.click(within(viewer).getByRole('button', { name: 'Next file' }));
 		expect((await screen.findByRole('complementary', { name: 'Viewing resume.pdf' })).classList.contains('sg-viewer-sheet')).toBe(true);
 		act(closeViewer);
+	});
+
+	it('opens a video only on demand and leaves seeking keys to native controls', async () => {
+		await mount(false);
+		expect(screen.queryByLabelText('drag.WebM')).toBeNull();
+		fireEvent.click(screen.getByTitle(`Open ${clip.path}`));
+		const viewer = await screen.findByRole('complementary', { name: 'Viewing drag.WebM' });
+		expect(viewer.closest('.sg-workspace')).not.toBeNull();
+		const video = within(viewer).getByLabelText('drag.WebM') as HTMLVideoElement;
+		expect(video.tagName).toBe('VIDEO');
+		expect(video.getAttribute('src')).toBe('/api/sessions/s1/output?path=videos%2Fdrag.WebM');
+		expect(video.controls).toBe(true);
+		expect(video.hasAttribute('playsinline')).toBe(true);
+		expect(video.hasAttribute('autoplay')).toBe(false);
+		fireEvent.keyDown(video, { key: 'ArrowRight' });
+		expect(within(viewer).getByLabelText('drag.WebM')).toBe(video);
+		fireEvent.error(video);
+		expect(within(viewer).getByRole('status').textContent).toMatch(/converted before your browser can play/);
+		expect(within(viewer).getByRole('button', { name: 'Download' })).toBeTruthy();
+		expect(convertVideo).not.toHaveBeenCalled();
+		fireEvent.click(within(viewer).getByRole('button', { name: 'Next file' }));
+		expect(screen.getByLabelText('demo.OGG').tagName).toBe('VIDEO');
+		expect(screen.queryByRole('button', { name: 'Prepare video' })).toBeNull();
+	});
+
+	it('cancels preparation on navigation and plays a prepared preview without changing the download', async () => {
+		await mount(false);
+		convertVideo.mockImplementationOnce((_url, signal) => new Promise((_, reject) => {
+			signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+		})).mockResolvedValueOnce(new Blob(['converted'], { type: 'video/webm' }));
+		const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:prepared');
+		const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		try {
+			fireEvent.click(screen.getByTitle(`Open ${clip.path}`));
+			fireEvent.error(await screen.findByLabelText('drag.WebM'));
+			fireEvent.click(screen.getByRole('button', { name: 'Prepare video' }));
+			await waitFor(() => expect(convertVideo).toHaveBeenCalledTimes(1));
+			expect(screen.getByRole('status').textContent).toMatch(/Preparing video/);
+			fireEvent.click(screen.getByRole('button', { name: 'Next file' }));
+			expect(convertVideo.mock.calls[0]![1].aborted).toBe(true);
+			fireEvent.error(await screen.findByLabelText('demo.OGG'));
+			fireEvent.click(screen.getByRole('button', { name: 'Prepare video' }));
+			await waitFor(() => expect(screen.getByLabelText('demo.OGG').getAttribute('src')).toBe('blob:prepared'));
+			const viewer = screen.getByRole('complementary', { name: 'Viewing demo.OGG' });
+			expect(within(viewer).getByRole('button', { name: 'Download' })).toBeTruthy();
+			fireEvent.click(within(viewer).getByRole('button', { name: 'Close' }));
+			expect(revokeUrl).toHaveBeenCalledWith('blob:prepared');
+		} finally {
+			createUrl.mockRestore();
+			revokeUrl.mockRestore();
+		}
 	});
 
 	it('keeps an already-open viewer visible when OutputViewerHost mounts lazily', async () => {

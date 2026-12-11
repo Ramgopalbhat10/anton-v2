@@ -31,6 +31,8 @@
 		"@cursor/sdk": "^1.0.37",
 		"@earendil-works/pi-ai": "^0.83.0",
 		"@earendil-works/pi-codemode": "^1.0.2",
+		"@ffmpeg/core": "0.12.10",
+		"@ffmpeg/ffmpeg": "0.12.15",
 		"@flue/react": "^2.0.7",
 		"@flue/runtime": "^2.0.7",
 		"@flue/sdk": "^2.0.7",

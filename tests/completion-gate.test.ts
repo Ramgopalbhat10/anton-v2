@@ -241,25 +241,18 @@ test('completionGate forwards AbortSignal to the decision model and returns null
 	assert.equal(receivedSignal, controller.signal);
 });
 
-test('evaluateCompletion performs zero state mutations and overlaps with finishReview in parallel', async () => {
-	const decideDelays: number[] = [];
-	const decideStarts: number[] = [];
+test('evaluateCompletion performs zero state mutations and overlaps with finishReview in parallel', { timeout: 10_000 }, async () => {
+	const decisionStarted = Promise.withResolvers<void>();
+	const finishDecision = Promise.withResolvers<void>();
+	let decisions = 0;
 	providers({
 		name: 'jev',
-		async decide(_state, questions, signal) {
-			if (signal?.aborted) return { answers: {}, inputTokens: 0, cost: 0 };
-			const start = performance.now();
-			decideStarts.push(start);
-			await new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, 120);
-				signal?.addEventListener('abort', () => {
-					clearTimeout(timer);
-					resolve();
-				}, { once: true });
-			});
-			decideDelays.push(performance.now() - start);
-			const answers: Record<string, { yes: number }> = questions.undone ? { undone: { yes: 0.9 } } : { covers: { yes: 0.9 } };
-			return { answers, inputTokens: 10, cost: 0 };
+		async decide() {
+			if (++decisions === 2) {
+				decisionStarted.resolve();
+				await finishDecision.promise;
+			}
+			return { answers: { undone: { yes: 0.9 } }, inputTokens: 10, cost: 0 };
 		},
 	});
 	// Pure evaluation does not mutate gate state.
@@ -268,23 +261,23 @@ test('evaluateCompletion performs zero state mutations and overlaps with finishR
 	assert.deepEqual(evalOnly, { verdict: true, steps: 2 });
 	assert.equal(gate('par-gate').round, undefined, 'evaluateCompletion never mutates gate(id).round');
 
-	// A pre-launched evaluation runs while the review does: its model call starts before the review ends, not after.
-	// Ordering, not a wall-clock budget, so a slow CI runner cannot fail it.
-	const abort = new AbortController();
-	const before = decideStarts.length;
-	const slowEval = evaluateCompletion('par-gate', pebbleCalls, { ...repo, signal: abort.signal }, pebble());
-	let reviewEnded = 0;
-	const slowReview = new Promise<null>((resolve) =>
-		setTimeout(() => {
-			reviewEnded = performance.now();
-			resolve(null);
-		}, 120),
-	);
-	assert.equal(await slowReview, null);
-	const back = await completionGate('par-gate', pebbleCalls, { ...repo, evaluation: slowEval }, pebble());
+	// Start both as the caller does. Finish review while the completion decision is still blocked.
+	// Assert ordering explicitly so runner speed does not affect the test.
+	noteRequest('par-gate', 'Add durable wait APIs.');
+	startFinishReview('par-gate');
+	const evaluation = evaluateCompletion('par-gate', pebbleCalls, repo, pebble());
+	const missed = await finishReview('par-gate', pebbleCalls, undefined, {
+		patch: async () => {
+			await decisionStarted.promise;
+			return '';
+		},
+	});
+	finishDecision.resolve();
+	assert.equal(missed, null);
+	assert.equal(gate('par-gate').round, undefined);
+	const back = await completionGate('par-gate', pebbleCalls, { ...repo, evaluation }, pebble());
 	assert.ok(back && gate('par-gate').round?.rounds === 1);
-	assert.equal(decideStarts.length, before + 1, 'the gate reuses the pre-launched evaluation instead of judging again');
-	assert.ok(decideStarts[before] < reviewEnded, 'the evaluation started while the review was still running');
+	assert.equal(decisions, 2, 'completionGate reuses the decision started before finishReview');
 
 	// Aborting the pre-launched evaluation leaves gate(id) unmutated.
 	startCompletionGate('par-abort');
@@ -293,5 +286,4 @@ test('evaluateCompletion performs zero state mutations and overlaps with finishR
 	abort2.abort();
 	assert.equal(await completionGate('par-abort', pebbleCalls, { ...repo, evaluation: abortedEval }, pebble()), null);
 	assert.equal(gate('par-abort').round, undefined);
-	assert.ok(decideDelays.length >= 2);
 });

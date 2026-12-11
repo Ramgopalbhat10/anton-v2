@@ -19,6 +19,34 @@ export function outputLinkPath(href: string): string | null {
 
 export const isImagePath = (path: string) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path);
 
+const VIDEO_TYPES = {
+	mp4: 'video/mp4',
+	m4v: 'video/mp4',
+	webm: 'video/webm',
+	mkv: 'video/matroska',
+	ogg: 'video/ogg',
+	ogv: 'video/ogg',
+	mov: 'video/quicktime',
+	qt: 'video/quicktime',
+	'3gp': 'video/3gpp',
+	'3g2': 'video/3gpp2',
+	mpeg: 'video/mpeg',
+	mpg: 'video/mpeg',
+	avi: 'video/x-msvideo',
+	wmv: 'video/x-ms-wmv',
+	asf: 'video/x-ms-asf',
+	flv: 'video/x-flv',
+	mxf: 'video/mxf',
+	// .mts is ambiguous with TypeScript modules; only recognize .m2ts by extension.
+	'm2ts': 'video/mp2t',
+	vob: 'video/mpeg',
+};
+export const VIDEO_PATH = new RegExp(`\\.(${Object.keys(VIDEO_TYPES).join('|')})$`, 'i');
+export function videoContentType(path: string): string | undefined {
+	const extension = VIDEO_PATH.exec(path)?.[1]?.toLowerCase();
+	return extension ? VIDEO_TYPES[extension as keyof typeof VIDEO_TYPES] : undefined;
+}
+
 export function linkTargets(text: string): string[] {
 	return [...text.matchAll(/!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)].map((match) => match[1]);
 }
