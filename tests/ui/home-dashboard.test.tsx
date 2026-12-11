@@ -82,6 +82,17 @@ describe('home: your turn deck', () => {
 		await waitFor(() => expect(front().getAttribute('aria-label')).toBe('Question: Name the invoices table'));
 	});
 
+	it('keeps focus in the deck when a card it was on turns away', async () => {
+		mount([asking, planned]);
+		const deck = await screen.findByRole('region', { name: 'Tasks waiting on you' });
+		const was = front().getAttribute('aria-label');
+		const action = within(front()).getAllByRole('button')[0];
+		action.focus();
+		fireEvent.keyDown(action, { key: 'ArrowRight' });
+		await waitFor(() => expect(front().getAttribute('aria-label')).not.toBe(was));
+		expect(document.activeElement).toBe(deck);
+	});
+
 	it('answers a question in place, then opens the task with the answer on its way', async () => {
 		const router = mount([asking]);
 		await userEvent.click(await screen.findByRole('button', { name: 'Answer' }));
@@ -239,7 +250,34 @@ describe('home: activity and outcomes', () => {
 			],
 			at,
 		);
-		expect(counts).toEqual({ merged: 1, open: 1, finished: 1, running: 1, waiting: 1, failed: 1 });
+		expect(counts).toEqual({ merged: 1, open: 1, finished: 0, running: 1, waiting: 1, failed: 1, idle: 1 });
+	});
+
+	it('counts only resolved tasks as finished; queued and idle ones are not', () => {
+		const at = Date.parse('2026-12-11T12:00:00Z');
+		const recent = '2026-12-01T00:00:00Z';
+		const counts = outcomeCounts(
+			[
+				session({ createdAt: recent, asking: 'Which one?' }),
+				session({ createdAt: recent, asking: 'And this?' }),
+				session({ createdAt: recent, spaceId: 'space_1', threadState: 'queued', brief: 'Add the table' }),
+				session({ createdAt: recent, spaceId: 'space_1', threadState: 'idle' }),
+				session({ createdAt: recent, spaceId: 'space_1', threadState: 'resolved', resolvedAt: recent }),
+				session({ createdAt: recent, resolvedAt: recent, pullRequest: { state: 'closed', checks: null, runs: [] } }),
+			],
+			at,
+		);
+		expect(counts).toEqual({ merged: 0, open: 0, finished: 2, running: 0, waiting: 2, failed: 0, idle: 2 });
+	});
+
+	it('shows the day picked with the arrow keys on screen, not only to screen readers', async () => {
+		mount([asking]);
+		const chart = await screen.findByRole('figure', { name: /Tasks started each day/ });
+		chart.focus();
+		fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+		const region = within(screen.getByRole('region', { name: 'Activity' }));
+		const read = await region.findAllByText(/^\w{3} \d{1,2}: (No tasks|\d+ tasks?)$/);
+		expect(read.some((element) => !element.closest('.sr-only'))).toBe(true);
 	});
 
 	it('draws both cards on Home', async () => {

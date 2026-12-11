@@ -246,9 +246,15 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 			then();
 		}, SETTLE_MS);
 	};
+	// The card focus was on goes inert as it turns away, which would drop focus to the page; the deck holds it instead.
+	const holdFocus = () => {
+		const active = document.activeElement;
+		if (deck.current && active !== deck.current && deck.current.contains(active)) deck.current.focus({ preventScroll: true });
+	};
 	const announce = (session: Session) => setAnnounced(`${LOOK[turnOf(session)].label}: ${session.title}. ${sessions.indexOf(session) + 1} of ${count}.`);
 	const next = () => {
 		if (count < 2 || settling.current) return;
+		holdFocus();
 		setAnswering(null);
 		setSinking(front.id);
 		setFrontId(order[1].id);
@@ -258,6 +264,7 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 	const prev = () => {
 		if (count < 2 || settling.current) return;
 		const back = order[count - 1];
+		holdFocus();
 		setAnswering(null);
 		setLifting(back.id);
 		setFrontId(back.id);

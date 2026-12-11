@@ -73,6 +73,7 @@ const Activity = memo(function Activity({ sessions }: { sessions: Session[] }) {
 	const peak = Math.max(0, ...view.days.map((day) => day.count));
 	const last = view.days.filter((day) => !day.future).length - 1;
 	const current = active === null ? null : view.days[active];
+	const shown = current ?? view.days[last];
 	const delta = view.thisWeek - view.lastWeek;
 	function onKeyDown(event: KeyboardEvent) {
 		const step = { ArrowRight: 7, ArrowLeft: -7, ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -125,6 +126,10 @@ const Activity = memo(function Activity({ sessions }: { sessions: Session[] }) {
 								</span>
 							))}
 						</div>
+						{/* The day under the pointer or the arrow keys, on screen; today until one is picked. The live region below says it aloud. */}
+						<span aria-hidden className={cn('in-num h-4 text-small leading-4', current ? 'text-(--text)' : 'text-(--text-3)')}>
+							{shown ? `${shortDay(shown.key)}: ${tasksWord(shown.count)}` : ''}
+						</span>
 					</div>
 				</div>
 				<div className="flex min-w-0 flex-col gap-2.5">
@@ -151,7 +156,7 @@ const Activity = memo(function Activity({ sessions }: { sessions: Session[] }) {
 	);
 });
 
-export type OutcomeKey = 'merged' | 'open' | 'finished' | 'running' | 'waiting' | 'failed';
+export type OutcomeKey = 'merged' | 'open' | 'finished' | 'running' | 'waiting' | 'failed' | 'idle';
 
 export const OUTCOMES: Array<{ key: OutcomeKey; label: string; color: string }> = [
 	{ key: 'merged', label: 'Merged', color: 'var(--merged)' },
@@ -160,21 +165,26 @@ export const OUTCOMES: Array<{ key: OutcomeKey; label: string; color: string }> 
 	{ key: 'running', label: 'Running', color: 'var(--accent)' },
 	{ key: 'waiting', label: 'Waiting', color: 'var(--warn)' },
 	{ key: 'failed', label: 'Failed', color: 'var(--bad)' },
+	{ key: 'idle', label: 'Idle', color: 'var(--line-strong)' },
 ];
 
-/** Where a task ended up: a failure or a wait first, as its mark shows them, then where its pull request is. */
+/**
+ * Where a task ended up: a failure or a wait first, as its mark shows them, then where its pull request is. Finished is
+ * a resolved task only; one queued for a slot or idle and not resolved is not done, and counts as idle.
+ */
 export function outcomeOf(session: Session): OutcomeKey {
 	if (session.status === 'error') return 'failed';
 	const state = stateOf(session);
 	if (state === 'waiting') return 'waiting';
-	if (session.working || session.status === 'starting') return 'running';
+	if (state === 'working' || session.working || session.status === 'starting') return 'running';
 	if (session.pullRequest?.state === 'merged') return 'merged';
+	if (state === 'resolved' || session.resolvedAt) return 'finished';
 	if (session.pullRequest?.state === 'open' || session.pullRequest?.state === 'draft') return 'open';
-	return 'finished';
+	return 'idle';
 }
 
 export function outcomeCounts(sessions: Session[], now = Date.now(), days = 30): Record<OutcomeKey, number> {
-	const counts: Record<OutcomeKey, number> = { merged: 0, open: 0, finished: 0, running: 0, waiting: 0, failed: 0 };
+	const counts: Record<OutcomeKey, number> = { merged: 0, open: 0, finished: 0, running: 0, waiting: 0, failed: 0, idle: 0 };
 	for (const session of sessions) if (now - new Date(session.createdAt).getTime() < days * DAY) counts[outcomeOf(session)] += 1;
 	return counts;
 }

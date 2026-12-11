@@ -139,7 +139,7 @@ const ComposerCard = memo(function ComposerCard({
 	const queryClient = useQueryClient();
 	const [text, setText] = useState('');
 	const attachments = useAttachments();
-	const { images, addImages } = attachments;
+	const { images, addImages, setNotice } = attachments;
 	const [elements, setElements] = useState<Element[]>([]);
 	const [sending, setSending] = useState<string | null>(null);
 	const inbox = useInbox(sessionId);
@@ -152,7 +152,9 @@ const ComposerCard = memo(function ComposerCard({
 		const handed = items.flatMap((item) => (item.kind === 'text' ? [item.text] : []));
 		if (handed.length) setText((current) => [current.trimEnd(), ...handed].filter(Boolean).join('\n\n'));
 		if (drawn.length) addImages(drawn);
-	}, [inbox, sessionId, addImages]);
+		const notice = items.findLast((item) => item.kind === 'text' && item.notice);
+		if (notice?.kind === 'text' && notice.notice) setNotice(notice.notice);
+	}, [inbox, sessionId, addImages, setNotice]);
 	// Typing to a task whose sandbox is stopped starts it, so it is up when the message is sent; the server decides if it needs one.
 	useSessionWake(sessionId, text.trim().length > 0, isStopped && !working);
 	const blind = images.length > 0 && model !== undefined && !model.vision;

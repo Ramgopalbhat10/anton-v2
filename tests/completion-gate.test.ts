@@ -243,11 +243,13 @@ test('completionGate forwards AbortSignal to the decision model and returns null
 
 test('evaluateCompletion performs zero state mutations and overlaps with finishReview in parallel', async () => {
 	const decideDelays: number[] = [];
+	const decideStarts: number[] = [];
 	providers({
 		name: 'jev',
 		async decide(_state, questions, signal) {
 			if (signal?.aborted) return { answers: {}, inputTokens: 0, cost: 0 };
-			const start = Date.now();
+			const start = performance.now();
+			decideStarts.push(start);
 			await new Promise<void>((resolve) => {
 				const timer = setTimeout(resolve, 120);
 				signal?.addEventListener('abort', () => {
@@ -255,7 +257,7 @@ test('evaluateCompletion performs zero state mutations and overlaps with finishR
 					resolve();
 				}, { once: true });
 			});
-			decideDelays.push(Date.now() - start);
+			decideDelays.push(performance.now() - start);
 			const answers: Record<string, { yes: number }> = questions.undone ? { undone: { yes: 0.9 } } : { covers: { yes: 0.9 } };
 			return { answers, inputTokens: 10, cost: 0 };
 		},
@@ -266,17 +268,23 @@ test('evaluateCompletion performs zero state mutations and overlaps with finishR
 	assert.deepEqual(evalOnly, { verdict: true, steps: 2 });
 	assert.equal(gate('par-gate').round, undefined, 'evaluateCompletion never mutates gate(id).round');
 
-	// Concurrent execution completes in max(T_eval, T_other) (~120ms) rather than sequential sum (~240ms).
+	// A pre-launched evaluation runs while the review does: its model call starts before the review ends, not after.
+	// Ordering, not a wall-clock budget, so a slow CI runner cannot fail it.
 	const abort = new AbortController();
-	const t0 = Date.now();
+	const before = decideStarts.length;
 	const slowEval = evaluateCompletion('par-gate', pebbleCalls, { ...repo, signal: abort.signal }, pebble());
-	const slowReview = new Promise<null>((resolve) => setTimeout(() => resolve(null), 120));
-	const [missed] = await Promise.all([slowReview]);
-	assert.equal(missed, null);
+	let reviewEnded = 0;
+	const slowReview = new Promise<null>((resolve) =>
+		setTimeout(() => {
+			reviewEnded = performance.now();
+			resolve(null);
+		}, 120),
+	);
+	assert.equal(await slowReview, null);
 	const back = await completionGate('par-gate', pebbleCalls, { ...repo, evaluation: slowEval }, pebble());
-	const elapsed = Date.now() - t0;
 	assert.ok(back && gate('par-gate').round?.rounds === 1);
-	assert.ok(elapsed < 220, `expected concurrent max (~120ms), took ${elapsed}ms`);
+	assert.equal(decideStarts.length, before + 1, 'the gate reuses the pre-launched evaluation instead of judging again');
+	assert.ok(decideStarts[before] < reviewEnded, 'the evaluation started while the review was still running');
 
 	// Aborting the pre-launched evaluation leaves gate(id) unmutated.
 	startCompletionGate('par-abort');

@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
 	switchToFallbackModel: vi.fn(async () => ({})),
 	files: vi.fn(async () => ({ source: 'live', at: null, paths: ['src/app.ts'], changes: [] })),
 	settledReply: vi.fn(async (): Promise<{ metadata: Record<string, unknown> | null }> => ({ metadata: null })),
+	wakeSession: vi.fn(async () => undefined),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 // The thread is shown without a router here; a page's link to Artifacts is a plain link to where it goes.
@@ -518,6 +519,20 @@ describe('Thread', () => {
 		const flue = agent([]);
 		show(flue);
 		await waitFor(() => expect(flue.sendMessage).toHaveBeenCalledWith('Start here'));
+	});
+
+	it('puts a handed-over message back in the composer, with why, when it is not accepted', async () => {
+		setPendingPrompt('s1', 'Approved. Build it.');
+		const flue = agent([user('u1', 'Plan the billing page'), assistant('a1', [{ type: 'text', text: 'Here is the plan.' }])], {
+			sendMessage: vi.fn(async () => {
+				throw new Error('The agent is offline');
+			}),
+		});
+		show(flue);
+		await waitFor(() => expect(flue.sendMessage).toHaveBeenCalledWith('Approved. Build it.'));
+		const box = await screen.findByRole('textbox');
+		await waitFor(() => expect(box.textContent).toBe('Approved. Build it.'));
+		expect(await screen.findByText('Not sent: The agent is offline')).toBeTruthy();
 	});
 
 	it('shows the opening prompt, project images, and attached files while handingBrief is in flight, and keeps them until messages arrive', async () => {

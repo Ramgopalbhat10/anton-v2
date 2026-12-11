@@ -3,7 +3,7 @@ import type { ImageAttachment } from '@/lib/attachments';
 import type { PickedElement } from '@/lib/api/workspace';
 
 /** What other panels hand to a task's composer (a picked element, a drawing, text from a page), taken into its draft as it arrives. */
-export type InboxItem = { kind: 'element'; id: string; element: PickedElement } | { kind: 'image'; image: ImageAttachment } | { kind: 'text'; text: string };
+export type InboxItem = { kind: 'element'; id: string; element: PickedElement } | { kind: 'image'; image: ImageAttachment } | { kind: 'text'; text: string; notice?: string };
 
 const inboxes = new Map<string, InboxItem[]>();
 const listeners = new Set<() => void>();
