@@ -225,7 +225,7 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 	const [announced, setAnnounced] = useState('');
 	const deck = useRef<HTMLDivElement>(null);
 	const settling = useRef(false);
-	const drag = useRef<{ x: number; at: number; dx: number; el: HTMLElement } | null>(null);
+	const drag = useRef<{ pointerId: number; x: number; at: number; dx: number; el: HTMLElement } | null>(null);
 	const count = sessions.length;
 	const start = Math.max(0, sessions.findIndex((session) => session.id === frontId));
 	const order = [...sessions.slice(start), ...sessions.slice(0, start)];
@@ -286,26 +286,32 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 	};
 	// A nudge only: the card resists and follows a quarter of the way, then the deck turns as if Next or Previous were pressed.
 	const onPointerDown = (event: PointerEvent) => {
+		if (!event.isPrimary || drag.current) return;
 		const target = event.target as HTMLElement;
 		const card = target.closest<HTMLElement>('.home-deck-card');
 		if (count < 2 || settling.current || !card || card.dataset.pos !== '0' || target.closest('button, a, textarea, input')) return;
-		drag.current = { x: event.clientX, at: performance.now(), dx: 0, el: card };
+		drag.current = { pointerId: event.pointerId, x: event.clientX, at: performance.now(), dx: 0, el: card };
 		card.setPointerCapture(event.pointerId);
 		card.classList.add('is-dragging');
 	};
 	const onPointerMove = (event: PointerEvent) => {
 		const current = drag.current;
-		if (!current) return;
+		if (!current || current.pointerId !== event.pointerId) return;
 		current.dx = event.clientX - current.x;
 		const pull = Math.sign(current.dx) * Math.min(Math.abs(current.dx), 160) * 0.25;
 		current.el.style.transform = `translate3d(${pull}px, 0, 0)`;
 	};
-	const onPointerUp = () => {
+	const clearDrag = (event: PointerEvent) => {
 		const current = drag.current;
-		if (!current) return;
+		if (!current || current.pointerId !== event.pointerId) return;
 		drag.current = null;
 		current.el.classList.remove('is-dragging');
 		current.el.style.transform = '';
+		return current;
+	};
+	const onPointerUp = (event: PointerEvent) => {
+		const current = clearDrag(event);
+		if (!current) return;
 		const speed = Math.abs(current.dx) / Math.max(1, performance.now() - current.at);
 		if (Math.abs(current.dx) > SWIPE_PX || (speed > 0.6 && Math.abs(current.dx) > 12)) {
 			if (current.dx < 0) next();
@@ -347,7 +353,8 @@ export const YourTurnDeck = memo(function YourTurnDeck({ sessions }: { sessions:
 				onPointerDown={onPointerDown}
 				onPointerMove={onPointerMove}
 				onPointerUp={onPointerUp}
-				onPointerCancel={onPointerUp}
+				onPointerCancel={clearDrag}
+				onLostPointerCapture={clearDrag}
 				className="home-deck"
 				style={{ paddingBottom: count > 2 ? 20 : count === 2 ? 10 : 0 }}
 			>

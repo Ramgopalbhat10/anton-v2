@@ -1084,7 +1084,7 @@
 	position: relative;
 	display: grid;
 	outline: none;
-	touch-action: pan-y;
+	touch-action: pan-y pinch-zoom;
 }
 .home-deck-card {
 	grid-area: 1 / 1;
