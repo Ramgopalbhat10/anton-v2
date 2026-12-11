@@ -7,7 +7,8 @@ import { ProjectArt } from '@/components/marks/illustrations';
 import { Caption } from '@/components/kit/instrument';
 import { IconPicker, suggestIcon } from '@/components/marks/project-icon-picker';
 import { SpaceMark } from '@/components/projects/project-sidebar';
-import { activity, ActivityStrip } from '@/components/projects/project-viz';
+import { countKinds, dailyActivity, DaySpark, KIND_LABEL, KINDS, StateSplit } from '@/components/projects/project-viz';
+import { STATE_COLOR } from '@/components/marks/thread-glyph';
 import { AREA } from '@/components/settings/repo-settings';
 import { FIELD } from '@/components/settings/parts';
 import { Btn, EmptyState, Icon, IconBtn, SearchField, Spinner } from '@/components/kit/signal';
@@ -22,7 +23,7 @@ import { stateOf, threadActiveAt, useSpaces, useThreads } from '@/lib/spaces';
 import { cn } from '@/lib/utils';
 
 /** Rows a card keeps room for, so cards in a row line up whatever each holds. */
-const CARD_ROWS = 3;
+const CARD_ROWS = 2;
 
 function ProjectCard({ space }: { space: Space }) {
 	const { threads } = useThreads(space.id);
@@ -32,8 +33,15 @@ function ProjectCard({ space }: { space: Space }) {
 	const now = useNow(false);
 	const repos = space.repos.slice(0, 3);
 	const extra = space.repos.length - repos.length;
+	const kinds = countKinds(threads);
+	const shownKinds = KINDS.filter((kind) => kinds[kind] > 0);
 	return (
-		<div className={cn('in-card relative overflow-hidden transition-shadow duration-(--t) hover:shadow-(--sh-1)', space.state === 'archived' && 'opacity-70')}>
+		<div
+			className={cn(
+				'in-card relative overflow-hidden transition-[box-shadow,translate] duration-(--t) ease-(--ease) hover:shadow-[inset_0_0_0_1px_var(--line-strong),var(--sh-2)] motion-safe:hover:-translate-y-px',
+				space.state === 'archived' && 'opacity-70',
+			)}
+		>
 			<Link to="/projects/$spaceId" params={{ spaceId: space.id }} aria-label={`Open ${space.name}`} className="absolute inset-0 rounded-card outline-none focus-visible:shadow-(--focus)" />
 			<div className="pointer-events-none flex min-w-0 flex-1 flex-col">
 				<div className="flex items-start gap-2.5 px-3.5 pt-3.5">
@@ -70,8 +78,22 @@ function ProjectCard({ space }: { space: Space }) {
 						<span className="text-micro text-(--text-3)">Working</span>
 					</div>
 					<span className="min-w-2 flex-1" />
-					<ActivityStrip bars={activity(threads, now, 14).bars} className="mt-0.5 w-[96px] shrink-0" />
+					<DaySpark bars={dailyActivity(threads, now, 14)} className="shrink-0 self-end" />
 				</div>
+				{threads.length ? (
+					<div className="flex flex-col gap-2 px-3.5 pt-3">
+						<StateSplit threads={threads} height={6} />
+						<div className="flex flex-wrap gap-x-2.5 gap-y-1 text-micro text-(--text-3)">
+							{shownKinds.map((kind) => (
+								<span key={kind} className="inline-flex items-center gap-1">
+									<span aria-hidden className="size-1.5 rounded-mark" style={{ background: kind === 'resolved' ? 'var(--track)' : STATE_COLOR[kind] }} />
+									{KIND_LABEL[kind]}
+									<span className="in-num font-medium text-(--text)">{kinds[kind]}</span>
+								</span>
+							))}
+						</div>
+					</div>
+				) : null}
 				<div className="flex min-h-[22px] flex-wrap items-center gap-1 px-3.5 pt-2.5">
 					{repos.map((repo) => (
 						<span key={repo.id} title={repo.repoFullName} className="inline-flex h-[20px] max-w-[48%] min-w-0 items-center gap-1 rounded-inner px-1.5 text-micro font-medium text-(--text-2) shadow-[inset_0_0_0_1px_var(--line-strong)]">
