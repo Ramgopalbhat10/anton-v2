@@ -83,15 +83,15 @@ const Activity = memo(function Activity({ sessions }: { sessions: Session[] }) {
 		setActive((index) => Math.min(last, Math.max(0, index === null ? last : index + step)));
 	}
 	return (
-		<section aria-label="Activity" className="in-card flex min-w-0 flex-col gap-3 px-4 py-3.5">
+		<section aria-label="Activity" className="in-card @container/activity flex min-w-0 flex-col gap-3 px-4 py-3.5">
 			<div className="flex items-center gap-2">
 				<h2 className="m-0 text-body-lg font-semibold text-(--text)">Activity</h2>
 				<span className="in-num text-small text-(--text-3)">
 					{tasksWord(view.total)} in {WEEKS} weeks
 				</span>
 			</div>
-			<div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-3">
-				<div className="flex gap-2">
+			<div className="flex min-w-0 flex-col gap-3 @min-[23rem]/activity:flex-row @min-[23rem]/activity:gap-5">
+				<div className="flex shrink-0 gap-2">
 					<div aria-hidden className="grid grid-rows-7 gap-[3px] pt-px text-nano leading-3 text-(--text-4)">
 						{WEEKDAYS.map((day, index) => (
 							<span key={day} className="h-3">
@@ -132,18 +132,16 @@ const Activity = memo(function Activity({ sessions }: { sessions: Session[] }) {
 						</span>
 					</div>
 				</div>
-				<div className="flex min-w-0 flex-col gap-2.5">
+				<div className="flex min-w-0 flex-1 flex-col gap-2.5">
 					<div className="flex flex-col">
 						<span className="text-micro text-(--text-3)">This week</span>
-						<span className="in-num text-h2 leading-6 font-semibold tracking-[-0.02em] text-(--text)">
-							{view.thisWeek}{' '}
-							{delta ? (
-								<span className="text-small font-normal tracking-normal text-(--text-3)">
-									{delta > 0 ? '+' : '−'}
-									{Math.abs(delta)} on last week
-								</span>
-							) : null}
-						</span>
+						<span className="in-num text-h2 leading-6 font-semibold tracking-[-0.02em] text-(--text)">{view.thisWeek}</span>
+						{delta ? (
+							<span className="in-num text-small text-(--text-3)">
+								{delta > 0 ? '+' : '−'}
+								{Math.abs(delta)} on last week
+							</span>
+						) : null}
 					</div>
 					{view.busiest ? <Fact label="Busiest day">{view.busiest}</Fact> : null}
 					<Fact label="Longest run">{view.longest ? `${view.longest} ${view.longest === 1 ? 'day' : 'days in a row'}` : 'Not started yet'}</Fact>

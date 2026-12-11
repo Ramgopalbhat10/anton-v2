@@ -3,7 +3,8 @@ import { useSyncExternalStore } from 'react';
 /** When you were last in front of Anton, in any tab: a gap this long opens Home's recap of what happened since. */
 export const AWAY_MS = 6 * 3_600_000;
 const KEY = 'anton.seenAt';
-const TICK_MS = 60_000;
+/** Input marks you as here at most this often per tab; the first input after a gap always marks, so it still opens the recap. */
+const MARK_EVERY_MS = 60_000;
 
 /** The stretch you were away: from the last mark before the gap to the mark that ended it. */
 export type Away = { since: string; until: string };
@@ -54,22 +55,29 @@ export function dismissAway(): void {
 let tracking = false;
 
 /**
- * Keeps the mark current while the page is in front of you. A tab left visible
- * through a laptop's sleep wakes to a late tick, which still sees the gap.
+ * Keeps the mark current while you use the page. Being visible is not being
+ * here: a window left open on a desktop overnight, or behind others, stays
+ * visible, so only input, focus and coming back to the tab mark you as here.
  */
 export function trackPresence(): void {
 	if (tracking || typeof document === 'undefined') return;
 	tracking = true;
 	const here = () => document.visibilityState === 'visible';
-	if (here()) markSeen();
-	document.addEventListener('visibilitychange', () => (here() ? markSeen() : writeSeen(Date.now())));
-	// A tab closed while hidden was last seen when it was hidden; marking it now would erase the gap.
-	window.addEventListener('pagehide', () => {
-		if (here()) writeSeen(Date.now());
+	let marked = 0;
+	const mark = () => {
+		marked = Date.now();
+		markSeen(marked);
+	};
+	const used = () => {
+		if (here() && Date.now() - marked >= MARK_EVERY_MS) mark();
+	};
+	if (here()) mark();
+	// Hiding or closing a tab marks nothing: input already marked when you were last here, and a window
+	// minimised or closed by the system hours after you left would otherwise erase the gap.
+	document.addEventListener('visibilitychange', () => {
+		if (here()) mark();
 	});
-	setInterval(() => {
-		if (here()) markSeen();
-	}, TICK_MS);
+	for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'focus'] as const) window.addEventListener(type, used, { passive: true, capture: true });
 }
 
 function subscribe(listener: () => void) {

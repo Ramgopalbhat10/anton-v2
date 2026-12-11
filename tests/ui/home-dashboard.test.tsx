@@ -174,6 +174,24 @@ describe('home: while you were away', () => {
 		}
 	});
 
+	it('opens the recap when you come back to a window left open and untouched overnight', () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+		try {
+			const night = 1_000_000_000;
+			vi.setSystemTime(night);
+			away.trackPresence();
+			localStorage.setItem('anton.seenAt', String(night));
+			// Eight hours with the window still visible and no one at it.
+			vi.advanceTimersByTime(8 * 3_600_000);
+			expect(away.awayStretch()).toBeNull();
+			expect(localStorage.getItem('anton.seenAt')).toBe(String(night));
+			window.dispatchEvent(new Event('pointermove'));
+			expect(away.awayStretch()).toEqual({ since: new Date(night).toISOString(), until: new Date(night + 8 * 3_600_000).toISOString() });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('sums up the Inbox since you left, and lists a tile’s tasks', async () => {
 		localStorage.setItem('anton.seenAt', String(now.getTime() - 10 * 3_600_000));
 		away.markSeen(now.getTime());
