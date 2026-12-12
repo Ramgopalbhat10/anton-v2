@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectorsView } from '@/lib/api/connectors';
 import type { MailApproval, ToolApproval } from '@/lib/api/notify';
+import { sectionSearch } from '@/components/settings/routes';
 import { renderWithQueries } from './render';
 
 const { api } = vi.hoisted(() => ({
@@ -91,15 +92,14 @@ const slackAccount = (patch: Partial<ConnectorsView['composio']['accounts'][numb
 function open(view: Omit<ConnectorsView, 'composio'> & { composio?: ConnectorsView['composio'] }, at = '/settings/connectors') {
 	api.connectors.mockResolvedValue({ composio: composioView(), ...view });
 	const root = createRootRoute({ component: Outlet });
-	const page = createRoute({ getParentRoute: () => root, path: '/settings/connectors', component: ConnectorsPage });
+	const page = createRoute({ getParentRoute: () => root, path: '/settings/$section', component: ConnectorsPage, validateSearch: sectionSearch });
 	const detail = createRoute({
 		getParentRoute: () => root,
 		path: '/settings/connectors/view',
 		validateSearch: (search: Record<string, unknown>) => search as { c?: string; add?: string },
 		component: ConnectorDetailPage,
 	});
-	const sections = createRoute({ getParentRoute: () => root, path: '/settings/$section', component: () => null });
-	const router = createRouter({ routeTree: root.addChildren([page, detail, sections]), history: createMemoryHistory({ initialEntries: [at] }) });
+	const router = createRouter({ routeTree: root.addChildren([page, detail]), history: createMemoryHistory({ initialEntries: [at] }) });
 	render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
 			<RouterProvider router={router} />
@@ -109,11 +109,12 @@ function open(view: Omit<ConnectorsView, 'composio'> & { composio?: ConnectorsVi
 
 beforeEach(() => {
 	for (const mock of Object.values(api)) mock.mockReset();
+	api.mcpServerTools.mockResolvedValue({ tools: [] });
 	document.body.innerHTML = '';
 });
 
 describe('Settings › Connectors', () => {
-	it('lists your connectors as tiles with their switch, and the rest of the catalog to add', async () => {
+	it('lists your connectors with their switch, and the rest of the catalog to add', async () => {
 		const connected = google({ client: { clientId: 'id-1', fromEnv: false }, email: 'me@example.com', connectedAt: '2026-10-17T08:00:00Z' });
 		api.setMcpServerEnabled.mockResolvedValue({ mcpServers: [{ ...tracker, enabled: false }] });
 		open({ accounts: [connected], mailboxes: [gmail({ canDraft: true, access: { read: true, draft: true, send: true } })], mcpServers: [tracker, linear] });
@@ -132,6 +133,105 @@ describe('Settings › Connectors', () => {
 		fireEvent.change(screen.getByLabelText('Search connectors'), { target: { value: 'sentry' } });
 		expect(within(screen.getByRole('region', { name: 'Add a connector' })).getByRole('link', { name: 'Sentry' })).toBeTruthy();
 		expect(screen.queryByRole('link', { name: 'Notion' })).toBeNull();
+	});
+
+	it('keeps discovery out of Yours and only searches external toolkits in Discover', async () => {
+		open({ accounts: [], mailboxes: [], mcpServers: [tracker], composio: composioView([slackAccount()], true) });
+		const featured = await screen.findByRole('region', { name: 'Featured' });
+		expect(within(featured).getByRole('link', { name: 'Connect Figma' }).getAttribute('href')).toContain('composio%3Afigma');
+		fireEvent.click(screen.getByRole('button', { name: 'Pause suggestions' }));
+		expect(screen.getByRole('button', { name: 'Resume suggestions' })).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Design' }));
+		expect(screen.queryByRole('region', { name: 'Featured' })).toBeNull();
+		expect(screen.getByRole('link', { name: 'Figma' })).toBeTruthy();
+		expect(screen.queryByRole('link', { name: 'Notion' })).toBeNull();
+		fireEvent.click(screen.getByRole('radio', { name: /Yours/ }));
+		await waitFor(() => expect(screen.queryByRole('group', { name: 'Filter by category' })).toBeNull());
+		expect(screen.queryByRole('region', { name: 'Collections' })).toBeNull();
+		expect(screen.queryByRole('region', { name: 'Add a connector' })).toBeNull();
+		fireEvent.change(screen.getByLabelText('Search connectors'), { target: { value: 'tracker' } });
+		expect(screen.getByRole('link', { name: 'tracker' })).toBeTruthy();
+		expect(screen.queryByRole('link', { name: 'Slack' })).toBeNull();
+		expect(api.composioToolkits).not.toHaveBeenCalled();
+	});
+
+	it('uses the actual accounts in a collection, and returns to it after inspecting a connector', async () => {
+		const named = { ...linear, name: 'team_linear' };
+		open({ accounts: [google()], mailboxes: [gmail()], mcpServers: [named] });
+		const collections = await screen.findByRole('region', { name: 'Collections' });
+		for (const name of ['Ship a release', 'Plan the week', 'Review a design', 'Triage bugs']) {
+			expect(within(collections).getByRole('button', { name })).toBeTruthy();
+		}
+		fireEvent.click(within(collections).getByRole('button', { name: 'Ship a release' }));
+		const detail = within(await screen.findByRole('dialog', { name: 'Ship a release' }));
+		expect(detail.getByRole('link', { name: 'GitHub' }).getAttribute('href')).toContain('composio%3Agithub');
+		expect(detail.getByRole('link', { name: 'Vercel' }).getAttribute('href')).toContain('add=vercel');
+		expect(detail.getByRole('switch', { name: 'Use team_linear in tasks' })).toBeTruthy();
+		fireEvent.click(detail.getByRole('link', { name: 'team_linear' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Connectors' }));
+		expect(await screen.findByRole('dialog', { name: 'Ship a release' })).toBeTruthy();
+	});
+
+	it.each([false, true])('uses saved Composio apps instead of offering MCP setup, preferring an existing native connection (MCP: %s)', async (hasMcp) => {
+		const accounts = [
+			slackAccount({ toolkit: 'linear', name: 'Linear', appUrl: 'https://linear.app' }),
+			slackAccount({ toolkit: 'sentry', name: 'Sentry', appUrl: 'https://sentry.io' }),
+		];
+		open({ accounts: [], mailboxes: [], mcpServers: hasMcp ? [linear] : [], composio: composioView(accounts, true) });
+		const featured = await screen.findByRole('region', { name: 'Featured' });
+		expect(within(featured).getByRole('link', { name: 'Manage Sentry' }).getAttribute('href')).toContain('c=composio%3Asentry');
+		expect(within(screen.getByRole('region', { name: 'Add a connector' })).queryByRole('link', { name: 'Linear' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Ship a release' }));
+		const detail = within(await screen.findByRole('dialog', { name: 'Ship a release' }));
+		expect(detail.getByRole('link', { name: 'Linear' }).getAttribute('href')).toContain(hasMcp ? 'c=mcp%3Alinear' : 'c=composio%3Alinear');
+		if (!hasMcp) {
+			api.setComposioEnabled.mockResolvedValue(composioView(accounts, true));
+			fireEvent.click(detail.getByRole('switch', { name: 'Use Linear in tasks' }));
+			await waitFor(() => expect(api.setComposioEnabled).toHaveBeenCalledWith('linear', false));
+		}
+	});
+
+	it.each([
+		{ mcp: false, composio: false, expected: ['add=linear'] },
+		{ mcp: true, composio: false, expected: ['c=mcp%3Alinear', 'add=composio%3Alinear'] },
+		{ mcp: false, composio: true, expected: ['c=composio%3Alinear'] },
+		{ mcp: true, composio: true, expected: ['c=mcp%3Alinear', 'c=composio%3Alinear'] },
+	])('deduplicates Linear search by available setup and saved accounts (MCP: $mcp, Composio: $composio)', async ({ mcp, composio, expected }) => {
+		const accounts = composio ? [slackAccount({ toolkit: 'linear', name: 'Linear', appUrl: 'https://linear.app' })] : [];
+		const hit = { slug: 'linear', name: 'Linear', description: 'Track issues', logo: '', appUrl: 'https://linear.app', categories: ['Project management'], toolsCount: 32, noAuth: false };
+		api.composioToolkits.mockResolvedValue({ toolkits: [hit, { ...hit, slug: 'linear_lite', name: 'Linear Lite' }] });
+		open({ accounts: [], mailboxes: [], mcpServers: mcp ? [linear] : [], composio: composioView(accounts, true) });
+		fireEvent.change(await screen.findByLabelText('Search connectors'), { target: { value: 'linear' } });
+		await screen.findByRole('link', { name: 'Linear Lite' }, { timeout: 3000 });
+		const links = screen.getAllByRole('link', { name: 'Linear' }).map((link) => link.getAttribute('href')?.split('?')[1]);
+		expect(links.sort()).toEqual(expected.sort());
+	});
+
+	it('copies the suggested task without signing in or enabling the suggested apps', async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+		try {
+			open({ accounts: [google()], mailboxes: [gmail()], mcpServers: [] });
+			fireEvent.click(await screen.findByRole('button', { name: 'Plan the week' }));
+			const detail = within(await screen.findByRole('dialog', { name: 'Plan the week' }));
+			expect(detail.getByRole('link', { name: 'Gmail' }).getAttribute('href')).toContain('add=gmail');
+			fireEvent.click(detail.getByRole('button', { name: 'Copy prompt' }));
+			expect(await detail.findByText('Copied')).toBeTruthy();
+			expect(writeText).toHaveBeenCalledWith(detail.getByText(/upcoming meetings/).textContent);
+			expect(api.connectMailbox).not.toHaveBeenCalled();
+			expect(api.addMcpServer).not.toHaveBeenCalled();
+			expect(api.addComposioAccount).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('calls out accounts that need sign-in and never routes them back through the add flow', async () => {
+		open({ accounts: [], mailboxes: [], mcpServers: [], composio: composioView([slackAccount({ status: 'failed' })], true) });
+		const attention = within(await screen.findByRole('region', { name: 'Needs attention' }));
+		expect(attention.getByText('Needs sign-in')).toBeTruthy();
+		expect(attention.getByRole('link', { name: 'Slack' }).getAttribute('href')).toContain('c=composio%3Aslack');
+		expect(attention.queryByRole('switch')).toBeNull();
 	});
 
 	it('walks through the one-time Google client, with the redirect address to paste', async () => {
@@ -457,7 +557,7 @@ describe('An email the agent asks to send', () => {
 });
 
 describe('Apps connected through Composio', () => {
-	it('lists an added app as a tile with its switch, marked by its own address', async () => {
+	it('lists an added app with its switch, marked by its own address', async () => {
 		open({ accounts: [], mailboxes: [], mcpServers: [], composio: composioView([slackAccount()], true) });
 		const yours = await screen.findByRole('region', { name: 'Your connectors' });
 		expect(within(yours).getByRole('link', { name: 'Slack' })).toBeTruthy();

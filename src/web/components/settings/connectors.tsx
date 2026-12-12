@@ -1,175 +1,168 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useCanGoBack, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, Plus } from '@/lib/icons';
 import { type ReactNode, useEffect, useState } from 'react';
-import { GMAIL, type Mark, MarkTile, MCP, useComposioMark, useServerMark } from '@/components/marks/brand-marks';
-import { Btn, EmptyState, Icon, SearchField, Spinner } from '@/components/kit/signal';
+import { Segmented, SegmentedItem } from '@/components/kit/instrument';
+import { Btn, EmptyState, Icon, InfoTip, SearchField, Spinner } from '@/components/kit/signal';
+import { GMAIL, imageMark, MCP, serverMark, useBrands } from '@/components/marks/brand-marks';
 import { api } from '@/lib/api';
+import type { ComposioToolkitHit, ConnectorsView } from '@/lib/api/connectors';
 import { type CatalogEntry, catalogEntryFor, composioEntryFor, COMPOSIO_CATALOG, GMAIL_ENTRY, MCP_CATALOG } from '@/lib/connector-catalog';
 import { type ConnectorItem, connectorItems, connectorKey } from '@/lib/connectors';
-import { cn } from '@/lib/utils';
-import { PageHeading } from './parts';
-import { hostOf, OnSwitch, type Opened, Returned, StateBadge, useConnectors } from './connector-parts';
+import { ConnectorCollections } from './connector-collections';
+import { ConnectorFilters, Featured, type MarketApp, MarketSection } from './connector-market';
+import { type Opened, Returned, useConnectors } from './connector-parts';
 import { MailboxDetail } from './connector-mailbox';
 import { CustomServer, OfferedServer, ServerDetail } from './connector-mcp';
 import { ComposioDetail, entryForToolkit, OfferedComposio, OfferedComposioLookup } from './connector-composio';
 
-function useItemMark(item: ConnectorItem | null): Mark {
-	const composio = item?.kind === 'composio' ? item.account : undefined;
-	const composioUrl = composio ? composio.appUrl || composioEntryFor(composio.toolkit)?.url || '' : '';
-	const url = item?.kind === 'mcp' ? item.server.url : composio ? composioUrl : '';
-	const mark = useComposioMark(composio?.logo || undefined, url, composio?.name ?? '');
-	return item?.kind === 'mailbox' ? GMAIL : mark;
+function catalogEntry(item: ConnectorItem, entries: CatalogEntry[]) {
+	switch (item.kind) {
+		case 'mailbox': return GMAIL_ENTRY;
+		case 'mcp': return catalogEntryFor(item.server.url);
+		case 'composio': return entries.find((entry) => entry.id === item.account.toolkit);
+	}
 }
 
-function Tile({ open, mark, title, mono, by, tagline, corner }: { open: Opened; mark: Mark; title: string; mono?: boolean; by: string; tagline: string; corner: ReactNode }) {
-	return (
-		<div className="in-card group relative flex-row items-start gap-3 p-3.5 transition-colors duration-(--t-fast) hover:border-(--line-strong)">
-			<MarkTile mark={mark} size={40} className="rounded-control" />
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<Link
-					to="/settings/connectors/view"
-					search={open}
-					className={cn(
-						'truncate text-body-lg font-medium text-(--text) outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:shadow-(--focus)',
-						mono && 'text-body',
-					)}
-				>
-					{title}
-				</Link>
-				<p className="m-0 line-clamp-2 text-small leading-[17px] text-pretty text-(--text-3)">{tagline}</p>
-				<span className="text-micro text-(--text-4)">by {by}</span>
-			</div>
-			<div className="relative z-10 flex shrink-0 items-center">{corner}</div>
-		</div>
+function categoryFor(entry: CatalogEntry | undefined, item?: ConnectorItem) {
+	if (['googledrive', 'dropbox', 'box'].includes(entry?.id ?? '')) return 'Files';
+	const category = entry?.category ?? (item?.kind === 'composio' ? item.account.category : '');
+	switch (category) {
+		case 'Developer tools': case 'Monitoring': case 'Databases': case 'Hosting': return 'Development';
+		case 'Project management': case 'Docs and notes': return 'Productivity';
+		case 'Email': return 'Communication';
+		case 'CRM': case 'Payments': case 'Commerce': case 'Support': return 'Business';
+		case 'Social': return 'Media';
+		default: return category;
+	}
+}
+
+function useMarketApps(view: ConnectorsView | undefined, hits: ComposioToolkitHit[]) {
+	const brands = useBrands();
+	function app(entry?: CatalogEntry, item?: ConnectorItem): MarketApp {
+		const account = item?.kind === 'composio' ? item.account : undefined;
+		const url = item?.kind === 'mcp' ? item.server.url : account?.appUrl || entry?.url || '';
+		const logo = account?.logo || entry?.logo;
+		const mark = entry === GMAIL_ENTRY ? GMAIL : serverMark(url, brands);
+		const name = item?.kind === 'mcp' && entry?.id !== item.name ? item.name : entry?.name ?? item?.name ?? 'Custom MCP server';
+		const tagline = item?.kind === 'mailbox' ? item.account.email : account?.description;
+		const add = !entry ? 'custom' : entry === GMAIL_ENTRY || MCP_CATALOG.includes(entry) ? entry.id : connectorKey.composio(entry.id);
+		return {
+			key: item?.key ?? add,
+			open: item ? { c: item.key } : { add },
+			item, entry, name,
+			tagline: tagline || entry?.tagline || url || (item ? 'Composio' : 'Connect a remote server by HTTPS with OAuth or a token.'),
+			category: categoryFor(entry, item),
+			mark: mark === MCP && logo ? imageMark(name, logo) : mark,
+		};
+	}
+	const entries = [...MCP_CATALOG, ...COMPOSIO_CATALOG];
+	if (view?.mailboxes.some((mailbox) => mailbox.id === 'gmail')) entries.push(GMAIL_ENTRY);
+	const saved = connectorItems(view).map((item) => app(catalogEntry(item, entries), item));
+	// Composio can also supply native catalog apps. Prefer the native connection when both exist, but keep both in Yours.
+	const catalog = entries.map((entry) =>
+		saved.find((candidate) => candidate.entry === entry && candidate.item?.kind !== 'composio')
+		?? saved.find((candidate) => candidate.key === connectorKey.composio(entry.id))
+		?? app(entry),
 	);
+	const byId = new Map(entries.map((entry, index) => [entry.id, catalog[index]]));
+	const connected = new Set(view?.composio.accounts.map((account) => account.toolkit));
+	// A saved native account replaces its setup link, leaving room for the Composio alternative in search.
+	const extra = hits.filter((hit) => !connected.has(hit.slug) && !byId.get(hit.slug)?.open.add).map((hit) => app(entryForToolkit(hit)));
+	return { saved, catalog, byId, extra, custom: app() };
 }
 
-const AddCorner = () => (
-	<span aria-hidden className="inline-flex size-7 items-center justify-center text-(--text-3) group-hover:text-(--text)">
-		<Icon icon={Plus} size={16} />
-	</span>
-);
-
-function ConnectedTile({ item }: { item: ConnectorItem }) {
-	const mark = useItemMark(item);
-	const entry = item.kind === 'mailbox' ? GMAIL_ENTRY : item.kind === 'composio' ? composioEntryFor(item.account.toolkit) : catalogEntryFor(item.server.url);
-	const name = item.kind === 'composio' ? item.account.name : item.name;
-	return (
-		<Tile
-			open={{ c: item.key }}
-			mark={mark}
-			title={entry && (item.kind !== 'mcp' || entry.id === item.name) ? entry.name : name}
-			mono={item.kind === 'mcp' && entry?.id !== item.name}
-			by={entry?.by ?? (item.kind === 'mcp' ? hostOf(item.server.url) : 'Composio')}
-			tagline={item.kind === 'mailbox' ? (item.account.email ?? entry?.tagline ?? '') : item.kind === 'composio' ? (item.account.description || entry?.tagline || '') : (entry?.tagline ?? item.server.url)}
-			corner={item.state === 'needs-sign-in' ? <StateBadge state={item.state} /> : <OnSwitch item={item} />}
-		/>
-	);
-}
-
-function OfferedTile({ entry }: { entry: CatalogEntry }) {
-	const mark = useServerMark(entry.url ?? '');
-	return <Tile open={{ add: entry.id }} mark={entry.url ? mark : GMAIL} title={entry.name} by={entry.by} tagline={entry.tagline} corner={<AddCorner />} />;
-}
-
-function OfferedComposioTile({ entry }: { entry: CatalogEntry }) {
-	const mark = useComposioMark(entry.logo, entry.url ?? '', entry.name);
-	return <Tile open={{ add: `composio:${entry.id}` }} mark={mark} title={entry.name} by={entry.by} tagline={entry.tagline} corner={<AddCorner />} />;
-}
-
-const matches = (words: string, ...texts: string[]) => !words || texts.some((text) => text.toLowerCase().includes(words));
+const popular = ['slack', 'notion', 'googledrive', 'vercel', 'googlecalendar', 'supabase'];
 
 export function ConnectorsPage() {
 	const connectors = useConnectors();
 	const navigate = useNavigate();
-	const returned = useSearch({ strict: false }) as Opened;
-	const [query, setQuery] = useState('');
+	const search = useSearch({ strict: false });
+	const yours = search.tab === 'installed';
+	const [query, setQuery] = useState(search.q ?? '');
+	const [category, setCategory] = useState('All');
 	const words = query.trim().toLowerCase();
-	// The same box searches Composio's whole catalog, a beat behind the keystrokes.
+	const update = (installed: boolean, q: string) => {
+		setQuery(q);
+		if (installed !== yours || !q) setCategory('All');
+		void navigate({
+			to: '/settings/$section', params: { section: 'connectors' }, replace: true,
+			search: { ...search, tab: installed ? 'installed' : 'discover', q: q || undefined, collection: undefined },
+		});
+	};
+	const view = connectors.data;
 	const [live, setLive] = useState('');
 	useEffect(() => {
-		const timer = setTimeout(() => setLive(query.trim()), 300);
+		const timer = setTimeout(() => setLive(words), 300);
 		return () => clearTimeout(timer);
-	}, [query]);
-	const composioConfigured = Boolean(connectors.data?.composio.configured);
+	}, [words]);
+	const remote = !yours && Boolean(view?.composio.configured) && words.length >= 2;
 	const found = useQuery({
 		queryKey: ['composio-toolkits', live],
 		queryFn: () => api.composioToolkits(live),
-		enabled: composioConfigured && live.length >= 2,
+		enabled: remote && live === words,
 		staleTime: 60_000,
-		placeholderData: keepPreviousData,
 	});
-	const items = connectorItems(connectors.data);
-	const added = new Set(connectors.data?.mcpServers.map((server) => (URL.canParse(server.url) ? new URL(server.url).origin : server.url)));
-	const composioAdded = new Set(connectors.data?.composio.accounts.map((account) => account.toolkit));
-	const offeredStatic = [
-		...(connectors.data?.mailboxes.some((mailbox) => !items.some((item) => item.kind === 'mailbox' && item.mailbox.id === mailbox.id)) ? [GMAIL_ENTRY] : []),
-		...MCP_CATALOG.filter((entry) => entry.url && !added.has(new URL(entry.url).origin)),
-		...COMPOSIO_CATALOG.filter((entry) => !composioAdded.has(entry.id)),
-	].filter((entry) => matches(words, entry.name, entry.tagline, entry.category));
-	// Composio's own matches join the offered list; an app already offered, under any connector, stays single.
-	const offered = [
-		...offeredStatic,
-		...(found.data?.toolkits ?? [])
-			.filter((hit) => !composioAdded.has(hit.slug) && !offeredStatic.some((entry) => entry.id === hit.slug))
-			.map(entryForToolkit),
-	];
-	const yours = items.filter((item) => matches(words, item.name, item.kind === 'mcp' ? item.server.url : item.kind === 'composio' ? item.account.toolkit : 'gmail email'));
+	const hits = remote && live === words ? (found.data?.toolkits ?? []) : [];
+	const { saved, catalog, byId, extra, custom } = useMarketApps(view, hits);
+	const matches = (app: MarketApp) => {
+		if (category !== 'All' && category !== app.category) return false;
+		const { entry, item } = app;
+		if (!words || hits.some((hit) => hit.slug === entry?.id)) return true;
+		const address = item?.kind === 'mcp' ? item.server.url : item?.kind === 'composio' ? item.account.toolkit : '';
+		return [app.name, app.tagline, app.category, entry?.name, entry?.category, entry?.id, address]
+			.some((value) => value?.toLowerCase().includes(words));
+	};
+	const discover = !yours && !words && category === 'All';
+	const installed = saved.filter(matches);
+	const attention = discover ? installed.filter((app) => app.item?.state === 'needs-sign-in') : [];
+	const featured = discover ? catalog.filter((app) => app.entry?.id === 'sentry' || app.entry?.id === 'figma') : [];
+	const available = yours ? [] : [...catalog, ...extra, custom].filter((app) => !app.item && !featured.includes(app) && matches(app));
+	const picks = discover ? available.filter((app) => popular.includes(app.entry?.id ?? '')) : [];
+	const pending = remote && (live !== words || found.isFetching);
+	const empty = !available.length && !installed.length && !pending && !(remote && found.isError);
 	return (
 		<>
-			<PageHeading
-				title="Connectors"
-				info="Sign-ins and tokens stay on Anton's server and never reach a sandbox or the model. A connector that is on is offered to every task, but its tools load only when a task looks them up, so the agent's prompt and its cache stay the same whichever are on."
-				actions={
-					<div className="flex items-center gap-2">
-						<SearchField value={query} onChange={setQuery} placeholder="Search connectors" className="w-[200px]" />
-						<Btn size="sm" icon={Plus} onClick={() => void navigate({ to: '/settings/connectors/view', search: { add: 'custom' } })}>
-							Add custom
-						</Btn>
-					</div>
-				}
-			>
-				Connect your tools once here, then turn each on or off from the + menu in any composer. Tools load only when a task uses them.
-			</PageHeading>
-			<Returned search={returned} />
-			{connectors.isError ? <p className="m-0 text-small text-(--bad)">{connectors.error.message}</p> : null}
-			{!connectors.data && !connectors.isError ? <Spinner size={12} /> : null}
-			{connectors.data && yours.length ? (
-				<section className="flex flex-col gap-2.5" aria-label="Your connectors">
-					<SectionTitle count={yours.length}>Yours</SectionTitle>
-					<div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-						{yours.map((item) => (
-							<ConnectedTile key={item.key} item={item} />
-						))}
-					</div>
-				</section>
-			) : null}
-			{connectors.data ? (
-				<section className="flex flex-col gap-2.5" aria-label="Add a connector">
-					<SectionTitle count={offered.length + 1}>{yours.length ? 'Add more' : 'Add a connector'}</SectionTitle>
-					<div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-						{offered.map((entry) =>
-							entry === GMAIL_ENTRY || MCP_CATALOG.includes(entry) ? (
-								<OfferedTile key={entry.id} entry={entry} />
-							) : (
-								<OfferedComposioTile key={entry.id} entry={entry} />
-							),
-						)}
-						<Tile open={{ add: 'custom' }} mark={MCP} title="Custom MCP server" by="you" tagline="Any remote MCP server by its https address, with OAuth sign-in or a token." corner={<AddCorner />} />
-					</div>
-				</section>
-			) : null}
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<h1 className="m-0 flex items-center gap-1.5 text-h2 font-semibold tracking-tight @sm/settings:text-h1">
+					Connectors
+					<InfoTip label="About Connectors">Turn connectors on or off for every task here or from the + menu in any composer. Tools load on demand. Sign-ins and tokens stay on Anton’s server, never in a sandbox or the model.</InfoTip>
+				</h1>
+				<Segmented role="radiogroup" label="Connector view" className="rounded-full p-1">
+					<SegmentedItem role="radio" className="rounded-full @sm/settings:px-4" on={!yours} onClick={() => update(false, '')}>Discover</SegmentedItem>
+					<SegmentedItem role="radio" className="rounded-full @sm/settings:px-4" on={yours} onClick={() => update(true, '')}>
+						Yours <span className="in-num hidden rounded-full bg-(--bg-hover) px-1.5 text-micro @sm/settings:inline">{saved.length}</span>
+					</SegmentedItem>
+				</Segmented>
+				<div className="flex w-full min-w-0 items-center gap-2 @2xl/settings:w-auto">
+					<SearchField value={query} onChange={(q) => update(yours, q)} placeholder="Search connectors" className="h-8 flex-1 rounded-full px-3 @2xl/settings:w-48 @2xl/settings:flex-none" />
+					<Btn className="h-8 rounded-full" icon={Plus} onClick={() => void navigate({ to: '/settings/connectors/view', search: custom.open })}>Add custom</Btn>
+				</div>
+			</header>
+			<Returned search={search} />
+			{connectors.isError && <p role="alert" className="text-small text-(--bad)">{connectors.error.message}</p>}
+			{connectors.isPending && <Spinner size={12} />}
+			{view && <>
+				{!yours && <ConnectorFilters apps={catalog} searching={!!words} category={category} onCategory={setCategory} />}
+				<MarketSection title="Needs attention" apps={attention} />
+				{discover && <>
+					<Featured apps={featured} />
+					<ConnectorCollections apps={byId} />
+				</>}
+				<MarketSection title="Your connectors" apps={installed.filter((app) => !attention.includes(app))} />
+				{available.length > 0 && <section aria-label="Add a connector" className="flex flex-col gap-6">
+					<MarketSection title="Popular connectors" apps={picks} />
+					<MarketSection title={words ? 'Search results' : discover ? 'More to explore' : category} apps={available.filter((app) => !picks.includes(app))} />
+				</section>}
+				{pending && <Spinner size={12} />}
+				{remote && !pending && found.isError && <p role="alert" className="text-small text-(--bad)">{found.error.message}</p>}
+				{empty && (
+					<EmptyState title={yours && !saved.length ? 'No connectors yet' : 'No matching connectors'}>
+						<Btn onClick={() => update(false, '')}>Discover connectors</Btn>
+					</EmptyState>
+				)}
+			</>}
 		</>
-	);
-}
-
-function SectionTitle({ count, children }: { count: number; children: ReactNode }) {
-	return (
-		<h2 className="m-0 flex items-center gap-2 text-body-lg font-semibold">
-			{children}
-			<span className="in-num rounded-control bg-(--bg-active) px-1.5 text-micro font-normal text-(--text-3)">{count}</span>
-		</h2>
 	);
 }
 
