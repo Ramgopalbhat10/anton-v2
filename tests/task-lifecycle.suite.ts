@@ -851,13 +851,15 @@ test('spend this month breaks down by repository and model, and outlives a delet
 	await addSessionUsage(session.id, { inputTokens: 100, outputTokens: 50, cost: 0.3 });
 	await addSessionUsage(session.id, { inputTokens: 10, outputTokens: 5, cost: 0.2 });
 	await sessions.deleteSession(session.id);
-	const view = await usageView();
+	const now = new Date();
+	const view = await usageView(now);
+	assert.equal(view.through, dayKey(now));
 	const repo = view.byRepo.find((row) => row.key === 'acme/breakdown');
 	assert.equal(repo?.tokens, 165);
 	assert.ok(Math.abs((repo?.cost ?? 0) - 0.5) < 1e-9);
 	assert.ok(view.byModel.some((row) => row.key === 'openrouter/plain/no-reasoning' && Math.abs(row.cost - 0.5) < 1e-9));
 	assert.ok(view.month >= view.today && view.today >= 0.5);
-	const today = view.daily.filter((row) => row.day === dayKey(new Date()) && row.model === 'openrouter/plain/no-reasoning');
+	const today = view.daily.filter((row) => row.day === view.through && row.model === 'openrouter/plain/no-reasoning');
 	assert.equal(today.length, 1, 'one row per day and model');
 	assert.ok(Math.abs(today[0].cost - 0.5) < 1e-9);
 	assert.equal(today[0].tokens, 165);

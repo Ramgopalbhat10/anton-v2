@@ -13,10 +13,29 @@ type ModelName = (id: string | null) => string;
 type Series = { name: string; values: number[]; total: number };
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
+function historyDays(usage: UsageView) {
+	// Parse at local noon: a bare ISO date is UTC midnight and can land on the previous day.
+	if (usage.through) return lastDays(30, new Date(`${usage.through}T12:00:00`));
+	// Older snapshots have no window end. Shift the browser window only if it excludes returned rows.
+	const days = lastDays(30);
+	const keys = [...usage.daily, ...(usage.plans ?? []).flatMap((plan) => plan.daily)].map((row) => row.day).sort();
+	const latest = keys.at(-1);
+	if (latest && latest > days[29]) return lastDays(30, new Date(`${latest}T12:00:00`));
+	if (keys[0] < days[0]) {
+		const end = new Date(`${keys[0]}T12:00:00`);
+		end.setDate(end.getDate() + 29);
+		return lastDays(30, end);
+	}
+	return days;
+}
+
 /** Keep quiet days in the same column across plans and both metrics. */
 function modelHistory(days: string[], entries: { day: string; name: string; value: number }[]) {
 	const models = new Map<string, Series>();
+	let total = 0;
 	for (const { day, name, value } of entries) {
+		// The server selects the rows to count. The date axis only determines where to plot them.
+		total += value;
 		const index = days.indexOf(day);
 		if (index < 0 || value <= 0) continue;
 		const series = models.get(name) ?? { name, values: Array(days.length).fill(0), total: 0 };
@@ -32,7 +51,7 @@ function modelHistory(days: string[], entries: { day: string; name: string; valu
 		series.push({ name: 'Other models', values, total: sum(values) });
 	}
 	const totals = days.map((_, i) => sum(series.map((row) => row.values[i])));
-	return { series, totals, peak: Math.max(...totals) };
+	return { series, totals, total, peak: Math.max(...totals) };
 }
 
 /** One tab stop per timeline. A tap keeps the reading in place until focus moves. */
@@ -208,7 +227,7 @@ function Plans({ plans, days, modelName }: { plans: PlanUsage[]; days: string[];
 function Daily({ usage, days, modelName, cap }: { usage: UsageView; days: string[]; modelName: ModelName; cap: number | null }) {
 	const [metric, setMetric] = useState<'tokens' | 'spend'>('tokens');
 	const { index, props } = useDayCursor(days);
-	const { series, totals, peak } = useMemo(
+	const { series, totals, total, peak } = useMemo(
 		() =>
 			modelHistory(
 				days,
@@ -218,7 +237,6 @@ function Daily({ usage, days, modelName, cap }: { usage: UsageView; days: string
 	);
 	const colors = useMemo(() => modelPalette(usage.byModel, modelName, series.map((row) => row.name)), [usage.byModel, modelName, series]);
 	const format = metric === 'tokens' ? tokens : dollars;
-	const total = sum(totals);
 	const busiest = totals.indexOf(peak);
 	// A distant spending cap would flatten the entire chart.
 	const limit = metric === 'spend' && cap && peak >= cap * 0.4 ? cap : null;
@@ -332,7 +350,7 @@ function Daily({ usage, days, modelName, cap }: { usage: UsageView; days: string
 }
 
 export function UsageHistory({ usage, cap, modelName }: { usage: UsageView; cap: number | null; modelName: ModelName }) {
-	const days = lastDays(30);
+	const days = useMemo(() => historyDays(usage), [usage]);
 	const plans = usage.plans?.filter((plan) => plan.connected || plan.tokens.month > 0);
 	return (
 		<>

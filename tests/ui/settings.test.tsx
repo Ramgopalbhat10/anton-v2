@@ -158,6 +158,58 @@ describe('Settings', () => {
 		expect(screen.getByText('Nothing spent in 30 days')).toBeTruthy();
 	});
 
+	it('keeps the server’s last day visible when the browser is still on the previous date', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			// 2026-12-12T02:00Z in Los Angeles. Cached responses have no explicit window end.
+			vi.setSystemTime(new Date(2026, 11, 11, 18));
+			api.usage.mockResolvedValueOnce({
+				since: '2026-12-01T00:00:00Z', today: 1, month: 1, byRepo: [], byModel: [],
+				daily: [{ day: '2026-12-12', model: 'Paid', tokens: 600, cost: 1 }],
+			});
+			open('/settings/usage');
+			await screen.findByRole('radio', { name: 'Spend' });
+			expect(screen.queryByText('No model calls in 30 days')).toBeNull();
+			expect(screen.getByText(/^600 tokens in 30 days/)).toBeTruthy();
+			const chart = screen.getByRole('figure', { name: /Tokens per day/ });
+			fireEvent.keyDown(chart, { key: 'End' });
+			expect(screen.getByLabelText('600')).toBeTruthy();
+			fireEvent.click(screen.getByRole('radio', { name: 'Spend' }));
+			expect(screen.getByText(/^\$1\.00 in 30 days/)).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([true, false])('keeps both timelines aligned when the browser is a day ahead (server end supplied: %s)', async (hasEnd) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(new Date(2026, 11, 13, 1));
+			const daily = [{ day: '2026-12-11', model: 'Alpha', tokens: 200 }];
+			// Older cached responses can only indicate the boundary with an active first or last day.
+			if (!hasEnd) daily.unshift({ day: '2026-11-13', model: 'Alpha', tokens: 400 });
+			api.usage.mockResolvedValueOnce({
+				since: '2026-12-01T00:00:00Z', through: hasEnd ? '2026-12-12' : undefined, today: 0, month: 0, byRepo: [], byModel: [],
+				daily: daily.map((row) => ({ ...row, cost: 0 })),
+				plans: [{ id: 'chatgpt', gateway: 'openai', name: 'ChatGPT', connected: true, tokens: { today: 0, week: 200, month: 200 },
+					calls: 1, apiValue: null, limitHitAt: null, usagePage: null, daily }],
+			});
+			open('/settings/usage');
+			const chart = await screen.findByRole('figure', { name: /Tokens per day/ });
+			expect(screen.getByText(hasEnd ? /^200 tokens in 30 days/ : /^600 tokens in 30 days/)).toBeTruthy();
+			fireEvent.keyDown(chart, { key: 'End' });
+			fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+			expect(screen.getByText(shortDay('2026-12-11'))).toBeTruthy();
+			const plan = screen.getByRole('figure', { name: /Tokens on the ChatGPT plan/ });
+			fireEvent.focus(plan);
+			expect(within(plan).getByText('0 tokens')).toBeTruthy();
+			fireEvent.keyDown(plan, { key: 'ArrowLeft' });
+			expect(within(plan).getByText('200 tokens')).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('inspects the peak and quiet days and ranks the spending series independently of tokens', async () => {
 		const [yesterday, today] = lastDays(2);
 		api.usage.mockResolvedValueOnce({
