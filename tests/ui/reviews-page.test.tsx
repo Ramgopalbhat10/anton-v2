@@ -246,6 +246,48 @@ describe('Reviews', () => {
 		expect(await screen.findByText('Saved.')).toBeTruthy();
 	});
 
+	it.each([12, 0])('keeps March 2 in a rolling week across spring-forward (%i reviews that day)', async (reviews) => {
+		// Seven elapsed days ending Mar 9 at 00:30 PDT begin Mar 1 at 23:30 PST.
+		const repo = 'acme/billing';
+		const row = {
+			reviews: 2 + reviews, cost: 1 + reviews / 2, findings: 3, fixed: 3, invalid: 0, open: 0, precision: 1,
+			costPerReview: 0.5, costPerFixed: (1 + reviews / 2) / 3, pulls: 1, merged: 0, mergeHours: null,
+		};
+		api.reviewInsights.mockResolvedValue({
+			days: 7, since: '2026-03-02T07:30:00Z', through: '2026-03-09',
+			total: { key: 'All', ...row }, byRepo: [{ key: repo, ...row }], byReviewer: [{ key: 'unknown', ...row }],
+			shadow: { verdicts: 0, wouldApprove: 0, mergedAsIs: 0, changedAfter: 0, heldBack: 0 },
+			daily: [
+				{ day: '2026-03-01', repo, reviews: 2, cost: 1 },
+				...(reviews ? [{ day: '2026-03-02', repo, reviews, cost: reviews / 2 }] : []),
+			],
+			outcomes: [{ day: reviews ? '2026-03-02' : '2026-03-01', status: 'fixed', count: 3 }],
+			bySeverity: [{ severity: 'high', fixed: 3, invalid: 0, open: 0 }], mergeHours: [],
+		});
+		setup();
+		fireEvent.click(await screen.findByRole('button', { name: 'Review insights' }));
+		fireEvent.click(await screen.findByRole('radio', { name: '7 days' }));
+		const overview = within(await screen.findByRole('region', { name: 'Overview' }));
+		function secondDay() {
+			const chart = overview.getByRole('figure');
+			fireEvent.keyDown(chart, { key: 'Home' });
+			fireEvent.keyDown(chart, { key: 'ArrowRight' });
+			return chart;
+		}
+		const chart = secondDay();
+		expect(overview.getByText('Mar 2')).toBeTruthy();
+		expect(overview.getByLabelText(String(reviews))).toBeTruthy();
+		fireEvent.keyDown(chart, { key: 'End' });
+		fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+		expect(overview.getByText('7-day avg').textContent).toContain(reviews ? '1.7' : '0');
+		fireEvent.click(overview.getByRole('button', { name: /Spent/ }));
+		secondDay();
+		expect(overview.getByLabelText(reviews ? '$6.00' : '$0')).toBeTruthy();
+		fireEvent.click(overview.getByRole('button', { name: /Precision: show findings by day/ }));
+		secondDay();
+		expect(overview.getByLabelText(reviews ? '3' : '0')).toBeTruthy();
+	});
+
 	it('shows what reviews cost and how often their findings hold, and how shadow approval did', async () => {
 		const row = (key: string) => ({ key, reviews: 4, cost: 1.2, findings: 6, fixed: 3, invalid: 1, open: 2, precision: 0.75, costPerReview: 0.3, costPerFixed: 0.4, pulls: 3, merged: 2, mergeHours: 30 });
 		api.reviewInsights.mockResolvedValue({

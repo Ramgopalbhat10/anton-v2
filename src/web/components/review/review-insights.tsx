@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronLeft, Rows3, Scale, Table2, Target } from '@/lib/icons';
 import { useId, useState } from 'react';
-import { ArcDial, lastDays } from '@/components/kit/charts';
+import { ArcDial, dayKey, lastDays } from '@/components/kit/charts';
 import { DailyTrend } from '@/components/kit/daily-trend';
 import { Caption, Card, CardFooter, CardSection, Segmented, SegmentedItem, SplitBar } from '@/components/kit/instrument';
 import { cn } from '@/lib/utils';
@@ -72,9 +72,12 @@ type Detail = 'precision' | 'reviews' | 'spent' | 'perFix' | 'merge';
 // The API uses a rolling period, which can include a partial day at each end.
 function reviewDays(data: ReviewInsights) {
 	const end = data.through ? new Date(`${data.through}T12:00:00`) : new Date(Date.parse(data.since) + data.days * 86_400_000);
-	const days = lastDays(data.days, end);
-	const first = [data.daily[0]?.day, data.outcomes[0]?.day].filter(Boolean).sort()[0];
-	if (first && first < days[0]) days.unshift(first);
+	const span = lastDays(data.days, end);
+	const first = [span[0], data.daily[0]?.day, data.outcomes[0]?.day].filter((day): day is string => Boolean(day)).sort()[0];
+	const last = span[span.length - 1];
+	const [year, month, date] = first.split('-').map(Number);
+	const days: string[] = [];
+	for (const day = new Date(year, month - 1, date, 12); dayKey(day) <= last; day.setDate(day.getDate() + 1)) days.push(dayKey(day));
 	return days;
 }
 
