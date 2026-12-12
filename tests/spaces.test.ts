@@ -885,6 +885,25 @@ test('tasks and routines are named in a few words by the title model, unless ren
 	}
 });
 
+test('project usage includes the entire first UTC chart day without moving the local month boundary', async () => {
+	const { addSessionUsage } = await import('../src/db/sessions.ts');
+	const space = await spaces.createSpace({ name: 'Boundary', repoIds: [] });
+	const thread = await spaces.startThread(space.id, { title: 'Boundary', brief: 'Check usage' });
+	await addSessionUsage(thread.id, { inputTokens: 10, outputTokens: 2, cost: 0.25 }, new Date('2026-12-01T04:00:00Z'));
+	await addSessionUsage(thread.id, { inputTokens: 30, outputTokens: 4, cost: 0.5 }, new Date('2026-12-14T11:00:00Z'));
+	const tz = process.env.TZ;
+	try {
+		process.env.TZ = 'America/Los_Angeles';
+		const usage = await spaces.spaceUsage(space.id, new Date('2026-12-14T12:00:00Z'));
+		assert.deepEqual(usage.daily[0], { day: '2026-12-01', tokens: 12, cost: 0.25 });
+		assert.equal(usage.daily.reduce((sum, day) => sum + day.tokens, 0), 46);
+		assert.equal(usage.month, 0.5, '04:00 UTC still belongs to November locally');
+	} finally {
+		if (tz === undefined) delete process.env.TZ;
+		else process.env.TZ = tz;
+	}
+});
+
 test('a project’s usage counts the month by thread, and its daily bars, with tokens, the last 14 days even across the month', async () => {
 	const { addSessionUsage } = await import('../src/db/sessions.ts');
 	const space = await spaces.createSpace({ name: 'Usage', repoIds: [] });

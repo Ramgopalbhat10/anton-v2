@@ -44,6 +44,7 @@ export type SeverityOutcome = { severity: Severity; fixed: number; invalid: numb
 
 export type ReviewInsights = {
 	days: number;
+	through: string;
 	since: string;
 	total: InsightRow;
 	byRepo: InsightRow[];
@@ -185,6 +186,7 @@ export async function reviewInsights(days: number, now = new Date()): Promise<Re
 	return {
 		days,
 		since: since.toISOString(),
+		through: dayKey(now),
 		daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
 		outcomes: [...outcomes.values()].sort((a, b) => a.day.localeCompare(b.day)),
 		bySeverity,

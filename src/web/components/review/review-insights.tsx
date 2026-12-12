@@ -1,15 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronLeft, Rows3, Scale, Table2, Target } from '@/lib/icons';
-import { type ReactNode, useId, useMemo, useState } from 'react';
-import { ArcDial, lastDays, shortDay, StackedDaysChart, type StackRow } from '@/components/kit/charts';
-import { DATA_COLORS } from '@/components/kit/data-colors';
-import { Caption, Card, CardFooter, CardSection, Segmented, SegmentedItem, ShareRow, SplitBar } from '@/components/kit/instrument';
+import { useId, useState } from 'react';
+import { ArcDial, dayKey, lastDays } from '@/components/kit/charts';
+import { DailyTrend } from '@/components/kit/daily-trend';
+import { Caption, Card, CardFooter, CardSection, Segmented, SegmentedItem, SplitBar } from '@/components/kit/instrument';
 import { cn } from '@/lib/utils';
 import { EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { PageHeading } from '@/components/settings/parts';
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import { api } from '@/lib/api';
-import type { InsightDay, InsightRow, ReviewInsights, SeverityOutcome, ShadowInsight } from '@/lib/api/workspace';
+import type { InsightRow, ReviewInsights, ShadowInsight } from '@/lib/api/workspace';
 import { dollars } from '@/lib/format';
 
 const DAYS = [7, 30, 90] as const;
@@ -40,21 +40,6 @@ const modelName = (id: string) => (id === 'unknown' ? 'Unknown' : (id.split('/')
 /** How many repositories a daily chart names before the rest fold into one. */
 const CHART_SERIES = 4;
 
-function Legend({ items }: { items: Array<{ label: string; color: string; value?: ReactNode }> }) {
-	return (
-		<div className="flex flex-wrap gap-x-4 gap-y-1">
-			{items.map((item) => (
-				<span key={item.label} className="inline-flex min-w-0 items-center gap-1.5 text-micro text-(--text-3)">
-					<span className="size-2 shrink-0 rounded-mark" style={{ background: item.color }} />
-					<span className="truncate">{item.label}</span>
-					{item.value !== undefined ? <span className="in-num text-(--text-2)">{item.value}</span> : null}
-				</span>
-			))}
-		</div>
-	);
-}
-
-
 /** A figure that opens its detail below the figures; the open one is marked. */
 function Tile({ label, value, note, title, open, controls, onToggle }: { label: string; value: string; note?: string; title?: string; open: boolean; controls: string; onToggle: () => void }) {
 	return (
@@ -65,17 +50,17 @@ function Tile({ label, value, note, title, open, controls, onToggle }: { label: 
 			aria-controls={controls}
 			onClick={onToggle}
 			className={cn(
-				'group relative flex min-w-0 flex-col gap-1.5 px-4 py-3 text-left outline-none focus-visible:z-10 focus-visible:shadow-(--focus)',
+				'group relative flex min-w-0 flex-col justify-center gap-1.5 px-3 py-3 @4xl:gap-3 text-left outline-none focus-visible:z-10 focus-visible:shadow-(--focus)',
 				open ? 'bg-(--bg-hover)' : 'bg-(--bg-surface) hover:bg-(--bg-hover)',
 			)}
 		>
 			<span className="flex items-center gap-1">
-				<Caption className="min-w-0 flex-1 truncate">{label}</Caption>
+				<Caption className="min-w-0 flex-1">{label}</Caption>
 				<Icon icon={ChevronDown} size={12} className={cn('text-(--text-4) transition-transform group-hover:text-(--text-3)', open && 'rotate-180 text-(--text-3)')} />
 			</span>
 			<span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-				<span className="in-figure text-h2 leading-[24px] text-(--text)">{value}</span>
-				{note ? <span className="in-num truncate text-micro text-(--text-3)">{note}</span> : null}
+				<span className="in-figure text-h2 leading-[24px] text-(--text) @4xl:basis-full @4xl:text-h1 @4xl:leading-9">{value}</span>
+				{note ? <span className="in-num text-micro text-(--text-3)">{note}</span> : null}
 			</span>
 			{open ? <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 bg-(--accent)" /> : null}
 		</button>
@@ -84,87 +69,125 @@ function Tile({ label, value, note, title, open, controls, onToggle }: { label: 
 
 type Detail = 'precision' | 'reviews' | 'spent' | 'perFix' | 'merge';
 
-/** Each day's rows stacked by repository: the busiest few by name, the rest as one. */
-function byRepository(daily: InsightDay[], pick: (entry: InsightDay) => number): { rows: StackRow[]; series: string[] } {
-	const totals = new Map<string, number>();
-	for (const entry of daily) totals.set(entry.repo, (totals.get(entry.repo) ?? 0) + pick(entry));
-	const ranked = [...totals.entries()].filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]).map(([repo]) => repo);
-	const top = ranked.slice(0, CHART_SERIES);
-	const topSet = new Set(top);
-	const other = 'Other repositories';
-	const merged = new Map<string, StackRow>();
-	for (const entry of daily) {
-		const name = topSet.has(entry.repo) ? entry.repo : other;
-		const row = merged.get(`${entry.day} ${name}`) ?? { day: entry.day, series: name, value: 0 };
-		row.value += pick(entry);
-		merged.set(`${entry.day} ${name}`, row);
-	}
-	return { rows: [...merged.values()], series: ranked.length > CHART_SERIES ? [...top, other] : top };
+// The API uses a rolling period, which can include a partial day at each end.
+function reviewDays(data: ReviewInsights) {
+	const end = data.through ? new Date(`${data.through}T12:00:00`) : new Date(Date.parse(data.since) + data.days * 86_400_000);
+	const span = lastDays(data.days, end);
+	const first = [span[0], data.daily[0]?.day, data.outcomes[0]?.day].filter((day): day is string => Boolean(day)).sort()[0];
+	const last = span[span.length - 1];
+	const [year, month, date] = first.split('-').map(Number);
+	const days: string[] = [];
+	for (const day = new Date(year, month - 1, date, 12); dayKey(day) <= last; day.setDate(day.getDate() + 1)) days.push(dayKey(day));
+	return days;
 }
 
 function DayChart({ data, metric }: { data: ReviewInsights; metric: 'reviews' | 'cost' }) {
-	const days = useMemo(() => lastDays(data.days), [data.days]);
-	const { rows, series } = useMemo(() => byRepository(data.daily, (entry) => entry[metric]), [data.daily, metric]);
-	const format = metric === 'cost' ? dollars : count;
+	const days = reviewDays(data);
+	const ranked = new Map<string, number>();
+	for (const row of data.daily) ranked.set(row.repo, (ranked.get(row.repo) ?? 0) + row[metric]);
+	const repos = [...ranked.keys()].sort((a, b) => ranked.get(b)! - ranked.get(a)!);
+	const top = repos.slice(0, CHART_SERIES);
+	const names = repos.length > top.length ? [...top, 'Other repositories'] : top;
+	const series = names.map((name) => ({ name, values: days.map(() => 0) }));
+	const totals = days.map(() => 0);
+	for (const row of data.daily) {
+		const i = days.indexOf(row.day);
+		if (i < 0) continue;
+		const repo = top.indexOf(row.repo);
+		series[repo === -1 ? top.length : repo].values[i] += row[metric];
+		totals[i] += row[metric];
+	}
+	const cost = metric === 'cost';
 	return (
-		<>
-			{series.length > 1 ? <Legend items={series.map((name, index) => ({ label: name, color: DATA_COLORS[index] }))} /> : null}
-			<StackedDaysChart
-				rows={rows}
-				days={days}
-				series={series.length ? series : ['Reviews']}
-				format={format}
-				whole={metric === 'reviews'}
-				label={`${metric === 'cost' ? 'Spend on reviews' : 'Reviews posted'} per day over the last ${data.days} days, by repository`}
-				height={176}
-			/>
-		</>
+		<DailyTrend
+			days={days}
+			totals={totals}
+			series={series}
+			format={cost ? dollars : count}
+			whole={!cost}
+			formatAverage={cost ? dollars : (value) => String(Math.round(value * 10) / 10)}
+			label={`${cost ? 'Spend on reviews' : 'Reviews posted'} per day over the last ${data.days} days, by repository`}
+			summary={cost ? 'Spend by day' : 'Reviews by day'}
+		/>
 	);
 }
 
 function OutcomeChart({ data }: { data: ReviewInsights }) {
-	const days = useMemo(() => lastDays(data.days), [data.days]);
-	const rows = data.outcomes.map((entry) => ({ day: entry.day, series: OUTCOMES.find((outcome) => outcome.key === entry.status)!.label, value: entry.count }));
+	const days = reviewDays(data);
+	const series = OUTCOMES.map((outcome) => ({ name: outcome.label, values: days.map((day) => data.outcomes.find((row) => row.day === day && row.status === outcome.key)?.count ?? 0) }));
+	const totals = days.map((_, i) => series.reduce((sum, row) => sum + row.values[i], 0));
 	return (
-		<>
-			<Legend items={OUTCOMES.map((outcome) => ({ label: outcome.label, color: outcome.color, value: data.total[outcome.key] }))} />
-			<StackedDaysChart
-				rows={rows}
-				days={days}
-				series={OUTCOMES.map((outcome) => outcome.label)}
-				colors={OUTCOMES.map((outcome) => outcome.color)}
-				format={count}
-				whole
-				label={`Bugs found per day over the last ${data.days} days, by whether they were fixed, found invalid or are still open`}
-				height={160}
-			/>
-		</>
+		<DailyTrend
+			days={days}
+			totals={totals}
+			series={series}
+			colors={OUTCOMES.map((o) => o.color)}
+			format={count}
+			formatAverage={(value) => String(Math.round(value * 10) / 10)}
+			whole
+			label={`Bugs found per day over the last ${data.days} days, by whether they were fixed, found invalid or are still open`}
+			summary="Findings by day"
+		/>
 	);
 }
 
-/** What a fixed bug cost in each repository and with each reviewer model, the dearest bar full. */
 function PerFix({ data }: { data: ReviewInsights }) {
 	const groups = [
 		{ label: 'By repository', rows: data.byRepo, name: (key: string) => key },
 		{ label: 'By reviewer model', rows: data.byReviewer, name: modelName },
 	];
-	const dearest = Math.max(0, ...groups.flatMap((group) => group.rows.map((row) => row.costPerFixed ?? 0)));
+	const overall = data.total.costPerFixed;
+	const difference = (row: InsightRow) => (row.costPerFixed === null || overall === null ? null : row.costPerFixed - overall);
+	// The midpoint is the overall cost per fix, not the unweighted mean of the rows.
+	const extent = Math.max(0, ...groups.flatMap((group) => group.rows.map((row) => Math.abs(difference(row) ?? 0))));
 	return (
-		<div className="grid gap-x-8 gap-y-3 lg:grid-cols-2">
+		<div className="in-num grid gap-x-8 gap-y-4 @3xl:grid-cols-2">
 			{groups.map((group) => (
-				<div key={group.label} className="flex min-w-0 flex-col">
-					<Caption>{group.label}</Caption>
-					{group.rows.map((row) => (
-						<ShareRow
-							key={row.key}
-							label={group.name(row.key)}
-							sub={`${plural(row.fixed, 'fix', 'fixes')} · ${dollars(row.cost)} spent`}
-							share={dearest && row.costPerFixed !== null ? row.costPerFixed / dearest : 0}
-							value={money(row.costPerFixed)}
-						/>
-					))}
+				<div key={group.label} className="min-w-0">
+					<div className="in-caption flex justify-between gap-2 border-b border-(--line) pb-2">
+						<span>{group.label}</span>
+						<span>Per fix</span>
+					</div>
+					{group.rows.map((row) => {
+						const delta = difference(row);
+						return (
+							<div key={row.key} className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 border-b border-(--line) py-2 text-small last:border-0 @sm:grid-cols-[1fr_7rem_4rem]">
+								<div className="min-w-0">
+									<div className="wrap-anywhere text-(--text)" title={row.key}>
+										{group.name(row.key)}
+									</div>
+									<div className="text-micro text-(--text-3)">
+										{plural(row.fixed, 'fix', 'fixes')} · {dollars(row.cost)} spent
+									</div>
+								</div>
+								<div className="col-span-2 row-start-2 @sm:col-span-1 @sm:row-start-auto">
+									{extent > 0 && delta !== null ? (
+										<div className="relative flex h-4 items-center">
+											<span className="sr-only">{delta === 0 ? 'At overall cost' : `${dollars(Math.abs(delta))} ${delta < 0 ? 'below' : 'above'} overall cost`}</span>
+											<span className="absolute h-px w-full bg-(--line-strong)" />
+											<span className={cn('absolute h-1.5 rounded-mark', delta < 0 ? 'right-1/2 bg-(--info)' : 'left-1/2 bg-(--data-1)')} style={{ width: `${(50 * Math.abs(delta)) / extent}%` }} />
+											<span className="absolute left-1/2 h-3 w-px bg-(--text-3)" />
+										</div>
+									) : null}
+								</div>
+								<span className="text-right font-medium">{money(row.costPerFixed)}</span>
+							</div>
+						);
+					})}
 				</div>
 			))}
+			{extent > 0 ? (
+				<div className="in-caption col-span-full flex flex-wrap justify-center gap-x-4">
+					<span className="inline-flex items-center gap-1.5">
+						<span className="size-2 rounded-mark bg-(--info)" />
+						Below overall
+					</span>
+					<span className="inline-flex items-center gap-1.5">
+						<span className="size-2 rounded-mark bg-(--data-1)" />
+						Above overall
+					</span>
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -175,38 +198,52 @@ const BUCKETS = [
 	{ label: '4–24h', upTo: 24 },
 	{ label: '1–3d', upTo: 72 },
 	{ label: '3–7d', upTo: 168 },
-	{ label: '>7d', upTo: Number.POSITIVE_INFINITY },
+	{ label: '7d+', upTo: Number.POSITIVE_INFINITY },
 ];
 
-/** How long merged pull requests stayed open, the median's bucket lit. */
+/** The median can fall between observations, even in an empty interval. */
 function MergeTimes({ hours, median }: { hours: number[]; median: number | null }) {
 	const counts = BUCKETS.map((bucket, index) => hours.filter((value) => value < bucket.upTo && (index === 0 || value >= BUCKETS[index - 1].upTo)).length);
-	const peak = Math.max(1, ...counts);
 	const medianAt = median === null ? -1 : BUCKETS.findIndex((bucket) => median < bucket.upTo);
-	if (!hours.length) return <p className="m-0 text-small text-(--text-3)">No pull request merged in these days yet.</p>;
+	if (!hours.length) return <p className="in-caption">No merge times recorded in this period.</p>;
+	const shade = (index: number) => `color-mix(in srgb, var(--accent-hover) ${100 - 14 * index}%, var(--bg-active))`;
 	return (
-		<div role="list" aria-label="Merged pull requests by time to merge" className="flex h-[132px] items-end gap-2">
-			{BUCKETS.map((bucket, index) => (
-				<div role="listitem" key={bucket.label} aria-label={`${bucket.label}: ${counts[index]}`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5">
-					<span className={cn('in-num text-micro', counts[index] ? 'text-(--text-2)' : 'text-(--text-4)')}>{counts[index]}</span>
-					<span
-						title={`${plural(counts[index], 'pull request')} merged in ${bucket.label}${index === medianAt ? ', the median' : ''}`}
-						className={cn('w-full max-w-14 rounded-mark', index === medianAt ? 'bg-(--accent)' : counts[index] ? 'bg-(--accent) opacity-40' : 'bg-(--bg-active)')}
-						style={{ height: counts[index] ? `${Math.max(6, (counts[index] / peak) * 88)}px` : '2px' }}
-					/>
-					<span className={cn('in-num text-micro whitespace-nowrap', index === medianAt ? 'text-(--text)' : 'text-(--text-3)')}>{bucket.label}</span>
-				</div>
-			))}
+		<div className="in-num flex flex-col gap-4">
+			<div className="grid grid-cols-3 gap-2">
+				{[1, 24, 168].map((limit) => (
+					<div key={limit}>
+						<div className="in-figure text-h2">{percent(hours.filter((h) => h < limit).length / hours.length)}</div>
+						<span className="in-caption">Under {limit === 168 ? '7 days' : `${limit}h`}</span>
+					</div>
+				))}
+			</div>
+			<div aria-hidden className="flex h-3 gap-0.5">
+				{counts.map((count, i) => (count > 0 ? <span key={BUCKETS[i].label} className="rounded-mark" style={{ flex: count, background: shade(i) }} /> : null))}
+			</div>
+			<div role="list" aria-label="Merged pull requests by time to merge" className="grid grid-cols-3 gap-y-3 @xl:grid-cols-6">
+				{BUCKETS.map((bucket, index) => (
+					<div role="listitem" key={bucket.label} aria-label={`${bucket.label}: ${counts[index]}`} className="flex flex-col gap-1 text-small">
+						<span className="inline-flex items-center gap-1.5 text-(--text-2)">
+							<span className="size-2 rounded-mark" style={{ background: shade(index) }} />
+							{bucket.label}
+						</span>
+						<span className="font-medium">
+							{counts[index]}
+							{index === medianAt ? <span className="ml-1 text-micro text-(--accent-text)">Median</span> : null}
+						</span>
+					</div>
+				))}
+			</div>
 		</div>
 	);
 }
 
-const DETAILS: Record<Detail, { title: string; hint: (data: ReviewInsights) => string }> = {
-	precision: { title: 'Findings by the day they were found', hint: (data) => `${plural(data.total.findings, 'bug')} found` },
-	reviews: { title: 'Reviews by day', hint: (data) => `${plural(data.total.reviews, 'review')} on ${plural(data.total.pulls, 'pull request')}` },
-	spent: { title: 'Spend by day', hint: (data) => `${dollars(data.total.cost)} in ${data.days} days` },
+const DETAILS: Record<Detail, { title: string; hint?: (data: ReviewInsights) => string }> = {
+	precision: { title: 'Findings by the day they were found' },
+	reviews: { title: 'Reviews by day' },
+	spent: { title: 'Spend by day' },
 	perFix: { title: 'What a fixed bug cost', hint: (data) => `${money(data.total.costPerFixed)} overall` },
-	merge: { title: 'Time to merge', hint: (data) => `median ${mergeTime(data.total.mergeHours)} over ${plural(data.mergeHours.length, 'merge')}` },
+	merge: { title: 'Time to merge', hint: (data) => `${plural(data.mergeHours.length, 'merge')} · ${mergeTime(data.total.mergeHours)} median` },
 };
 
 function DetailBody({ data, detail }: { data: ReviewInsights; detail: Detail }) {
@@ -231,16 +268,16 @@ function shadowLine(shadow: ShadowInsight): string {
 function Overview({ data }: { data: ReviewInsights }) {
 	const { total, shadow } = data;
 	const settled = total.fixed + total.invalid;
-	const [detail, setDetail] = useState<Detail | null>(null);
+	const [detail, setDetail] = useState<Detail | null>('reviews');
 	const panel = useId();
 	const tile = (which: Detail) => ({ open: detail === which, controls: panel, onToggle: () => setDetail((current) => (current === which ? null : which)) });
 	return (
 		<Card
 			icon={Target}
-			title="How reviews are doing"
-			sub={`last ${data.days} days`}
+			title="Review performance"
+			sub={`${data.days} days`}
 			label="Overview"
-			className="overflow-hidden"
+			className="@container overflow-hidden"
 			footer={
 				shadow.verdicts ? (
 					<CardFooter
@@ -255,7 +292,7 @@ function Overview({ data }: { data: ReviewInsights }) {
 			}
 		>
 			{/* Inset a pixel so the card keeps its edge round the figures. */}
-			<div className="mx-px grid gap-px border-t border-(--line) bg-(--line) md:grid-cols-[220px_minmax(0,1fr)]">
+			<div className="mx-px grid gap-px border-t border-(--line) bg-(--line) @xl:grid-cols-[190px_minmax(0,1fr)]">
 				<button
 					type="button"
 					aria-expanded={detail === 'precision'}
@@ -271,22 +308,38 @@ function Overview({ data }: { data: ReviewInsights }) {
 						<span className="in-figure text-h2 leading-none text-(--text)">{percent(total.precision)}</span>
 						<span className="in-caption">precision</span>
 					</ArcDial>
-					<span className="text-center text-micro text-(--text-3)">
+					<span className="max-w-52 text-center text-micro text-(--text-3)">
 						{settled ? `${total.fixed} fixed and ${total.invalid} invalid of ${plural(settled, 'settled finding')}` : 'No findings settled yet'}
 						{total.open ? `, ${total.open} still open` : ''}
 					</span>
 					{detail === 'precision' ? <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 bg-(--accent)" /> : null}
 				</button>
-				<div role="group" aria-label="Totals" className="grid grid-cols-2 gap-px">
+				<div role="group" aria-label="Totals" className="grid grid-cols-2 gap-px @4xl:grid-cols-4">
 					<Tile label="Reviews" value={String(total.reviews)} note={plural(total.pulls, 'pull request')} {...tile('reviews')} />
 					<Tile label="Spent" value={dollars(total.cost)} note={total.costPerReview === null ? undefined : `${money(total.costPerReview)} a review`} {...tile('spent')} />
-					<Tile label="Per fixed bug" value={money(total.costPerFixed)} note={total.fixed ? plural(total.fixed, 'fix', 'fixes') : undefined} title="What reviews cost for each finding that was fixed" {...tile('perFix')} />
-					<Tile label="Median to merge" value={mergeTime(total.mergeHours)} note={`${total.merged} of ${total.pulls} merged`} title="From opening to merging, over the merged pull requests" {...tile('merge')} />
+					<Tile
+						label="Per fixed bug"
+						value={money(total.costPerFixed)}
+						note={total.fixed ? plural(total.fixed, 'fix', 'fixes') : undefined}
+						title="What reviews cost for each finding that was fixed"
+						{...tile('perFix')}
+					/>
+					<Tile
+						label="Median to merge"
+						value={mergeTime(total.mergeHours)}
+						note={`${total.merged} of ${total.pulls} merged`}
+						title="From opening to merging, over the merged pull requests"
+						{...tile('merge')}
+					/>
 				</div>
 			</div>
 			<div id={panel} role="region" aria-label={detail ? DETAILS[detail].title : 'Detail'} hidden={!detail}>
-				{detail ? (
-					<CardSection label={DETAILS[detail].title} hint={DETAILS[detail].hint(data)}>
+				{detail === 'spent' || detail === 'reviews' || detail === 'precision' ? (
+					<div className="border-t border-(--line) pt-3">
+						<DetailBody key={`${data.days}-${detail}`} data={data} detail={detail} />
+					</div>
+				) : detail ? (
+					<CardSection label={DETAILS[detail].title} hint={DETAILS[detail].hint?.(data)}>
 						<DetailBody data={data} detail={detail} />
 					</CardSection>
 				) : null}
@@ -295,73 +348,113 @@ function Overview({ data }: { data: ReviewInsights }) {
 	);
 }
 
-function SeverityRow({ row, widest }: { row: SeverityOutcome; widest: number }) {
-	const total = row.fixed + row.invalid + row.open;
-	const settled = row.fixed + row.invalid;
-	return (
-		<div className="grid min-h-9 grid-cols-[88px_minmax(0,1fr)_44px] items-center gap-x-3 text-small">
-			<span className="flex items-center gap-2 text-(--text-2)">
-				<SeverityBars severity={row.severity} decorative />
-				{SEVERITY[row.severity].label}
-			</span>
-			<div className="flex min-w-0 items-center gap-2">
-				<div className="min-w-0" style={{ width: `${Math.max(total ? 6 : 0, (total / Math.max(1, widest)) * 100)}%` }}>
-					{total ? <SplitBar label={`${SEVERITY[row.severity].label}: ${row.fixed} fixed, ${row.invalid} invalid, ${row.open} open`} legend={false} parts={OUTCOMES.map((outcome) => ({ ...outcome, value: row[outcome.key] }))} /> : null}
-				</div>
-				<span className="in-num shrink-0 text-micro text-(--text-3)">{total || '–'}</span>
-			</div>
-			<span className="in-num text-right text-(--text)" title={settled ? `${row.fixed} of ${settled} settled were fixed` : 'None settled'}>
-				{settled ? percent(row.fixed / settled) : '–'}
-			</span>
-		</div>
-	);
-}
-
-
-/** What became of the bugs reviews found, by how bad they were. */
+/** Settled findings alone determine precision. Use one intensity scale for every outcome and severity. */
 function Findings({ data }: { data: ReviewInsights }) {
-	const widest = Math.max(0, ...data.bySeverity.map((row) => row.fixed + row.invalid + row.open));
-	if (!widest) return null;
+	const peak = Math.max(0, ...data.bySeverity.flatMap((row) => OUTCOMES.map((outcome) => row[outcome.key])));
+	if (!peak) return null;
+	const total = data.total.findings;
+	const columns = 'grid grid-cols-[4.25rem_repeat(3,minmax(0,1fr))_3rem] items-center gap-1 @md:grid-cols-[6rem_repeat(3,minmax(0,1fr))_5rem] @md:gap-2';
 	return (
-		<Card icon={Scale} title="What findings became" sub="by severity" label="What findings became" status={<Caption>precision</Caption>}>
-			<CardSection ruled={false} className="pt-1">
-				<Legend items={OUTCOMES.map((outcome) => ({ label: outcome.label, color: outcome.color, value: data.total[outcome.key] }))} />
-				<div role="list" aria-label="Precision by severity" className="flex flex-col">
-					{data.bySeverity.map((row) => (
-						<div role="listitem" key={row.severity}>
-							<SeverityRow row={row} widest={widest} />
-						</div>
-					))}
+		<Card icon={Scale} title="Finding outcomes" sub="by severity" label="What findings became" className="@container">
+			<CardSection ruled={false} className="grid grid-cols-1 items-center gap-x-8 gap-y-4 pt-1 @2xl:grid-cols-[14rem_minmax(0,1fr)]">
+				<div className="flex flex-col gap-3">
+					<div className="flex items-baseline gap-1.5">
+						<span className="in-figure text-h1">{total}</span>
+						<Caption>findings</Caption>
+					</div>
+					<SplitBar label="Findings by outcome" legend={false} parts={OUTCOMES.map((outcome) => ({ ...outcome, value: data.total[outcome.key] }))} />
+					<div className="in-num grid grid-cols-3 gap-x-2 @2xl:grid-cols-1 @2xl:gap-y-2">
+						{OUTCOMES.map(({ label, key, color }) => (
+							<div key={key} className="flex flex-wrap items-center gap-1.5 text-small">
+								<span className="size-2 rounded-mark" style={{ background: color }} />
+								<span className="text-(--text-2)">{label}</span>
+								<span className="font-medium @2xl:ml-auto">{data.total[key]}</span>
+								<span className="hidden w-10 text-right text-(--text-3) @2xl:inline">{percent(data.total[key] / total)}</span>
+							</div>
+						))}
+					</div>
+				</div>
+				<div className="in-num flex min-w-0 flex-col gap-1 text-center text-small @md:gap-2">
+					<div className={cn(columns, 'text-micro text-(--text-3)')}>
+						<span className="text-left">Severity</span>
+						{OUTCOMES.map((o) => (
+							<span key={o.key}>{o.label}</span>
+						))}
+						<span className="text-right">Precision</span>
+					</div>
+					<div role="list" aria-label="Precision by severity" className="flex flex-col gap-1 @md:gap-2">
+						{data.bySeverity.map((row) => {
+							const settled = row.fixed + row.invalid;
+							return (
+								<div role="listitem" className={columns} key={row.severity}>
+									<span className="flex items-center gap-1 text-(--text-2) @md:gap-2">
+										<SeverityBars severity={row.severity} decorative />
+										{SEVERITY[row.severity].label}
+									</span>
+									{OUTCOMES.map(({ label, key, color }) => (
+										<span
+											key={key}
+											className={cn('rounded-control py-2 font-medium', !row[key] && 'bg-(--bg-hover) text-(--text-4)')}
+											style={row[key] ? { background: `color-mix(in srgb, ${color} ${10 + (32 * row[key]) / peak}%, var(--bg-surface))` } : undefined}
+										>
+											<span className="sr-only">{label}: </span>
+											{row[key] || '–'}
+										</span>
+									))}
+									<span className="text-right" title={settled ? `${row.fixed} of ${settled} settled were fixed` : 'None settled'}>
+										<span className="sr-only">Precision: </span>
+										{settled ? percent(row.fixed / settled) : '–'}
+									</span>
+								</div>
+							);
+						})}
+					</div>
 				</div>
 			</CardSection>
 		</Card>
 	);
 }
 
-function OutcomeRow({ row, widest, name }: { row: InsightRow; widest: number; name: string }) {
-	const share = row.findings / Math.max(1, widest);
+const breakdownGrid = '@xl:grid @xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_4rem_4rem] @xl:items-center @xl:gap-x-4';
+
+function OutcomeRow({ row, name }: { row: InsightRow; name: string }) {
+	const fixed = row.findings ? (100 * row.fixed) / row.findings : 0;
+	const settled = row.findings ? (100 * (row.fixed + row.invalid)) / row.findings : 0;
 	return (
-		<div role="row" className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-t border-(--line) py-2 sm:grid-cols-[minmax(0,200px)_minmax(0,1fr)_56px_72px]">
-			<div role="rowheader" className="flex min-w-0 flex-col">
-				<span className="truncate text-small text-(--text)" title={row.key}>
-					{name}
+		<div role="row" className={cn('in-num grid grid-cols-2 items-center gap-y-2 border-t border-(--line) py-3 text-small', breakdownGrid)}>
+			<div role="rowheader" className="col-span-2 flex min-w-0 items-center gap-3 @xl:col-span-1">
+				<span
+					aria-hidden
+					className="flex size-9 shrink-0 items-center justify-center rounded-full"
+					style={{ background: row.findings ? `conic-gradient(var(--ok) ${fixed}%, var(--warn) ${fixed}% ${settled}%, var(--text-4) ${settled}%)` : 'var(--bg-active)' }}
+				>
+					<span className="flex size-7 items-center justify-center rounded-full bg-(--bg-surface) text-micro text-(--text)">{row.findings}</span>
 				</span>
-				<span className="in-num truncate text-micro text-(--text-4)">
-					{plural(row.reviews, 'review')} · {dollars(row.cost)}
+				<span className="flex min-w-0 flex-col gap-0.5">
+					<span className="wrap-anywhere text-(--text)" title={row.key}>
+						{name}
+					</span>
+					<span className="text-micro text-(--text-3)">
+						{plural(row.reviews, 'review')} · {dollars(row.cost)}
+					</span>
 				</span>
 			</div>
-			<div role="cell" className="order-last col-span-2 flex min-w-0 items-center gap-2 sm:order-none sm:col-span-1">
-				<div className="min-w-0" style={{ width: `${Math.max(row.findings ? 6 : 0, share * 100)}%` }}>
-					{row.findings ? (
-						<SplitBar label={`${row.fixed} fixed, ${row.invalid} invalid, ${row.open} open`} legend={false} parts={OUTCOMES.map((outcome) => ({ ...outcome, value: row[outcome.key] }))} />
-					) : null}
-				</div>
-				<span className="in-num shrink-0 text-micro text-(--text-3)">{row.findings ? plural(row.findings, 'bug') : 'no bugs'}</span>
+			<div role="cell" className="col-span-2 flex items-center justify-between gap-2 @xl:col-span-1 @xl:grid @xl:grid-cols-3">
+				<span className="sr-only">{plural(row.findings, 'finding')}</span>
+				{OUTCOMES.map(({ key, color, label }) => (
+					<span key={key} className="inline-flex items-center gap-1 text-(--text-2)">
+						<span className="size-2 rounded-full" style={{ background: color }} />
+						<span className="text-micro text-(--text-3) @xl:sr-only">{label} </span>
+						{row[key]}
+					</span>
+				))}
 			</div>
-			<span role="cell" className="in-num text-right text-small text-(--text)" title="Fixed out of fixed and invalid">
+			<span role="cell" className="@xl:text-right" title="Fixed out of fixed and invalid">
+				<span className="text-micro text-(--text-3) @xl:hidden">Precision </span>
 				{percent(row.precision)}
 			</span>
-			<span role="cell" className="in-num hidden text-right text-small text-(--text-2) sm:block" title="Spent for each fixed bug">
+			<span role="cell" className="text-right text-(--text-2)" title="Spent for each fixed bug">
+				<span className="text-micro text-(--text-3) @xl:hidden">Per fix </span>
 				{money(row.costPerFixed)}
 			</span>
 		</div>
@@ -420,15 +513,16 @@ function Breakdown({ data }: { data: ReviewInsights }) {
 	const rows = by === 'repo' ? data.byRepo : data.byReviewer;
 	const name = by === 'repo' ? (key: string) => key : modelName;
 	const label = by === 'repo' ? 'By repository' : 'By reviewer model';
-	const widest = Math.max(0, ...rows.map((row) => row.findings));
+
 	if (!data.byRepo.length && !data.byReviewer.length) return null;
 	return (
 		<Card
 			icon={Rows3}
 			title="Breakdown"
+			className="@container [&>header]:flex-wrap"
 			label={label}
 			status={
-				<div className="flex items-center gap-1.5">
+				<div className="flex items-center gap-1.5 @max-xs:basis-full">
 					<Segmented label="Break down by" role="radiogroup">
 						{(['repo', 'reviewer'] as const).map((entry) => (
 							<SegmentedItem key={entry} role="radio" size="sm" on={by === entry} onClick={() => setBy(entry)}>
@@ -436,7 +530,7 @@ function Breakdown({ data }: { data: ReviewInsights }) {
 							</SegmentedItem>
 						))}
 					</Segmented>
-					<IconBtn icon={Table2} size="sm" label={table ? 'Show as bars' : 'Show as a table'} aria-pressed={table} onClick={() => setTable((on) => !on)} />
+					<IconBtn icon={Table2} size="sm" label={table ? 'Show as charts' : 'Show as a table'} aria-pressed={table} onClick={() => setTable((on) => !on)} />
 				</div>
 			}
 		>
@@ -445,11 +539,14 @@ function Breakdown({ data }: { data: ReviewInsights }) {
 					<Table rows={rows} first={by === 'repo' ? 'Repository' : 'Reviewer'} name={name} />
 				) : (
 					<>
-						<Legend items={OUTCOMES.map((outcome) => ({ label: outcome.label, color: outcome.color }))} />
 						<div role="table" aria-label={label} className="flex flex-col">
-							<div role="row" className="in-caption sr-only pb-1.5 sm:not-sr-only sm:grid sm:grid-cols-[minmax(0,200px)_minmax(0,1fr)_56px_72px] sm:gap-x-4">
+							<div role="row" className={cn('in-caption sr-only pb-2 @xl:not-sr-only', breakdownGrid)}>
 								<span role="columnheader">{by === 'repo' ? 'Repository' : 'Reviewer'}</span>
-								<span role="columnheader">Bugs found</span>
+								<span role="columnheader" className="grid grid-cols-3 gap-2">
+									{OUTCOMES.map((o) => (
+										<span key={o.key}>{o.label}</span>
+									))}
+								</span>
 								<span role="columnheader" className="text-right">
 									Precision
 								</span>
@@ -458,7 +555,7 @@ function Breakdown({ data }: { data: ReviewInsights }) {
 								</span>
 							</div>
 							{rows.map((row) => (
-								<OutcomeRow key={row.key} row={row} widest={widest} name={name(row.key)} />
+								<OutcomeRow key={row.key} row={row} name={name(row.key)} />
 							))}
 						</div>
 					</>
@@ -467,7 +564,6 @@ function Breakdown({ data }: { data: ReviewInsights }) {
 		</Card>
 	);
 }
-
 
 /** Reviews › Insights: whether Anton's reviews are worth what they cost, and whether its approval could be trusted. */
 export function ReviewInsightsView({ onBack }: { onBack: () => void }) {
@@ -490,7 +586,7 @@ export function ReviewInsightsView({ onBack }: { onBack: () => void }) {
 			</header>
 			<main className="min-h-0 flex-1 overflow-y-auto">
 				<div className="flex w-full max-w-[1040px] flex-col gap-4 px-4 py-6 md:px-8">
-					<PageHeading title="Review insights">How often Anton's findings turn out right, what a review and a fixed bug cost, and how long pull requests take to merge.</PageHeading>
+					<PageHeading title="Review insights">Track findings, review costs and time to merge.</PageHeading>
 					{insights.isPending ? (
 						<Spinner size={13} />
 					) : insights.isError || !data ? (

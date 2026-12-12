@@ -246,16 +246,59 @@ describe('Reviews', () => {
 		expect(await screen.findByText('Saved.')).toBeTruthy();
 	});
 
+	it.each([12, 0])('keeps March 2 in a rolling week across spring-forward (%i reviews that day)', async (reviews) => {
+		// Seven elapsed days ending Mar 9 at 00:30 PDT begin Mar 1 at 23:30 PST.
+		const repo = 'acme/billing';
+		const row = {
+			reviews: 2 + reviews, cost: 1 + reviews / 2, findings: 3, fixed: 3, invalid: 0, open: 0, precision: 1,
+			costPerReview: 0.5, costPerFixed: (1 + reviews / 2) / 3, pulls: 1, merged: 0, mergeHours: null,
+		};
+		api.reviewInsights.mockResolvedValue({
+			days: 7, since: '2026-03-02T07:30:00Z', through: '2026-03-09',
+			total: { key: 'All', ...row }, byRepo: [{ key: repo, ...row }], byReviewer: [{ key: 'unknown', ...row }],
+			shadow: { verdicts: 0, wouldApprove: 0, mergedAsIs: 0, changedAfter: 0, heldBack: 0 },
+			daily: [
+				{ day: '2026-03-01', repo, reviews: 2, cost: 1 },
+				...(reviews ? [{ day: '2026-03-02', repo, reviews, cost: reviews / 2 }] : []),
+			],
+			outcomes: [{ day: reviews ? '2026-03-02' : '2026-03-01', status: 'fixed', count: 3 }],
+			bySeverity: [{ severity: 'high', fixed: 3, invalid: 0, open: 0 }], mergeHours: [],
+		});
+		setup();
+		fireEvent.click(await screen.findByRole('button', { name: 'Review insights' }));
+		fireEvent.click(await screen.findByRole('radio', { name: '7 days' }));
+		const overview = within(await screen.findByRole('region', { name: 'Overview' }));
+		function secondDay() {
+			const chart = overview.getByRole('figure');
+			fireEvent.keyDown(chart, { key: 'Home' });
+			fireEvent.keyDown(chart, { key: 'ArrowRight' });
+			return chart;
+		}
+		const chart = secondDay();
+		expect(overview.getByText('Mar 2')).toBeTruthy();
+		expect(overview.getByLabelText(String(reviews))).toBeTruthy();
+		fireEvent.keyDown(chart, { key: 'End' });
+		fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+		expect(overview.getByText('7-day avg').textContent).toContain(reviews ? '1.7' : '0');
+		fireEvent.click(overview.getByRole('button', { name: /Spent/ }));
+		secondDay();
+		expect(overview.getByLabelText(reviews ? '$6.00' : '$0')).toBeTruthy();
+		fireEvent.click(overview.getByRole('button', { name: /Precision: show findings by day/ }));
+		secondDay();
+		expect(overview.getByLabelText(reviews ? '3' : '0')).toBeTruthy();
+	});
+
 	it('shows what reviews cost and how often their findings hold, and how shadow approval did', async () => {
 		const row = (key: string) => ({ key, reviews: 4, cost: 1.2, findings: 6, fixed: 3, invalid: 1, open: 2, precision: 0.75, costPerReview: 0.3, costPerFixed: 0.4, pulls: 3, merged: 2, mergeHours: 30 });
 		api.reviewInsights.mockResolvedValue({
 			days: 30,
-			since: '2026-11-01T00:00:00Z',
+			since: '2026-10-31T18:00:00Z',
+			through: '2026-11-30',
 			total: row('All'),
 			byRepo: [row('acme/billing')],
 			byReviewer: [row('openrouter/anthropic/claude-sonnet-5.5')],
 			shadow: { verdicts: 3, wouldApprove: 2, mergedAsIs: 1, changedAfter: 1, heldBack: 1 },
-			daily: [{ day: '2026-11-30', repo: 'acme/billing', reviews: 4, cost: 1.2 }],
+			daily: [{ day: '2026-10-31', repo: 'acme/billing', reviews: 1, cost: 0.3 }, { day: '2026-11-30', repo: 'acme/billing', reviews: 3, cost: 0.9 }],
 			outcomes: [
 				{ day: '2026-11-30', status: 'fixed', count: 3 },
 				{ day: '2026-11-30', status: 'invalid', count: 1 },
@@ -273,17 +316,32 @@ describe('Reviews', () => {
 		expect(await screen.findByRole('meter', { name: /Precision/ })).toBeTruthy();
 		expect(screen.getByText('75%', { selector: '.in-figure' })).toBeTruthy();
 		expect(screen.getByText('30h', { selector: '.in-figure' })).toBeTruthy();
-		expect(within(screen.getByRole('list', { name: 'Precision by severity' })).getAllByRole('listitem')).toHaveLength(4);
+		const severity = within(screen.getByRole('list', { name: 'Precision by severity' })).getAllByRole('listitem');
+		expect(severity).toHaveLength(4);
+		for (const stat of ['Fixed: 3', 'Invalid: 1', 'Open: 2', 'Precision: 75%']) expect(severity[1].textContent).toContain(stat);
+		const reviews = within(screen.getByRole('region', { name: 'Reviews by day' }));
+		const trend = reviews.getByRole('figure', { name: /Reviews posted per day/ });
+		fireEvent.keyDown(trend, { key: 'Home' });
+		expect(reviews.getByLabelText('1')).toBeTruthy();
+		fireEvent.keyDown(trend, { key: 'End' });
+		expect(reviews.getByLabelText('3')).toBeTruthy();
 		// Each figure opens its detail, and a second click closes it.
 		const merge = screen.getByRole('button', { name: /Median to merge/ });
 		fireEvent.click(merge);
 		expect(merge.getAttribute('aria-expanded')).toBe('true');
 		expect(within(screen.getByRole('list', { name: 'Merged pull requests by time to merge' })).getByRole('listitem', { name: '1–3d: 1' })).toBeTruthy();
+		expect(screen.getByText('Under 24h').parentElement?.textContent).toContain('50%');
+		fireEvent.click(screen.getByRole('button', { name: /Per fixed bug/ }));
+		const costs = within(screen.getByRole('region', { name: 'What a fixed bug cost' }));
+		expect(costs.getAllByText('$0.40')).toHaveLength(2);
+		expect(costs.getAllByText('3 fixes · $1.20 spent')).toHaveLength(2);
 		fireEvent.click(screen.getByRole('button', { name: /Spent/ }));
 		expect(screen.getByRole('figure', { name: /Spend on reviews per day/ })).toBeTruthy();
 		expect(merge.getAttribute('aria-expanded')).toBe('false');
 		fireEvent.click(screen.getByRole('button', { name: /Precision: show findings by day/ }));
 		expect(screen.getByRole('figure', { name: /Bugs found per day/ })).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: /Precision: show findings by day/ }));
+		expect(screen.queryByRole('figure', { name: /Bugs found per day/ })).toBeNull();
 		const byRepo = screen.getByRole('region', { name: 'By repository' });
 		expect(within(byRepo).getByRole('rowheader', { name: /acme\/billing/ })).toBeTruthy();
 		fireEvent.click(within(byRepo).getByRole('radio', { name: 'Reviewer' }));

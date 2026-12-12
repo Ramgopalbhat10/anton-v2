@@ -449,9 +449,10 @@ export async function spaceUsage(id: string, now = new Date()): Promise<SpaceUsa
 	await existing(id);
 	const month = startOfToday(now);
 	month.setDate(1);
-	// The daily bars cover the last 14 days, which may start last month.
-	const fortnight = startOfToday(now);
-	fortnight.setDate(fortnight.getDate() - 13);
+	// spaceSpend groups ISO timestamps by UTC date; local midnight can cut off the first chart day.
+	const fortnight = new Date(now);
+	fortnight.setUTCHours(0, 0, 0, 0);
+	fortnight.setUTCDate(fortnight.getUTCDate() - 13);
 	const [spend, threads] = await Promise.all([spaceSpend(id, month, fortnight < month ? fortnight : month), listThreads(id)]);
 	const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
 	const todayKey = startOfToday(now).toISOString().slice(0, 10);
