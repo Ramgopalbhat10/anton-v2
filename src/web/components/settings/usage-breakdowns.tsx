@@ -4,7 +4,7 @@ import { Card, CardFooter, CardSection } from '@/components/kit/instrument';
 import { Icon } from '@/components/kit/signal';
 import type { SpendRow, UsageView } from '@/lib/api/settings';
 import { dollars, tokens } from '@/lib/format';
-import { ChevronDown, Coins, Folder, FolderMinus, MessageSquare } from '@/lib/icons';
+import { ChevronDown, Coins, Folder } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 
 const share = (value: number, total: number) => (total ? value / total : 0);
@@ -17,7 +17,9 @@ const rank = (rows: SpendRow[]) => [...rows].sort((a, b) => b.tokens - a.tokens 
 
 /** The 30-day leaders can differ from this month's. Keep matching models the same colour in both charts. */
 export function modelPalette(rows: SpendRow[], label: (key: string | null) => string, names: string[]) {
-	const monthly = rank(rows).slice(0, DATA_COLORS.length).map((row) => label(row.key));
+	const monthly = rank(rows)
+		.slice(0, DATA_COLORS.length)
+		.map((row) => label(row.key));
 	const spare = DATA_COLORS.filter((_, i) => !names.includes(monthly[i]));
 	return names.map((name) => DATA_COLORS[monthly.indexOf(name)] ?? spare.shift());
 }
@@ -152,66 +154,97 @@ function Models({ rows, modelName, planOf }: { rows: SpendRow[]; modelName: (id:
 	);
 }
 
-const tokenDot = 'inline-block size-2.5 shrink-0 rounded-full bg-(--data-1)';
-const spendDot = 'inline-block size-1.5 shrink-0 rotate-45 bg-(--data-2)';
+const repoName = (row: SpendRow) => (row.key === '' ? 'Chats' : (row.key ?? 'Removed repository'));
 
 function Repositories({ rows }: { rows: SpendRow[] }) {
-	const { total, spend, visible, toggle } = useRanking(rows);
+	const [expanded, setExpanded] = useState(false);
+	const [preview, setPreview] = useState<SpendRow>();
+	const [pinned, setPinned] = useState<string | null>();
+	const active = preview ? preview.key : pinned;
+	const byTokens = rank(rows);
+	const bySpend = [...byTokens].sort((a, b) => b.cost - a.cost);
+	// A small share of tokens can still be a large share of the bill. Keep both sets of leaders visible.
+	const leaders = new Set([...byTokens.slice(0, 5), ...bySpend.slice(0, 5)]);
+	const more = rows.length - leaders.size;
+	const columns = [
+		{ label: 'Tokens', field: 'tokens', sum: tokenTotal(rows), format: tokens, sorted: byTokens, tone: 'var(--data-1)' },
+		{ label: 'Spend', field: 'cost', sum: spendTotal(rows), format: dollars, sorted: bySpend, tone: 'var(--info)' },
+	] as const;
 	return (
 		<Card icon={Folder} title="By repository" sub="this month" className="@container" label="By repository">
-			<CardSection ruled={false} className="gap-0 pt-1">
-				{!rows.length ? (
+			{!rows.length ? (
+				<CardSection ruled={false} className="pt-1">
 					<p className="in-caption">No repository or chat usage this month.</p>
-				) : (
-					<div className="in-caption in-num mb-2 flex flex-wrap items-center gap-x-5 gap-y-1">
-						<span className="inline-flex items-center gap-2">
-							<span className={tokenDot} />
-							Tokens · {tokens(total)}
-						</span>
-						<span className="inline-flex items-center gap-2">
-							<span className={spendDot} />
-							Spend · {dollars(spend)}
-						</span>
-					</div>
-				)}
-				{visible.map((row) => {
-					const volume = share(row.tokens, total);
-					const cost = share(row.cost, spend);
-					const name = row.key === '' ? 'Chats' : (row.key ?? 'Removed repository');
-					return (
-						<div key={String(row.key)} className="in-num grid grid-cols-1 items-center gap-x-6 gap-y-1 border-t border-(--line) py-3 text-small @xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_8rem]">
-							<span className="flex min-w-0 items-center gap-2">
-								<Icon icon={row.key === '' ? MessageSquare : row.key === null ? FolderMinus : Folder} size={14} className="shrink-0 text-(--text-3)" />
-								<span className="min-w-0 wrap-anywhere">{name}</span>
-							</span>
-							<div aria-hidden className="relative mx-1.5 flex h-6 items-center justify-between">
-								<div className="absolute w-full border-t border-(--line-strong)" />
-								{Array.from({ length: 21 }, (_, i) => (
-									<span key={i} className={cn('w-px bg-(--line-strong)', i % 5 ? 'h-1' : 'h-3')} />
+				</CardSection>
+			) : (
+				<div className="in-num grid grid-cols-1 @xl:grid-cols-2">
+					{columns.map(({ label, field, sum, format, sorted, tone }) => {
+						const visible = expanded ? sorted : sorted.filter((row) => leaders.has(row));
+						const shade = (i: number) => `color-mix(in srgb, ${tone} ${Math.max(28, 100 - 17 * i)}%, var(--bg-active))`;
+						return (
+							<section key={field} aria-label={label} className="min-w-0 px-4 pt-1 pb-3 last:border-t last:border-(--line) last:pt-4 @xl:last:border-t-0 @xl:last:border-l @xl:last:pt-1">
+								<div className="flex items-baseline justify-between text-body font-medium">
+									<h3>{label}</h3>
+									<span className="in-figure text-h3">{format(sum)}</span>
+								</div>
+								<div aria-hidden className="mt-3 mb-2 flex h-2 overflow-hidden rounded-mark bg-(--bg-active)">
+									{visible.map((row, i) =>
+										row[field] > 0 ? (
+											<span
+												key={row.key}
+												onPointerEnter={() => setPreview(row)}
+												onPointerLeave={() => setPreview(undefined)}
+												className={cn('shadow-[inset_-2px_0_var(--bg-surface)] last:shadow-none motion-safe:transition-opacity', active !== undefined && active !== row.key && 'opacity-35')}
+												style={{ width: `${share(row[field], sum) * 100}%`, background: shade(i) }}
+											/>
+										) : null,
+									)}
+								</div>
+								{visible.map((row, i) => (
+									<button
+										type="button"
+										key={row.key}
+										aria-pressed={pinned === row.key}
+										onPointerEnter={() => setPreview(row)}
+										onPointerLeave={() => setPreview(undefined)}
+										onFocus={() => setPreview(row)}
+										onBlur={() => setPreview(undefined)}
+										onClick={() => {
+											setPinned(pinned === row.key ? undefined : row.key);
+											setPreview(undefined);
+										}}
+										className={cn(
+											'-mx-2 flex min-h-8 w-[calc(100%+1rem)] items-center gap-2 rounded-control px-2 py-1 text-left text-small outline-none focus-visible:shadow-(--focus)',
+											active === row.key && 'bg-(--bg-hover)',
+										)}
+									>
+										<span className="size-2 shrink-0 rounded-full" style={{ background: shade(i) }} />
+										<span className="min-w-0 flex-1 wrap-anywhere text-(--text-2)">{repoName(row)}</span>
+										<span className="font-medium">{format(row[field])}</span>
+										<span className="w-9 text-right text-(--text-3)">{sum ? percent(row[field] / sum) : '—'}</span>
+									</button>
 								))}
-								{total && spend ? <span className="absolute h-0.5 bg-(--data-1) opacity-60" style={{ left: `${Math.min(volume, cost) * 100}%`, width: `${Math.abs(volume - cost) * 100}%` }} /> : null}
-								{total ? <span className={cn(tokenDot, 'absolute -translate-x-1/2')} style={{ left: `${volume * 100}%` }} /> : null}
-								{spend ? <span className={cn(spendDot, 'absolute -translate-x-1/2')} style={{ left: `${cost * 100}%` }} /> : null}
-							</div>
-							<div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-micro @xl:flex-col">
-								<span className="flex items-center gap-2">
-									<span className={tokenDot} />
-									{tokens(row.tokens)}
-									<span className="sr-only"> tokens, </span>
-									<span className="ml-auto text-(--text-3)">{percent(volume)}</span>
-								</span>
-								<span className="flex items-center gap-2">
-									<span className={cn(spendDot, 'mx-0.5')} />
-									{dollars(row.cost)}
-									<span className="sr-only"> spent, </span>
-									<span className="ml-auto text-(--text-3)">{spend ? percent(cost) : '—'}</span>
-								</span>
-							</div>
-						</div>
-					);
-				})}
-				{toggle}
-			</CardSection>
+							</section>
+						);
+					})}
+				</div>
+			)}
+			{more > 0 ? (
+				<CardSection className="py-1">
+					<button
+						type="button"
+						className="sg-btn sg-btn--ghost sg-btn--xs self-start"
+						aria-expanded={expanded}
+						onClick={() => {
+							setExpanded(!expanded);
+							setPinned(undefined);
+						}}
+					>
+						<Icon icon={ChevronDown} size={12} className={cn('transition-transform', expanded && 'rotate-180')} />
+						{expanded ? 'Show fewer' : `Show ${more} more`}
+					</button>
+				</CardSection>
+			) : null}
 		</Card>
 	);
 }

@@ -170,12 +170,12 @@ describe('Settings', () => {
 			open('/settings/usage');
 			await screen.findByRole('radio', { name: 'Spend' });
 			expect(screen.queryByText('No model calls in 30 days')).toBeNull();
-			expect(screen.getByText(/^600 tokens in 30 days/)).toBeTruthy();
+			expect(screen.getByText('tokens in 30 days').textContent).toContain('600 tokens in 30 days');
 			const chart = screen.getByRole('figure', { name: /Tokens per day/ });
 			fireEvent.keyDown(chart, { key: 'End' });
 			expect(screen.getByLabelText('600')).toBeTruthy();
 			fireEvent.click(screen.getByRole('radio', { name: 'Spend' }));
-			expect(screen.getByText(/^\$1\.00 in 30 days/)).toBeTruthy();
+			expect(screen.getByText('in 30 days').textContent).toContain('$1.00 in 30 days');
 		} finally {
 			vi.useRealTimers();
 		}
@@ -196,7 +196,7 @@ describe('Settings', () => {
 			});
 			open('/settings/usage');
 			const chart = await screen.findByRole('figure', { name: /Tokens per day/ });
-			expect(screen.getByText(hasEnd ? /^200 tokens in 30 days/ : /^600 tokens in 30 days/)).toBeTruthy();
+			expect(screen.getByText('tokens in 30 days').textContent).toContain(hasEnd ? '200 tokens in 30 days' : '600 tokens in 30 days');
 			fireEvent.keyDown(chart, { key: 'End' });
 			fireEvent.keyDown(chart, { key: 'ArrowLeft' });
 			expect(screen.getByText(shortDay('2026-12-11'))).toBeTruthy();
@@ -223,15 +223,19 @@ describe('Settings', () => {
 		const chart = await screen.findByRole('figure', { name: /Tokens per day/ });
 		expect(screen.getByText(`Peak · ${shortDay(yesterday)}`)).toBeTruthy();
 		expect(screen.getByLabelText('800')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('114');
 		fireEvent.keyDown(chart, { key: 'Home' });
 		expect(screen.getByLabelText('0')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('—');
 		fireEvent.keyDown(chart, { key: 'End' });
 		expect(screen.getByLabelText('40')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('120');
 		fireEvent.blur(chart);
 		fireEvent.click(screen.getByRole('radio', { name: 'Spend' }));
 		expect(screen.getByText(`Peak · ${shortDay(today)}`)).toBeTruthy();
 		expect(screen.queryByText('Included')).toBeNull();
 		expect(screen.getByText('Cap $10.00')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('$0.86');
 	});
 
 	it('shows model shares against all tokens and compares repository volume with spend', async () => {
@@ -248,10 +252,30 @@ describe('Settings', () => {
 		fireEvent.click(model);
 		expect(screen.getByText('Total tokens')).toBeTruthy();
 		const repo = within(screen.getByRole('region', { name: 'By repository' }));
-		expect(repo.getByText('Chats')).toBeTruthy();
-		expect(repo.getByText('Removed repository')).toBeTruthy();
+		const volume = within(repo.getByRole('region', { name: 'Tokens' })).getAllByRole('button');
+		const spend = within(repo.getByRole('region', { name: 'Spend' })).getAllByRole('button');
+		expect(volume[0].textContent).toContain('acme/web');
+		expect(spend[0].textContent).toContain('Chats');
+		expect(spend[2].textContent).toContain('Removed repository');
+		fireEvent.click(volume[0]);
+		expect(spend[1].getAttribute('aria-pressed')).toBe('true');
+		fireEvent.click(spend[1]);
+		expect(volume[0].getAttribute('aria-pressed')).toBe('false');
 		expect(repo.getAllByText('80%')).toHaveLength(2);
 		expect(repo.getByText('20%')).toBeTruthy();
+	});
+
+	it('keeps the highest spend visible even when its token rank is below the first five', async () => {
+		api.usage.mockResolvedValueOnce({
+			since: new Date().toISOString(), today: 0, month: 5, daily: [], byModel: [],
+			byRepo: [...Array.from({ length: 6 }, (_, i) => ({ key: `app-${i}`, tokens: 100 - i, cost: 0 })), { key: 'paid', tokens: 1, cost: 5 }],
+		});
+		open('/settings/usage');
+		const repo = within(await screen.findByRole('region', { name: 'By repository' }));
+		expect(repo.getAllByText('paid')).toHaveLength(2);
+		expect(repo.queryByText('app-5')).toBeNull();
+		fireEvent.click(repo.getByRole('button', { name: 'Show 1 more' }));
+		expect(repo.getAllByText('app-5')).toHaveLength(2);
 	});
 
 	it('folds a breakdown’s long tail under 1% into one row that opens it', async () => {
