@@ -12,7 +12,7 @@ import { api } from '@/lib/api';
 import { repoShort, type Session } from '@/lib/api/sessions';
 import type { Space } from '@/lib/api/spaces';
 import { age, dollars, elapsed, tokens, when } from '@/lib/format';
-import { stateOf, threadActiveAt, threadLine } from '@/lib/spaces';
+import { projectUsageDays, stateOf, threadActiveAt, threadLine } from '@/lib/spaces';
 import { cn } from '@/lib/utils';
 import { dayKey, lastDays } from '@/components/kit/charts';
 
@@ -498,10 +498,7 @@ export function BurnCard({ space }: { space: Space }) {
 	const byTokens = (data?.month ?? 0) < NEGLIGIBLE_USD && spent > 0;
 	const measure = (item: { tokens: number; cost: number }) => (byTokens ? item.tokens : item.cost);
 	const format = byTokens ? tokens : dollars;
-	const days = Array.from({ length: 14 }, (_, index) => {
-		const date = new Date();
-		date.setDate(date.getDate() - (13 - index));
-		const key = date.toISOString().slice(0, 10);
+	const days = projectUsageDays().map((key) => {
 		const day = data?.daily.find((entry) => entry.day === key);
 		return { key, value: day ? measure({ tokens: day.tokens ?? 0, cost: day.cost }) : 0 };
 	});

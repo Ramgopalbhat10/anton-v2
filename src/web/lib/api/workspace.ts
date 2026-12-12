@@ -155,6 +155,7 @@ export type OutcomeDay = { day: string; status: 'fixed' | 'invalid' | 'open'; co
 export type SeverityOutcome = { severity: Severity; fixed: number; invalid: number; open: number };
 export type ReviewInsights = {
 	days: number;
+	through?: string;
 	since: string;
 	total: InsightRow;
 	byRepo: InsightRow[];

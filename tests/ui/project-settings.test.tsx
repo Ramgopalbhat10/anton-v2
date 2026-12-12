@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { Space } from '@/lib/api/spaces';
+import type { Space, SpaceUsage } from '@/lib/api/spaces';
 
 const model = (id: string, name: string) => ({
 	id,
@@ -31,7 +31,7 @@ const api = vi.hoisted(() => ({
 		enabled: ['openrouter/acme/model', 'openrouter/acme/fast'],
 	})),
 	projects: vi.fn(async () => ({ projects: [] })),
-	spaceUsage: vi.fn(async () => ({ today: 0, month: 0, byThread: [], byModel: [], daily: [] })),
+	spaceUsage: vi.fn(async (): Promise<SpaceUsage> => ({ today: 0, month: 0, byThread: [], byModel: [], daily: [] })),
 	deleteSpace: vi.fn(async () => undefined),
 }));
 
@@ -104,6 +104,80 @@ function page(current: Space) {
 }
 
 describe('Project settings', () => {
+	it('plots the first UTC day and counts it in the 14-day total', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));
+			api.spaceUsage.mockResolvedValueOnce({
+				today: 0.5, month: 0.5, byThread: [{ id: 'work', title: 'Boundary', tokens: 34, cost: 0.5 }], byModel: [],
+				daily: [{ day: '2026-12-01', tokens: 12, cost: 0.25 }, { day: '2026-12-14', tokens: 34, cost: 0.5 }],
+			});
+			page(space());
+			fireEvent.click(await screen.findByRole('button', { name: 'Usage' }));
+			const activity = within(await screen.findByRole('region', { name: 'Project activity' }));
+			expect(activity.getByText('tokens in 14 days').textContent).toContain('46 tokens');
+			fireEvent.keyDown(activity.getByRole('figure'), { key: 'Home' });
+			expect(activity.getByLabelText('12')).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('separates project history from monthly thread and model comparisons, including no-cost tokens', async () => {
+		const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
+		api.spaceUsage.mockResolvedValueOnce({
+			today: 0.01, month: 0.01,
+			byThread: [{ id: 'space_1', title: 'Coordinator', tokens: 12, cost: 0.01 }, { id: 'work', title: 'Fix invoices', tokens: 72, cost: 0 }],
+			byModel: [{ key: 'openrouter/acme/fast', tokens: 72, cost: 0 }, { key: null, tokens: 12, cost: 0.01 }],
+			daily: [{ day: day(14), tokens: 900, cost: 0.4 }, { day: day(13), tokens: 10, cost: 0 }, { day: day(0), tokens: 84, cost: 0.01 }],
+		});
+		page(space());
+		fireEvent.click(await screen.findByRole('button', { name: 'Usage' }));
+		const activity = within(await screen.findByRole('region', { name: 'Project activity' }));
+		expect(activity.getByText('tokens in 14 days').textContent).toContain('94 tokens');
+		expect(activity.getByText('Threads this month').parentElement?.textContent).toBe('1Threads this month');
+		const chart = activity.getByRole('figure', { name: /Tokens per day/ });
+		fireEvent.keyDown(chart, { key: 'Home' });
+		expect(activity.getByLabelText('10')).toBeTruthy();
+		fireEvent.click(activity.getByRole('radio', { name: 'Spend' }));
+		expect(activity.getByText('in 14 days').textContent).toContain('$0.01');
+		const threads = within(screen.getByRole('region', { name: 'By thread' }));
+		expect(threads.getAllByRole('button')[0].textContent).toContain('Fix invoices');
+		fireEvent.click(threads.getAllByRole('button')[0]);
+		expect(threads.getAllByRole('button', { pressed: true })).toHaveLength(2);
+		const models = within(screen.getByRole('region', { name: 'By model' }));
+		expect(await models.findByText('Fast')).toBeTruthy();
+		expect(models.getByText('Default')).toBeTruthy();
+	});
+
+	it('keeps a low-volume model visible when it accounts for the bill', async () => {
+		api.spaceUsage.mockResolvedValueOnce({
+			today: 0.02, month: 0.02, byThread: [{ id: 'work', title: 'Fix invoices', tokens: 5003, cost: 0.02 }], daily: [],
+			byModel: [
+				...Array.from({ length: 5 }, (_, i) => ({ key: `plan-${i}`, tokens: 1000, cost: 0 })),
+				{ key: 'paid', tokens: 1, cost: 0.02 },
+				{ key: 'tail-a', tokens: 1, cost: 0 },
+				{ key: 'tail-b', tokens: 1, cost: 0 },
+			],
+		});
+		page(space());
+		fireEvent.click(await screen.findByRole('button', { name: 'Usage' }));
+		const models = within(await screen.findByRole('region', { name: 'By model' }));
+		expect(models.getByText('paid')).toBeTruthy();
+		expect(models.queryByText('tail-a')).toBeNull();
+		fireEvent.click(models.getByRole('button', { name: /2 more/ }));
+		expect(models.getByText('tail-a')).toBeTruthy();
+	});
+
+	it('distinguishes an unused project from a failed usage query', async () => {
+		api.spaceUsage.mockRejectedValueOnce(new Error('offline'));
+		const client = page(space());
+		fireEvent.click(await screen.findByRole('button', { name: 'Usage' }));
+		expect(await screen.findByText(/Could not load project usage: offline/)).toBeTruthy();
+		await client.invalidateQueries({ queryKey: ['space-usage'] });
+		expect(await screen.findByText(/No usage yet/)).toBeTruthy();
+	});
+
 	it('opens as a card with its sections beside it, and moves between them', async () => {
 		page(space({ instructions: 'Keep pull requests small.' }));
 		expect(await screen.findByRole('dialog', { name: 'Project settings' })).toBeTruthy();

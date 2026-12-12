@@ -1332,7 +1332,9 @@ test('review rules pick which pushes Anton reviews, cap their spend, gate the me
 		await postReview(session.id, { summary: '', findings: [] });
 
 		activity = { ...activity, state: 'merged' };
-		const insights = await reviewInsights(30);
+		const now = new Date();
+		const insights = await reviewInsights(30, now);
+		assert.equal(insights.through, dayKey(now));
 		const repo = insights.byRepo.find((entry) => entry.key === 'acme/ruled');
 		assert.equal(repo?.reviews, 2);
 		assert.ok(Math.abs(repo!.cost - 0.7) < 1e-9);

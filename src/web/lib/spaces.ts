@@ -7,6 +7,11 @@ import type { Session } from '@/lib/api/sessions';
 import { type Space, type SpaceTodo, THREAD_STATES, type ThreadState } from '@/lib/api/spaces';
 import { threadState } from '../../core/thread-state';
 
+/** Project daily usage is grouped by the UTC prefix of the stored ISO timestamp. */
+export function projectUsageDays(now = new Date()) {
+	return Array.from({ length: 14 }, (_, index) => new Date(now.getTime() - (13 - index) * 86_400_000).toISOString().slice(0, 10));
+}
+
 export function useSpaces() {
 	return useQuery({ queryKey: ['spaces'], queryFn: api.spaces, refetchInterval: SAFETY_NET_MS });
 }

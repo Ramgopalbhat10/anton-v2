@@ -1,9 +1,9 @@
 import { unrouted } from '../../../core/model-route';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { BookOpen, ChevronRight, Coins, FolderGit2, Gauge, Layers, type IconComponent, Plus, ScrollText, Settings2, Trash2, Waypoints, X } from '@/lib/icons';
 import { useState } from 'react';
-import { Caption, ShareRow, StatRow } from '@/components/kit/instrument';
+import { Caption } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
 import { IconPicker } from '@/components/marks/project-icon-picker';
@@ -16,7 +16,7 @@ import { api } from '@/lib/api';
 import type { Autonomy, Space, SpaceChange } from '@/lib/api/spaces';
 import type { HelperAgent } from '@/lib/api/settings';
 import type { ModelChoice } from '@/lib/api/plans';
-import { dollars, tokens } from '@/lib/format';
+import { ProjectUsage } from './project-usage';
 import { useProjects } from '@/lib/projects';
 import { closeProjectSettings, openProjectSettings, type ProjectSection } from '@/lib/project-settings-modal';
 import { useSpace } from '@/lib/spaces';
@@ -267,44 +267,6 @@ function Repositories({ space }: { space: Space }) {
 	);
 }
 
-function Usage({ space }: { space: Space }) {
-	const usage = useQuery({ queryKey: ['space-usage', space.id], queryFn: () => api.spaceUsage(space.id) });
-	const data = usage.data;
-	const top = Math.max(...(data?.byThread ?? []).map((row) => row.cost), 0.0001);
-	const topModel = Math.max(...(data?.byModel ?? []).map((row) => row.cost), 0.0001);
-	return (
-		<Block title="Usage" icon={Coins} help="The coordinator and every thread, from Anton's usage log.">
-			{data ? (
-				<>
-					<StatRow
-						stats={[
-							{ label: 'Today', value: dollars(data.today) },
-							{ label: 'This month', value: dollars(data.month) },
-							{ label: 'Threads', value: String(data.byThread.filter((row) => row.title !== 'Coordinator').length) },
-						]}
-					/>
-					{data.byThread.length ? (
-						<SubBlock label="By thread">
-							{data.byThread.slice(0, 10).map((row) => (
-								<ShareRow key={row.id} label={row.title} sub={`${tokens(row.tokens)} tokens`} share={row.cost / top} value={dollars(row.cost)} color={row.title === 'Coordinator' ? 'var(--accent)' : 'var(--text-4)'} />
-							))}
-						</SubBlock>
-					) : null}
-					{data.byModel.length ? (
-						<SubBlock label="By model">
-							{data.byModel.map((row) => (
-								<ShareRow key={row.key ?? 'default'} label={row.key ?? 'Default'} sub={`${tokens(row.tokens)} tokens`} share={row.cost / topModel} value={dollars(row.cost)} />
-							))}
-						</SubBlock>
-					) : null}
-				</>
-			) : (
-				<Spinner size={12} />
-			)}
-		</Block>
-	);
-}
-
 /** Pause or archive keeps everything; delete removes the project but keeps its threads as tasks. */
 function Lifecycle({ space }: { space: Space }) {
 	const queryClient = useQueryClient();
@@ -409,7 +371,7 @@ function Section({ space, section }: { space: Space; section: ProjectSection }) 
 		case 'repositories':
 			return <Repositories space={space} />;
 		case 'usage':
-			return <Usage space={space} />;
+			return <ProjectUsage spaceId={space.id} />;
 		case 'lifecycle':
 			return <Lifecycle space={space} />;
 	}

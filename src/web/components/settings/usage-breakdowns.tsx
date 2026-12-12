@@ -13,7 +13,7 @@ const tokenTotal = (rows: SpendRow[]) => rows.reduce((sum, row) => sum + row.tok
 const spendTotal = (rows: SpendRow[]) => rows.reduce((sum, row) => sum + row.cost, 0);
 
 // Plan calls have no per-token price. Keep them in the ranking even when spend is zero.
-const rank = (rows: SpendRow[]) => [...rows].sort((a, b) => b.tokens - a.tokens || b.cost - a.cost);
+const rank = <Row extends SpendRow>(rows: Row[]) => [...rows].sort((a, b) => b.tokens - a.tokens || b.cost - a.cost);
 
 /** The 30-day leaders can differ from this month's. Keep matching models the same colour in both charts. */
 export function modelPalette(rows: SpendRow[], label: (key: string | null) => string, names: string[]) {
@@ -24,13 +24,15 @@ export function modelPalette(rows: SpendRow[], label: (key: string | null) => st
 	return names.map((name) => DATA_COLORS[monthly.indexOf(name)] ?? spare.shift());
 }
 
-function useRanking(rows: SpendRow[]) {
+function useRanking(rows: SpendRow[], keepPaid: boolean) {
 	const [expanded, setExpanded] = useState(false);
 	const total = tokenTotal(rows);
 	const spend = spendTotal(rows);
 	const ranked = rank(rows);
-	const tail = total ? ranked.filter((row, i) => i >= 5 && row.tokens / total < 0.01) : [];
-	const visible = !expanded && tail.length > 1 ? ranked.slice(0, -tail.length) : ranked;
+	// Models with very few tokens can account for most of the bill on a subscription-heavy project.
+	const tail = total ? ranked.filter((row, i) => i >= 5 && row.tokens / total < 0.01 && !(keepPaid && row.cost > 0)) : [];
+	const hidden = new Set(!expanded && tail.length > 1 ? tail : []);
+	const visible = ranked.filter((row) => !hidden.has(row));
 	const toggle =
 		tail.length > 1 ? (
 			<button
@@ -95,8 +97,9 @@ function ModelRing({ ranked, total, active, onPreview }: { ranked: SpendRow[]; t
 	);
 }
 
-function Models({ rows, modelName, planOf }: { rows: SpendRow[]; modelName: (id: string | null) => string; planOf: (id: string | null) => boolean }) {
-	const { total, spend, ranked, visible, toggle } = useRanking(rows);
+export function ModelUsage({ rows, modelName, planOf, keepPaid = false }: { rows: SpendRow[]; modelName: (id: string | null) => string; planOf: (id: string | null) => boolean; keepPaid?: boolean }) {
+	const { total, spend, ranked, visible, toggle } = useRanking(rows, keepPaid);
+	const colors = new Map(ranked.map((row, i) => [row, color(i)]));
 	const [preview, setPreview] = useState<SpendRow>();
 	const [pinned, setPinned] = useState<string | null>();
 	const active = preview ? ranked.find((row) => row.key === preview.key) : visible.find((row) => row.key === pinned);
@@ -121,7 +124,7 @@ function Models({ rows, modelName, planOf }: { rows: SpendRow[]; modelName: (id:
 				{!rows.length ? <p className="in-caption">No model usage this month.</p> : null}
 				{total ? <ModelRing ranked={ranked} total={total} active={active} onPreview={setPreview} /> : null}
 				<div className="in-num flex min-w-0 flex-col text-small leading-4">
-					{visible.map((row, i) => (
+					{visible.map((row) => (
 						<button
 							key={String(row.key)}
 							type="button"
@@ -140,8 +143,10 @@ function Models({ rows, modelName, planOf }: { rows: SpendRow[]; modelName: (id:
 								active === row && 'bg-(--bg-hover)',
 							)}
 						>
-							<span className="size-2 rounded-mark" style={{ background: color(i) }} />
-							<span className="min-w-0 text-pretty wrap-anywhere text-(--text)">{modelName(row.key)}</span>
+							<span className="size-2 rounded-mark" style={{ background: colors.get(row) }} />
+							<span className="min-w-0 text-pretty wrap-anywhere text-(--text)" title={row.key ?? undefined}>
+								{modelName(row.key)}
+							</span>
 							<span className="col-start-2 row-start-2 text-micro text-(--text-3) @lg:col-auto @lg:row-auto @lg:text-right">{tokens(row.tokens)} tokens</span>
 							<span className="text-right font-medium">{percent(share(row.tokens, total))}</span>
 							<span className="text-right text-(--text-3)">{row.cost === 0 && planOf(row.key) ? 'Plan' : dollars(row.cost)}</span>
@@ -156,7 +161,7 @@ function Models({ rows, modelName, planOf }: { rows: SpendRow[]; modelName: (id:
 
 const repoName = (row: SpendRow) => (row.key === '' ? 'Chats' : (row.key ?? 'Removed repository'));
 
-function Repositories({ rows }: { rows: SpendRow[] }) {
+export function UsageComparison<Row extends SpendRow>({ rows, title, icon, name }: { rows: Row[]; title: string; icon: typeof Folder; name: (row: Row) => string }) {
 	const [expanded, setExpanded] = useState(false);
 	const [preview, setPreview] = useState<SpendRow>();
 	const [pinned, setPinned] = useState<string | null>();
@@ -171,7 +176,7 @@ function Repositories({ rows }: { rows: SpendRow[] }) {
 		{ label: 'Spend', field: 'cost', sum: spendTotal(rows), format: dollars, sorted: bySpend, tone: 'var(--info)' },
 	] as const;
 	return (
-		<Card icon={Folder} title="By repository" sub="this month" className="@container" label="By repository">
+		<Card icon={icon} title={title} sub="this month" className="@container" label={title}>
 			{!rows.length ? (
 				<CardSection ruled={false} className="pt-1">
 					<p className="in-caption">No repository or chat usage this month.</p>
@@ -219,7 +224,7 @@ function Repositories({ rows }: { rows: SpendRow[] }) {
 										)}
 									>
 										<span className="size-2 shrink-0 rounded-full" style={{ background: shade(i) }} />
-										<span className="min-w-0 flex-1 wrap-anywhere text-(--text-2)">{repoName(row)}</span>
+										<span className="min-w-0 flex-1 wrap-anywhere text-(--text-2)">{name(row)}</span>
 										<span className="font-medium">{format(row[field])}</span>
 										<span className="w-9 text-right text-(--text-3)">{sum ? percent(row[field] / sum) : '—'}</span>
 									</button>
@@ -252,8 +257,8 @@ function Repositories({ rows }: { rows: SpendRow[] }) {
 export function UsageBreakdowns({ usage, modelName, planOf }: { usage: UsageView; modelName: (id: string | null) => string; planOf: (id: string | null) => boolean }) {
 	return (
 		<>
-			<Models rows={usage.byModel} modelName={modelName} planOf={planOf} />
-			<Repositories rows={usage.byRepo} />
+			<ModelUsage rows={usage.byModel} modelName={modelName} planOf={planOf} />
+			<UsageComparison rows={usage.byRepo} title="By repository" icon={Folder} name={repoName} />
 		</>
 	);
 }
