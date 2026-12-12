@@ -915,7 +915,12 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === `${task}/pulls/12/diff`) return json(res, { patch });
 		if (/^\/api\/projects\/[^/]+\/branches$/.test(path)) return json(res, { branches: ['main'] });
 		if (path === '/api/storage') return json(res, { objects: 1284, bytes: 412_000_000, lastCleanup: { at: ago(60 * 9), removed: 37, freedBytes: 18_400_000 } });
-		if (path === '/api/connectors') return json(res, { accounts: [], mailboxes: [], mcpServers, composio: { configured: false, keyFromEnv: false, accounts: [] } });
+		if (path === '/api/connectors') return json(res, {
+			accounts: [{ id: 'google', name: 'Google', client: null, email: null, connectedAt: null, scopes: [], problem: null, callbackPath: '/api/connectors/google/callback' }],
+			mailboxes: [{ id: 'gmail', name: 'Gmail', account: 'google', options: { enabled: true, draft: true, send: true }, canDraft: false, access: null }],
+			mcpServers,
+			composio: { configured: false, keyFromEnv: false, accounts: [] },
+		});
 		if (path === '/api/mcp-servers' && req.method === 'POST') {
 			const chunks: Buffer[] = [];
 			req.on('data', (chunk: Buffer) => chunks.push(chunk));

@@ -2,10 +2,11 @@ import type { SkillsTab, ViewSearch } from './skills';
 
 /* The app's router and the Settings card's own router (modal.tsx) both read addresses with these. */
 
-/** The Skills page keeps its tab and search here, so coming back from a plugin finds them again; Connectors hears here how a Google sign-in went. */
-export const sectionSearch = (search: Record<string, unknown>): { tab?: SkillsTab; q?: string; connected?: string; problem?: string } => ({
+/** Keep the catalog view on the memory history entry so Back from a plugin or connector restores it. */
+export const sectionSearch = (search: Record<string, unknown>): { tab?: SkillsTab; q?: string; collection?: string; connected?: string; problem?: string } => ({
 	tab: search.tab === 'installed' || search.tab === 'discover' ? search.tab : undefined,
 	q: typeof search.q === 'string' && search.q ? search.q : undefined,
+	collection: typeof search.collection === 'string' ? search.collection : undefined,
 	connected: typeof search.connected === 'string' && search.connected ? search.connected : undefined,
 	problem: typeof search.problem === 'string' && search.problem ? search.problem.slice(0, 500) : undefined,
 });

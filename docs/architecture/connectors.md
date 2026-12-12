@@ -3,6 +3,7 @@
 Linked from [AGENTS.md](../../AGENTS.md).
 
 - Settings › Connectors (`src/web/components/settings/connectors.tsx`; detail pages in `connector-mailbox.tsx`, `connector-mcp.tsx` and `connector-composio.tsx`, shared pieces in `connector-parts.tsx`; catalog in `src/web/lib/connector-catalog.ts`) turns each connector on or off for every task.
+- Discover (`connector-market.tsx`) and Yours share the same catalog and switches. Featured and Collections link to existing connections before offering setup. `connector-collections.tsx` pairs catalog IDs with example prompts; copying a prompt neither runs it nor connects any apps. The Settings memory router keeps the collection open on Back from connector setup. Only Discover searches Composio’s remote catalog.
 - The agent never gets a connector's tools in its tool list: `connector_tools` lists them and `connector_call` calls one (`src/services/connectors/connector-tools.ts`), reading the state as they run. Switching a connector changes neither tools nor instructions, so the prompt cache holds.
 - MCP servers live in `mcp_servers` (`src/services/connectors/mcp-servers.ts`); OAuth sign-in is `src/services/connectors/mcp-sign-in.ts`. Tokens reach connections as a bearer and custom headers as extra HTTP headers; neither value ever reaches a view.
 - Accounts (Google, `src/providers/google/sign-in.ts`) sign in with PKCE on the owner's OAuth client; `src/services/connectors/connectors.ts` keeps their tokens on the server, never in a sandbox, a view or the model.
