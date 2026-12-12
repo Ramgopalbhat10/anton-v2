@@ -172,6 +172,25 @@ describe('Settings › Connectors', () => {
 		expect(await screen.findByRole('dialog', { name: 'Ship a release' })).toBeTruthy();
 	});
 
+	it.each([false, true])('uses saved Composio apps instead of offering MCP setup, preferring an existing native connection (MCP: %s)', async (hasMcp) => {
+		const accounts = [
+			slackAccount({ toolkit: 'linear', name: 'Linear', appUrl: 'https://linear.app' }),
+			slackAccount({ toolkit: 'sentry', name: 'Sentry', appUrl: 'https://sentry.io' }),
+		];
+		open({ accounts: [], mailboxes: [], mcpServers: hasMcp ? [linear] : [], composio: composioView(accounts, true) });
+		const featured = await screen.findByRole('region', { name: 'Featured' });
+		expect(within(featured).getByRole('link', { name: 'Manage Sentry' }).getAttribute('href')).toContain('c=composio%3Asentry');
+		expect(within(screen.getByRole('region', { name: 'Add a connector' })).queryByRole('link', { name: 'Linear' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Ship a release' }));
+		const detail = within(await screen.findByRole('dialog', { name: 'Ship a release' }));
+		expect(detail.getByRole('link', { name: 'Linear' }).getAttribute('href')).toContain(hasMcp ? 'c=mcp%3Alinear' : 'c=composio%3Alinear');
+		if (!hasMcp) {
+			api.setComposioEnabled.mockResolvedValue(composioView(accounts, true));
+			fireEvent.click(detail.getByRole('switch', { name: 'Use Linear in tasks' }));
+			await waitFor(() => expect(api.setComposioEnabled).toHaveBeenCalledWith('linear', false));
+		}
+	});
+
 	it('copies the suggested task without signing in or enabling the suggested apps', async () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });

@@ -16,11 +16,11 @@ import { MailboxDetail } from './connector-mailbox';
 import { CustomServer, OfferedServer, ServerDetail } from './connector-mcp';
 import { ComposioDetail, entryForToolkit, OfferedComposio, OfferedComposioLookup } from './connector-composio';
 
-function catalogEntry(item: ConnectorItem) {
+function catalogEntry(item: ConnectorItem, entries: CatalogEntry[]) {
 	switch (item.kind) {
 		case 'mailbox': return GMAIL_ENTRY;
 		case 'mcp': return catalogEntryFor(item.server.url);
-		case 'composio': return composioEntryFor(item.account.toolkit);
+		case 'composio': return entries.find((entry) => entry.id === item.account.toolkit);
 	}
 }
 
@@ -56,11 +56,15 @@ function useMarketApps(view: ConnectorsView | undefined, hits: ComposioToolkitHi
 			mark: mark === MCP && logo ? imageMark(name, logo) : mark,
 		};
 	}
-	const saved = connectorItems(view).map((item) => app(catalogEntry(item), item));
 	const entries = [...MCP_CATALOG, ...COMPOSIO_CATALOG];
 	if (view?.mailboxes.some((mailbox) => mailbox.id === 'gmail')) entries.push(GMAIL_ENTRY);
-	// Every discovery surface opens an existing connection, even when its MCP server has a custom name.
-	const catalog = entries.map((entry) => saved.find((savedApp) => savedApp.entry === entry) ?? app(entry));
+	const saved = connectorItems(view).map((item) => app(catalogEntry(item, entries), item));
+	// Composio can also supply native catalog apps. Prefer the native connection when both exist, but keep both in Yours.
+	const catalog = entries.map((entry) =>
+		saved.find((candidate) => candidate.entry === entry && candidate.item?.kind !== 'composio')
+		?? saved.find((candidate) => candidate.key === connectorKey.composio(entry.id))
+		?? app(entry),
+	);
 	const byId = new Map(entries.map((entry, index) => [entry.id, catalog[index]]));
 	const connected = new Set(view?.composio.accounts.map((account) => account.toolkit));
 	const extra = hits.filter((hit) => !connected.has(hit.slug) && !byId.has(hit.slug)).map((hit) => app(entryForToolkit(hit)));
