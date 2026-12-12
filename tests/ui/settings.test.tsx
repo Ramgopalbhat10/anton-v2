@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { lastDays, shortDay } from '@/components/kit/charts';
+import type { UsageView } from '@/lib/api/settings';
 
 const { api, iPhone } = vi.hoisted(() => {
 	const iPhone = { id: 'd1', name: 'iPhone', addedAt: '2026-10-14T08:00:00Z', lastSentAt: null, lastError: 'No answer timed out' };
@@ -10,7 +12,7 @@ const { api, iPhone } = vi.hoisted(() => {
 	sessions: vi.fn(async () => ({ sessions: [] })),
 	// A server that can run tasks: Home shows the composer, and the Settings nav no count by Connections.
 	setup: vi.fn(async () => ({ slots: [], plans: ['ChatGPT plan'], canRunTasks: true })),
-	usage: vi.fn(async () => ({ since: '2026-10-01T00:00:00Z', today: 1.25, month: 3, byRepo: [], byModel: [], daily: [] })),
+	usage: vi.fn(async (): Promise<UsageView> => ({ since: '2026-10-01T00:00:00Z', today: 1.25, month: 3, byRepo: [], byModel: [], daily: [] })),
 	storage: vi.fn(async () => ({ objects: 0, bytes: 0, lastCleanup: null })),
 	projects: vi.fn(async () => ({ projects: [] })),
 	secrets: vi.fn(async () => ({ shared: ['NPM_TOKEN'], repos: [{ projectId: 'p1', repo: 'acme/web', names: ['API_KEY', 'DB_URL'] }] })),
@@ -126,6 +128,156 @@ describe('Settings', () => {
 		expect(await screen.findByText(/None yet/)).toBeTruthy();
 	});
 
+	it('compares plans on the same day and keeps the provider limit separate from API prices', async () => {
+		const [yesterday, today] = lastDays(2);
+		const plan = {
+			id: 'chatgpt', gateway: 'openai', name: 'ChatGPT', connected: true, tokens: { today: 0, week: 600, month: 600 },
+			calls: 3, apiValue: null, limitHitAt: null, usagePage: 'https://chatgpt.com/settings/usage',
+			daily: [{ day: yesterday, model: 'Alpha', tokens: 250 }, { day: yesterday, model: 'Beta', tokens: 350 }],
+		};
+		api.usage.mockResolvedValueOnce({
+			since: today, today: 0, month: 0, daily: [], byRepo: [], byModel: [],
+			plans: [plan, { ...plan, name: 'Claude', gateway: 'claude-code', id: 'claude', connected: false, usagePage: null, apiValue: 2, daily: [{ day: yesterday, model: 'Gamma', tokens: 422 }] }],
+		});
+		open('/settings/usage');
+		const timeline = await screen.findByRole('figure', { name: /Tokens on the ChatGPT plan/ });
+		expect(screen.getByRole('link', { name: 'Limits in ChatGPT' }).getAttribute('href')).toBe(plan.usagePage);
+		expect(screen.getByText('Not connected')).toBeTruthy();
+		expect(screen.getByText('Unknown')).toBeTruthy();
+		expect(screen.getByText('≈ $2.00')).toBeTruthy();
+		fireEvent.focus(timeline);
+		fireEvent.keyDown(timeline, { key: 'ArrowLeft' });
+		expect(within(timeline).getByText('600 tokens')).toBeTruthy();
+		expect(within(timeline).getByText('Beta')).toBeTruthy();
+		expect(screen.getByText('422')).toBeTruthy();
+		fireEvent.keyDown(timeline, { key: 'End' });
+		expect(within(timeline).getByText('0 tokens')).toBeTruthy();
+		fireEvent.blur(timeline);
+		expect(screen.queryByText('422')).toBeNull();
+		fireEvent.click(screen.getByRole('radio', { name: 'Spend' }));
+		expect(screen.getByText('Nothing spent in 30 days')).toBeTruthy();
+	});
+
+	it('keeps the server’s last day visible when the browser is still on the previous date', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			// 2026-12-12T02:00Z in Los Angeles. Cached responses have no explicit window end.
+			vi.setSystemTime(new Date(2026, 11, 11, 18));
+			api.usage.mockResolvedValueOnce({
+				since: '2026-12-01T00:00:00Z', today: 1, month: 1, byRepo: [], byModel: [],
+				daily: [{ day: '2026-12-12', model: 'Paid', tokens: 600, cost: 1 }],
+			});
+			open('/settings/usage');
+			await screen.findByRole('radio', { name: 'Spend' });
+			expect(screen.queryByText('No model calls in 30 days')).toBeNull();
+			expect(screen.getByText('tokens in 30 days').textContent).toContain('600 tokens in 30 days');
+			const chart = screen.getByRole('figure', { name: /Tokens per day/ });
+			fireEvent.keyDown(chart, { key: 'End' });
+			expect(screen.getByLabelText('600')).toBeTruthy();
+			fireEvent.click(screen.getByRole('radio', { name: 'Spend' }));
+			expect(screen.getByText('in 30 days').textContent).toContain('$1.00 in 30 days');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([true, false])('keeps both timelines aligned when the browser is a day ahead (server end supplied: %s)', async (hasEnd) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(new Date(2026, 11, 13, 1));
+			const daily = [{ day: '2026-12-11', model: 'Alpha', tokens: 200 }];
+			// Older cached responses can only indicate the boundary with an active first or last day.
+			if (!hasEnd) daily.unshift({ day: '2026-11-13', model: 'Alpha', tokens: 400 });
+			api.usage.mockResolvedValueOnce({
+				since: '2026-12-01T00:00:00Z', through: hasEnd ? '2026-12-12' : undefined, today: 0, month: 0, byRepo: [], byModel: [],
+				daily: daily.map((row) => ({ ...row, cost: 0 })),
+				plans: [{ id: 'chatgpt', gateway: 'openai', name: 'ChatGPT', connected: true, tokens: { today: 0, week: 200, month: 200 },
+					calls: 1, apiValue: null, limitHitAt: null, usagePage: null, daily }],
+			});
+			open('/settings/usage');
+			const chart = await screen.findByRole('figure', { name: /Tokens per day/ });
+			expect(screen.getByText('tokens in 30 days').textContent).toContain(hasEnd ? '200 tokens in 30 days' : '600 tokens in 30 days');
+			fireEvent.keyDown(chart, { key: 'End' });
+			fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+			expect(screen.getByText(shortDay('2026-12-11'))).toBeTruthy();
+			const plan = screen.getByRole('figure', { name: /Tokens on the ChatGPT plan/ });
+			fireEvent.focus(plan);
+			expect(within(plan).getByText('0 tokens')).toBeTruthy();
+			fireEvent.keyDown(plan, { key: 'ArrowLeft' });
+			expect(within(plan).getByText('200 tokens')).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('inspects the peak and quiet days and ranks the spending series independently of tokens', async () => {
+		const [yesterday, today] = lastDays(2);
+		api.usage.mockResolvedValueOnce({
+			since: today, today: 6, month: 6, byRepo: [], byModel: [],
+			daily: [
+				{ day: yesterday, model: 'Included', tokens: 800, cost: 0 },
+				{ day: today, model: 'Paid', tokens: 40, cost: 6 },
+			],
+		});
+		open('/settings/usage');
+		const chart = await screen.findByRole('figure', { name: /Tokens per day/ });
+		expect(screen.getByText(`Peak · ${shortDay(yesterday)}`)).toBeTruthy();
+		expect(screen.getByLabelText('800')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('114');
+		fireEvent.keyDown(chart, { key: 'Home' });
+		expect(screen.getByLabelText('0')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('—');
+		fireEvent.keyDown(chart, { key: 'End' });
+		expect(screen.getByLabelText('40')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('120');
+		fireEvent.blur(chart);
+		fireEvent.click(screen.getByRole('radio', { name: 'Spend' }));
+		expect(screen.getByText(`Peak · ${shortDay(today)}`)).toBeTruthy();
+		expect(screen.queryByText('Included')).toBeNull();
+		expect(screen.getByText('Cap $10.00')).toBeTruthy();
+		expect(screen.getByText('7-day avg').textContent).toContain('$0.86');
+	});
+
+	it('shows model shares against all tokens and compares repository volume with spend', async () => {
+		api.usage.mockResolvedValueOnce({
+			since: new Date().toISOString(), today: 0, month: 5, daily: [],
+			byModel: [{ key: 'Alpha', tokens: 775, cost: 0 }, { key: 'Beta', tokens: 225, cost: 5 }],
+			byRepo: [{ key: 'acme/web', tokens: 800, cost: 1 }, { key: '', tokens: 150, cost: 4 }, { key: null, tokens: 50, cost: 0 }],
+		});
+		open('/settings/usage');
+		const model = await screen.findByRole('button', { name: /Alpha/ });
+		fireEvent.click(model);
+		expect(model.getAttribute('aria-pressed')).toBe('true');
+		expect(screen.queryByText('Total tokens')).toBeNull();
+		fireEvent.click(model);
+		expect(screen.getByText('Total tokens')).toBeTruthy();
+		const repo = within(screen.getByRole('region', { name: 'By repository' }));
+		const volume = within(repo.getByRole('region', { name: 'Tokens' })).getAllByRole('button');
+		const spend = within(repo.getByRole('region', { name: 'Spend' })).getAllByRole('button');
+		expect(volume[0].textContent).toContain('acme/web');
+		expect(spend[0].textContent).toContain('Chats');
+		expect(spend[2].textContent).toContain('Removed repository');
+		fireEvent.click(volume[0]);
+		expect(spend[1].getAttribute('aria-pressed')).toBe('true');
+		fireEvent.click(spend[1]);
+		expect(volume[0].getAttribute('aria-pressed')).toBe('false');
+		expect(repo.getAllByText('80%')).toHaveLength(2);
+		expect(repo.getByText('20%')).toBeTruthy();
+	});
+
+	it('keeps the highest spend visible even when its token rank is below the first five', async () => {
+		api.usage.mockResolvedValueOnce({
+			since: new Date().toISOString(), today: 0, month: 5, daily: [], byModel: [],
+			byRepo: [...Array.from({ length: 6 }, (_, i) => ({ key: `app-${i}`, tokens: 100 - i, cost: 0 })), { key: 'paid', tokens: 1, cost: 5 }],
+		});
+		open('/settings/usage');
+		const repo = within(await screen.findByRole('region', { name: 'By repository' }));
+		expect(repo.getAllByText('paid')).toHaveLength(2);
+		expect(repo.queryByText('app-5')).toBeNull();
+		fireEvent.click(repo.getByRole('button', { name: 'Show 1 more' }));
+		expect(repo.getAllByText('app-5')).toHaveLength(2);
+	});
+
 	it('folds a breakdown’s long tail under 1% into one row that opens it', async () => {
 		const row = (key: string, tokens: number, cost = 0) => ({ key, tokens, cost });
 		api.usage.mockResolvedValueOnce({
@@ -135,7 +287,7 @@ describe('Settings', () => {
 			byRepo: [],
 			byModel: [row('a', 40_000_000), row('b', 20_000_000), row('c', 15_000_000), row('d', 10_000_000), row('e', 5_000_000), row('f', 300_000, 0.006), row('g', 200_000), row('h', 100_000, 0.001)],
 			daily: [],
-		} as never);
+		});
 		open('/settings/usage');
 		const more = await screen.findByRole('button', { name: /3 more under 1% each/ });
 		expect(more.textContent).toContain('600K tokens · $0.007');

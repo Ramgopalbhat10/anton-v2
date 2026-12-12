@@ -34,7 +34,8 @@ export type PlanUsage = {
 	usagePage: string | null;
 };
 
-export type UsageView = { since: string; today: number; month: number; byRepo: SpendRow[]; byModel: SpendRow[]; daily: DailySpend[]; plans?: PlanUsage[] };
+/** `through` is the last server calendar day (YYYY-MM-DD), absent on older cached responses. */
+export type UsageView = { since: string; through?: string; today: number; month: number; byRepo: SpendRow[]; byModel: SpendRow[]; daily: DailySpend[]; plans?: PlanUsage[] };
 export type Connection = { id: string; name: string; provider: string; detail: string; state: 'ok' | 'set' | 'off' | 'failing' };
 /** One value a connection needs: where it comes from now, and the value itself unless it is a secret, whose last four characters stand in. */
 export type SetupField = { env: string; label: string; secret: boolean; optional: boolean; fallback: string | null; source: 'saved' | 'environment' | null; value: string | null; hint: string | null };

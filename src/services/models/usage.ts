@@ -72,7 +72,7 @@ async function dailySpend(now: Date): Promise<DailySpend[]> {
 	return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
-export type UsageView = { since: string; today: number; month: number; byRepo: SpendRow[]; byModel: SpendRow[]; daily: DailySpend[]; plans: PlanUsage[] };
+export type UsageView = { since: string; through: string; today: number; month: number; byRepo: SpendRow[]; byModel: SpendRow[]; daily: DailySpend[]; plans: PlanUsage[] };
 
 export async function usageView(now = new Date()): Promise<UsageView> {
 	const since = startOfMonth(now);
@@ -84,5 +84,5 @@ export async function usageView(now = new Date()): Promise<UsageView> {
 		dailySpend(now),
 		planUsage(now),
 	]);
-	return { since: since.toISOString(), today, month, byRepo, byModel, daily, plans };
+	return { since: since.toISOString(), through: dayKey(now), today, month, byRepo, byModel, daily, plans };
 }
