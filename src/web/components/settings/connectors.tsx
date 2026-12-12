@@ -67,7 +67,8 @@ function useMarketApps(view: ConnectorsView | undefined, hits: ComposioToolkitHi
 	);
 	const byId = new Map(entries.map((entry, index) => [entry.id, catalog[index]]));
 	const connected = new Set(view?.composio.accounts.map((account) => account.toolkit));
-	const extra = hits.filter((hit) => !connected.has(hit.slug) && !byId.has(hit.slug)).map((hit) => app(entryForToolkit(hit)));
+	// A saved native account replaces its setup link, leaving room for the Composio alternative in search.
+	const extra = hits.filter((hit) => !connected.has(hit.slug) && !byId.get(hit.slug)?.open.add).map((hit) => app(entryForToolkit(hit)));
 	return { saved, catalog, byId, extra, custom: app() };
 }
 

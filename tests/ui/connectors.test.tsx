@@ -191,6 +191,22 @@ describe('Settings › Connectors', () => {
 		}
 	});
 
+	it.each([
+		{ mcp: false, composio: false, expected: ['add=linear'] },
+		{ mcp: true, composio: false, expected: ['c=mcp%3Alinear', 'add=composio%3Alinear'] },
+		{ mcp: false, composio: true, expected: ['c=composio%3Alinear'] },
+		{ mcp: true, composio: true, expected: ['c=mcp%3Alinear', 'c=composio%3Alinear'] },
+	])('deduplicates Linear search by available setup and saved accounts (MCP: $mcp, Composio: $composio)', async ({ mcp, composio, expected }) => {
+		const accounts = composio ? [slackAccount({ toolkit: 'linear', name: 'Linear', appUrl: 'https://linear.app' })] : [];
+		const hit = { slug: 'linear', name: 'Linear', description: 'Track issues', logo: '', appUrl: 'https://linear.app', categories: ['Project management'], toolsCount: 32, noAuth: false };
+		api.composioToolkits.mockResolvedValue({ toolkits: [hit, { ...hit, slug: 'linear_lite', name: 'Linear Lite' }] });
+		open({ accounts: [], mailboxes: [], mcpServers: mcp ? [linear] : [], composio: composioView(accounts, true) });
+		fireEvent.change(await screen.findByLabelText('Search connectors'), { target: { value: 'linear' } });
+		await screen.findByRole('link', { name: 'Linear Lite' }, { timeout: 3000 });
+		const links = screen.getAllByRole('link', { name: 'Linear' }).map((link) => link.getAttribute('href')?.split('?')[1]);
+		expect(links.sort()).toEqual(expected.sort());
+	});
+
 	it('copies the suggested task without signing in or enabling the suggested apps', async () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
