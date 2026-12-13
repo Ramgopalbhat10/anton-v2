@@ -16,6 +16,12 @@ import { keepCleared, MORE_TOOL } from './tool-results.ts';
  * A conversation idle 3 h is cleared at any size: in 18 days of tasks OpenAI's cache held on 1 call in 3 up to three hours
  * later, never past. Size is the provider's count of the last call plus 4 chars a token since. Reasoning before the newest
  * cleared result is dropped too where the API allows (not the Responses API).
+ *
+ * A rewrite misses the cache from its earliest change on every provider, and OpenAI's falls back further, to an older
+ * checkpoint (10K of a 208K conversation, in one task). So on a warm cache a batch must free `WARM_BATCH` of the
+ * compaction point, and pay back by what it really leaves, not by the 30% it aims for: a conversation made mostly of
+ * file writes and short results never reaches that, and cleared each result as it aged out of the newest 20K, sending
+ * 200K uncached to save 0.5-3K, five times in nine minutes. What a batch cannot free is left for compaction.
  */
 
 /** Clearing starts past this share of where the agent compacts, */
@@ -27,6 +33,8 @@ const TARGET = 0.3;
 /** The newest results, which the agent is likely still working from, are never cleared. */
 const PROTECT_TOKENS = 20_000;
 const PAYBACK_CALLS = 25;
+/** With a warm cache, a batch is sent only if it frees this share of the compaction point. */
+const WARM_BATCH = 0.2;
 const MIN_CHARS = 2_000;
 /** Picked up with no cache and for something new, so its results are cleared at any size. */
 const STALE_MS = 3 * 60 * 60_000;
@@ -83,10 +91,9 @@ export function warmShare(price?: Price): number {
 	return Math.min(URGENT, Math.max(START, TARGET * (1 + missPrice(price) / (price.cacheRead * PAYBACK_CALLS))));
 }
 
-function paysBack(calls: number, tokens: number, point: number, price: Price): boolean {
-	const after = point * TARGET;
-	const saved = tokens - after;
-	return saved > 0 && calls * saved * price.cacheRead >= after * missPrice(price);
+/** `freed` saved on each of `calls` more calls against one miss on the `after` the batch leaves. */
+function paysBack(calls: number, freed: number, after: number, price: Price): boolean {
+	return freed > 0 && calls * freed * price.cacheRead >= after * missPrice(price);
 }
 
 function messageTokens(message: Message): number {
@@ -217,14 +224,18 @@ export function pruneContext(key: string, context: Context, point: number, now =
 	state.lastAt = now;
 
 	const canRead = Boolean(context.tools?.some((tool) => tool.name === MORE_TOOL));
+	/** Only what it would send: nothing is kept to read back until it is cleared. */
+	const stubOf = (message: Message & { role: 'toolResult' }): Message => ({
+		...message,
+		content: [{ type: 'text', text: stub(message.toolName, message.toolCallId, textOf(message).length, canRead, hasImage(message)) }],
+	});
 	const stubs = new Map<string, Message>();
 	const stubFor = (message: Message & { role: 'toolResult' }) => {
 		let made = stubs.get(message.toolCallId);
 		if (!made) {
 			const text = textOf(message);
-			const image = hasImage(message);
-			if (!image || text.length >= MIN_CHARS) keepCleared(message.toolCallId, text);
-			made = { ...message, content: [{ type: 'text', text: stub(message.toolName, message.toolCallId, text.length, canRead, image) }] };
+			if (!hasImage(message) || text.length >= MIN_CHARS) keepCleared(message.toolCallId, text);
+			made = stubOf(message);
 			stubs.set(message.toolCallId, made);
 		}
 		return made;
@@ -248,7 +259,8 @@ export function pruneContext(key: string, context: Context, point: number, now =
 	const { price } = model;
 	const effectivePrice = state.longCache && priced(price) ? { ...price, cacheWrite: Math.max(price.cacheWrite, price.input * 2) } : price;
 	const stale = pickedUpStale(context.messages, now);
-	const due = stale || (cold ? tokens > point * START : tokens > point * URGENT || (priced(effectivePrice) && tokens > point * warmShare(effectivePrice) && paysBack(state.calls, tokens, point, effectivePrice)));
+	const warm = !stale && !cold;
+	const due = stale || tokens > point * (cold ? START : warmShare(effectivePrice));
 	if (point > 0 && due) {
 		// The newest results are kept, the one that crosses the line too.
 		let recent = 0;
@@ -259,13 +271,26 @@ export function pruneContext(key: string, context: Context, point: number, now =
 			if (recent < PROTECT_TOKENS) recent += sizes[index];
 			else if (textOf(message).length >= MIN_CHARS || sizes[index] >= tokensOf(MIN_CHARS)) candidates.unshift(index);
 		}
+		// Planned whole first: with a warm cache, what it would really free decides whether it is sent at all.
+		const batch: number[] = [];
+		let after = tokens;
 		for (const index of candidates) {
-			if (!stale && tokens <= point * TARGET) break;
-			const message = context.messages[index] as Message & { role: 'toolResult' };
-			state.cleared.add(message.toolCallId);
-			const size = messageTokens(stubFor(message));
-			tokens -= sizes[index] - size;
-			sizes[index] = size;
+			if (!stale && after <= point * TARGET) break;
+			after -= sizes[index] - messageTokens(stubOf(context.messages[index] as Message & { role: 'toolResult' }));
+			batch.push(index);
+		}
+		const freed = tokens - after;
+		const worth =
+			!warm ||
+			(freed >= point * WARM_BATCH && (tokens > point * URGENT || (priced(effectivePrice) && paysBack(state.calls, freed, after, effectivePrice))));
+		if (worth) {
+			for (const index of batch) {
+				const message = context.messages[index] as Message & { role: 'toolResult' };
+				state.cleared.add(message.toolCallId);
+				const size = messageTokens(stubFor(message));
+				tokens -= sizes[index] - size;
+				sizes[index] = size;
+			}
 		}
 	}
 

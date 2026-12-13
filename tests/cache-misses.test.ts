@@ -91,6 +91,8 @@ test('a call misses when it reads under half of what the call before it sent, an
 	assert.equal(missClass(call(2, 12_000, 0, at(SECOND), { model: SONNET }), first), 'model changed');
 	assert.equal(missClass(call(2, 6_000, 0, at(SECOND), { compacted: true }), first), 'compacted');
 	assert.equal(missClass(call(2, 6_000, 1_000, at(SECOND)), first), 'pruned', 'the conversation shrank with no compaction');
+	assert.equal(missClass(call(2, 9_900, 1_000, at(SECOND)), first), 'pruned', 'by any amount: a conversation only grows between calls');
+	assert.equal(missClass(call(2, 6_000, 0, at(11 * MINUTE)), first), 'expired', 'cleared on a cache that had already gone');
 	assert.equal(missClass(call(2, 6_000, 4_000, at(SECOND)), first), null, 'a smaller conversation read mostly from the cache');
 	assert.equal(missClass({ ...call(2, 12_000, 0, at(SECOND)), usage: null }, first), null, 'no usage');
 });
