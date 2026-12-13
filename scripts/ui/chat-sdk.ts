@@ -20,8 +20,10 @@ type Snapshot = { conversation: Conversation; offset: string; phase: 'live'; err
 
 /** How a script drives the conversation, from the page (`page.evaluate(() => window.__chat.reply())`). */
 export type ChatControls = {
-	/** Sends a user message, as the composer does, and streams the reply; resolves once it settles. */
+	/** Lists a user message and streams the reply; resolves once it settles. It skips the page's own send, so the page shows no Preparing the response for it: send from the composer after `replyNext` for that. */
 	send: (text?: string, reply?: ReplyOptions) => Promise<void>;
+	/** The reply to the next message sent from the page's composer, which goes through the agent client's submission as a real send does. */
+	replyNext: (reply: ReplyOptions) => void;
 	/** Streams an assistant reply with no user message before it; resolves once it settles. */
 	reply: (options?: ReplyOptions) => Promise<void>;
 	/** Whether a reply is still streaming. */
@@ -282,6 +284,7 @@ export function createFlueClient({ url }: { url: string }) {
 	const listeners = new Set<() => void>();
 	let sent = 0;
 	let live = 0;
+	let nextReply: ReplyOptions | undefined;
 	const publish = (next: Conversation) => {
 		conversation = next;
 		snapshot = { conversation, offset: String(conversation.messages.length), phase: 'live', error: undefined };
@@ -328,6 +331,9 @@ export function createFlueClient({ url }: { url: string }) {
 	const controls: ChatControls = {
 		send: (body = 'Another question about this.', reply) => send(body, reply).done,
 		reply: (options) => stream(`reply-only-${++sent}`, options),
+		replyNext: (reply) => {
+			nextReply = reply;
+		},
 		streaming: () => live > 0,
 		info: () => ({ url, messages: conversation.messages.length, streaming: live > 0 }),
 	};
@@ -356,7 +362,9 @@ export function createFlueClient({ url }: { url: string }) {
 					return { type: 'file', mediaType: image.mimeType, url, filename: image.filename };
 				}),
 			);
-			setTimeout(() => void send(message.body ?? '', undefined, submissionId, pictures), 150);
+			const reply = nextReply;
+			nextReply = undefined;
+			setTimeout(() => void send(message.body ?? '', reply, submissionId, pictures), 150);
 			return { submissionId };
 		},
 	};
