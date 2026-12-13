@@ -285,7 +285,24 @@ describe('Artifacts', () => {
 		expect(zip.name).toBe('day-trading.zip');
 		const { unzipSync } = await import('fflate');
 		expect(Object.keys(unzipSync(new Uint8Array(await zip.arrayBuffer()))).sort()).toEqual(['day-trading/SKILL.md', 'day-trading/scripts/kit.py']);
-		expect(await screen.findByText(/installed it as the skill day-trading/)).toBeTruthy();
+		const message = await screen.findByText(/installed it as the skill day-trading/);
+		expect(screen.getByRole('status', { name: 'Artifact upload status' }).contains(message)).toBe(true);
+		expect(screen.getByRole('group', { name: 'Artifact controls' }).contains(message)).toBe(false);
+	});
+
+	it('shows upload errors below the controls and clears them on the next upload', async () => {
+		open('/artifacts');
+		const picker = await screen.findByLabelText('Files to add');
+		const file = new File(['data'], 'report.txt');
+		api.addArtifact.mockRejectedValueOnce(new Error('Storage unavailable. Try again.'));
+		await userEvent.upload(picker, file);
+		const message = await screen.findByText('Storage unavailable. Try again.');
+		const status = screen.getByRole('status', { name: 'Artifact upload status' });
+		expect(status.contains(message)).toBe(true);
+		expect(screen.getByRole('group', { name: 'Artifact controls' }).contains(message)).toBe(false);
+		await userEvent.upload(picker, file);
+		await waitFor(() => expect(status.textContent).toBe(''));
+		expect(api.addArtifact).toHaveBeenCalledTimes(2);
 	});
 
 	it('puts apps first, then files, each card opening the artifact', async () => {

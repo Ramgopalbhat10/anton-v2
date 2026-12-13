@@ -448,25 +448,22 @@ function matches(artifact: Artifact, query: string): boolean {
 	return words.every((word) => haystack.includes(word));
 }
 
+type UploadKind = 'files' | 'folder';
+
 /** A folder goes in as one .zip named for it; one with a SKILL.md is installed as a skill straight away. */
-function AddFiles() {
-	const picker = useRef<HTMLInputElement>(null);
-	const folderPicker = useRef<HTMLInputElement>(null);
+function useArtifactUpload() {
 	const queryClient = useQueryClient();
-	const add = useMutation({
-		mutationFn: async (files: File[]) => {
-			let next = 0;
-			await Promise.all(
-				Array.from({ length: Math.min(4, files.length) }, async () => {
-					while (next < files.length) await api.addArtifact(files[next++]!);
-				}),
-			);
-			return null;
-		},
-		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['artifacts'] }),
-	});
-	const addFolder = useMutation({
-		mutationFn: async (files: File[]) => {
+	return useMutation({
+		mutationFn: async ({ files, kind }: { files: File[]; kind: UploadKind }) => {
+			if (kind === 'files') {
+				let next = 0;
+				await Promise.all(
+					Array.from({ length: Math.min(4, files.length) }, async () => {
+						while (next < files.length) await api.addArtifact(files[next++]!);
+					}),
+				);
+				return null;
+			}
 			const { file, skill } = await zipFolder(files);
 			const { path } = await api.addArtifact(file);
 			if (!skill) return `Added ${path}.`;
@@ -477,8 +474,11 @@ function AddFiles() {
 		},
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['artifacts'] }),
 	});
-	const problem = add.error ?? addFolder.error;
-	const busy = add.isPending || addFolder.isPending;
+}
+
+function AddFiles({ adding, onAdd }: { adding?: UploadKind; onAdd: (files: File[], kind: UploadKind) => void }) {
+	const picker = useRef<HTMLInputElement>(null);
+	const folderPicker = useRef<HTMLInputElement>(null);
 	return (
 		<>
 			<input
@@ -490,7 +490,7 @@ function AddFiles() {
 				onChange={(event) => {
 					const files = [...(event.target.files ?? [])];
 					event.target.value = '';
-					if (files.length) add.mutate(files);
+					if (files.length) onAdd(files, 'files');
 				}}
 			/>
 			<input
@@ -504,16 +504,14 @@ function AddFiles() {
 				onChange={(event) => {
 					const files = [...(event.target.files ?? [])];
 					event.target.value = '';
-					if (files.length) addFolder.mutate(files);
+					if (files.length) onAdd(files, 'folder');
 				}}
 			/>
-			{problem ? <span className="text-small text-(--bad)">{problem.message}</span> : null}
-			{addFolder.isSuccess && addFolder.data ? <span className="text-small text-(--text-3)">{addFolder.data}</span> : null}
-			<Btn size="sm" variant="ghost" icon={FolderUp} disabled={busy} onClick={() => folderPicker.current?.click()} className="shrink-0">
-				{addFolder.isPending ? 'Adding…' : 'Add folder'}
+			<Btn size="sm" variant="ghost" icon={FolderUp} disabled={!!adding} onClick={() => folderPicker.current?.click()} className="shrink-0">
+				{adding === 'folder' ? 'Adding…' : 'Add folder'}
 			</Btn>
-			<Btn size="sm" variant="ghost" icon={Upload} disabled={busy} onClick={() => picker.current?.click()} className="shrink-0">
-				{add.isPending ? 'Adding…' : 'Add files'}
+			<Btn size="sm" variant="ghost" icon={Upload} disabled={!!adding} onClick={() => picker.current?.click()} className="shrink-0">
+				{adding === 'files' ? 'Adding…' : 'Add files'}
 			</Btn>
 		</>
 	);
@@ -642,6 +640,8 @@ export function ArtifactsPage() {
 	const search = useSearch({ from: '/artifacts' });
 	const navigate = useNavigate();
 	const artifacts = useQuery({ queryKey: ['artifacts'], queryFn: api.artifacts, refetchInterval: SAFETY_NET_MS });
+	const upload = useArtifactUpload();
+	const uploadMessage = upload.error?.message ?? upload.data;
 	const dragScroll = useDragScroll();
 	const all = artifacts.data?.artifacts ?? [];
 	const query = search.q ?? '';
@@ -684,7 +684,7 @@ export function ArtifactsPage() {
 			<TopBar crumbs={['Artifacts']}>
 				<SearchField value={query} onChange={(next) => setSearch({ type, q: next || undefined })} placeholder="Search artifacts" label="Search artifacts" size="sm" className="w-[220px] max-w-[46vw] shrink" />
 			</TopBar>
-			<div {...dragScroll} data-noscrollbar className="sg-fade-x flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--line) px-4">
+			<div {...dragScroll} role="group" aria-label="Artifact controls" data-noscrollbar className="sg-fade-x flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--line) px-4">
 				<FilterChip label="All" count={found.length} on={!type} onToggle={() => setSearch({ q: query || undefined })} />
 				{CATEGORIES.filter((category) => counts.get(category.key) || type === category.key).map((category) => (
 					<FilterChip
@@ -701,8 +701,16 @@ export function ArtifactsPage() {
 						Select
 					</Btn>
 				) : null}
-				<AddFiles />
+				<AddFiles adding={upload.isPending ? upload.variables.kind : undefined} onAdd={(files, kind) => upload.mutate({ files, kind })} />
 				<SortMenu sort={sort} onPick={setSort} />
+			</div>
+			<div
+				role="status"
+				aria-label="Artifact upload status"
+				tabIndex={uploadMessage ? 0 : undefined}
+				className={uploadMessage ? cn('max-h-1/4 shrink-0 overflow-y-auto border-b border-(--line) px-4 py-2 text-small leading-5 wrap-anywhere outline-none focus-visible:shadow-(--focus-inset)', upload.isError ? 'text-(--bad)' : 'text-(--text-2)') : 'sr-only'}
+			>
+				{uploadMessage}
 			</div>
 
 			<div className="relative flex min-h-0 flex-1">
