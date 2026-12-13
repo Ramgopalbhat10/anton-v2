@@ -208,6 +208,23 @@ describe('Skills settings', () => {
 		expect(within(github).getByRole('link', { name: /someone\/agents.*1,200/ })).toBeTruthy();
 	});
 
+	it('keeps a matching search in both tabs until explicitly cleared', async () => {
+		const router = open();
+		const search = await screen.findByRole('searchbox', { name: 'Search skills' });
+		await userEvent.type(search, '/pdf');
+		await userEvent.click(screen.getByRole('tab', { name: 'Discover' }));
+		expect(screen.getByDisplayValue('/pdf')).toBe(search);
+		expect(await screen.findByRole('link', { name: 'pdf' })).toBeTruthy();
+		expect(router.state.location.search).toMatchObject({ tab: 'discover', q: '/pdf' });
+		await userEvent.click(screen.getByRole('tab', { name: /^Installed/ }));
+		expect(await screen.findByText('/pdf')).toBeTruthy();
+		expect(router.state.location.search).toMatchObject({ tab: 'installed', q: '/pdf' });
+		await userEvent.clear(search);
+		await userEvent.click(screen.getByRole('tab', { name: 'Discover' }));
+		expect(await screen.findByRole('link', { name: 'brand-kit' })).toBeTruthy();
+		expect(router.state.location.search.q).toBeUndefined();
+	});
+
 	it('keeps the slash in the search field but searches Discover and GitHub by command name', async () => {
 		api.catalog.mockResolvedValueOnce({ entries: [entry('lint')] });
 		open();
@@ -244,6 +261,7 @@ describe('A plugin page', () => {
 
 		await userEvent.click(screen.getByRole('tab', { name: /Skills/ }));
 		expect(screen.getByText('/fonts')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Copy /fonts' })).toBeNull();
 		await userEvent.click(screen.getAllByRole('button', { name: 'View SKILL.md' })[0] as HTMLElement);
 		expect(await screen.findByText('Use the palette.')).toBeTruthy();
 		expect(api.pluginFile).toHaveBeenCalledWith('acme/kit', 'f'.repeat(40), 'plugins/brand/skills/colors/SKILL.md');

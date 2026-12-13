@@ -39,7 +39,7 @@ const githubUrl = (preview: PluginPreview, path = preview.source.path) => `https
 
 function AddedFileLink({ path }: { path: string }) {
 	return (
-		<Link to="/artifacts/$taskId" params={{ taskId: ADDED_FILES }} search={{ path }} className="inline-flex min-w-0 items-center gap-1 outline-none hover:underline">
+		<Link to="/artifacts/$taskId" params={{ taskId: ADDED_FILES }} search={{ path }} className="inline-flex min-w-0 items-center gap-1 hover:underline">
 			<Icon icon={FileText} size={11} />
 			<span className="truncate">{path} on Artifacts</span>
 		</Link>
@@ -193,7 +193,7 @@ function Facts({ preview }: { preview: PluginPreview }) {
 			? ['Source', <AddedFileLink path={preview.added} />]
 			: [
 					'Source',
-					<a href={githubUrl(preview)} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 outline-none hover:underline">
+					<a href={githubUrl(preview)} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 hover:underline">
 						<span className="truncate">{[preview.source.repo, preview.source.path].filter(Boolean).join('/')}</span>
 						<Icon icon={ArrowUpRight} size={11} />
 					</a>,
@@ -263,10 +263,10 @@ function Overview({ preview, onOpenFile }: { preview: PluginPreview; onOpenFile:
 	);
 }
 
-function Skills({ preview, command, reason, onView }: {
+function Skills({ preview, command, renderCommand, onView }: {
 	preview: PluginPreview;
 	command?: string;
-	reason: (name: string) => string | undefined;
+	renderCommand: (name: string) => ReactNode;
 	onView: (path: string) => void;
 }) {
 	const selected = preview.skills.find((skill) => skill.name === command);
@@ -282,8 +282,7 @@ function Skills({ preview, command, reason, onView }: {
 					<SkillTile art={skillArt({ ...skill, id: `${preview.id}/${skill.name}` })} />
 					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 						<div className="flex min-w-0 flex-wrap items-center gap-2">
-							<SkillCommand name={skill.name} inactive={reason(skill.name)} />
-							{preview.installed?.enabled && reason(skill.name) && <span className="text-small text-(--warn)">Used from an earlier plugin</span>}
+							{renderCommand(skill.name)}
 						</div>
 						<p className="m-0 line-clamp-3 max-w-[90ch] text-small leading-[18px] text-pretty wrap-anywhere text-(--text-3)" title={skill.description}>
 							{skill.description || 'No description.'}
@@ -373,7 +372,7 @@ function Files({ preview, selected, onOpen }: { preview: PluginPreview; selected
 								href={`https://github.com/${preview.source.repo}/blob/${preview.sha}/${full}`}
 								target="_blank"
 								rel="noreferrer"
-								className="inline-flex items-center gap-1 text-(--text-3) outline-none hover:text-(--text)"
+								className="inline-flex items-center gap-1 text-(--text-3) hover:text-(--text)"
 							>
 								GitHub
 								<Icon icon={ArrowUpRight} size={11} />
@@ -409,11 +408,18 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 	const art = skillArt(preview);
 	const plugins = usePlugins();
 	const installed = plugins.data?.plugins.find((plugin) => plugin.id === preview.id);
-	const inactive = new Set(installed?.skills.filter((skill) => !skill.active).map((skill) => skill.name));
+	const commands = new Map(installed?.skills.map((skill) => [skill.name, skill]));
 	const single = preview.skills.length === 1 ? preview.skills[0] : undefined;
-	function inactiveReason(name: string) {
-		if (preview.installed && !preview.installed.enabled) return 'This plugin is off';
-		if (inactive.has(name)) return 'An earlier plugin supplies this skill';
+	function renderCommand(name: string) {
+		const skill = commands.get(name);
+		if (!preview.installed || !skill) return <code className="truncate text-small">/{name}</code>;
+		const off = !preview.installed.enabled || !installed?.enabled;
+		return (
+			<>
+				<SkillCommand name={name} inactive={off ? 'This plugin is off' : !skill.active ? 'An earlier plugin supplies this skill' : undefined} />
+				{!off && !skill.active && <span className="text-small text-(--warn)">Used from an earlier plugin</span>}
+			</>
+		);
 	}
 	const [file, setFile] = useState(() => firstFile(preview));
 	const openFile = useCallback((path: string) => {
@@ -447,7 +453,7 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 						{preview.added ? (
 							<AddedFileLink path={preview.added} />
 						) : (
-							<a href={githubUrl(preview)} target="_blank" rel="noreferrer" className="in-num inline-flex items-center gap-1 outline-none hover:text-(--text)">
+							<a href={githubUrl(preview)} target="_blank" rel="noreferrer" className="in-num inline-flex items-center gap-1 hover:text-(--text)">
 								{preview.sha.slice(0, 7)}
 								<Icon icon={ArrowUpRight} size={11} />
 							</a>
@@ -457,7 +463,7 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 				{preview.description && <p className="m-0 text-body leading-[19px] text-pretty wrap-anywhere text-(--text-2)">{preview.description}</p>}
 				<div className="flex min-w-0 flex-wrap items-center gap-3">
 					<Actions preview={preview} />
-					{preview.installed && single && <SkillCommand name={single.name} inactive={inactiveReason(single.name)} />}
+					{preview.installed && single && renderCommand(single.name)}
 				</div>
 			</header>
 			<Tabs label="Plugin" className="sticky-veil sticky top-0 z-20 gap-3 @min-[260px]/settings:gap-5">
@@ -476,7 +482,7 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 				<Skills
 					preview={preview}
 					command={command}
-					reason={inactiveReason}
+					renderCommand={renderCommand}
 					onView={(path) => {
 						setFile(path);
 						setTab('files');
@@ -501,7 +507,7 @@ export function SkillDetailPage() {
 			<button
 				type="button"
 				onClick={back}
-				className="inline-flex items-center gap-1.5 self-start text-small text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"
+				className="inline-flex items-center gap-1.5 self-start text-small text-(--text-3) focus-visible:outline-hidden hover:text-(--text) focus-visible:shadow-(--focus)"
 			>
 				<Icon icon={ArrowLeft} size={12} />
 				Skills

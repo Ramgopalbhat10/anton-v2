@@ -56,8 +56,8 @@ export const looksLikeAddress = (text: string) => /^(https?:\/\/(www\.)?github\.
 
 export const owner = (repo: string) => repo.split('/')[0] ?? repo;
 
-const cardLink = 'min-w-0 truncate font-semibold text-(--text) outline-none after:absolute after:inset-0 after:rounded-dialog focus-visible:after:shadow-(--focus-inset)';
-const rowLink = 'block truncate text-body font-medium text-(--text) outline-none after:absolute after:inset-y-px after:inset-x-0 after:rounded-control hover:after:bg-(--bg-hover) focus-visible:after:shadow-(--focus-inset)';
+const cardLink = 'min-w-0 truncate font-semibold text-(--text) focus-visible:outline-hidden after:absolute after:inset-0 after:rounded-dialog focus-visible:after:shadow-(--focus-inset)';
+const rowLink = 'block truncate text-body font-medium text-(--text) focus-visible:outline-hidden after:absolute after:inset-y-px after:inset-x-0 after:rounded-control hover:after:bg-(--bg-hover) focus-visible:after:shadow-(--focus-inset)';
 
 function displayName(name: string) {
 	const label = name.split('/').at(-1)?.replace(/[-_]/g, ' ') || name;
@@ -116,7 +116,7 @@ function Pack({ plugin }: { plugin: Plugin }) {
 			<div className="mt-auto flex w-full items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
 					<Link to="/settings/skills/view" search={{ plugin: plugin.id, command: '' }} aria-label={`Skills in ${plugin.name}`}
-						className="relative inline-flex h-7 items-center gap-1.5 rounded-full bg-(--bg-active) px-2.5 text-small font-medium outline-none hover:bg-(--bg-overlay) focus-visible:shadow-(--focus)">
+						className="relative inline-flex h-7 items-center gap-1.5 rounded-full bg-(--bg-active) px-2.5 text-small font-medium focus-visible:outline-hidden hover:bg-(--bg-overlay) focus-visible:shadow-(--focus)">
 						<Icon icon={Layers} size={13} />{plugin.skills.length} skills<Icon icon={ChevronRight} size={13} />
 					</Link>
 					{inactive.length > 0 && (
@@ -399,7 +399,7 @@ function GitHubResults({ query }: { query: string }) {
 							key={repo.address}
 							to="/settings/skills/view"
 							search={{ address: repo.address }}
-							className="flex min-h-10 items-center gap-3 rounded-card px-2.5 py-1.5 outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+						className="flex min-h-10 items-center gap-3 rounded-card px-2.5 py-1.5 focus-visible:outline-hidden hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
 						>
 							<Icon icon={Github} size={14} className="text-(--text-3)" />
 							<div className="flex min-w-0 flex-1 flex-col">
@@ -438,7 +438,7 @@ function Discover({ marketplaces, query }: { marketplaces: string[]; query: stri
 				<Link
 					to="/settings/skills/view"
 					search={{ address: query.trim() }}
-					className="flex items-center gap-3 rounded-control border border-(--accent-line) bg-(--accent-soft) px-3.5 py-3 outline-none hover:bg-(--accent-soft) focus-visible:shadow-(--focus)"
+					className="flex items-center gap-3 rounded-control border border-(--accent-line) bg-(--accent-soft) px-3.5 py-3 focus-visible:outline-hidden hover:bg-(--accent-soft) focus-visible:shadow-(--focus)"
 				>
 					<Icon icon={Github} size={16} className="text-(--accent-text)" />
 					<div className="flex min-w-0 flex-1 flex-col">
@@ -452,7 +452,7 @@ function Discover({ marketplaces, query }: { marketplaces: string[]; query: stri
 					<div data-noscrollbar className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label="Filter by marketplace">
 						{[null, ...marketplaces].map((marketplace) => (
 							<button key={marketplace ?? 'all'} type="button" aria-pressed={source === marketplace} onClick={() => setSource(marketplace)}
-								className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-small font-medium whitespace-nowrap text-(--text-2) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset) aria-pressed:bg-(--bg-inverse) aria-pressed:text-(--text-inverse)">
+								className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-small font-medium whitespace-nowrap text-(--text-2) hover:bg-(--bg-hover) focus-visible:outline-hidden focus-visible:-outline-offset-2 focus-visible:shadow-(--focus-inset) aria-pressed:bg-(--bg-inverse) aria-pressed:text-(--text-inverse) aria-pressed:underline underline-offset-4">
 								{marketplace && <Icon icon={Store} size={13} />}{marketplace ?? 'All'}
 							</button>
 						))}
@@ -541,7 +541,7 @@ export function SkillsPage() {
 	const [query, setQuery] = useState(search.q ?? '');
 	const searchTerm = query.trim().replace(/^\//, '');
 	const tab: SkillsTab = search.tab ?? (plugins.data && !plugins.data.plugins.length ? 'discover' : 'installed');
-	function go(next: SkillsTab, q = '') {
+	function go(next: SkillsTab, q = query) {
 		setQuery(q);
 		void navigate({ to: '/settings/$section', params: { section: 'skills' }, search: { tab: next, q: q || undefined }, replace: true });
 	}
@@ -568,7 +568,7 @@ export function SkillsPage() {
 			</header>
 			{plugins.data ? (
 				tab === 'installed' ? (
-					<Installed plugins={plugins.data.plugins} query={searchTerm} onDiscover={() => go('discover', query)} />
+					<Installed plugins={plugins.data.plugins} query={searchTerm} onDiscover={() => go('discover')} />
 				) : (
 					<Discover marketplaces={plugins.data.marketplaces} query={searchTerm} />
 				)
