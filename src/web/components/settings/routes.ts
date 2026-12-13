@@ -12,7 +12,7 @@ export const sectionSearch = (search: Record<string, unknown>): { tab?: SkillsTa
 });
 
 export const skillViewSearch = (search: Record<string, unknown>): ViewSearch =>
-	Object.fromEntries(['marketplace', 'name', 'address', 'plugin'].flatMap((key) => (typeof search[key] === 'string' ? [[key, search[key]]] : [])));
+	Object.fromEntries(['marketplace', 'name', 'address', 'plugin', 'command'].flatMap((key) => (typeof search[key] === 'string' ? [[key, search[key]]] : [])));
 
 /** `c` is a connector you have (`mail:gmail`, `mcp:<name>`), `add` one from the catalog; a sign-in comes back with how it went. */
 export const connectorViewSearch = (search: Record<string, unknown>): { c?: string; add?: string; connected?: string; problem?: string } =>

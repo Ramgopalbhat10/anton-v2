@@ -19,6 +19,7 @@ import { CREATE_TODO, EDIT_TODO } from '../../src/routes/space-todo-input.ts';
 import { videoResponse } from '../../src/routes/video-response.ts';
 import { PHASES, runsAt, SESSION_ID } from './scenario.ts';
 import { mockSetup } from './mock-setup.ts';
+import { skillFixture } from './skill-fixture.ts';
 import { pageFixtureHtml, viewerArtifacts as staticViewerArtifacts, viewerModulePath, viewerPdfPath, viewerVideoPaths } from '../ui/artifact-fixture.ts';
 
 const root = new URL('../..', import.meta.url).pathname;
@@ -345,6 +346,7 @@ const openRouterModels = Array.from({ length: 300 }, (_, index) => ({
 const models = [...antigravityModels, ...openRouterModels];
 
 export function mockApi({ working = true }: { working?: boolean } = {}): Plugin {
+	const skills = skillFixture();
 	const spaceTodos = new Map<string, SpaceTodo[]>([['space-billing', billingTodos.map((item) => ({ ...item }))]]);
 	const enabledModels = new Set<string>();
 	const subscriptionEnabled = new Map<string, { enabled: boolean; countAtApiPrices: boolean }>([
@@ -991,7 +993,24 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/settings/guardrails') return json(res, { hideSecrets: true });
 		if (path === '/api/secrets') return json(res, { shared: ['NPM_TOKEN', 'SENTRY_DSN'], repos: [{ projectId: 'p-billing', repo: 'acme/billing-api', names: ['STRIPE_KEY'] }] });
 		if (path === '/api/push') return json(res, { publicKey: '', devices: [], finished: false });
-		if (path === '/api/plugins') return json(res, { plugins: [], marketplaces: [] });
+		if (path === '/api/plugins' && req.method === 'GET') return json(res, skills.view());
+		if (path === '/api/skills/search') return json(res, skills.search(url.searchParams.get('q') ?? ''));
+		if (path === '/api/settings/marketplaces') return readJsonObject((body) => json(res, skills.saveSources(body.marketplaces)));
+		if (path === '/api/marketplaces/catalog') return json(res, { entries: skills.catalog(url.searchParams.get('repo')) });
+		if (path === '/api/plugins/preview') {
+			const preview = skills.preview(url.searchParams);
+			if (!preview) res.statusCode = 404;
+			return json(res, preview ?? { error: 'Not in the fixture catalog' });
+		}
+		if (path === '/api/plugins/file') return res.end(`# ${url.searchParams.get('path')}\n\nExample skill instructions.`);
+		const plugin = path.match(/^\/api\/plugins\/([^/]+)$/)?.[1];
+		if ((plugin && req.method === 'PATCH') || (path === '/api/plugins' && req.method === 'POST')) {
+			return readJsonObject((body) => json(res, skills.change(plugin, body)));
+		}
+		if (plugin && req.method === 'DELETE') {
+			skills.plugins.delete(plugin);
+			return json(res, skills.view());
+		}
 		if (path === '/api/logs') return json(res, { logs: [] });
 		if (path === '/api/image-models') return json(res, { models: [], default: '', available: false });
 		if (path === '/api/notifications' || path === '/api/notifications/read') return json(res, { notifications, unread: { 'needs-you': 0, replies: 0, done: 0, failures: 0, sandboxes: 0, ...notificationUnread } });
