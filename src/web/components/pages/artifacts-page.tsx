@@ -707,7 +707,8 @@ export function ArtifactsPage() {
 			<div
 				role="status"
 				aria-label="Artifact upload status"
-				className={uploadMessage ? cn('shrink-0 border-b border-(--line) px-4 py-2 text-small leading-5 wrap-anywhere', upload.isError ? 'text-(--bad)' : 'text-(--text-2)') : 'sr-only'}
+				tabIndex={uploadMessage ? 0 : undefined}
+				className={uploadMessage ? cn('max-h-1/4 shrink-0 overflow-y-auto border-b border-(--line) px-4 py-2 text-small leading-5 wrap-anywhere outline-none focus-visible:shadow-(--focus-inset)', upload.isError ? 'text-(--bad)' : 'text-(--text-2)') : 'sr-only'}
 			>
 				{uploadMessage}
 			</div>
