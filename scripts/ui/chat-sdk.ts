@@ -20,8 +20,10 @@ type Snapshot = { conversation: Conversation; offset: string; phase: 'live'; err
 
 /** How a script drives the conversation, from the page (`page.evaluate(() => window.__chat.reply())`). */
 export type ChatControls = {
-	/** Sends a user message, as the composer does, and streams the reply; resolves once it settles. */
+	/** Lists a user message and streams the reply; resolves once it settles. It skips the page's own send, so the page shows no Preparing the response for it: send from the composer after `replyNext` for that. */
 	send: (text?: string, reply?: ReplyOptions) => Promise<void>;
+	/** The reply to the next message sent from the page's composer, which goes through the agent client's submission as a real send does. */
+	replyNext: (reply: ReplyOptions) => void;
 	/** Streams an assistant reply with no user message before it; resolves once it settles. */
 	reply: (options?: ReplyOptions) => Promise<void>;
 	/** Whether a reply is still streaming. */
@@ -29,7 +31,8 @@ export type ChatControls = {
 	/** The conversation's URL and its message count. */
 	info: () => { url: string; messages: number; streaming: boolean };
 };
-export type ReplyOptions = { chars?: number; ms?: number; text?: string };
+/** `wait`: ms before the reply is listed at all (the page shows Preparing the response); `think`: ms of streamed reasoning before its text. */
+export type ReplyOptions = { chars?: number; ms?: number; text?: string; wait?: number; think?: number };
 
 declare global {
 	interface Window {
@@ -41,11 +44,13 @@ declare global {
 const CHUNK_MS = 40;
 
 const text = (value: string, state = 'done'): Part => ({ type: 'text', text: value, state });
+/** A finished reply carries its usage, as the runtime's does; the thread reads one without it as still being written. */
+const finished = { usage: { inputTokens: 1200, outputTokens: 600, cost: 0.004 } };
 
 function startingTurns(count: number): Message[] {
 	return Array.from({ length: count }, (_, index) => [
 		{ id: `u${index}`, role: 'user', purpose: 'user', display: 'visible', submissionId: `s${index}`, parts: [text(`Question ${index + 1}: how does this part work?`)] },
-		{ id: `a${index}`, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: `s${index}`, parts: [text(`${answerText(2400)}\n\nEnd of answer ${index + 1}.`)] },
+		{ id: `a${index}`, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: `s${index}`, parts: [text(`${answerText(2400)}\n\nEnd of answer ${index + 1}.`)], metadata: finished },
 	]).flat();
 }
 
@@ -279,31 +284,40 @@ export function createFlueClient({ url }: { url: string }) {
 	const listeners = new Set<() => void>();
 	let sent = 0;
 	let live = 0;
+	let nextReply: ReplyOptions | undefined;
 	const publish = (next: Conversation) => {
 		conversation = next;
 		snapshot = { conversation, offset: String(conversation.messages.length), phase: 'live', error: undefined };
 		for (const listener of listeners) listener();
 	};
-	const setReply = (id: string, value: string, state: string) =>
-		publish({ ...conversation, messages: conversation.messages.map((message) => (message.id === id ? { ...message, parts: [text(value, state)] } : message)) });
+	const setReply = (id: string, value: string, state: string, lead: Part[] = []) =>
+		publish({ ...conversation, messages: conversation.messages.map((message) => (message.id === id ? { ...message, parts: [...lead, text(value, state)] } : message)) });
 
 	/** Streams a reply to `submissionId` in even chunks over `ms`, then settles it. */
-	function stream(submissionId: string, { chars = 3000, ms = 3000, text: body }: ReplyOptions = {}): Promise<void> {
+	async function stream(submissionId: string, { chars = 3000, ms = 3000, text: body, wait = 0, think = 0 }: ReplyOptions = {}): Promise<void> {
 		const id = `reply-${submissionId}`;
 		const whole = body ?? answerText(chars);
 		const chunks = Math.max(1, Math.round(ms / CHUNK_MS));
 		live++;
-		publish({ ...conversation, messages: [...conversation.messages, { id, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId, parts: [] }] });
+		if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+		publish({ ...conversation, messages: [...conversation.messages, { id, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId, parts: think ? [{ type: 'reasoning', text: 'Weighing the question.', state: 'streaming' }] : [] }] });
+		// The thought ends with the first chunk of text: with nothing streaming in between, the page would read the reply as idle.
+		if (think) await new Promise((resolve) => setTimeout(resolve, think));
+		const lead: Part[] = think ? [{ type: 'reasoning', text: 'Weighing the question.', state: 'done' }] : [];
 		return new Promise((resolve) => {
 			let chunk = 0;
 			const timer = setInterval(() => {
 				chunk++;
 				const done = chunk >= chunks;
-				setReply(id, whole.slice(0, Math.ceil((whole.length * chunk) / chunks)), done ? 'done' : 'streaming');
+				setReply(id, whole.slice(0, Math.ceil((whole.length * chunk) / chunks)), done ? 'done' : 'streaming', lead);
 				if (!done) return;
 				clearInterval(timer);
 				live--;
-				publish({ ...conversation, settlements: [...conversation.settlements, { submissionId, outcome: 'completed' }] });
+				publish({
+					...conversation,
+					messages: conversation.messages.map((message) => (message.id === id ? { ...message, metadata: finished } : message)),
+					settlements: [...conversation.settlements, { submissionId, outcome: 'completed' }],
+				});
 				resolve();
 			}, CHUNK_MS);
 		});
@@ -317,6 +331,9 @@ export function createFlueClient({ url }: { url: string }) {
 	const controls: ChatControls = {
 		send: (body = 'Another question about this.', reply) => send(body, reply).done,
 		reply: (options) => stream(`reply-only-${++sent}`, options),
+		replyNext: (reply) => {
+			nextReply = reply;
+		},
 		streaming: () => live > 0,
 		info: () => ({ url, messages: conversation.messages.length, streaming: live > 0 }),
 	};
@@ -345,7 +362,9 @@ export function createFlueClient({ url }: { url: string }) {
 					return { type: 'file', mediaType: image.mimeType, url, filename: image.filename };
 				}),
 			);
-			setTimeout(() => void send(message.body ?? '', undefined, submissionId, pictures), 150);
+			const reply = nextReply;
+			nextReply = undefined;
+			setTimeout(() => void send(message.body ?? '', reply, submissionId, pictures), 150);
 			return { submissionId };
 		},
 	};

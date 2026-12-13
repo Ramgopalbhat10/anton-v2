@@ -295,6 +295,11 @@ textarea::placeholder {
 	box-shadow: inset 0 0 0 1px var(--line);
 	min-height: 176px;
 }
+/* Every row records its drawn height while it is live, so the moment one settles (a newer reply starts) it keeps that height
+   instead of collapsing to the estimate for a frame, which shifted the page and pulled the view up. */
+.thread-rows > * {
+	contain-intrinsic-size: auto 240px;
+}
 /* Off-screen finished rows skip layout and paint and keep their last height; the clip margin leaves room for card shadows, which paint containment would cut. */
 .thread-row-settled {
 	content-visibility: auto;
