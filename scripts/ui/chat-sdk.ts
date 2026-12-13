@@ -42,11 +42,13 @@ declare global {
 const CHUNK_MS = 40;
 
 const text = (value: string, state = 'done'): Part => ({ type: 'text', text: value, state });
+/** A finished reply carries its usage, as the runtime's does; the thread reads one without it as still being written. */
+const finished = { usage: { inputTokens: 1200, outputTokens: 600, cost: 0.004 } };
 
 function startingTurns(count: number): Message[] {
 	return Array.from({ length: count }, (_, index) => [
 		{ id: `u${index}`, role: 'user', purpose: 'user', display: 'visible', submissionId: `s${index}`, parts: [text(`Question ${index + 1}: how does this part work?`)] },
-		{ id: `a${index}`, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: `s${index}`, parts: [text(`${answerText(2400)}\n\nEnd of answer ${index + 1}.`)] },
+		{ id: `a${index}`, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: `s${index}`, parts: [text(`${answerText(2400)}\n\nEnd of answer ${index + 1}.`)], metadata: finished },
 	]).flat();
 }
 
@@ -296,11 +298,8 @@ export function createFlueClient({ url }: { url: string }) {
 		live++;
 		if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
 		publish({ ...conversation, messages: [...conversation.messages, { id, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId, parts: think ? [{ type: 'reasoning', text: 'Weighing the question.', state: 'streaming' }] : [] }] });
-		if (think) {
-			await new Promise((resolve) => setTimeout(resolve, think));
-			const thought: Part = { type: 'reasoning', text: 'Weighing the question.', state: 'done' };
-			publish({ ...conversation, messages: conversation.messages.map((message) => (message.id === id ? { ...message, parts: [thought] } : message)) });
-		}
+		// The thought ends with the first chunk of text: with nothing streaming in between, the page would read the reply as idle.
+		if (think) await new Promise((resolve) => setTimeout(resolve, think));
 		const lead: Part[] = think ? [{ type: 'reasoning', text: 'Weighing the question.', state: 'done' }] : [];
 		return new Promise((resolve) => {
 			let chunk = 0;
@@ -311,7 +310,11 @@ export function createFlueClient({ url }: { url: string }) {
 				if (!done) return;
 				clearInterval(timer);
 				live--;
-				publish({ ...conversation, settlements: [...conversation.settlements, { submissionId, outcome: 'completed' }] });
+				publish({
+					...conversation,
+					messages: conversation.messages.map((message) => (message.id === id ? { ...message, metadata: finished } : message)),
+					settlements: [...conversation.settlements, { submissionId, outcome: 'completed' }],
+				});
 				resolve();
 			}, CHUNK_MS);
 		});
