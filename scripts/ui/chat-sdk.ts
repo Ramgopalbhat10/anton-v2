@@ -29,7 +29,8 @@ export type ChatControls = {
 	/** The conversation's URL and its message count. */
 	info: () => { url: string; messages: number; streaming: boolean };
 };
-export type ReplyOptions = { chars?: number; ms?: number; text?: string };
+/** `wait`: ms before the reply is listed at all (the page shows Preparing the response); `think`: ms of streamed reasoning before its text. */
+export type ReplyOptions = { chars?: number; ms?: number; text?: string; wait?: number; think?: number };
 
 declare global {
 	interface Window {
@@ -284,22 +285,29 @@ export function createFlueClient({ url }: { url: string }) {
 		snapshot = { conversation, offset: String(conversation.messages.length), phase: 'live', error: undefined };
 		for (const listener of listeners) listener();
 	};
-	const setReply = (id: string, value: string, state: string) =>
-		publish({ ...conversation, messages: conversation.messages.map((message) => (message.id === id ? { ...message, parts: [text(value, state)] } : message)) });
+	const setReply = (id: string, value: string, state: string, lead: Part[] = []) =>
+		publish({ ...conversation, messages: conversation.messages.map((message) => (message.id === id ? { ...message, parts: [...lead, text(value, state)] } : message)) });
 
 	/** Streams a reply to `submissionId` in even chunks over `ms`, then settles it. */
-	function stream(submissionId: string, { chars = 3000, ms = 3000, text: body }: ReplyOptions = {}): Promise<void> {
+	async function stream(submissionId: string, { chars = 3000, ms = 3000, text: body, wait = 0, think = 0 }: ReplyOptions = {}): Promise<void> {
 		const id = `reply-${submissionId}`;
 		const whole = body ?? answerText(chars);
 		const chunks = Math.max(1, Math.round(ms / CHUNK_MS));
 		live++;
-		publish({ ...conversation, messages: [...conversation.messages, { id, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId, parts: [] }] });
+		if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+		publish({ ...conversation, messages: [...conversation.messages, { id, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId, parts: think ? [{ type: 'reasoning', text: 'Weighing the question.', state: 'streaming' }] : [] }] });
+		if (think) {
+			await new Promise((resolve) => setTimeout(resolve, think));
+			const thought: Part = { type: 'reasoning', text: 'Weighing the question.', state: 'done' };
+			publish({ ...conversation, messages: conversation.messages.map((message) => (message.id === id ? { ...message, parts: [thought] } : message)) });
+		}
+		const lead: Part[] = think ? [{ type: 'reasoning', text: 'Weighing the question.', state: 'done' }] : [];
 		return new Promise((resolve) => {
 			let chunk = 0;
 			const timer = setInterval(() => {
 				chunk++;
 				const done = chunk >= chunks;
-				setReply(id, whole.slice(0, Math.ceil((whole.length * chunk) / chunks)), done ? 'done' : 'streaming');
+				setReply(id, whole.slice(0, Math.ceil((whole.length * chunk) / chunks)), done ? 'done' : 'streaming', lead);
 				if (!done) return;
 				clearInterval(timer);
 				live--;

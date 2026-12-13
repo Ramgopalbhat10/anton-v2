@@ -1,5 +1,5 @@
 import { unrouted } from '../../../core/model-route';
-import { CircleAlert, Plus, Send, Square } from '@/lib/icons';
+import { ArrowUp, CircleAlert, Plus, Square } from '@/lib/icons';
 import type { ReactNode } from 'react';
 import { Mascot } from '@/components/marks/mascot';
 import { MenuButton } from '@/components/kit/nav';
@@ -63,7 +63,7 @@ function WorkspaceSkeleton({ narrow }: { narrow: boolean }) {
 function ComposerSkeleton({ model }: { model: string }) {
 	const info = useModels().data?.models.find((item) => item.id === unrouted(model));
 	return (
-		<div className="shrink-0 px-4 pt-1 pb-4">
+		<div className="shrink-0 pt-1 pr-6 pb-4 pl-4">
 			<div aria-hidden className="composer relative mx-auto flex max-w-[720px] flex-col gap-2 px-3 pt-3 pb-2">
 				<Mascot mood="working" className="absolute right-5 bottom-[calc(100%-1px)]" />
 				<div className="min-h-[38px] text-body leading-[21px] text-(--text-4)">Add to what the agent is doing</div>
@@ -74,8 +74,8 @@ function ComposerSkeleton({ model }: { model: string }) {
 						<span className="min-w-0 truncate text-small">{info ? shortName(info) : 'Model'}</span>
 					</div>
 					<div className="flex-1" />
-					<IconBtn icon={Square} size="sm" variant="secondary" label="Stop the agent" tabIndex={-1} disabled />
-					<IconBtn icon={Send} size="sm" variant="primary" label="Send message" tabIndex={-1} disabled />
+					<IconBtn icon={Square} variant="secondary" label="Stop the agent" tabIndex={-1} disabled />
+					<IconBtn icon={ArrowUp} variant="inverse" label="Send message" tabIndex={-1} disabled />
 				</div>
 			</div>
 		</div>
@@ -109,7 +109,7 @@ export function StartingTask({
 	return (
 		<div className="@container/workspace flex min-h-0 min-w-0 flex-1">
 			<div className={cn('in-enter min-h-0 min-w-0 flex-1 flex-col', open ? 'hidden @min-[700px]/workspace:flex' : 'flex')}>
-				<header className="flex h-11 shrink-0 items-center gap-2 pr-3 pl-2 md:pl-4">
+				<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
 					<MenuButton />
 					{leading}
 					<span className={cn('flex shrink-0 items-center gap-1.5 text-small whitespace-nowrap', error ? 'text-(--bad)' : 'text-(--accent-text)')}>
@@ -118,13 +118,13 @@ export function StartingTask({
 					</span>
 					<span className="min-w-[60px] flex-auto truncate text-body font-medium">{session.title}</span>
 				</header>
-				<div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-1">
+				<div className="min-h-0 flex-1 overflow-y-auto pt-2 pr-6 pb-5 pl-4">
 					<div className="mx-auto flex max-w-[720px] flex-col gap-5">
 						{/* Laid out as the message it becomes, its caption line included, so nothing moves when the page fills in. */}
 						<div className="in-sent flex flex-col items-end gap-1.5">
 							<SentImages pictures={pictures} uploading={!error} />
 							<UploadingFiles files={files} uploading={!error} />
-							{messageText ? <SentText text={messageText} className="max-w-[min(520px,100%)]" /> : null}
+							{messageText ? <SentText text={messageText} className="max-w-[min(560px,85%)]" /> : null}
 							<div aria-hidden className="in-caption opacity-0">
 								&nbsp;
 							</div>
