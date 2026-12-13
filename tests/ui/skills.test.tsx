@@ -7,6 +7,8 @@ import { shadowCodeText } from './render';
 import anatomyReadme from '../fixtures/skills/anatomy-readme.md?raw';
 import anatomySkill from '../fixtures/skills/SKILL.md?raw';
 import type { CatalogItem, Plugin, PluginPreview } from '@/lib/api/plugins';
+import { skillArt } from '@/components/settings/skill-art';
+import { sectionSearch, skillViewSearch } from '@/components/settings/routes';
 
 const installed: Plugin = {
 	id: 'plugin_1',
@@ -87,13 +89,13 @@ function open(at = '/settings/skills') {
 		createRoute({
 			getParentRoute: () => root,
 			path: '/settings/$section',
-			validateSearch: (search: Record<string, unknown>) => search as { tab?: 'installed' | 'discover'; q?: string },
+			validateSearch: sectionSearch,
 			component: SkillsPage,
 		}),
 		createRoute({
 			getParentRoute: () => root,
 			path: '/settings/skills/view',
-			validateSearch: (search: Record<string, unknown>) => search as Record<string, string>,
+			validateSearch: skillViewSearch,
 			component: SkillDetailPage,
 		}),
 	]);
@@ -112,13 +114,71 @@ describe('Skills settings', () => {
 		api.plugins.mockResolvedValue({ plugins: [installed], marketplaces: ['anthropics/skills', 'CognitionAI/devin-marketplace'] });
 	});
 
-	it('shows installed plugins as cards with their skills, and turns one off', async () => {
+	it('shows a single switch and a command count for an installed pack', async () => {
 		open();
 		const skills = await screen.findByLabelText('Skills in document-skills');
-		expect(within(skills).getByText('/pdf')).toBeTruthy();
-		expect(within(skills).getByText('/xlsx').getAttribute('title')).toMatch(/earlier plugin/);
+		expect(skills.textContent).toContain('2 skills');
+		expect(screen.getByLabelText('1 overlapping skill')).toBeTruthy();
+		expect(screen.getByRole('region', { name: 'Skill packs' }).querySelector('.skill-print')).toBeTruthy();
 		await userEvent.click(screen.getByRole('switch', { name: 'Use document-skills' }));
 		expect(api.setPluginEnabled).toHaveBeenCalledWith('plugin_1', false);
+	});
+
+	it('derives repeatable geometry from the plugin identity, including unknown subjects', () => {
+		const updated = { ...installed, installedAt: '2026-11-05', sha: 'another-commit', enabled: false };
+		expect(skillArt(installed)).toEqual(skillArt(updated));
+		expect(skillArt(installed).shape).toBe('pages');
+		const custom = { ...installed, id: 'plugin_828efaf1166abc70', name: 'gardening', description: 'Plant a garden' };
+		expect(skillArt(custom)).toEqual(skillArt({ ...custom }));
+		expect(skillArt(custom)).not.toEqual(skillArt({ ...custom, id: 'plugin_4a0dfa7162c8b87a' }));
+	});
+
+	it('copies a standalone command without navigating, and leaves inactive commands disabled', async () => {
+		const user = userEvent.setup();
+		const single = (name: string, enabled: boolean, active: boolean) => ({ ...installed, id: name, name, enabled, skills: [{ name, description: '', active }] });
+		api.plugins.mockResolvedValue({ plugins: [installed, single('slide', true, true), single('notes', false, false), single('pdf', true, false)], marketplaces: [] });
+		open();
+		await user.click(await screen.findByRole('button', { name: 'Copy /slide' }));
+		expect(await screen.findByText('Copied')).toBeTruthy();
+		expect(await navigator.clipboard.readText()).toBe('/slide');
+		expect(screen.getByRole('button', { name: 'Copy /notes' }).hasAttribute('disabled')).toBe(true);
+		expect(screen.getByRole('button', { name: 'Copy /pdf' }).hasAttribute('disabled')).toBe(true);
+		expect(api.previewPlugin).not.toHaveBeenCalled();
+	});
+
+	it('finds a slash command inside a pack and brings the match to the top of its Skills tab', async () => {
+		api.previewPlugin.mockResolvedValueOnce({
+			...preview, id: installed.id, name: installed.name, installed: { enabled: true, sha: installed.sha },
+			skills: installed.skills.map((skill) => ({ ...skill, folder: skill.name, license: null })),
+		});
+		open();
+		await userEvent.type(await screen.findByLabelText('Search skills'), '/xlsx');
+		await userEvent.click(await screen.findByRole('link', { name: 'document-skills' }));
+		const match = await screen.findByRole('button', { name: 'Copy /xlsx' });
+		expect(match.getAttribute('title')).toMatch(/earlier plugin/);
+		expect(screen.getAllByRole('button', { name: /^Copy \// })[0]).toBe(match);
+		expect(api.previewPlugin).toHaveBeenCalledWith({ plugin: installed.id });
+	});
+
+	it('features available packs from configured catalogs without duplicating them in Browse', async () => {
+		const skills = ['skills/pdf', 'skills/xlsx'];
+		api.catalog.mockResolvedValueOnce({ entries: [entry('new-pack', { skills }), entry('old-pack', { installed: true, skills }), entry('single', { skills: ['one'] })] });
+		open('/settings/skills?tab=discover');
+		const featured = within(await screen.findByRole('region', { name: 'Featured packs' }));
+		expect(featured.getAllByRole('link')).toHaveLength(1);
+		expect(screen.getAllByRole('link', { name: 'new-pack' })).toHaveLength(1);
+		expect(screen.getByRole('link', { name: 'single' })).toBeTruthy();
+		await userEvent.click(featured.getByRole('button', { name: 'Install new-pack' }));
+		expect(api.installPlugin).toHaveBeenCalledWith({ marketplace: 'anthropics/skills', name: 'new-pack' });
+	});
+
+	it('previews a GitHub address from Add skill without installing anything', async () => {
+		open();
+		await userEvent.click(await screen.findByRole('button', { name: 'Add skill' }));
+		await userEvent.type(screen.getByLabelText('GitHub repository or folder'), 'owner/repo/skills/design');
+		await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await waitFor(() => expect(api.previewPlugin).toHaveBeenCalledWith({ address: 'owner/repo/skills/design' }));
+		expect(api.installPlugin).not.toHaveBeenCalled();
 	});
 
 	it('opens on Discover when nothing is installed, and lists every marketplace', async () => {
@@ -146,6 +206,16 @@ describe('Skills settings', () => {
 		expect(api.searchGitHub).toHaveBeenCalledWith('pdf', expect.anything());
 		expect(within(github).getByText(/code search limit/)).toBeTruthy();
 		expect(within(github).getByRole('link', { name: /someone\/agents.*1,200/ })).toBeTruthy();
+	});
+
+	it('keeps the slash in the search field but searches Discover and GitHub by command name', async () => {
+		api.catalog.mockResolvedValueOnce({ entries: [entry('lint')] });
+		open();
+		await userEvent.type(await screen.findByRole('searchbox', { name: 'Search skills' }), '/lint');
+		await userEvent.click(await screen.findByRole('button', { name: 'Search Discover instead' }));
+		expect(await screen.findByRole('button', { name: 'Install lint' })).toBeTruthy();
+		expect(screen.getByDisplayValue('/lint')).toBeTruthy();
+		await waitFor(() => expect(api.searchGitHub).toHaveBeenCalledWith('lint', expect.anything()));
 	});
 
 	it('offers to open a pasted GitHub address', async () => {
@@ -235,6 +305,15 @@ describe('A plugin page', () => {
 		open('/settings/skills/view?plugin=plugin_9');
 		await userEvent.click(await screen.findByRole('button', { name: 'Update' }));
 		expect(api.installPlugin).toHaveBeenCalledWith({ plugin: 'plugin_9' });
+	});
+	it('requires confirmation on the preview before removing an installed pack', async () => {
+		api.previewPlugin.mockResolvedValue({ ...preview, id: installed.id, installed: { sha: installed.sha, enabled: true } });
+		api.removePlugin.mockResolvedValue({ plugins: [] });
+		open('/settings/skills/view?plugin=plugin_1');
+		await userEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+		expect(api.removePlugin).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: 'Click again to remove' }));
+		expect(api.removePlugin).toHaveBeenCalledWith(installed.id);
 	});
 
 	it('draws a README\'s images: plugin files fetched on demand, remote badges directly', async () => {

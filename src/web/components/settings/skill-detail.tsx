@@ -12,7 +12,9 @@ import { Btn, EmptyState, Icon, IconBtn, Spinner, Switch } from '@/components/ki
 import { ADDED_FILES } from '@/lib/api/outputs';
 import { api } from '@/lib/api';
 import type { PluginPick, PluginPreview } from '@/lib/api/plugins';
-import { Glyph, owner, usePluginMutation, type ViewSearch } from './skills';
+import { owner, usePluginMutation, usePlugins, type ViewSearch } from './skills';
+import { skillArt, SkillIllustration, SkillTile } from './skill-art';
+import { SkillCommand } from './skill-command';
 
 type DetailTab = 'overview' | 'skills' | 'files';
 
@@ -261,23 +263,34 @@ function Overview({ preview, onOpenFile }: { preview: PluginPreview; onOpenFile:
 	);
 }
 
-function Skills({ preview, onView }: { preview: PluginPreview; onView: (path: string) => void }) {
+function Skills({ preview, command, reason, onView }: {
+	preview: PluginPreview;
+	command?: string;
+	reason: (name: string) => string | undefined;
+	onView: (path: string) => void;
+}) {
+	const selected = preview.skills.find((skill) => skill.name === command);
+	const skills = selected ? [selected, ...preview.skills.filter((skill) => skill !== selected)] : preview.skills;
 	if (!preview.skills.length) {
 		return <EmptyState icon={FileText} title="No skills here" body="No SKILL.md was found in this folder, so there is nothing to install. Its files are still in the Files tab." />;
 	}
 	return (
 		<div className="in-card p-1">
-			{preview.skills.map((skill) => (
-				<div key={skill.folder || skill.name} className="flex items-start gap-3 rounded-control px-3 py-3 not-first:rounded-t-none not-first:border-t not-first:border-(--line) hover:bg-(--bg-hover)">
-					<Glyph bundle={false} />
+			{skills.map((skill) => (
+				<div key={skill.folder || skill.name} data-selected={selected === skill}
+					className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-control p-3 not-first:rounded-t-none not-first:border-t not-first:border-(--line) hover:bg-(--bg-hover) data-[selected=true]:bg-(--accent-soft) @lg/settings:grid-cols-[auto_minmax(0,1fr)_auto]">
+					<SkillTile art={skillArt({ ...skill, id: `${preview.id}/${skill.name}` })} />
 					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-						<span className="text-body text-(--text)">/{skill.name}</span>
-						<p className="m-0 line-clamp-3 max-w-[90ch] text-small leading-[18px] text-pretty text-(--text-3)" title={skill.description}>
+						<div className="flex min-w-0 flex-wrap items-center gap-2">
+							<SkillCommand name={skill.name} inactive={reason(skill.name)} />
+							{preview.installed?.enabled && reason(skill.name) && <span className="text-small text-(--warn)">Used from an earlier plugin</span>}
+						</div>
+						<p className="m-0 line-clamp-3 max-w-[90ch] text-small leading-[18px] text-pretty wrap-anywhere text-(--text-3)" title={skill.description}>
 							{skill.description || 'No description.'}
 						</p>
 						{skill.license ? <span className="in-num truncate text-micro text-(--text-4)">{skill.license}</span> : null}
 					</div>
-					<div className="flex shrink-0 items-center gap-1">
+					<div className="col-span-2 flex flex-wrap items-center gap-1 @lg/settings:col-span-1">
 						<Btn size="xs" variant="ghost" onClick={() => onView(within(preview, skill.folder ? `${skill.folder}/SKILL.md` : 'SKILL.md'))}>
 							View SKILL.md
 						</Btn>
@@ -391,8 +404,17 @@ function firstFile(preview: PluginPreview): string {
 	return path ? within(preview, path) : '';
 }
 
-function Detail({ preview }: { preview: PluginPreview }) {
-	const [tab, setTab] = useState<DetailTab>('overview');
+function Detail({ preview, command }: { preview: PluginPreview; command?: string }) {
+	const [tab, setTab] = useState<DetailTab>(command === undefined ? 'overview' : 'skills');
+	const art = skillArt(preview);
+	const plugins = usePlugins();
+	const installed = plugins.data?.plugins.find((plugin) => plugin.id === preview.id);
+	const inactive = new Set(installed?.skills.filter((skill) => !skill.active).map((skill) => skill.name));
+	const single = preview.skills.length === 1 ? preview.skills[0] : undefined;
+	function inactiveReason(name: string) {
+		if (preview.installed && !preview.installed.enabled) return 'This plugin is off';
+		if (inactive.has(name)) return 'An earlier plugin supplies this skill';
+	}
 	const [file, setFile] = useState(() => firstFile(preview));
 	const openFile = useCallback((path: string) => {
 		setFile(path);
@@ -401,15 +423,15 @@ function Detail({ preview }: { preview: PluginPreview }) {
 	const by = owner(preview.source.repo);
 	return (
 		<div className="flex flex-col gap-5">
-			<header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 @min-[700px]/settings:grid-cols-[auto_minmax(0,1fr)_auto]">
-				<Glyph bundle={preview.skills.length !== 1} size="lg" />
+			<header className="skill-cover grid min-h-40 min-w-0 grid-cols-[minmax(0,1fr)] content-center gap-3 p-4 @sm/settings:pr-[38%] @2xl/settings:p-6 @2xl/settings:pr-[38%]" style={art.style}>
+				<div className="relative h-28 @sm/settings:contents"><SkillIllustration art={art} /></div>
 				<div className="flex min-w-0 flex-1 flex-col gap-1">
 					<div className="flex flex-wrap items-center gap-2">
-						<h1 className="m-0 min-w-0 break-words text-h2 leading-[26px] font-semibold tracking-[-0.015em]">{preview.name}</h1>
+						<h1 className="m-0 min-w-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em] wrap-anywhere">{preview.name}</h1>
 						{preview.installed ? <Status tone="success">Installed</Status> : null}
 						{preview.update ? <Status tone="accent" pulse>Update available</Status> : null}
 					</div>
-					<div className="flex flex-wrap items-center gap-x-1.5 text-small text-(--text-3)">
+					<div className="flex flex-wrap items-center gap-x-1.5 text-small wrap-anywhere text-(--text-2)">
 						{preview.added ? <span>Added by you</span> : <span>by {by}</span>}
 						<span>·</span>
 						<span>
@@ -432,8 +454,11 @@ function Detail({ preview }: { preview: PluginPreview }) {
 						)}
 					</div>
 				</div>
-				<div className="col-span-2 @min-[700px]/settings:col-span-1"><Actions preview={preview} /></div>
-				{preview.description ? <p className="col-span-full m-0 text-body leading-[19px] text-pretty text-(--text-2) @min-[700px]/settings:col-start-2">{preview.description}</p> : null}
+				{preview.description && <p className="m-0 text-body leading-[19px] text-pretty wrap-anywhere text-(--text-2)">{preview.description}</p>}
+				<div className="flex min-w-0 flex-wrap items-center gap-3">
+					<Actions preview={preview} />
+					{preview.installed && single && <SkillCommand name={single.name} inactive={inactiveReason(single.name)} />}
+				</div>
 			</header>
 			<Tabs label="Plugin" className="sticky-veil sticky top-0 z-20 gap-3 @min-[260px]/settings:gap-5">
 				<Tab on={tab === 'overview'} onSelect={() => setTab('overview')}>
@@ -450,6 +475,8 @@ function Detail({ preview }: { preview: PluginPreview }) {
 			{tab === 'skills' ? (
 				<Skills
 					preview={preview}
+					command={command}
+					reason={inactiveReason}
 					onView={(path) => {
 						setFile(path);
 						setTab('files');
@@ -497,7 +524,7 @@ export function SkillDetailPage() {
 					</Btn>
 				</EmptyState>
 			) : (
-				<Detail key={preview.data.sha} preview={preview.data} />
+				<Detail key={`${preview.data.id}:${preview.data.sha}`} preview={preview.data} command={search.command} />
 			)}
 		</>
 	);
