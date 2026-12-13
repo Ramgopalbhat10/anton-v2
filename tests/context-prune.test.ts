@@ -65,6 +65,51 @@ test('while the cache is warm it waits until compaction is near (85%); once it h
 	assert.ok(pruneContext('urgent', conversation(45, 16_000), POINT, MINUTE).cleared > 0, 'about 180K tokens, past 85%');
 });
 
+/**
+ * A conversation mostly of what clearing cannot touch: each step writes a file (16K characters of arguments) and gets a
+ * short answer, and one long result, 12K characters, sits after the second step.
+ */
+function writes(steps: number): Context {
+	const messages: Message[] = [{ role: 'user', content: 'Build it', timestamp: 0 }];
+	for (let index = 0; index < steps; index++) {
+		messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: `w${index}`, name: 'apply_patch', arguments: { patch: 'x'.repeat(16_000) } }], timestamp: 0 } as unknown as Message);
+		messages.push({ role: 'toolResult', toolCallId: `w${index}`, toolName: 'apply_patch', content: [{ type: 'text', text: 'y'.repeat(1_990) }], isError: false, timestamp: 0 });
+		if (index === 1) {
+			messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: 'long', name: 'read', arguments: { path: 'a.ts' } }], timestamp: 0 } as unknown as Message);
+			messages.push({ role: 'toolResult', toolCallId: 'long', toolName: 'read', content: [{ type: 'text', text: 'z'.repeat(12_000) }], isError: false, timestamp: 0 });
+		}
+	}
+	return { systemPrompt: 'You are Anton.', messages, tools: [{ name: 'read_full_result' }] } as unknown as Context;
+}
+
+test('while the cache is warm, a batch that would free little is not sent, so the conversation keeps its start and waits for compaction', () => {
+	// About 200K tokens, past 85%, but clearing could only take the one long result: 3K tokens.
+	for (const [key, price] of [['plan', undefined], ['priced', SONNET]] as const) {
+		pruneContext(key, writes(2), POINT, 0, { price });
+		const first = writes(44);
+		assert.ok(pruneContext(key, first, POINT, MINUTE, { price }).tokens > POINT * 0.85);
+		for (let call = 1; call <= 5; call++) {
+			const context = writes(44 + call);
+			const pruned = pruneContext(key, context, POINT, (1 + call) * MINUTE, { price });
+			assert.equal(pruned.cleared, 0, `${key}: call ${call} clears nothing`);
+			assert.equal(pruned.context, context, `${key}: call ${call} is sent as it is, its start the same as the last call's`);
+		}
+	}
+	// Once the cache has gone cold the call misses anyway, so then it is cleared.
+	assert.equal(pruneContext('plan', writes(50), POINT, 30 * MINUTE).cleared, 1);
+});
+
+test('a warm batch that frees a fifth of the mark is sent in one go, and the calls after it send its start until the next', () => {
+	pruneContext('big', conversation(2, 1_000), POINT, 0);
+	const first = pruneContext('big', conversation(45, 16_000), POINT, MINUTE);
+	assert.ok(first.cleared > 0 && first.tokens <= POINT * 0.3, `${first.tokens} tokens left`);
+	for (let call = 1; call <= 5; call++) {
+		const later = pruneContext('big', conversation(45 + call, 16_000), POINT, (1 + call) * MINUTE);
+		assert.equal(later.cleared, first.cleared, `call ${call} adds no clearing`);
+		assert.deepEqual(later.context.messages.slice(0, first.context.messages.length), first.context.messages);
+	}
+});
+
 test('a conversation picked up after three hours is cleared at any size, past its newest 20K tokens of results, once', () => {
 	const HOUR = 60 * MINUTE;
 	const DAY = 24 * HOUR;

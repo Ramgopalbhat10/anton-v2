@@ -54,8 +54,6 @@ export type CacheMiss = { call: CacheCall; previous: CacheCall; next: CacheCall 
 
 /** A previous call smaller than this wrote little worth reading back. */
 const MISS_FROM = 4_000;
-/** A conversation sent this much smaller than the call before, with no compaction, had old results cleared from it. */
-const SHRUNK = 0.9;
 
 const inputOf = (call: CacheCall) => (call.usage ? cacheShare(call.usage).total : 0);
 
@@ -69,8 +67,11 @@ export function missClass(call: CacheCall, previous: CacheCall): MissClass | nul
 	if (call.toolset !== previous.toolset) return 'tools changed';
 	if (call.model !== previous.model) return 'model changed';
 	if (call.compacted) return 'compacted';
-	if (total < before * SHRUNK) return 'pruned';
+	// Past its lifetime the cache was gone whatever was sent; a clearing then costs nothing more.
 	if (call.start - previous.end >= cacheLifetime(call.model)) return 'expired';
+	// A conversation only grows between calls, by at least the last reply, so any call smaller than the one before, with no
+	// compaction, was rewritten: old results cleared. Clearing a few thousand tokens used to pass as the provider's miss.
+	if (total < before) return 'pruned';
 	return read ? 'older prefix' : 'provider miss';
 }
 
