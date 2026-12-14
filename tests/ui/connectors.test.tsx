@@ -294,7 +294,7 @@ describe('Settings › Connectors', () => {
 		open({ accounts: [], mailboxes: [], mcpServers: [] }, '/settings/connectors/view?add=custom');
 		fireEvent.change(await screen.findByLabelText('Server name'), { target: { value: 'docs' } });
 		fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://docs.example.test/mcp' } });
-		fireEvent.change(screen.getByLabelText('Tools'), { target: { value: 'search, fetch' } });
+		fireEvent.change(screen.getByLabelText('Allowed tools'), { target: { value: 'search, fetch' } });
 		fireEvent.click(screen.getByRole('switch', { name: 'Scripts can call it' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Add server' }));
 		await waitFor(() =>
@@ -311,7 +311,7 @@ describe('Settings › Connectors', () => {
 		const nameInput = await screen.findByLabelText('Server name');
 		const urlInput = screen.getByLabelText('Server URL');
 		const tokenInput = screen.getByLabelText('Bearer token');
-		expect(screen.getByLabelText('Tools')).toBeTruthy();
+		expect(screen.getByLabelText('Allowed tools')).toBeTruthy();
 		expect(screen.getByText('Custom headers')).toBeTruthy();
 
 		fireEvent.change(nameInput, { target: { value: 'AWS' } });
@@ -360,7 +360,7 @@ describe('Settings › Connectors', () => {
 		fireEvent.change(headerNames[1], { target: { value: 'X-Region' } });
 		fireEvent.change(screen.getByLabelText('Value for X-Region'), { target: { value: 'us-east-1' } });
 
-		fireEvent.click(screen.getByRole('button', { name: 'Save server' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 		await waitFor(() =>
 			expect(api.updateMcpServer).toHaveBeenCalledWith({
 				name: 'AWS',
@@ -403,7 +403,7 @@ describe('Settings › Connectors', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Add header' }));
 		fireEvent.change(screen.getByLabelText('Header name'), { target: { value: 'X-API-Key' } });
 		fireEvent.change(screen.getByLabelText('Value for X-API-Key'), { target: { value: 'fixed-key' } });
-		fireEvent.click(screen.getByRole('button', { name: 'Save server' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
 		expect(await screen.findByText('describe')).toBeTruthy();
 		expect(screen.queryByText('401 Unauthorized')).toBeNull();

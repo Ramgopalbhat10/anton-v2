@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ExternalLink, Plus, X } from '@/lib/icons';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { MCP, useServerMark } from '@/components/marks/brand-marks';
 import { Btn, IconBtn, Spinner, Switch } from '@/components/kit/signal';
 import { api } from '@/lib/api';
@@ -19,7 +19,9 @@ type HeaderRow = { name: string; value: string; stored: boolean };
 type Draft = { name: string; url: string; token: string; clearToken: boolean; headers: HeaderRow[]; tools: string; codeMode: boolean };
 
 const FIELD_LABEL = 'text-small font-medium text-(--text-2)';
-const FIELD_HINT = 'text-micro text-(--text-3)';
+const FIELD_HINT = 'text-small leading-[16px] text-pretty text-(--text-3)';
+const INPUT = cn(FIELD, 'h-8 w-full px-2.5');
+const MONO = 'font-mono text-small';
 
 const toDraft = (server?: McpServer): Draft => ({
 	name: server?.name ?? '',
@@ -62,6 +64,32 @@ function toInput(draft: Draft, editing: McpServer | null): McpServerInput {
 	};
 }
 
+function Optional() {
+	return <span className="text-small font-normal text-(--text-4)">Optional</span>;
+}
+
+/** One group of the form, ruled off from the one above. */
+function FormGroup({ title, help, children }: { title?: string; help?: ReactNode; children: ReactNode }) {
+	const headingId = useId();
+	return (
+		<div
+			role={title ? 'group' : undefined}
+			aria-labelledby={title ? headingId : undefined}
+			className="flex min-w-0 flex-col gap-3.5 border-t border-(--line) px-4 py-4 first:border-t-0 sm:px-5"
+		>
+			{title ? (
+				<div className="flex min-w-0 flex-col gap-0.5">
+					<div id={headingId} className="text-body font-medium text-(--text)">
+						{title}
+					</div>
+					{help ? <p className="m-0 max-w-[64ch] text-small leading-[18px] text-pretty text-(--text-3)">{help}</p> : null}
+				</div>
+			) : null}
+			{children}
+		</div>
+	);
+}
+
 function ServerForm({ editing, onDone, onSaved }: { editing: McpServer | null; onDone: () => void; onSaved?: (name: string) => void }) {
 	const id = useId();
 	const queryClient = useQueryClient();
@@ -71,10 +99,14 @@ function ServerForm({ editing, onDone, onSaved }: { editing: McpServer | null; o
 		setDraft((current) => ({ ...current, headers: current.headers.map((row, at) => (at === index ? { ...row, ...patch } : row)) }));
 	const removeHeader = (index: number) =>
 		setDraft((current) => ({ ...current, headers: current.headers.filter((_, at) => at !== index) }));
-	const save = useConnectorMutation(async () => (editing ? api.updateMcpServer(toInput(draft, editing)) : api.addMcpServer(toInput(draft, null))));
+	// Editing, the server page's own switch owns scripts access, so a save keeps whatever it says now.
+	const save = useConnectorMutation(async () =>
+		editing ? api.updateMcpServer(toInput({ ...draft, codeMode: editing.codeMode !== false }, editing)) : api.addMcpServer(toInput(draft, null)),
+	);
+	const tokenSaved = Boolean(editing?.hasAuth) && !draft.clearToken;
 	return (
 		<form
-			className="flex flex-col gap-4 rounded-control border border-(--line) p-4"
+			className="in-card"
 			onSubmit={(event) => {
 				event.preventDefault();
 				save.mutate(undefined, {
@@ -86,87 +118,149 @@ function ServerForm({ editing, onDone, onSaved }: { editing: McpServer | null; o
 				});
 			}}
 		>
-			<div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-				<div className="flex min-w-0 flex-col gap-1">
-					<label htmlFor={`${id}-name`} className={FIELD_LABEL}>
-						Server name
-					</label>
-					<input
-						id={`${id}-name`}
-						type="text"
-						value={draft.name}
-						readOnly={Boolean(editing)}
-						onChange={(event) => update({ name: event.target.value })}
-						placeholder="e.g. AWS"
-						spellCheck={false}
-						aria-describedby={`${id}-name-hint`}
-						className={cn(FIELD, 'font-mono read-only:text-(--text-2)')}
-					/>
-					<span id={`${id}-name-hint`} className={FIELD_HINT}>
-						{editing ? 'Server name cannot be changed after adding.' : 'Letters, digits, spaces, - and _'}
-					</span>
+			<FormGroup>
+				<div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+					<div className="flex min-w-0 flex-col gap-1.5">
+						<label htmlFor={`${id}-name`} className={FIELD_LABEL}>
+							Server name
+						</label>
+						<input
+							id={`${id}-name`}
+							type="text"
+							value={draft.name}
+							readOnly={Boolean(editing)}
+							onChange={(event) => update({ name: event.target.value })}
+							placeholder="AWS"
+							spellCheck={false}
+							autoComplete="off"
+							aria-describedby={`${id}-name-hint`}
+							className={cn(INPUT, 'read-only:bg-transparent read-only:text-(--text-3)')}
+						/>
+						<span id={`${id}-name-hint`} className={FIELD_HINT}>
+							{editing ? 'Fixed once added.' : 'Letters, digits, spaces, - and _'}
+						</span>
+					</div>
+					<div className="flex min-w-0 flex-col gap-1.5">
+						<label htmlFor={`${id}-url`} className={FIELD_LABEL}>
+							Server URL
+						</label>
+						<input
+							id={`${id}-url`}
+							type="url"
+							value={draft.url}
+							onChange={(event) => update({ url: event.target.value })}
+							placeholder="https://mcp.example.com/mcp"
+							spellCheck={false}
+							autoComplete="off"
+							aria-describedby={`${id}-url-hint`}
+							className={cn(INPUT, MONO)}
+						/>
+						<span id={`${id}-url-hint`} className={FIELD_HINT}>
+							The server's remote MCP endpoint, over https.
+						</span>
+					</div>
 				</div>
-				<div className="flex min-w-0 flex-col gap-1">
-					<label htmlFor={`${id}-url`} className={FIELD_LABEL}>
-						Server URL
-					</label>
-					<input
-						id={`${id}-url`}
-						type="url"
-						value={draft.url}
-						onChange={(event) => update({ url: event.target.value })}
-						placeholder="https://mcp.example.com/mcp"
-						spellCheck={false}
-						aria-describedby={`${id}-url-hint`}
-						className={cn(FIELD, 'font-mono')}
-					/>
-					<span id={`${id}-url-hint`} className={FIELD_HINT}>
-						Remote MCP endpoint over https.
-					</span>
-				</div>
-			</div>
+			</FormGroup>
 
-			<div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-				<div className="flex min-w-0 flex-col gap-1">
+			<FormGroup title="Authentication" help="Leave this empty for a server that signs in with OAuth; you sign in from its page once it's added. Saved values are never shown again.">
+				<div className="flex min-w-0 flex-col gap-1.5">
 					<div className="flex items-baseline gap-1.5">
 						<label htmlFor={`${id}-token`} className={FIELD_LABEL}>
 							Bearer token
 						</label>
-						<span className={FIELD_HINT}>Optional</span>
+						<Optional />
 					</div>
-					<div className="flex min-w-0 items-center gap-1.5">
+					<div className="flex min-w-0 items-center gap-2">
 						<input
 							id={`${id}-token`}
 							type="password"
 							autoComplete="off"
 							value={draft.token}
 							onChange={(event) => update({ token: event.target.value, clearToken: false })}
-							placeholder={
-								editing?.hasAuth && !draft.clearToken
-									? 'Token saved. Type to replace'
-									: draft.clearToken
-										? 'Token will be removed on save'
-										: 'Paste bearer token'
-							}
+							placeholder={tokenSaved ? 'Saved. Type to replace' : draft.clearToken ? 'Removed on save' : 'Paste a token'}
 							aria-describedby={`${id}-token-hint`}
-							className={cn(FIELD, 'min-w-0 flex-1 font-mono')}
+							className={cn(INPUT, MONO, 'flex-1')}
 						/>
-						{editing?.hasAuth && !draft.clearToken && !draft.token ? (
+						{tokenSaved && !draft.token ? (
 							<Btn type="button" size="sm" variant="ghost" aria-label="Remove saved token" onClick={() => update({ clearToken: true })}>
 								Remove
 							</Btn>
 						) : null}
 					</div>
 					<span id={`${id}-token-hint`} className={FIELD_HINT}>
-						Sent as Authorization: Bearer. Leave blank for OAuth or custom headers.
+						Sent as <code className="font-mono text-(--text-2)">Authorization: Bearer …</code>
 					</span>
 				</div>
-				<div className="flex min-w-0 flex-col gap-1">
+
+				<fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+					<legend className={cn(FIELD_LABEL, 'mb-1.5 inline-flex items-baseline gap-1.5 p-0')}>
+						<span>Custom headers</span>
+						<Optional />
+					</legend>
+					{draft.headers.length ? (
+						<div className="flex flex-col gap-2">
+							<div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,3fr)_28px] gap-2 text-small text-(--text-3) sm:grid" aria-hidden>
+								<span>Name</span>
+								<span>Value</span>
+							</div>
+							{draft.headers.map((row, index) => (
+								<div key={index} className="grid grid-cols-[minmax(0,1fr)_28px] items-end gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_28px] sm:items-center">
+									<div className="flex min-w-0 flex-col gap-1">
+										<label htmlFor={`${id}-header-name-${index}`} className="text-small text-(--text-3) sm:sr-only">
+											Header name
+										</label>
+										<input
+											id={`${id}-header-name-${index}`}
+											type="text"
+											value={row.name}
+											readOnly={row.stored}
+											onChange={(event) => updateHeader(index, { name: event.target.value })}
+											placeholder="X-API-Key"
+											spellCheck={false}
+											autoComplete="off"
+											className={cn(INPUT, MONO, 'read-only:bg-transparent read-only:text-(--text-2)')}
+										/>
+									</div>
+									<div className="col-start-1 flex min-w-0 flex-col gap-1 sm:col-start-auto">
+										<label htmlFor={`${id}-header-value-${index}`} className="text-small text-(--text-3) sm:sr-only">
+											{row.name.trim() ? `Value for ${row.name.trim()}` : 'Header value'}
+										</label>
+										<input
+											id={`${id}-header-value-${index}`}
+											type="password"
+											autoComplete="new-password"
+											value={row.value}
+											onChange={(event) => updateHeader(index, { value: event.target.value })}
+											placeholder={row.stored ? 'Saved. Type to replace' : 'Value'}
+											className={cn(INPUT, MONO)}
+										/>
+									</div>
+									<IconBtn
+										icon={X}
+										size="sm"
+										label={row.name.trim() ? `Remove header ${row.name.trim()}` : 'Remove header'}
+										className="col-start-2 row-span-2 row-start-1 self-center sm:col-start-auto sm:row-span-1 sm:row-start-auto"
+										onClick={() => removeHeader(index)}
+									/>
+								</div>
+							))}
+						</div>
+					) : (
+						<span className={FIELD_HINT}>None. Add one for a server that wants an API key in a header.</span>
+					)}
+					<Btn type="button" size="sm" variant="secondary" icon={Plus} className="mt-1 self-start" onClick={() => update({ headers: [...draft.headers, { name: '', value: '', stored: false }] })}>
+						Add header
+					</Btn>
+				</fieldset>
+			</FormGroup>
+
+			<FormGroup title="Tools">
+				<div className="flex min-w-0 flex-col gap-1.5">
 					<div className="flex items-baseline gap-1.5">
 						<label htmlFor={`${id}-tools`} className={FIELD_LABEL}>
-							Tools
+							Allowed tools
 						</label>
-						<span className={FIELD_HINT}>Optional</span>
+						<Optional />
 					</div>
 					<input
 						id={`${id}-tools`}
@@ -175,88 +269,43 @@ function ServerForm({ editing, onDone, onSaved }: { editing: McpServer | null; o
 						onChange={(event) => update({ tools: event.target.value })}
 						placeholder="search, fetch"
 						spellCheck={false}
+						autoComplete="off"
 						aria-describedby={`${id}-tools-hint`}
-						className={cn(FIELD, 'font-mono')}
+						className={cn(INPUT, MONO)}
 					/>
 					<span id={`${id}-tools-hint`} className={FIELD_HINT}>
-						Comma-separated tool names to allow, or leave blank for all.
+						Tool names separated by commas. Leave empty to allow every tool.
 					</span>
 				</div>
-			</div>
-
-			<fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-				<legend className={cn(FIELD_LABEL, 'inline-flex items-baseline gap-1.5 p-0')}>
-					<span>Custom headers</span>
-					<span className={cn(FIELD_HINT, 'font-normal')}>Optional</span>
-				</legend>
-				<span className={FIELD_HINT}>Extra HTTP headers sent on every request; values are never shown again.</span>
-				{draft.headers.length ? (
-					<div className="flex flex-col gap-2">
-						<div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2 text-micro text-(--text-3) sm:grid">
-							<span>Header name</span>
-							<span>Header value</span>
-							<span className="w-7" aria-hidden />
+				{editing ? null : (
+					<div className="flex min-w-0 items-start gap-4">
+						<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+							<span className={FIELD_LABEL}>
+								Scripts can call it
+							</span>
+							<span className={FIELD_HINT}>The agent's scripts can chain its tools, so many calls cost one step.</span>
 						</div>
-						{draft.headers.map((row, index) => (
-							<div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto]">
-								<div className="col-span-2 flex min-w-0 flex-col gap-1 sm:col-span-1">
-									<label htmlFor={`${id}-header-name-${index}`} className="text-micro text-(--text-3) sm:sr-only">
-										Header name
-									</label>
-									<input
-										id={`${id}-header-name-${index}`}
-										type="text"
-										value={row.name}
-										readOnly={row.stored}
-										onChange={(event) => updateHeader(index, { name: event.target.value })}
-										placeholder="X-API-Key"
-										spellCheck={false}
-										className={cn(FIELD, 'font-mono read-only:text-(--text-2)')}
-									/>
-								</div>
-								<div className="flex min-w-0 flex-col gap-1">
-									<label htmlFor={`${id}-header-value-${index}`} className="text-micro text-(--text-3) sm:sr-only">
-										{row.name.trim() ? `Value for ${row.name.trim()}` : 'Header value'}
-									</label>
-									<input
-										id={`${id}-header-value-${index}`}
-										type="password"
-										autoComplete="new-password"
-										value={row.value}
-										onChange={(event) => updateHeader(index, { value: event.target.value })}
-										placeholder={row.stored ? 'Saved. Type to replace' : 'Header value'}
-										className={cn(FIELD, 'font-mono')}
-									/>
-								</div>
-								<IconBtn
-									icon={X}
-									size="sm"
-									label={row.name.trim() ? `Remove header ${row.name.trim()}` : 'Remove header'}
-									onClick={() => removeHeader(index)}
-								/>
-							</div>
-						))}
+						<Switch
+							checked={draft.codeMode}
+							onChange={(codeMode) => update({ codeMode })}
+							className="mt-0.5"
+							label={<span className="sr-only">Scripts can call it</span>}
+						/>
 					</div>
-				) : null}
-				<Btn type="button" size="sm" variant="ghost" icon={Plus} className="self-start" onClick={() => update({ headers: [...draft.headers, { name: '', value: '', stored: false }] })}>
-					Add header
-				</Btn>
-			</fieldset>
+				)}
+			</FormGroup>
 
-			<div className="flex flex-col gap-2 border-t border-(--line) pt-3">
-				<ErrorLine error={save.error} />
-				<div className="flex flex-wrap items-center gap-3">
-					<Switch checked={draft.codeMode} onChange={(codeMode) => update({ codeMode })} label={<span className="text-small text-(--text-2)">Scripts can call it</span>} />
-					{editing && editing.signIn.state !== 'none' ? <SignOut name={editing.name} /> : null}
-					<span className="flex-1" />
-					<Btn type="button" size="sm" variant="ghost" onClick={onDone}>
-						Cancel
-					</Btn>
-					<Btn type="submit" size="sm" variant="primary" disabled={save.isPending || !draft.name.trim() || !draft.url.trim()}>
-						{save.isPending ? 'Saving…' : editing ? 'Save server' : 'Add server'}
-					</Btn>
-				</div>
-			</div>
+			<footer className="flex min-h-12 flex-wrap items-center justify-end gap-2 border-t border-(--line) px-4 py-2.5 sm:px-5">
+				<span className="mr-auto min-w-0">
+					<ErrorLine error={save.error} />
+				</span>
+				<Btn type="button" size="sm" variant="ghost" onClick={onDone}>
+					Cancel
+				</Btn>
+				<Btn type="submit" size="sm" variant="primary" disabled={save.isPending || !draft.name.trim() || !draft.url.trim()}>
+					{save.isPending ? 'Saving…' : editing ? 'Save changes' : 'Add server'}
+				</Btn>
+			</footer>
 		</form>
 	);
 }
@@ -511,10 +560,7 @@ export function CustomServer() {
 				{ label: 'More info', value: <DocsLink href="https://modelcontextprotocol.io/docs/learn/server-concepts" /> },
 			]}
 		>
-			<Prose>
-				Give it a name and its https address. A server that uses OAuth, as most hosted ones do, signs in from its page after you add it; otherwise add a bearer token or custom headers.
-				List tool names to allow only those.
-			</Prose>
+			<Prose>Connect any remote MCP server by its https address. Most hosted servers sign in with OAuth, from the server's page once you add it.</Prose>
 			<ServerForm editing={null} onDone={() => void navigate({ to: '/settings/$section', params: { section: 'connectors' } })} onSaved={open} />
 		</DetailFrame>
 	);
