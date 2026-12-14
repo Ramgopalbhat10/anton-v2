@@ -40,6 +40,7 @@ export type SubagentRun = {
 	tokens: number;
 	calls: number;
 	steps: SubagentStep[];
+	stepCount?: number;
 	writing: string | null;
 	result: string | null;
 };
@@ -285,6 +286,37 @@ export async function subagentRuns(id: string): Promise<SubagentRun[]> {
 	const list = await runsOf(id);
 	endOrphans(id, list);
 	return [...list].reverse();
+}
+
+const SUMMARY_PROMPT_CHARS = 200;
+const SUMMARY_RESULT_CHARS = 600;
+
+/** Shrinks a run to what thread cards and waiting banners read: latest step without action trace, step total, and capped answer. */
+export function summarizeSubagentRun(run: SubagentRun): SubagentRun {
+	const last = run.steps[run.steps.length - 1];
+	const prompt = run.toolCallId && run.prompt.length > SUMMARY_PROMPT_CHARS ? `${run.prompt.slice(0, SUMMARY_PROMPT_CHARS)}…` : run.prompt;
+	const result = run.result && run.result.length > SUMMARY_RESULT_CHARS ? `${run.result.slice(0, SUMMARY_RESULT_CHARS)}…` : run.result;
+	return {
+		id: run.id,
+		agent: run.agent,
+		prompt,
+		description: run.description,
+		toolCallId: run.toolCallId,
+		status: run.status,
+		startedAt: run.startedAt,
+		durationMs: run.durationMs,
+		model: run.model,
+		tokens: run.tokens,
+		calls: run.calls,
+		stepCount: run.steps.length,
+		steps: last ? [{ id: last.id, tool: last.tool, input: last.input, state: last.state, at: last.at, durationMs: last.durationMs }] : [],
+		writing: run.writing,
+		result,
+	};
+}
+
+export async function subagentRunSummaries(id: string): Promise<SubagentRun[]> {
+	return (await subagentRuns(id)).map(summarizeSubagentRun);
 }
 
 export async function forgetSubagentRuns(id: string): Promise<void> {

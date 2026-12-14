@@ -644,7 +644,26 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			const prevPath = url.searchParams.get('prevPath') || filePath;
 			return json(res, { oldText: readGitRef('HEAD~10', prevPath), newText: readGitRef('HEAD', filePath) });
 		}
-		if (path === `${task}/subagents`) return json(res, { runs: [...runsAt(elapsed(), startedAt), ...(bugsOn ? [reviewerRun(Date.now())] : [])] });
+		if (path === `${task}/subagents`) {
+			const all = [...runsAt(elapsed(), startedAt), ...(bugsOn ? [reviewerRun(Date.now())] : [])];
+			if (url.searchParams.get('view') === 'summary') {
+				return json(res, {
+					runs: all.map((run) => {
+						const last = run.steps[run.steps.length - 1];
+						const prompt = run.toolCallId && run.prompt.length > 200 ? `${run.prompt.slice(0, 200)}…` : run.prompt;
+						const result = run.result && run.result.length > 600 ? `${run.result.slice(0, 600)}…` : run.result;
+						return {
+							...run,
+							prompt,
+							result,
+							stepCount: run.steps.length,
+							steps: last ? [{ id: last.id, tool: last.tool, input: last.input, state: last.state, at: last.at, durationMs: last.durationMs }] : [],
+						};
+					}),
+				});
+			}
+			return json(res, { runs: all });
+		}
 		if (path === `${task}/findings`) return json(res, { findings: bugsOn ? findings : [] });
 		if (path === `${task}/todos`)
 			return json(res, {

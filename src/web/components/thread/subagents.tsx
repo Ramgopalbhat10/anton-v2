@@ -29,6 +29,17 @@ export function useSubagentRuns(sessionId: string) {
 	return useQuery(taskQueries.subagents(sessionId));
 }
 
+export function useSubagentRunsSummary(sessionId: string) {
+	const queryClient = useQueryClient();
+	const cachedFull = queryClient.getQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId]);
+	return useQuery({
+		...taskQueries.subagentSummaries(sessionId),
+		...(cachedFull ? { initialData: cachedFull, initialDataUpdatedAt: queryClient.getQueryState(['subagents', sessionId])?.dataUpdatedAt } : {}),
+	});
+}
+
+const stepCountOf = (run: SubagentRun) => run.stepCount ?? run.steps.length;
+
 export function useNow(on: boolean): number {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
@@ -60,15 +71,17 @@ export function useStopRun(sessionId: string) {
 		onMutate: async (runId) => {
 			await queryClient.cancelQueries({ queryKey: ['subagents', sessionId] });
 			const prev = queryClient.getQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId]);
-			if (prev) {
-				queryClient.setQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId], {
-					runs: prev.runs.map((run) => (run.id === runId ? { ...run, status: 'stopped' } : run)),
-				});
-			}
-			return prev;
+			const prevSummary = queryClient.getQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId, 'summary']);
+			const patchRuns = (data: { runs: SubagentRun[] }) => ({
+				runs: data.runs.map((run) => (run.id === runId ? { ...run, status: 'stopped' as const } : run)),
+			});
+			if (prev) queryClient.setQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId], patchRuns(prev));
+			if (prevSummary) queryClient.setQueryData<{ runs: SubagentRun[] }>(['subagents', sessionId, 'summary'], patchRuns(prevSummary));
+			return { prev, prevSummary };
 		},
-		onError: (_, __, prev) => {
-			if (prev !== undefined) queryClient.setQueryData(['subagents', sessionId], prev);
+		onError: (_, __, rollback) => {
+			if (rollback?.prev !== undefined) queryClient.setQueryData(['subagents', sessionId], rollback.prev);
+			if (rollback?.prevSummary !== undefined) queryClient.setQueryData(['subagents', sessionId, 'summary'], rollback.prevSummary);
 		},
 		onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['subagents', sessionId] }),
 	});
@@ -139,7 +152,8 @@ function RunPeek({ sessionId, call, run, now, onOpen }: { sessionId: string; cal
 	const look = lookOf(call.agent);
 	const latest = run?.steps[run.steps.length - 1];
 	const answer = live ? null : status === 'stopped' ? null : answerText(run?.result ?? call.output);
-	const facts = run ? [`${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}`, elapsed(runElapsed(run, now)), ...(run.tokens ? [`${tokens(run.tokens)} tok`] : []), ...(run.model ? [run.model.split('/').pop()] : [])] : [];
+	const count = run ? stepCountOf(run) : 0;
+	const facts = run ? [`${count} ${count === 1 ? 'step' : 'steps'}`, elapsed(runElapsed(run, now)), ...(run.tokens ? [`${tokens(run.tokens)} tok`] : []), ...(run.model ? [run.model.split('/').pop()] : [])] : [];
 	return (
 		<>
 			<div className="flex items-center gap-2">
@@ -182,6 +196,7 @@ function AgentRow({ sessionId, call, run, now }: { sessionId: string; call: Dele
 	const live = status === 'running' || status === 'starting';
 	const look = lookOf(call.agent);
 	const latest = run?.steps[run.steps.length - 1];
+	const count = run ? stepCountOf(run) : 0;
 	const stoppable = run?.status === 'running';
 	const open = () => {
 		focusRun(sessionId, run?.id ?? null);
@@ -207,7 +222,7 @@ function AgentRow({ sessionId, call, run, now }: { sessionId: string; call: Dele
 						<span className="flex-1" />
 						{run ? (
 							<span className="in-num hidden shrink-0 text-micro text-(--text-3) sm:inline">
-								{run.steps.length} {run.steps.length === 1 ? 'step' : 'steps'}
+								{count} {count === 1 ? 'step' : 'steps'}
 							</span>
 						) : null}
 						{run ? <span className={cn('in-num w-12 shrink-0 text-right text-micro', live ? 'text-(--accent-text)' : 'text-(--text-3)')}>{elapsed(runElapsed(run, now))}</span> : null}
@@ -226,7 +241,7 @@ function AgentRow({ sessionId, call, run, now }: { sessionId: string; call: Dele
 }
 
 export function AgentsCard({ sessionId, calls }: { sessionId: string; calls: Delegation[] }) {
-	const runs = useSubagentRuns(sessionId).data?.runs ?? [];
+	const runs = useSubagentRunsSummary(sessionId).data?.runs ?? [];
 	const matched = calls.map((call) => ({ call, run: runFor(runs, call) }));
 	const working = matched.some(({ call, run }) => (run ? run.status === 'running' : call.running));
 	const now = useNow(working);

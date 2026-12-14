@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { memo, useContext, useEffect, useState } from 'react';
-import { useStopRun, useSubagentRuns } from '@/components/thread/subagents';
+import { useStopRun, useSubagentRunsSummary } from '@/components/thread/subagents';
 import { lookOf } from '@/lib/subagents';
 import { Btn, Spinner } from '@/components/kit/signal';
 import { Shimmer } from '@/components/kit/shimmer';
@@ -63,7 +63,7 @@ function NowLine({ sessionId, phase, quiet }: { sessionId: string; phase: ReplyP
 
 /** While a subagent runs, a waiting message is read only when it finishes, so this says so and lets you stop it. Otherwise it says what the agent or the Reviewer is doing, unless the steps card or streaming text already does. */
 export const Waiting = memo(function Waiting({ sessionId, queued, phase, tail }: { sessionId: string; queued: boolean; phase: ReplyPhase; tail: Block['kind'] | null }) {
-	const running = (useSubagentRuns(sessionId).data?.runs ?? []).filter((run) => run.status === 'running');
+	const running = (useSubagentRunsSummary(sessionId).data?.runs ?? []).filter((run) => run.status === 'running');
 	const stop = useStopRun(sessionId);
 	// The Reviewer starts after the reply has ended, so no steps card or streaming text of the reply says what it does.
 	const now = useQuery(taskQueries.now(sessionId)).data?.now;

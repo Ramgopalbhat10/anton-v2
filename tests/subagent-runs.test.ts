@@ -204,3 +204,83 @@ test('a subagent past its time budget ends as a stop does, with what it had done
 	const [run] = await subagentRuns('task-o');
 	assert.equal(run.status, 'stopped', 'ended over time is not a failure');
 });
+
+test('summarizeSubagentRun keeps only the latest step without detail and serves ?view=summary from HTTP', async () => {
+	resetSubagentRunsForTests();
+	const { summarizeSubagentRun, subagentRunSummaries } = await import('../src/services/tasks/subagent-runs.ts');
+	const { upsertProject } = await import('../src/db/projects.ts');
+	const { insertSession } = await import('../src/db/sessions.ts');
+	const { setSetting } = await import('../src/db/settings.ts');
+	const { sessionRoutes } = await import('../src/routes/sessions.ts');
+	const { site } = await import('../src/core/site.ts');
+
+	const project = await upsertProject('acme/demo', 'main');
+	await insertSession({ id: 'task-sum', projectId: project.id, title: 'Summary', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+
+	const longPrompt = `Brief: ${'p'.repeat(400)}`;
+	const longResult = `Answer: ${'r'.repeat(900)}`;
+	const runs = [
+		{
+			id: 'with-id',
+			agent: 'explorer',
+			prompt: longPrompt,
+			description: 'With call id',
+			toolCallId: 'call-1',
+			status: 'done' as const,
+			startedAt: '2026-10-14T10:00:00.000Z',
+			durationMs: 1200,
+			model: 'gpt-6-luna',
+			tokens: 500,
+			calls: 2,
+			steps: [
+				{ id: 's1', tool: 'read', input: { path: 'a.ts' }, state: 'done' as const, at: '2026-10-14T10:00:00.000Z', durationMs: 10, detail: { outcome: null, actions: [{ what: 'first', p: 1 }], decisions: 1, cost: 0.001 } },
+				{ id: 's2', tool: 'bash', input: { command: 'npm test' }, state: 'done' as const, at: '2026-10-14T10:00:01.000Z', durationMs: 20, detail: { outcome: null, actions: [{ what: 'second', p: 1 }], decisions: 2, cost: 0.002 } },
+			],
+			writing: null,
+			result: longResult,
+		},
+		{
+			id: 'no-id',
+			agent: 'tester',
+			prompt: longPrompt,
+			description: 'Without call id',
+			toolCallId: null,
+			status: 'running' as const,
+			startedAt: '2026-10-14T10:01:00.000Z',
+			durationMs: null,
+			model: null,
+			tokens: 100,
+			calls: 1,
+			steps: [{ id: 's3', tool: 'read', input: { path: 'b.ts' }, state: 'running' as const, at: '2026-10-14T10:01:00.000Z', durationMs: null }],
+			writing: null,
+			result: null,
+		},
+	];
+	await setSetting('subagents.task-sum', runs);
+	const summarized = summarizeSubagentRun(runs[0]!);
+	assert.equal(summarized.stepCount, 2);
+	assert.equal(summarized.steps.length, 1);
+	assert.equal(summarized.steps[0]!.id, 's2');
+	assert.equal('detail' in summarized.steps[0]!, false);
+	assert.equal(summarized.prompt.length, 201);
+	assert.equal(summarized.result?.length, 601);
+
+	const noIdSummary = summarizeSubagentRun(runs[1]!);
+	assert.equal(noIdSummary.prompt, longPrompt, 'prompt kept intact for prompt-equality fallback when toolCallId is null');
+
+	const fromService = await subagentRunSummaries('task-sum');
+	assert.equal(fromService.length, 2);
+
+	const app = site(sessionRoutes.fetch, dir);
+	const fullRes = await app.request('/api/sessions/task-sum/subagents');
+	assert.equal(fullRes.status, 200);
+	const fullBody = (await fullRes.json()) as { runs: typeof runs };
+	assert.equal(fullBody.runs.find((r) => r.id === 'with-id')!.steps.length, 2);
+
+	const summaryRes = await app.request('/api/sessions/task-sum/subagents?view=summary');
+	assert.equal(summaryRes.status, 200);
+	const summaryBody = (await summaryRes.json()) as { runs: Array<(typeof runs)[0] & { stepCount?: number }> };
+	const sumWithId = summaryBody.runs.find((r) => r.id === 'with-id')!;
+	assert.equal(sumWithId.steps.length, 1);
+	assert.equal(sumWithId.stepCount, 2);
+});

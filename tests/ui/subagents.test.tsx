@@ -88,6 +88,26 @@ describe('Agents card in the thread', () => {
 		expect(showPanel).toHaveBeenCalledWith('Agents');
 	});
 
+	it('shows full stepCount in AgentsCard and RunPeek when summary carries only the latest step', async () => {
+		const showPanel = vi.fn();
+		const summaryRun = run({ stepCount: 12, steps: [{ id: 's12', tool: 'browser', input: { action: 'back' }, state: 'running', at: new Date(now - 5_000).toISOString(), durationMs: null }] });
+		renderWithQueries(
+			<ShowPanel.Provider value={showPanel}>
+				<AgentsCard
+					sessionId="s-sum"
+					calls={[{ toolCallId: 'call-1', agent: 'browser', prompt: summaryRun.prompt, description: 'Check top Hacker News stories', running: true, failed: false, output: '' }]}
+				/>
+			</ShowPanel.Provider>,
+			[[['subagents', 's-sum', 'summary'], { runs: [summaryRun] }]],
+		);
+		expect(screen.getByText('12 steps')).toBeTruthy();
+		expect(screen.getByText('Went back')).toBeTruthy();
+		fireEvent.pointerEnter(screen.getByText('Check top Hacker News stories').closest('button') as HTMLElement, { pointerType: 'mouse' });
+		const open = await screen.findByRole('button', { name: 'Open in Agents' });
+		const peek = open.closest('.in-pop') as HTMLElement;
+		expect(within(peek).getByText(/12 steps · /)).toBeTruthy();
+	});
+
 	it('turns a Markdown line into plain words for a preview', () => {
 		expect(plainLine('\n- **Page title:** [Example](https://example.com) `x`')).toBe('Page title: Example x');
 		expect(plainLine('## Done')).toBe('Done');

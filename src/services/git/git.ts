@@ -166,6 +166,54 @@ export async function changesWithPushed(
 	return parseChangesWithPushedOutput(await run(machine, script, { cwd, plain: true }), nonce);
 }
 
+export type CheckpointChanges = {
+	whole: Changes;
+	since: { files: FileChange[]; patch: string } | null;
+	pushedSha: string | null;
+};
+
+export function parseCheckpointChangesOutput(out: string, nonce: string): CheckpointChanges {
+	const unpushedFilesMarker = `\n${nonce}:UNPUSHED_FILES\n`;
+	const unpushedPatchMarker = `\n${nonce}:UNPUSHED_PATCH\n`;
+	const filesAt = out.indexOf(unpushedFilesMarker);
+	if (filesAt < 0) throw new Error('Unexpected checkpoint changes output: missing UNPUSHED_FILES marker');
+	const filesStart = filesAt + unpushedFilesMarker.length;
+	const patchAt = out.indexOf(unpushedPatchMarker, filesStart);
+	if (patchAt < 0) throw new Error('Unexpected checkpoint changes output: missing UNPUSHED_PATCH marker');
+	const { files, patch, log, pushedSha } = parseChangesWithPushedOutput(out.slice(0, filesAt), nonce);
+	const since = pushedSha
+		? { files: parseRaw(out.slice(filesStart, patchAt)), patch: out.slice(patchAt + unpushedPatchMarker.length) }
+		: null;
+	return { whole: { files, patch, log }, since, pushedSha };
+}
+
+/** Collects full branch changes, commit log with pushed flags, and unpushed delta in one sandbox round trip. */
+export async function checkpointChanges(machine: Machine, baseSha: string, candidatePushedSha: string | null): Promise<CheckpointChanges> {
+	if (!candidatePushedSha || !SHA.test(candidatePushedSha)) {
+		return { whole: await changes(machine, baseSha), since: null, pushedSha: null };
+	}
+	const cwd = repoDir(machine);
+	const nonce = `__anton_ckpt_${randomBytes(8).toString('hex')}__`;
+	const script = [
+		'pushed=""',
+		`if GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERMINAL_PROMPT=0 git rev-parse -q --verify ${quote(`${candidatePushedSha}^{commit}`)} >/dev/null 2>&1; then pushed=${quote(candidatePushedSha)}; fi`,
+		...scratchIndexSetup(baseSha),
+		`printf '%s\\n%s:FILES\\n' "$pushed" ${quote(nonce)}`,
+		`git diff --cached --no-renames --raw -z ${quote(baseSha)} || exit $?`,
+		`printf '\\n%s:PATCH\\n' ${quote(nonce)}`,
+		`${PATCH} ${quote(baseSha)} || exit $?`,
+		`printf '\\n%s:LOG\\n' ${quote(nonce)}`,
+		`git log --format='%H%x09%s%x09%cI' ${quote(`${baseSha}..HEAD`)} || exit $?`,
+		`printf '\\n%s:PUSHED\\n' ${quote(nonce)}`,
+		`if [ -n "$pushed" ]; then git rev-list ${quote(baseSha)}"..$pushed" || exit $?; fi`,
+		`printf '\\n%s:UNPUSHED_FILES\\n' ${quote(nonce)}`,
+		'if [ -n "$pushed" ]; then git diff --cached --no-renames --raw -z "$pushed" || exit $?; fi',
+		`printf '\\n%s:UNPUSHED_PATCH\\n' ${quote(nonce)}`,
+		`if [ -n "$pushed" ]; then ${PATCH} "$pushed" || exit $?; fi`,
+	].join('\n');
+	return parseCheckpointChangesOutput(await run(machine, script, { cwd, plain: true }), nonce);
+}
+
 export function parseNumstatZ(out: string): Map<string, { added: number; removed: number; binary: boolean }> {
 	const stats = new Map<string, { added: number; removed: number; binary: boolean }>();
 	for (const entry of out.split('\0')) {

@@ -1,16 +1,18 @@
 import { createHash } from 'node:crypto';
 import { listMachineFiles, readMachineFile, writeMachineFile } from '../../core/machine-fs.ts';
-import type { Machine, ObjectStore } from '../../core/ports.ts';
+import type { Machine, ObjectRange, ObjectStore } from '../../core/ports.ts';
 import { quote, run, text } from '../../core/shell.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
 import { forgetOutputIndex } from '../../db/pages.ts';
 import { getProviders } from '../../providers/index.ts';
-import { type FileChange, type LogEntry, changes, repoDir } from './git.ts';
-import { hasCommit } from './host-commits.ts';
+import { checkpointChanges, type FileChange, type LogEntry, repoDir } from './git.ts';
 import { downloadInto } from '../sandbox/machine-download.ts';
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 200 * 1024 * 1024;
+const HASH_BATCH = 500;
+const SAVE_CONCURRENCY = 8;
+const BLOB_KEY = /^blobs\/[0-9a-f]{64}$/;
 
 export type SavedFile = FileChange & { blob: string | null };
 export type SavedOutput = { path: string; size: number; mtimeMs: number; key: string | null };
@@ -59,6 +61,85 @@ async function saveFile(store: ObjectStore, machine: Machine, change: FileChange
 	const path = `${repoDir(machine)}/${change.path}`;
 	const bytes = change.mode === SYMLINK_MODE ? (await machine.exec(`readlink -n -- ${quote(path)}`, { plain: true })).stdout : await readMachineFile(machine, path);
 	return { ...change, blob: bytes.length <= MAX_FILE_BYTES ? await saveBlob(store, bytes) : null };
+}
+
+async function hashRegularFiles(machine: Machine, paths: string[]): Promise<Map<string, string>> {
+	const hashed = new Map<string, string>();
+	if (paths.length === 0) return hashed;
+	const cwd = repoDir(machine);
+	const script = [
+		'if sha256sum -z /dev/null >/dev/null 2>&1; then',
+		"  printf 'Z\\n'",
+		'  xargs -0 sha256sum -z -- 2>/dev/null || true',
+		'elif command -v shasum >/dev/null 2>&1; then',
+		"  printf 'L\\n'",
+		'  xargs -0 shasum -a 256 -- 2>/dev/null || true',
+		'elif command -v sha256sum >/dev/null 2>&1; then',
+		"  printf 'L\\n'",
+		'  xargs -0 sha256sum -- 2>/dev/null || true',
+		'fi',
+	].join('\n');
+	for (let start = 0; start < paths.length; start += HASH_BATCH) {
+		const batch = paths.slice(start, start + HASH_BATCH);
+		const batchSet = new Set(batch);
+		const stdin = Buffer.from(`${batch.join('\0')}\0`);
+		const res = await machine.exec(script, { cwd, stdin, plain: true }).catch(() => null);
+		if (!res || res.exitCode !== 0) continue;
+		const out = text(res.stdout);
+		if (out.startsWith('Z\n')) {
+			for (const entry of out.slice(2).split('\0')) {
+				if (!entry) continue;
+				const match = /^([0-9a-f]{64}) [ *](.+)$/s.exec(entry);
+				if (match && batchSet.has(match[2]!)) hashed.set(match[2]!, match[1]!);
+			}
+		} else if (out.startsWith('L\n')) {
+			for (const line of out.slice(2).split('\n')) {
+				if (!line || line.startsWith('\\')) continue;
+				const match = /^([0-9a-f]{64}) [ *](.+)$/.exec(line);
+				if (match && batchSet.has(match[2]!)) hashed.set(match[2]!, match[1]!);
+			}
+		}
+	}
+	return hashed;
+}
+
+async function saveFiles(store: ObjectStore, machine: Machine, fileChanges: FileChange[], previousFiles: SavedFile[]): Promise<SavedFile[]> {
+	const previousBlobs = new Map<string, string>();
+	for (const prev of previousFiles) {
+		if (typeof prev.blob === 'string' && BLOB_KEY.test(prev.blob)) previousBlobs.set(prev.path, prev.blob);
+	}
+	// Never pass SYMLINK_MODE to sha256sum because it follows symlinks and breaks dangling or directory links.
+	const candidates = fileChanges.filter((change) => change.status !== 'D' && change.mode !== SYMLINK_MODE && previousBlobs.has(change.path));
+	const hashes = candidates.length > 0 ? await hashRegularFiles(machine, candidates.map((change) => change.path)) : new Map<string, string>();
+	const saved = new Array<SavedFile>(fileChanges.length);
+	const pending: Array<{ index: number; change: FileChange }> = [];
+	for (let index = 0; index < fileChanges.length; index += 1) {
+		const change = fileChanges[index]!;
+		if (change.status === 'D') {
+			saved[index] = { ...change, blob: null };
+			continue;
+		}
+		if (change.mode !== SYMLINK_MODE) {
+			const prevBlob = previousBlobs.get(change.path);
+			const sha = hashes.get(change.path);
+			if (prevBlob && sha && prevBlob === keys.blob(sha)) {
+				saved[index] = { ...change, blob: prevBlob };
+				continue;
+			}
+		}
+		pending.push({ index, change });
+	}
+	let nextIndex = 0;
+	const workers = Math.min(SAVE_CONCURRENCY, pending.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (nextIndex < pending.length) {
+				const item = pending[nextIndex++]!;
+				saved[item.index] = await saveFile(store, machine, item.change);
+			}
+		}),
+	);
+	return saved;
 }
 
 async function syncOutputs(id: string, store: ObjectStore, machine: Machine, previous: SavedOutput[]): Promise<SavedOutput[]> {
@@ -136,22 +217,20 @@ async function writeCheckpoint(id: string, machine: Machine): Promise<Checkpoint
 	const session = await getSessionRecord(id);
 	if (!session) throw new Error(`Session ${id} not found`);
 	const { store } = getProviders();
-	const [previous, hasPushed] = await Promise.all([
-		readCheckpoint(id),
-		session.pushedSha ? hasCommit(machine, session.pushedSha) : Promise.resolve(false),
+	const previousPromise = readCheckpoint(id);
+	const [previous, gitChanges, outputs] = await Promise.all([
+		previousPromise,
+		checkpointChanges(machine, session.baseSha, session.pushedSha),
+		previousPromise.then((prev) => syncOutputs(id, store, machine, prev?.outputs ?? [])),
 	]);
-	const pushedSha = hasPushed ? session.pushedSha : null;
-	const [[whole, files], since, outputs] = await Promise.all([
-		changes(machine, session.baseSha).then(async (result) => [result, await Promise.all(result.files.map((change) => saveFile(store, machine, change)))] as const),
-		pushedSha ? changes(machine, session.baseSha, pushedSha) : null,
-		syncOutputs(id, store, machine, previous?.outputs ?? []),
-	]);
+	const { whole, since, pushedSha } = gitChanges;
+	const files = await saveFiles(store, machine, whole.files, previous?.files ?? []);
 	const checkpoint: Checkpoint = {
 		at: new Date().toISOString(),
 		baseSha: session.baseSha,
 		branch: session.branch,
 		files,
-		log: (since ?? whole).log,
+		log: whole.log,
 		outputs,
 		stats: statsOf(whole.patch),
 		unpushed: since
@@ -321,6 +400,12 @@ export function deleteOutput(id: string, path: string): Promise<void> {
 
 export async function readOutput(id: string, path: string): Promise<Uint8Array | null> {
 	return getProviders().store.get(keys.output(id, path));
+}
+
+export async function readOutputRange(id: string, path: string, range: string): Promise<ObjectRange | null | 'unsupported'> {
+	const { store } = getProviders();
+	if (!store.getRange) return 'unsupported';
+	return store.getRange(keys.output(id, path), range);
 }
 
 /** A file of `../outputs` as a fresh machine would get it from `copyLibrary`, read without one. */

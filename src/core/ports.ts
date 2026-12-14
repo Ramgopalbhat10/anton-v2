@@ -91,10 +91,16 @@ export type SandboxProvider = {
 
 export type StoredObject = { key: string; size: number; modifiedAt: number };
 
+export type ObjectRange =
+	| { status: 206; bytes: Uint8Array; start: number; end: number; total: number }
+	| { status: 416; total: number };
+
 export type ObjectStore = {
 	readonly name: string;
 	put(key: string, body: Uint8Array | string, contentType?: string): Promise<void>;
 	get(key: string): Promise<Uint8Array | null>;
+	/** Single byte range read (`bytes=start-end`, `bytes=start-`, or `bytes=-suffix`) without downloading the full object. Null when missing. */
+	getRange?(key: string, range: string): Promise<ObjectRange | null>;
 	has(key: string): Promise<boolean>;
 	list(prefix: string): Promise<StoredObject[]>;
 	/** A missing key is not an error. */

@@ -121,6 +121,7 @@ export type SubagentRun = {
 	tokens: number;
 	calls: number;
 	steps: SubagentStep[];
+	stepCount?: number;
 	writing: string | null;
 	result: string | null;
 };
@@ -154,6 +155,7 @@ export const sessionsApi = {
 		post<{ at: string; skipped: string[] }>(`/api/sessions/${id}/checkpoints/${encodeURIComponent(at)}/restore`),
 	context: (id: string) => json<ContextView>(`/api/sessions/${id}/context`),
 	subagents: (id: string) => json<{ runs: SubagentRun[] }>(`/api/sessions/${id}/subagents`),
+	subagentSummaries: (id: string) => json<{ runs: SubagentRun[] }>(`/api/sessions/${id}/subagents?view=summary`),
 	trace: (id: string, traceId: string) => json<Trace>(`/api/sessions/${id}/traces/${encodeURIComponent(traceId)}`),
 	/** What a failed or stopped reply's message would have carried: its trace and usage. */
 	settledReply: (id: string, submissionId: string) => json<{ metadata: Record<string, unknown> | null }>(`/api/sessions/${id}/settled/${encodeURIComponent(submissionId)}`),
