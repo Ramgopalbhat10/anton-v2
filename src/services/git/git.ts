@@ -72,6 +72,16 @@ export async function cloneAndCheckoutTaskBranch(machine: Machine, url: string, 
 	await run(machine, script, { cwd: machine.root, env: auth, plain: true });
 }
 
+function scratchIndexSetup(baseSha: string): string[] {
+	return [
+		...(baseSha === SCRATCH_BASE ? [`${IGNORE_IN_SCRATCH} || exit $?`] : []),
+		'export GIT_INDEX_FILE="$(mktemp)" || exit $?',
+		'trap \'rm -f "$GIT_INDEX_FILE"\' EXIT',
+		'if [ -f .git/index ]; then cp .git/index "$GIT_INDEX_FILE" || exit $?; else rm -f "$GIT_INDEX_FILE"; fi',
+		'git add -A >/dev/null 2>&1 || exit $?',
+	];
+}
+
 export function parseChangesOutput(out: string, nonce: string, hasMarkSince: boolean): Changes {
 	const patchMarker = `\n${nonce}:PATCH\n`;
 	const logMarker = `\n${nonce}:LOG\n`;
@@ -92,17 +102,21 @@ export function parseChangesOutput(out: string, nonce: string, hasMarkSince: boo
 	return { patch, files: parseRaw(names), log: parseLog(log).map((entry) => (host ? { ...entry, pushed: host.has(entry.sha) } : entry)) };
 }
 
+export function parseChangesWithPushedOutput(out: string, nonce: string): Changes & { pushedSha: string | null } {
+	const filesMarker = `\n${nonce}:FILES\n`;
+	const filesAt = out.indexOf(filesMarker);
+	if (filesAt < 0) throw new Error('Unexpected changes output: missing FILES marker');
+	const pushedSha = out.slice(0, filesAt).trim() || null;
+	return { ...parseChangesOutput(out.slice(filesAt + filesMarker.length), nonce, Boolean(pushedSha)), pushedSha };
+}
+
 /** With `since` (the last commit pushed) the diff starts there, so it holds only work the host lacks. */
 export async function changes(machine: Machine, baseSha: string, since: string | null = null, markSince: string | null = since): Promise<Changes> {
 	const cwd = repoDir(machine);
 	const from = since ?? baseSha;
 	const nonce = `__anton_changes_${randomBytes(8).toString('hex')}__`;
 	const script = [
-		...(baseSha === SCRATCH_BASE ? [`${IGNORE_IN_SCRATCH} || exit $?`] : []),
-		'export GIT_INDEX_FILE="$(mktemp)" || exit $?',
-		'trap \'rm -f "$GIT_INDEX_FILE"\' EXIT',
-		'if [ -f .git/index ]; then cp .git/index "$GIT_INDEX_FILE" || exit $?; else rm -f "$GIT_INDEX_FILE"; fi',
-		'git add -A >/dev/null 2>&1 || exit $?',
+		...scratchIndexSetup(baseSha),
 		`git diff --cached --no-renames --raw -z ${quote(from)} || exit $?`,
 		`printf '\\n%s:PATCH\\n' ${quote(nonce)}`,
 		`${PATCH} ${quote(from)} || exit $?`,
@@ -112,6 +126,42 @@ export async function changes(machine: Machine, baseSha: string, since: string |
 		...(markSince ? [`git rev-list ${quote(`${baseSha}..${markSince}`)} || exit $?`] : []),
 	].join('\n');
 	return parseChangesOutput(await run(machine, script, { cwd, plain: true }), nonce, Boolean(markSince));
+}
+
+/** Changed file list without generating a full binary diff patch (for callers such as file trees and single-file revert). */
+export async function changedFiles(machine: Machine, baseSha: string, since: string | null = null): Promise<FileChange[]> {
+	const cwd = repoDir(machine);
+	const from = since ?? baseSha;
+	const script = [...scratchIndexSetup(baseSha), `git diff --cached --no-renames --raw -z ${quote(from)} || exit $?`].join('\n');
+	return parseRaw(await run(machine, script, { cwd, plain: true }));
+}
+
+/** Checks `candidatePushedSha` locally (offline) and collects changes in a single exec to save a sandbox round trip. */
+export async function changesWithPushed(
+	machine: Machine,
+	baseSha: string,
+	candidatePushedSha: string | null,
+	scope: 'unpushed' | 'branch',
+): Promise<Changes & { pushedSha: string | null }> {
+	if (!candidatePushedSha || !SHA.test(candidatePushedSha)) return { ...(await changes(machine, baseSha)), pushedSha: null };
+	const cwd = repoDir(machine);
+	const nonce = `__anton_changes_${randomBytes(8).toString('hex')}__`;
+	const script = [
+		'pushed=""',
+		`if GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERMINAL_PROMPT=0 git rev-parse -q --verify ${quote(`${candidatePushedSha}^{commit}`)} >/dev/null 2>&1; then pushed=${quote(candidatePushedSha)}; fi`,
+		`from=${quote(baseSha)}`,
+		...(scope === 'unpushed' ? ['if [ -n "$pushed" ]; then from="$pushed"; fi'] : []),
+		...scratchIndexSetup(baseSha),
+		`printf '%s\\n%s:FILES\\n' "$pushed" ${quote(nonce)}`,
+		'git diff --cached --no-renames --raw -z "$from" || exit $?',
+		`printf '\\n%s:PATCH\\n' ${quote(nonce)}`,
+		`${PATCH} "$from" || exit $?`,
+		`printf '\\n%s:LOG\\n' ${quote(nonce)}`,
+		`git log --format='%H%x09%s%x09%cI' ${quote(`${baseSha}..HEAD`)} || exit $?`,
+		`printf '\\n%s:PUSHED\\n' ${quote(nonce)}`,
+		`if [ -n "$pushed" ]; then git rev-list ${quote(baseSha)}"..$pushed" || exit $?; fi`,
+	].join('\n');
+	return parseChangesWithPushedOutput(await run(machine, script, { cwd, plain: true }), nonce);
 }
 
 export const workingPatchCommand = (from: string) => `(${withScratchIndex(`${PATCH} ${from}`)})`;

@@ -37,15 +37,51 @@ const toolchain = (browserPackage: string) => [
 	`RUN mkdir -p ${ROOT}/outputs`,
 ];
 
+type TaggedSandbox = { sandboxId: string; getTags(): Promise<Record<string, string>> };
+
+const TAG_READS_AT_ONCE = 8;
+
+/** Immutable per sandbox id: caches tag lookups across polls, prunes exited sandboxes, and retries failed reads. */
+export async function collectRunningKeys(
+	sandboxes: readonly TaggedSandbox[],
+	cache: Map<string, string | null>,
+	tag = TAG,
+): Promise<Set<string>> {
+	const liveIds = new Set(sandboxes.map((sandbox) => sandbox.sandboxId));
+	for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
+	const uncached = sandboxes.filter((sandbox) => !cache.has(sandbox.sandboxId));
+	let next = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(TAG_READS_AT_ONCE, uncached.length) }, async () => {
+			while (next < uncached.length) {
+				const sandbox = uncached[next++]!;
+				try {
+					const tags = await sandbox.getTags();
+					cache.set(sandbox.sandboxId, tags[tag] ?? null);
+				} catch {
+					// Leave uncached so transient RPC errors retry on the next poll.
+				}
+			}
+		}),
+	);
+	const keys = new Set<string>();
+	for (const sandbox of sandboxes) {
+		const key = cache.get(sandbox.sandboxId);
+		if (key) keys.add(key);
+	}
+	return keys;
+}
+
 /** A stopped task comes back from the exit snapshot Modal takes when its sandbox ends. */
 export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
 	const client = new ModalClient();
+	const sandboxKeys = new Map<string, string | null>();
 	let app: Promise<App> | undefined;
 	const appRef = () => (app ??= client.apps.fromName(options.app, { createIfMissing: true }));
 	const nameFor = (key: string) => `task-${key}`;
 
 	async function create(key: string, image: Image, ports: number[], resources: SandboxResources): Promise<Sandbox> {
-		return client.sandboxes.create(await appRef(), image, {
+		const sandbox = await client.sandboxes.create(await appRef(), image, {
 			// Unset lets Modal pick, which is gVisor; a VM brings its own kernel for Docker and FUSE at the same price.
 			...(resources.runtime === 'vm' ? { runtime: 'vm' as const } : {}),
 			encryptedPorts: ports,
@@ -60,6 +96,8 @@ export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
 			...(resources.allowedDomains.length ? { outboundDomainAllowlist: resources.allowedDomains } : {}),
 			experimentalOptions: { enable_exit_snapshot: true },
 		});
+		sandboxKeys.set(sandbox.sandboxId, key);
+		return sandbox;
 	}
 
 	async function findRunning(key: string): Promise<Sandbox | null> {
@@ -108,15 +146,13 @@ export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
 		},
 		rootOf: () => ROOT,
 		async running() {
-			const keys = new Set<string>();
-			for await (const sandbox of client.sandboxes.list({ appId: (await appRef()).appId })) {
-				const tags = await sandbox.getTags().catch(() => ({}) as Record<string, string>);
-				if (tags[TAG]) keys.add(tags[TAG]);
-			}
-			return keys;
+			const sandboxes: Sandbox[] = [];
+			for await (const sandbox of client.sandboxes.list({ appId: (await appRef()).appId })) sandboxes.push(sandbox);
+			return collectRunningKeys(sandboxes, sandboxKeys);
 		},
 		async stop(state) {
 			const { sandboxId } = JSON.parse(state) as State;
+			sandboxKeys.delete(sandboxId);
 			const sandbox = await client.sandboxes.fromId(sandboxId).catch(() => null);
 			// Wait for shutdown, so a stopped task never reads as running.
 			await sandbox?.terminate({ wait: true });

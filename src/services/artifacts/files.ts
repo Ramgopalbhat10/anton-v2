@@ -12,7 +12,7 @@ import { getProviders } from '../../providers/index.ts';
 import { type Checkpoint, type SavedOutput, deleteOutput, readBlob, readCheckpoint, readCheckpointAt, readCheckpointPatch, readOutput, readUnpushedPatch, saveOutput, savedOutputs } from '../git/checkpoints.ts';
 import { announce } from '../../core/changes.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
-import { type FileChange, type LogEntry, changes, listFiles, repoDir } from '../git/git.ts';
+import { type FileChange, type LogEntry, changedFiles, changesWithPushed, listFiles, repoDir } from '../git/git.ts';
 import type { Machine } from '../../core/ports.ts';
 import { liveMachine } from '../sandbox/workspace.ts';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
@@ -136,8 +136,8 @@ function overlay(paths: string[], files: FileChange[]): string[] {
 const trees: Record<Source, (ctx: Context) => Promise<Omit<FileTree, 'source' | 'at'>>> = {
 	async live(ctx) {
 		const machine = ctx.machine as Machine;
-		const [paths, diff] = await Promise.all([listFiles(machine), changes(machine, ctx.baseSha)]);
-		return { paths, changes: diff.files };
+		const [paths, files] = await Promise.all([listFiles(machine), changedFiles(machine, ctx.baseSha)]);
+		return { paths, changes: files };
 	},
 	async saved(ctx) {
 		const files = ctx.checkpoint?.files ?? [];
@@ -321,9 +321,8 @@ async function computeChangesView(id: string, scope: ChangesScope): Promise<Chan
 	const ctx = await context(id);
 	const header = { source: ctx.source, at: ctx.checkpointAt, branch: ctx.branch, baseBranch: ctx.baseBranch, scope };
 	if (ctx.machine) {
-		const pushedSha = ctx.pushedSha && (await hasCommit(ctx.machine, ctx.pushedSha)) ? ctx.pushedSha : null;
-		const diff = await changes(ctx.machine, ctx.baseSha, scope === 'unpushed' ? pushedSha : null, pushedSha);
-		return { ...header, pushedSha, patch: diff.patch, log: diff.log };
+		const diff = await changesWithPushed(ctx.machine, ctx.baseSha, ctx.pushedSha, scope);
+		return { ...header, pushedSha: diff.pushedSha, patch: diff.patch, log: diff.log };
 	}
 	const patch = scope === 'unpushed' ? await savedUnpushed(ctx) : await readCheckpointPatch(id);
 	return { ...header, pushedSha: ctx.pushedSha, patch, log: markPushed(ctx.checkpoint?.log ?? [], ctx.pushedSha) };

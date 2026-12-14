@@ -4,7 +4,7 @@ import { safeRelativePath } from '../../core/shell.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { isWorking } from '../tasks/activity.ts';
 import { applyFiles, eachBatch, readCheckpointAt, saveCheckpoint } from './checkpoints.ts';
-import { type FileChange, changes, repoDir } from './git.ts';
+import { type FileChange, changedFiles, repoDir } from './git.ts';
 import { hasCommit } from './host-commits.ts';
 import { machineFor } from '../sandbox/workspace.ts';
 
@@ -37,7 +37,7 @@ export async function restoreCheckpoint(id: string, at: string): Promise<Restore
 		const machine = await machineFor(id);
 		await saveCheckpoint(id, machine);
 		const keep = new Set(target.files.map((file) => file.path));
-		const current = (await changes(machine, session.baseSha)).files;
+		const current = await changedFiles(machine, session.baseSha);
 		await resetToBase(machine, session.baseSha, current.filter((file) => !keep.has(file.path)));
 		const skipped = await applyFiles(machine, target.files);
 		await saveCheckpoint(id, machine);
@@ -58,7 +58,7 @@ export async function revertFile(id: string, rawPath: string, to: 'base' | 'push
 		if (!session) throw new NotFoundError('Task not found');
 		const machine = await machineFor(id);
 		const since = to === 'pushed' && session.pushedSha && (await hasCommit(machine, session.pushedSha)) ? session.pushedSha : null;
-		const file = (await changes(machine, session.baseSha, since)).files.find((change) => change.path === path);
+		const file = (await changedFiles(machine, session.baseSha, since)).find((change) => change.path === path);
 		if (!file) throw new NotFoundError(`${path} has no changes to revert`);
 		await saveCheckpoint(id, machine);
 		await resetToBase(machine, since ?? session.baseSha, [file]);
