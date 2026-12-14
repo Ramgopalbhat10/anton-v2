@@ -638,6 +638,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			return;
 		}
 		if (path === `${task}/changes`) return json(res, { source: 'live', at: null, branch: 'anton/perf', baseBranch: 'main', patch, log: [{ sha: 'abcdef1234567', subject: 'Work in progress', at: session.createdAt }] });
+		if (path === `${task}/changes/summary`) return json(res, { source: 'live', at: null, branch: 'anton/perf', baseBranch: 'main', scope: 'unpushed', pushedSha: null, files: changed.map((file) => ({ ...file, added: 1, removed: 0 })) });
 		if (path === `${task}/diff-files` || path === `${task}/pulls/12/diff-files`) {
 			const filePath = url.searchParams.get('path') ?? '';
 			const prevPath = url.searchParams.get('prevPath') || filePath;

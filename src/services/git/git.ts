@@ -4,8 +4,10 @@ import { quote, run } from '../../core/shell.ts';
 
 /** `mode` is git's file mode: 100755 for executables, 120000 for symlinks. */
 export type FileChange = { path: string; status: 'A' | 'M' | 'D'; mode?: string };
+export type ChangeFileSummary = { path: string; status: 'A' | 'M' | 'D'; added: number; removed: number; binary?: boolean };
 export type LogEntry = { sha: string; subject: string; at: string; pushed?: boolean };
 export type Changes = { patch: string; files: FileChange[]; log: LogEntry[] };
+export type ChangesSummary = { files: ChangeFileSummary[]; pushedSha: string | null };
 
 export const repoDir = (machine: Machine) => `${machine.root}/repo`;
 
@@ -162,6 +164,76 @@ export async function changesWithPushed(
 		`if [ -n "$pushed" ]; then git rev-list ${quote(baseSha)}"..$pushed" || exit $?; fi`,
 	].join('\n');
 	return parseChangesWithPushedOutput(await run(machine, script, { cwd, plain: true }), nonce);
+}
+
+export function parseNumstatZ(out: string): Map<string, { added: number; removed: number; binary: boolean }> {
+	const stats = new Map<string, { added: number; removed: number; binary: boolean }>();
+	for (const entry of out.split('\0')) {
+		if (!entry) continue;
+		const first = entry.indexOf('\t');
+		if (first < 0) continue;
+		const second = entry.indexOf('\t', first + 1);
+		if (second < 0) continue;
+		const addedStr = entry.slice(0, first);
+		const removedStr = entry.slice(first + 1, second);
+		const path = entry.slice(second + 1);
+		if (!path) continue;
+		if (addedStr === '-' && removedStr === '-') stats.set(path, { added: 0, removed: 0, binary: true });
+		else stats.set(path, { added: Number(addedStr) || 0, removed: Number(removedStr) || 0, binary: false });
+	}
+	return stats;
+}
+
+export function parseChangesSummaryOutput(out: string, nonce: string): ChangesSummary {
+	const rawMarker = `\n${nonce}:RAW\n`;
+	const numstatMarker = `\n${nonce}:NUMSTAT\n`;
+	const rawAt = out.indexOf(rawMarker);
+	if (rawAt < 0) throw new Error('Unexpected summary output: missing RAW marker');
+	const rawStart = rawAt + rawMarker.length;
+	const numstatAt = out.indexOf(numstatMarker, rawStart);
+	if (numstatAt < 0) throw new Error('Unexpected summary output: missing NUMSTAT marker');
+	const pushedSha = out.slice(0, rawAt).trim() || null;
+	const files = parseRaw(out.slice(rawStart, numstatAt));
+	const stats = parseNumstatZ(out.slice(numstatAt + numstatMarker.length));
+	return {
+		pushedSha,
+		files: files.map((file) => {
+			const stat = stats.get(file.path);
+			return {
+				path: file.path,
+				status: file.status,
+				added: stat?.added ?? 0,
+				removed: stat?.removed ?? 0,
+				...(stat?.binary ? { binary: true } : {}),
+			};
+		}),
+	};
+}
+
+/** Per-file change counts without generating full `--binary` patches or reading commit logs. */
+export async function changesSummaryWithPushed(
+	machine: Machine,
+	baseSha: string,
+	candidatePushedSha: string | null,
+	scope: 'unpushed' | 'branch',
+): Promise<ChangesSummary> {
+	const checkPushed = Boolean(candidatePushedSha && SHA.test(candidatePushedSha));
+	const cwd = repoDir(machine);
+	const nonce = `__anton_summary_${randomBytes(8).toString('hex')}__`;
+	const script = [
+		'pushed=""',
+		...(checkPushed
+			? [`if GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERMINAL_PROMPT=0 git rev-parse -q --verify ${quote(`${candidatePushedSha}^{commit}`)} >/dev/null 2>&1; then pushed=${quote(candidatePushedSha!)}; fi`]
+			: []),
+		`from=${quote(baseSha)}`,
+		...(scope === 'unpushed' && checkPushed ? ['if [ -n "$pushed" ]; then from="$pushed"; fi'] : []),
+		...scratchIndexSetup(baseSha),
+		`printf '%s\\n%s:RAW\\n' "$pushed" ${quote(nonce)}`,
+		'git diff --cached --no-renames --raw -z "$from" || exit $?',
+		`printf '\\n%s:NUMSTAT\\n' ${quote(nonce)}`,
+		'git diff --cached --no-renames --numstat -z --no-ext-diff --no-textconv "$from" || exit $?',
+	].join('\n');
+	return parseChangesSummaryOutput(await run(machine, script, { cwd, plain: true }), nonce);
 }
 
 export const workingPatchCommand = (from: string) => `(${withScratchIndex(`${PATCH} ${from}`)})`;

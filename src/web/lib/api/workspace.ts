@@ -15,6 +15,18 @@ export type FilesPayload = { source: Source; at: string | null; paths: string[];
 /** `unpushed`: what GitHub does not have yet; `branch`: everything since the task began. */
 export type ChangesScope = 'unpushed' | 'branch';
 
+export type ChangeFileSummary = { path: string; status: 'A' | 'M' | 'D'; added: number; removed: number; binary?: boolean };
+
+export type ChangesSummaryPayload = {
+	source: Source;
+	at: string | null;
+	branch: string;
+	baseBranch: string;
+	scope?: ChangesScope;
+	pushedSha?: string | null;
+	files: ChangeFileSummary[];
+};
+
 export type ChangesPayload = {
 	source: Source;
 	at: string | null;
@@ -283,6 +295,7 @@ export const workspaceApi = {
 	pullRequest: (id: string) => json<PullRequest | null>(`/api/sessions/${id}/pull-request`),
 	reviewPullRequest: (id: string) => post<{ started: boolean }>(`/api/sessions/${id}/review`),
 	changes: (id: string, scope: ChangesScope = 'unpushed') => json<ChangesPayload>(`/api/sessions/${id}/changes${scope === 'branch' ? '?scope=branch' : ''}`),
+	changesSummary: (id: string, scope: ChangesScope = 'unpushed') => json<ChangesSummaryPayload>(`/api/sessions/${id}/changes/summary${scope === 'branch' ? '?scope=branch' : ''}`),
 	diffFiles: (id: string, path: string, scope: ChangesScope = 'unpushed', prevPath?: string) => {
 		const params = new URLSearchParams({ path, scope });
 		if (prevPath) params.set('prevPath', prevPath);

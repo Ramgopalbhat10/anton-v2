@@ -102,10 +102,12 @@ function useNearViewport<T extends Element>(): [React.RefObject<T | null>, boole
 	return [ref, near];
 }
 
+const SNIPPET_MAX_BYTES = 4800;
+
 function Snippet({ artifact }: { artifact: Artifact }) {
 	const text = useQuery({
 		queryKey: ['artifact-snippet', artifact.sessionId, artifact.path],
-		queryFn: async () => (await api.outputText(artifact.sessionId, artifact.path)).slice(0, 1200),
+		queryFn: async () => (await api.outputText(artifact.sessionId, artifact.path, SNIPPET_MAX_BYTES)).slice(0, 1200),
 		staleTime: 60_000,
 		gcTime: 5 * 60_000,
 	});

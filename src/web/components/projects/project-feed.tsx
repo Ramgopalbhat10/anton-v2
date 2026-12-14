@@ -223,9 +223,20 @@ const markdown = unified().use(remarkParse).use(remarkGfm);
 const PROSE_ONLY = new Set(['link', 'linkReference', 'image', 'imageReference', 'definition', 'inlineCode', 'code', 'html']);
 
 type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+type ParsedMarkdown = { prose: Array<{ value: string; start: number }>; links: string[]; shape: string[]; startsWithThreadLink: boolean };
 
-/** The prose text nodes of the parsed Markdown whose source is their exact words, with where they are in it, and the urls of its links. */
-function readMarkdown(text: string) {
+const PARSED_LIMIT = 256;
+const PARSED_MAX_CHARS = 200_000;
+const parsedCache = new Map<string, ParsedMarkdown>();
+
+/** The prose text nodes of the parsed Markdown whose source is their exact words, their positions, link URLs, and block shape. */
+function readMarkdown(text: string): ParsedMarkdown {
+	const hit = text.length <= PARSED_MAX_CHARS ? parsedCache.get(text) : undefined;
+	if (hit) {
+		parsedCache.delete(text);
+		parsedCache.set(text, hit);
+		return hit;
+	}
 	const prose: Array<{ value: string; start: number }> = [];
 	const links: string[] = [];
 	const walk = (node: MdNode) => {
@@ -237,27 +248,24 @@ function readMarkdown(text: string) {
 		if (node.type === 'text' && node.value && start !== undefined && text.slice(start, end) === node.value) prose.push({ value: node.value, start });
 		node.children?.forEach(walk);
 	};
-	walk(markdown.parse(text) as MdNode);
-	return { prose, links };
-}
-
-/** The text with the thread's title, where it first appears in prose (outside links and code), linked so it draws as the thread's chip. */
-function linkTitle(text: string, thread: Named): string | null {
-	const title = thread.title.trim();
-	if (!title) return null;
-	// Matched on the original words, never a lowercased copy: lowercasing can change a string's length (İ), and with it every offset after.
-	const pattern = new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
-	for (const node of readMarkdown(text).prose) {
-		const match = pattern.exec(node.value);
-		if (!match) continue;
-		const at = node.start + match.index;
-		const end = at + match[0].length;
-		return `${text.slice(0, at)}${chipLink(thread, match[0])}${text.slice(end)}`;
+	const root = markdown.parse(text) as MdNode;
+	walk(root);
+	const children = root.children ?? [];
+	const opening = children[0]?.children?.[0];
+	const parsed: ParsedMarkdown = {
+		prose,
+		links,
+		shape: children.map((node) => node.type),
+		startsWithThreadLink: opening?.type === 'link' && Boolean(opening.url?.startsWith('#thread-')),
+	};
+	if (text.length <= PARSED_MAX_CHARS) {
+		if (parsedCache.size >= PARSED_LIMIT) parsedCache.delete(parsedCache.keys().next().value!);
+		parsedCache.set(text, parsed);
 	}
-	return null;
+	return parsed;
 }
 
-const shapeOf = (text: string) => (markdown.parse(text) as MdNode).children?.map((node) => node.type) ?? [];
+const shapeOf = (text: string) => readMarkdown(text).shape;
 
 /** The text led by the chips in its opening paragraph, or null when that would change how any of it parses (a fence, list, heading or table then keeps its source as it is). */
 function leadWith(source: string, chips: string): string | null {
@@ -265,37 +273,74 @@ function leadWith(source: string, chips: string): string | null {
 	const shape = shapeOf(text);
 	if (shape[0] !== 'paragraph' || /^\s/.test(text)) return null;
 	const led = `${chips} ${text}`;
-	const after = (markdown.parse(led) as MdNode).children ?? [];
-	const opening = after[0]?.children ?? [];
-	const same = after.length === shape.length && after.every((node, index) => node.type === shape[index]);
-	return same && opening[0]?.type === 'link' && opening[0].url?.startsWith('#thread-') ? led : null;
+	const after = readMarkdown(led);
+	const same = after.shape.length === shape.length && after.shape.every((type, index) => type === shape[index]);
+	return same && after.startsWithThreadLink ? led : null;
 }
 
 /**
  * A reply's text blocks with every thread a report it answers covers drawn as a chip in its words: where the words already link or name it, else leading its opening paragraph.
  * `lead` is the threads left to show as chips of their own above its first text, when leading it would change its Markdown.
  */
-function chipReports(blocks: Block[], reported: Named[]): { blocks: Block[]; lead: Named[] } {
+export function chipReports(blocks: Block[], reported: Named[]): { blocks: Block[]; lead: Named[] } {
 	const texts = blocks.filter((block): block is Extract<Block, { kind: 'text' }> => block.kind === 'text');
 	if (!texts.length || !reported.length) return { blocks, lead: [] };
-	const linked = texts.flatMap((block) => readMarkdown(block.text).links.flatMap((url) => {
-		const id = /^#thread-([\w-]+)$/.exec(url)?.[1];
-		return id ? [id] : [];
+	const parsedByBlock = texts.map((block) => readMarkdown(block.text));
+	const linked = parsedByBlock.flatMap((parsed) =>
+		parsed.links.flatMap((url) => {
+			const id = /^#thread-([\w-]+)$/.exec(url)?.[1];
+			return id ? [id] : [];
+		}),
+	);
+	const states = texts.map((block, index) => ({
+		key: block.key,
+		text: block.text,
+		spans: parsedByBlock[index].prose.map((node) => ({ value: node.value, start: node.start })),
+		edits: [] as Array<{ start: number; end: number; replacement: string }>,
 	}));
-	const edited = new Map(texts.map((block) => [block.key, block.text]));
 	let lead: Named[] = [];
 	for (const thread of reported) {
 		if (linked.some((id) => sameThread(id, thread.id))) continue;
-		let matched: { key: string; text: string } | null = null;
-		for (const block of texts) {
-			const updated = linkTitle(edited.get(block.key)!, thread);
-			if (updated !== null) {
-				matched = { key: block.key, text: updated };
-				break;
+		const title = thread.title.trim();
+		let matched = false;
+		if (title) {
+			// Matched on the original words, never a lowercased copy: lowercasing can change a string's length (İ), and with it every offset after.
+			const pattern = new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+			for (const state of states) {
+				for (let index = 0; index < state.spans.length; index++) {
+					const span = state.spans[index];
+					const match = pattern.exec(span.value);
+					if (!match) continue;
+					const at = span.start + match.index;
+					const end = at + match[0].length;
+					state.edits.push({ start: at, end, replacement: chipLink(thread, match[0]) });
+					const nextSpans: Array<{ value: string; start: number }> = [];
+					if (match.index > 0) nextSpans.push({ value: span.value.slice(0, match.index), start: span.start });
+					const suffixStart = match.index + match[0].length;
+					if (suffixStart < span.value.length) nextSpans.push({ value: span.value.slice(suffixStart), start: span.start + suffixStart });
+					state.spans.splice(index, 1, ...nextSpans);
+					matched = true;
+					break;
+				}
+				if (matched) break;
 			}
 		}
-		if (matched) edited.set(matched.key, matched.text);
-		else lead.push(thread);
+		if (!matched) lead.push(thread);
+	}
+	const edited = new Map<string, string>();
+	for (const state of states) {
+		if (!state.edits.length) {
+			edited.set(state.key, state.text);
+			continue;
+		}
+		state.edits.sort((a, b) => a.start - b.start);
+		let out = '';
+		let cursor = 0;
+		for (const edit of state.edits) {
+			out += state.text.slice(cursor, edit.start) + edit.replacement;
+			cursor = edit.end;
+		}
+		edited.set(state.key, out + state.text.slice(cursor));
 	}
 	if (lead.length) {
 		const first = texts[0].key;
@@ -600,6 +645,8 @@ function aboutDeletedOnly(
 const FADED = 'opacity-60 transition-opacity duration-(--t-fast) focus-within:opacity-100 hover:opacity-100';
 const FADED_TITLE = 'About a thread since deleted';
 
+const NO_NAMED: Named[] = [];
+
 const CoordinatorMessage = memo(function CoordinatorMessage({
 	message,
 	live,
@@ -623,7 +670,7 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 	reports?: Report[];
 	before?: HandoffsBeforeTool;
 }) {
-	const parts = message.parts.filter(shownPart);
+	const parts = useMemo(() => message.parts.filter(shownPart), [message.parts]);
 	const chips = useMemo(() => threadChips(threads, unconfirmed), [threads, unconfirmed]);
 	const files = useMemo(() => (live ? [] : linkedFiles(message.parts, resolveFile)), [live, message.parts, resolveFile]);
 	// A drawing on one of them goes to the coordinator, which passes it on.
@@ -631,6 +678,7 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 	const loaded = threadsLoaded(threads);
 	// A report on a deleted thread still names it, by the id and title the report gave, so its words show it as deleted.
 	const reported = useMemo(() => {
+		if (!reports.length) return NO_NAMED;
 		const named = new Map<string, Named>();
 		for (const report of reports) {
 			const thread = byPrefix(threads, report.id);
@@ -639,7 +687,7 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 		}
 		return [...named.values()];
 	}, [reports, threads, loaded]);
-	const { blocks: shown, lead } = useMemo(() => chipReports(blocks(message.parts.filter(shownPart), before), reported), [message.parts, before, reported]);
+	const { blocks: shown, lead } = useMemo(() => chipReports(blocks(parts, before), reported), [parts, before, reported]);
 	const firstText = shown.find((block) => block.kind === 'text')?.key;
 	if (parts.length === 0 && !live && !reports.length) return null;
 	return (

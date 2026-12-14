@@ -719,3 +719,140 @@ test('changedFiles matches changes().files without generating a binary diff and 
 	assert.deepEqual((await changedFiles(chatMachine, SCRATCH_BASE)).map((f) => f.path), ['app.py']);
 	await sessions.stopSession(chatSession.id);
 });
+
+test('parseNumstatZ and summarizePatch match parsePatch and changesSummaryView summarizes live and empty saved diffs without reading patches', async () => {
+	const { parseNumstatZ, changesSummaryWithPushed, SCRATCH_BASE } = await import('../src/services/git/git.ts');
+	const { changesSummaryView, summarizePatch } = await import('../src/services/artifacts/files.ts');
+	const { parsePatch } = await import('../src/web/lib/diff.ts');
+	const { getProviders, setProviders } = await import('../src/providers/index.ts');
+
+	// 1. parseNumstatZ handles added/removed counts, binaries, and missing paths.
+	const numstat = parseNumstatZ(['3\t1\tsrc/a.ts', '-\t-\tassets/logo.png', '0\t0\tempty.txt', ''].join('\0'));
+	assert.deepEqual(numstat.get('src/a.ts'), { added: 3, removed: 1, binary: false });
+	assert.deepEqual(numstat.get('assets/logo.png'), { added: 0, removed: 0, binary: true });
+	assert.deepEqual(numstat.get('empty.txt'), { added: 0, removed: 0, binary: false });
+
+	// 2. summarizePatch matches parsePatch summary fields across add, modify, delete, and binary diffs.
+	const samplePatch = [
+		'diff --git a/src/mod.ts b/src/mod.ts',
+		'index 1111111..2222222 100644',
+		'--- a/src/mod.ts',
+		'+++ b/src/mod.ts',
+		'@@ -1,2 +1,3 @@',
+		' keep',
+		'-drop',
+		'+add one',
+		'+add two',
+		'diff --git a/new.txt b/new.txt',
+		'new file mode 100644',
+		'index 0000000..3333333',
+		'--- /dev/null',
+		'+++ b/new.txt',
+		'@@ -0,0 +1,2 @@',
+		'+hello',
+		'+world',
+		'diff --git a/gone.txt b/gone.txt',
+		'deleted file mode 100644',
+		'index 4444444..0000000',
+		'--- a/gone.txt',
+		'+++ /dev/null',
+		'@@ -1 +0,0 @@',
+		'-bye',
+		'diff --git a/img.bin b/img.bin',
+		'new file mode 100644',
+		'GIT binary patch',
+		'literal 3',
+		'KcmZQzU|<5P00002',
+		'',
+	].join('\n');
+	const summary = summarizePatch(samplePatch);
+	assert.deepEqual(summary, [
+		{ path: 'src/mod.ts', status: 'M', added: 2, removed: 1 },
+		{ path: 'new.txt', status: 'A', added: 2, removed: 0 },
+		{ path: 'gone.txt', status: 'D', added: 0, removed: 1 },
+		{ path: 'img.bin', status: 'A', added: 0, removed: 0, binary: true },
+	]);
+	assert.deepEqual(
+		summary.map(({ path: p, status, added, removed }) => ({ path: p, status, added, removed })),
+		parsePatch(samplePatch).map(({ path: p, status, added, removed }) => ({ path: p, status, added, removed })),
+	);
+
+	// 3. Live repo: changesSummaryWithPushed & changesSummaryView match full changesView without patch text.
+	const session = await sessions.createSession({ projectId: project.id, title: 'Summary live and saved' });
+	const machine = await machineFor(session.id);
+	const repo = `${machine.root}/repo`;
+	git(repo, 'config', 'user.email', 'test@example.com');
+	git(repo, 'config', 'user.name', 'Test');
+	git(repo, 'config', 'commit.gpgsign', 'false');
+	writeFileSync(path.join(repo, 'README.md'), 'line 1\npushed line\nline 3\n');
+	git(repo, 'add', 'README.md');
+	git(repo, 'commit', '-q', '-m', 'pushed commit');
+	git(repo, 'push', '-q', remote, `HEAD:refs/heads/${session.branch}`);
+	const pushedSha = git(repo, 'rev-parse', 'HEAD');
+	await updateSession(session.id, { pushedSha });
+
+	writeFileSync(path.join(repo, 'README.md'), 'line 1\nworking line A\nworking line B\nline 3\n');
+	writeFileSync(path.join(repo, 'added.txt'), 'first\nsecond\n');
+	rmSync(path.join(repo, 'old.txt'));
+	writeFileSync(path.join(repo, 'pic.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+
+	const rawUnpushed = await changesSummaryWithPushed(machine, base0, pushedSha, 'unpushed');
+	assert.equal(rawUnpushed.pushedSha, pushedSha);
+	assert.deepEqual(
+		rawUnpushed.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+		[
+			{ path: 'README.md', status: 'M', added: 2, removed: 1 },
+			{ path: 'added.txt', status: 'A', added: 2, removed: 0 },
+			{ path: 'old.txt', status: 'D', added: 0, removed: 1 },
+			{ path: 'pic.bin', status: 'A', added: 0, removed: 0, binary: true },
+		],
+	);
+
+	const fullBranch = await changesView(session.id, 'branch');
+	const summaryBranch = await changesSummaryView(session.id, 'branch');
+	assert.equal(summaryBranch.source, 'live');
+	assert.equal(summaryBranch.pushedSha, fullBranch.pushedSha);
+	assert.deepEqual(
+		summaryBranch.files,
+		summarizePatch(fullBranch.patch),
+	);
+
+	// 4. Saved 0-file fast path avoids reading patch objects from object storage.
+	const cleanSession = await sessions.createSession({ projectId: project.id, title: 'Clean saved summary' });
+	const cleanMachine = await machineFor(cleanSession.id);
+	await saveCheckpoint(cleanSession.id, cleanMachine);
+	await sessions.stopSession(cleanSession.id);
+
+	const orig = getProviders();
+	const readKeys: string[] = [];
+	setProviders({
+		...orig,
+		store: {
+			...orig.store,
+			get: async (key) => {
+				readKeys.push(key);
+				return orig.store.get(key);
+			},
+		},
+	});
+	try {
+		const savedSummary = await changesSummaryView(cleanSession.id, 'branch');
+		assert.equal(savedSummary.source, 'saved');
+		assert.deepEqual(savedSummary.files, []);
+		assert.deepEqual(readKeys.filter((key) => !key.endsWith('/checkpoint.json')), []);
+	} finally {
+		setProviders(orig);
+	}
+
+	// 5. Scratch session summary ignores node_modules.
+	const scratchSession = await sessions.createSession({ title: 'Scratch summary' });
+	const scratchMachine = await machineFor(scratchSession.id);
+	mkdirSync(path.join(scratchMachine.root, 'repo', 'node_modules', 'dep'), { recursive: true });
+	writeFileSync(path.join(scratchMachine.root, 'repo', 'node_modules', 'dep', 'index.js'), 'ignored\n');
+	writeFileSync(path.join(scratchMachine.root, 'repo', 'main.ts'), 'export const x = 1;\n');
+	const scratchSummary = await changesSummaryWithPushed(scratchMachine, SCRATCH_BASE, null, 'branch');
+	assert.deepEqual(scratchSummary.files, [{ path: 'main.ts', status: 'A', added: 1, removed: 0 }]);
+
+	await sessions.stopSession(session.id);
+	await sessions.stopSession(scratchSession.id);
+});

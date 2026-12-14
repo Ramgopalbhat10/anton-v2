@@ -6,7 +6,6 @@ import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffe
 import { ReadNotificationsOf } from '@/components/shell/notifications';
 import { MenuButton } from '@/components/kit/nav';
 import { Badge, DiffStat, Icon, IconBtn } from '@/components/kit/signal';
-import { useChanges } from '@/lib/changes';
 import { PullRequestChip, TaskMenu, TaskTitle } from '@/components/shell/task-actions';
 import { Thread } from '@/components/thread/thread';
 import { VmPanel } from '@/components/workspace/vm-panel';
