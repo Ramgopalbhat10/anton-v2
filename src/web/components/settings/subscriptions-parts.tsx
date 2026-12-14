@@ -28,6 +28,7 @@ export function useSaved() {
 			current ? { subscriptions: current.subscriptions.map((item) => (item.id === saved.id ? saved : item)) } : current,
 		);
 		void queryClient.invalidateQueries({ queryKey: ['models'] });
+		void queryClient.invalidateQueries({ queryKey: ['setup'] });
 		void queryClient.invalidateQueries({ queryKey: ['connections'] });
 	};
 }

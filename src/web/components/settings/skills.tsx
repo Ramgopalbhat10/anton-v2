@@ -59,7 +59,7 @@ export const owner = (repo: string) => repo.split('/')[0] ?? repo;
 const cardLink = 'min-w-0 truncate font-semibold text-(--text) focus-visible:outline-hidden after:absolute after:inset-0 after:rounded-dialog focus-visible:after:shadow-(--focus-inset)';
 const rowLink = 'block truncate text-body font-medium text-(--text) focus-visible:outline-hidden after:absolute after:inset-y-px after:inset-x-0 after:rounded-control hover:after:bg-(--bg-hover) focus-visible:after:shadow-(--focus-inset)';
 
-function displayName(name: string) {
+export function displayName(name: string) {
 	const label = name.split('/').at(-1)?.replace(/[-_]/g, ' ') || name;
 	return (label.charAt(0).toUpperCase() + label.slice(1)).replace(/\b(api|mcp|pdf|svg|ui|ux|html)\b/gi, (word) => word.toUpperCase());
 }
@@ -227,7 +227,7 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 	);
 }
 
-function InstallButton({ pick, name }: { pick: PluginPick; name: string }) {
+export function InstallButton({ pick, name }: { pick: PluginPick; name: string }) {
 	const install = usePluginMutation(() => api.installPlugin(pick));
 	if (install.isPending) return <Spinner size={14} />;
 	return (
@@ -334,7 +334,7 @@ function ManageMarketplaces({ saved }: { saved: string[] }) {
 
 const SKELETONS = Array.from({ length: 6 }, (_, index) => index);
 
-function useCatalogs(marketplaces: string[]) {
+export function useCatalogs(marketplaces: string[]) {
 	return useQueries({
 		queries: marketplaces.map((marketplace) => ({
 			queryKey: ['catalog', marketplace],

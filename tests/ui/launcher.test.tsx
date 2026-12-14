@@ -14,7 +14,11 @@ const api = vi.hoisted(() => ({
 	generalSettings: vi.fn(),
 	branches: vi.fn(),
 	commands: vi.fn(),
-	plugins: vi.fn(async () => ({ plugins: [] })),
+	subscriptions: vi.fn(async () => ({ subscriptions: [] })),
+	connectors: vi.fn(async () => ({ accounts: [], mailboxes: [], mcpServers: [], composio: { configured: false, accounts: [] } })),
+	plugins: vi.fn(async () => ({ marketplaces: ['example/skills'], plugins: [] })),
+	catalog: vi.fn(async () => ({ entries: [{ id: 'demo', name: 'frontend-design', description: 'Design interfaces', installed: false }] })),
+	installPlugin: vi.fn(async () => ({ plugins: [{ id: 'demo', enabled: true, skills: [{ name: 'frontend-design', active: true }] }] })),
 	wakeDraft: vi.fn(async () => ({ waking: true })),
 	releaseDraft: vi.fn(async () => ({ released: true })),
 	projectFiles: vi.fn(async (id: string, branch: string) => ({
@@ -26,12 +30,12 @@ vi.mock('@tanstack/react-router', async (original) => ({ ...(await original<type
 vi.mock('@/lib/create-chat', () => ({ useCreateChat: () => mocks.mutate }));
 const { Launcher } = await import('@/components/pages/launcher');
 
-function setup() {
+function setup(empty = false) {
 	return renderWithQueries(<Launcher />, [
 		[
 			['projects'],
 			{
-				projects: [
+				projects: empty ? [] : [
 					{ id: 'p1', repoFullName: 'acme/demo', defaultBranch: 'main' },
 					{ id: 'p2', repoFullName: 'acme/other', defaultBranch: 'main' },
 				],
@@ -46,10 +50,69 @@ function setup() {
 	]);
 }
 
+describe('first run', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		localStorage.clear();
+		sessionStorage.clear();
+	});
+	const button = (name: string) => screen.getByRole('button', { name });
+	const next = () => userEvent.click(button('Continue'));
+
+	it('requires a provider, resumes after sign-in, installs a skill and only sends on explicit submit', async () => {
+		api.setup.mockResolvedValueOnce({ slots: [], plans: [], canRunTasks: false });
+		const first = setup(true);
+		await userEvent.click(await screen.findByRole('radio', { name: /Design interfaces/ }, { timeout: 5000 }));
+		await next();
+		expect(button('Continue').hasAttribute('disabled')).toBe(true);
+		expect(screen.queryByRole('textbox')).toBeNull();
+		first.unmount();
+		const second = setup();
+		await screen.findByText('ChatGPT plan');
+		await next();
+		await screen.findByRole('button', { name: 'Figma (suggested)' });
+		second.unmount();
+		setup();
+		await screen.findByText('Connect your tools');
+		await next();
+		await userEvent.click(await screen.findByRole('button', { name: 'Install frontend-design' }));
+		await screen.findByText('Installed');
+		expect(api.installPlugin).toHaveBeenCalledWith({ marketplace: 'example/skills', name: 'frontend-design' });
+		await next();
+		await userEvent.click(button('Start a chat'));
+		expect(screen.getByRole('textbox').textContent).toContain('Sketch a dashboard');
+		expect(mocks.mutate).not.toHaveBeenCalled();
+		expect(api.wakeDraft).not.toHaveBeenCalled();
+		await userEvent.type(screen.getByRole('textbox'), ' Include filters.');
+		await userEvent.click(button('Start chat'));
+		await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(expect.objectContaining({ projectId: undefined, prompt: expect.stringMatching(/^Sketch a dashboard.*Include filters\.$/) })));
+		expect(sessionStorage.getItem('anton.onboarding')).toBeNull();
+	});
+
+	it('offers setup with a preconfigured model on an empty server, and remembers skipping', async () => {
+		const first = setup(true);
+		await userEvent.click(await screen.findByRole('button', { name: 'Skip personalization' }));
+		expect(screen.queryByText('Your first prompt')).toBeNull();
+		await userEvent.click(button('Skip setup'));
+		expect(screen.getByRole('textbox').textContent).toBe('');
+		first.unmount();
+		setup(true);
+		await screen.findByRole('button', { name: 'Guided setup' });
+		expect(screen.queryByText('What do you want to do first?')).toBeNull();
+	});
+
+	it('opens the composer directly for a configured workspace with existing projects', async () => {
+		setup();
+		await screen.findByRole('textbox');
+		expect(screen.queryByText('What do you want to do first?')).toBeNull();
+	});
+});
+
 describe('new task composer', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		localStorage.clear();
+		localStorage.setItem('anton.onboarding', 'done');
 	});
 	it('opens incognito from an icon-only action', async () => {
 		setup();

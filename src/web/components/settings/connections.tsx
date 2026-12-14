@@ -169,18 +169,19 @@ const OPTION_NOTES: Record<string, string> = {
 	'database:turso': 'The database is read before anything else, so this is kept in data/anton.env on the server. Tasks so far stay in the SQLite file; the hosted database starts empty.',
 };
 
-function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string | null; plans: string[] }) {
+export function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string | null; plans?: string[] }) {
 	const queryClient = useQueryClient();
 	const [draft, setDraft] = useState<Draft>(() => ({ provider: slot.provider ?? slot.options[0].id, values: {}, open: {} }));
-	const [passed, setPassed] = useState<string | null>(null);
 	const option: SetupOption = slot.options.find((candidate) => candidate.id === draft.provider) ?? slot.options[0];
 	const input = () => ({ provider: option.id, values: Object.fromEntries(Object.entries(draft.values).filter(([env, value]) => value.trim() && option.fields.some((field) => field.env === env))) });
-	const test = useMutation({ mutationFn: () => api.testSetup(slot.id, input()), onSuccess: (result) => setPassed(result.detail), onError: () => setPassed(null) });
+	const test = useMutation({ mutationFn: () => api.testSetup(slot.id, input()) });
+	const passed = test.data?.detail;
 	const save = useMutation({
 		mutationFn: () => api.saveSetup(slot.id, input()),
 		onSuccess: () => {
 			setDraft((current) => ({ ...current, values: {}, open: {} }));
-			setPassed(null);
+			test.reset();
+			if (slot.id === 'models') void queryClient.invalidateQueries({ queryKey: ['models'] });
 			void queryClient.invalidateQueries({ queryKey: ['setup'] });
 			void queryClient.invalidateQueries({ queryKey: ['connections'] });
 		},
@@ -195,7 +196,6 @@ function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string |
 	});
 	const change = (next: Partial<Draft>) => {
 		setDraft((current) => ({ ...current, ...next }));
-		setPassed(null);
 		test.reset();
 		save.reset();
 	};
@@ -235,7 +235,7 @@ function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string |
 					</Segmented>
 				</div>
 			) : null}
-			{slot.id === 'models' ? (
+			{slot.id === 'models' && plans ? (
 				<p className="m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-3 text-small text-(--text-3)">
 					Or a plan you already pay for:
 					{planNames.map((name) => (

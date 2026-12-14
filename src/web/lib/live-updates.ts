@@ -35,7 +35,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 	// The pages themselves fetch their state; only the Artifacts page's edited times move.
 	if (change.kind === 'page') return [['artifacts']];
 	// A sign-in finishing, or a plan's models changing, changes what the model picker offers.
-	if (change.kind === 'subscriptions') return [['subscriptions'], ['models'], ['connections'], ['health']];
+	if (change.kind === 'subscriptions') return [['subscriptions'], ['models'], ['setup'], ['connections'], ['health']];
 	if (change.kind === 'setup') return [['setup'], ['connections'], ['subscriptions'], ['models'], ['health'], ['compute']];
 	if (change.kind === 'models') return [['models']];
 	if (change.kind === 'catalog') return [['catalog']];

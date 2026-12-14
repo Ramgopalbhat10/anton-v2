@@ -624,7 +624,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (other && other[1] !== SESSION_ID) path = `${task}${other[2]}`;
 		if (path === '/api/health') return json(res, { ok: true, openRouter: true, providers: { sandbox: 'local', store: 'disk', git: 'github' } });
 		if (path === '/api/runners') return json(res, { sandbox: 'modal', host: true });
-		if (path === '/api/sessions') return json(res, { sessions: [{ ...session, working: workingNow }, ...spaceThreads, ...others] });
+		if (path === '/api/sessions' && req.method === 'GET') return json(res, { sessions: [{ ...session, working: workingNow }, ...spaceThreads, ...others] });
 		if (path === task) return json(res, { ...session, working: workingNow });
 		if (path === `${task}/files`) return json(res, { source: 'live', at: null, paths: tree, changes: changed });
 		if (path === `${task}/file`) {
@@ -705,6 +705,12 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				onReady(parsed as Record<string, unknown>);
 			});
 		};
+		if (path === '/api/sessions' && req.method === 'POST') {
+			return readJsonObject(({ id, title, model, projectId, titleFrom }) => json(res, {
+				...session, id, title, model: model ?? session.model, working, lastInput: titleFrom ?? '',
+				projectId: projectId ?? null, repo: projectId ? session.repo : '', workspace: Boolean(projectId),
+			}));
+		}
 		if (path === `${task}/findings/claim` && req.method === 'POST') {
 			readJsonObject((body) => {
 				const numbers = Array.isArray(body.numbers) ? body.numbers : [];
