@@ -436,6 +436,10 @@ test('a conversation stays open while it waits on tools, and only waits out the 
 test('the bridge recognises the messages it saw, and tells results and new messages from a changed history', () => {
 	const assistant = { role: 'assistant', content: [{ type: 'text', text: 'Hi' }, { type: 'toolCall', id: 'tu_1', name: 'read', arguments: {} }], responseId: 'x' } as unknown as Message;
 	assert.equal(fingerprint(assistant), fingerprint({ ...assistant, responseId: 'y' } as Message));
+	assert.equal(fingerprint(assistant), fingerprint(assistant), 'repeated calls on the same message reuse its cached fingerprint');
+	const withImage = { role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }], timestamp: 1 } as unknown as Message;
+	assert.equal(fingerprint(withImage), fingerprint(withImage));
+	assert.equal(fingerprint(withImage), fingerprint(structuredClone(withImage)));
 	assert.match(fingerprint(assistant), /^a:x:.+,t:tu_1$/);
 	assert.equal(fingerprint(toolResult('tu_1', 'read', 'A')), 'r:tu_1');
 
@@ -450,6 +454,49 @@ test('the bridge recognises the messages it saw, and tells results and new messa
 	assert.deepEqual(midTurn[1], { type: 'text', text: 'Go.' }, 'the latest message goes whole, on its own');
 	assert.ok(midTurn[2].type === 'text' && midTurn[2].text.includes('[called read {}]') && midTurn[2].text.includes('[result of read]\nA'));
 	assert.deepEqual(midTurn.at(-1), { type: 'text', text: 'Carry on from the last tool result.' });
+});
+
+test('chunked tool-call arguments stream raw deltas immediately and finalize parsed arguments at block stop or message stop', async () => {
+	const fake = fakeRuntime();
+	const { models, model } = bridge(fake.runtime);
+	const payload = JSON.stringify({ path: 'src/big.ts', content: 'x'.repeat(2000) });
+	const chunks: RuntimeEvent[] = [];
+	for (let i = 0; i < payload.length; i += 7) chunks.push({ type: 'block_delta', index: 0, json: payload.slice(i, i + 7) });
+
+	const reply = models.streamSimple(model, { messages: [user('Write big.')], tools: [readTool] }, { sessionId: 's-chunked' });
+	await new Promise((resolve) => setImmediate(resolve));
+	fake.opened[0].events.push(
+		{ type: 'message_start', id: 'msg_chunk', usage: { ...usage, input: 10 } },
+		{ type: 'block_start', index: 0, block: { type: 'tool_use', id: 'tu_chunk', name: 'write' } },
+		...chunks,
+		{ type: 'block_stop', index: 0 },
+		{ type: 'message_delta', stopReason: 'tool_use', usage: { output: 5 } },
+		{ type: 'message_stop' },
+	);
+	let streamed = '';
+	let endedArgs: unknown;
+	for await (const ev of reply) {
+		if (ev.type === 'toolcall_delta') streamed += ev.delta;
+		if (ev.type === 'toolcall_end') endedArgs = ev.toolCall.arguments;
+	}
+	const final = await reply.result();
+	assert.equal(streamed, payload);
+	assert.deepEqual(endedArgs, { path: 'src/big.ts', content: 'x'.repeat(2000) });
+	assert.equal(final.stopReason, 'toolUse');
+	assert.deepEqual(final.content[0], { type: 'toolCall', id: 'tu_chunk', name: 'write', arguments: { path: 'src/big.ts', content: 'x'.repeat(2000) } });
+
+	// Unstopped tool block still parses at message_stop.
+	const unstopped = models.streamSimple(model, { messages: [user('Another.')], tools: [readTool] }, { sessionId: 's-unstopped' });
+	await new Promise((resolve) => setImmediate(resolve));
+	fake.opened[1].events.push(
+		{ type: 'message_start', id: 'msg_unstop', usage: { ...usage, input: 10 } },
+		{ type: 'block_start', index: 0, block: { type: 'tool_use', id: 'tu_unstop', name: 'read' } },
+		{ type: 'block_delta', index: 0, json: '{"path":"unstopped.ts"}' },
+		{ type: 'message_delta', stopReason: 'tool_use', usage: { output: 5 } },
+		{ type: 'message_stop' },
+	);
+	const unstopResult = await unstopped.result();
+	assert.deepEqual(unstopResult.content[0], { type: 'toolCall', id: 'tu_unstop', name: 'read', arguments: { path: 'unstopped.ts' } });
 });
 
 test('a replay to a new session fits its budget, dropping old tool output first and never the latest message', () => {

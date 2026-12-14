@@ -93,13 +93,23 @@ function toPiModel(info: ModelInfo, plan: RuntimePlan): RuntimeModel {
 	};
 }
 
+const fingerprints = new WeakMap<Message, string>();
+
 /** Flue stores and rebuilds messages, so this leaves out what it may not keep (such as response ids). */
 export function fingerprint(message: Message): string {
-	const hash = (value: unknown) => createHash('sha1').update(JSON.stringify(value)).digest('base64url');
 	if (message.role === 'toolResult') return `r:${message.toolCallId}`;
-	if (message.role === 'user') return `u:${hash(message.content)}`;
-	const parts = message.content.map((block) => (block.type === 'toolCall' ? `t:${block.id}` : block.type === 'text' ? `x:${hash(block.text)}` : ''));
-	return `a:${parts.filter(Boolean).join(',')}`;
+	const cached = fingerprints.get(message);
+	if (cached !== undefined) return cached;
+	const hash = (value: unknown) => createHash('sha1').update(JSON.stringify(value)).digest('base64url');
+	const print =
+		message.role === 'user'
+			? `u:${hash(message.content)}`
+			: `a:${message.content
+					.map((block) => (block.type === 'toolCall' ? `t:${block.id}` : block.type === 'text' ? `x:${hash(block.text)}` : ''))
+					.filter(Boolean)
+					.join(',')}`;
+	fingerprints.set(message, print);
+	return print;
 }
 
 const asContent = (content: Message['content']): RuntimeContent[] =>
@@ -520,7 +530,7 @@ export function runtimeProvider(
 							}
 						} else if (block.type === 'toolCall' && event.json) {
 							entry.json += event.json;
-							block.arguments = parseStreamingJson(entry.json);
+							// Parse once at block_stop; per-delta parsing is O(N^2) on large tool inputs.
 							stream.push({ type: 'toolcall_delta', contentIndex: entry.at, delta: event.json, partial: output });
 						}
 						break;
@@ -528,6 +538,7 @@ export function runtimeProvider(
 					case 'block_stop': {
 						const entry = blocks.get(event.index);
 						const block = entry && output.content[entry.at];
+						blocks.delete(event.index);
 						if (!entry || !block) break;
 						if (block.type === 'text') stream.push({ type: 'text_end', contentIndex: entry.at, content: block.text, partial: output });
 						else if (block.type === 'thinking') stream.push({ type: 'thinking_end', contentIndex: entry.at, content: block.thinking, partial: output });
@@ -543,6 +554,10 @@ export function runtimeProvider(
 						break;
 					case 'message_stop': {
 						if (!started) break;
+						for (const entry of blocks.values()) {
+							const block = output.content[entry.at];
+							if (block?.type === 'toolCall') block.arguments = parseStreamingJson(entry.json);
+						}
 						const calls = output.content.filter((block): block is ToolCall => block.type === 'toolCall');
 						const { input, output: written, cacheRead, cacheWrite } = output.usage;
 						if (!input && !written && !cacheRead && !cacheWrite && !plan.turnUsage) Object.assign(output.usage, estimatedUsage(context, output.content));
