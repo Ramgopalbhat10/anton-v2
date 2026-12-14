@@ -132,7 +132,7 @@ export function Studio({ setup, progress, onChange, onFinish }: {
 			<TopBar crumbs={['Set up Anton']}>
 				<Btn variant="ghost" size="sm" onClick={() => onFinish()}>Skip setup</Btn>
 			</TopBar>
-			<div ref={scroll} className="@container/studio flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 md:px-8 md:py-10">
+			<div ref={scroll} data-settings-focus-scope className="@container/studio flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 md:px-8 md:py-10">
 				<div className="mx-auto my-auto flex w-full max-w-240 shrink-0 flex-col gap-4 @3xl/studio:flex-row @3xl/studio:items-center @3xl/studio:gap-12">
 					{goal && step !== 'goal' && <GoalPreview goal={goal} onEdit={() => go('goal')} />}
 					<section key={step} className={cn('in-enter @container mx-auto flex w-full min-w-0 flex-col gap-4 @md/studio:gap-6 @3xl/studio:flex-1', step !== 'goal' && 'max-w-160')}>

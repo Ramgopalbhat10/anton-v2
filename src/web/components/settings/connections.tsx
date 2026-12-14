@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import type { IconComponent } from '@/lib/icons';
 import { ArrowRight, Box, Brain, ChevronDown, CircleAlert, Cloud, Database, ExternalLink, Globe, GitBranch, HardDrive, Info, KeyRound, Link, Lock, Monitor, RotateCw, Search, Split, TriangleAlert, X } from '@/lib/icons';
 import { Card, CardFooter, CardSection, Figure, type Part, Segmented, SegmentedItem, SplitBar, Status, type Tone } from '@/components/kit/instrument';
@@ -103,7 +103,7 @@ type Draft = { provider: string; values: Record<string, string>; open: Record<st
 
 function FieldInput({ field, draft, onChange, onOpen }: { field: SetupField; draft: Draft; onChange: (value: string) => void; onOpen: () => void }) {
 	const look = FIELDS[field.env] ?? {};
-	const id = `setup-${field.env}`;
+	const id = useId();
 	const typed = draft.values[field.env] ?? '';
 	const locked = !draft.open[field.env] && (field.source === 'environment' || (field.source === 'saved' && field.secret));
 	const help =
@@ -220,7 +220,7 @@ export function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: s
 			{slot.options.length > 1 ? (
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-(--line) py-3">
 					<div className="flex min-w-0 flex-1 basis-[200px] flex-col gap-0.5">
-						<div id={`setup-pick-${slot.id}`} className="text-body font-medium">
+					<div className="text-body font-medium">
 							Provider
 						</div>
 						<div className="text-small leading-[18px] text-(--text-3)">{look?.help}</div>
