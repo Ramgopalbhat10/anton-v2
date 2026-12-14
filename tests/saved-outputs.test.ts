@@ -246,3 +246,81 @@ test('storedOutputsOf reads saved Libraries from output_index without storage re
 		setProviders(orig);
 	}
 });
+
+test('video range requests stream partial bytes via store.getRange without calling store.get, including s3Store edge responses', async () => {
+	const { sessionRoutes } = await import('../src/routes/sessions.ts');
+	const { site } = await import('../src/core/site.ts');
+	const { getProviders, setProviders } = await import('../src/providers/index.ts');
+	const { s3Store } = await import('../src/providers/s3/store.ts');
+
+	const videoBytes = new Uint8Array(4096);
+	for (let i = 0; i < videoBytes.length; i += 1) videoBytes[i] = i & 0xff;
+	await saveOutput('ro', 'clip.mp4', videoBytes, 'video/mp4');
+
+	const orig = getProviders();
+	let fullGetCalls = 0;
+	let rangeGetCalls = 0;
+	setProviders({
+		...orig,
+		store: {
+			...orig.store,
+			get: async (key) => {
+				fullGetCalls += 1;
+				return orig.store.get(key);
+			},
+			getRange: async (key, range) => {
+				rangeGetCalls += 1;
+				return orig.store.getRange!(key, range);
+			},
+		},
+	});
+	try {
+		const app = site(sessionRoutes.fetch, dir);
+		const partial = await app.request('/api/sessions/ro/output?path=clip.mp4', { headers: { range: 'bytes=100-199' } });
+		assert.equal(partial.status, 206);
+		assert.equal(partial.headers.get('Content-Range'), 'bytes 100-199/4096');
+		assert.deepEqual(new Uint8Array(await partial.arrayBuffer()), videoBytes.subarray(100, 200));
+		assert.equal(fullGetCalls, 0);
+		assert.equal(rangeGetCalls, 1);
+
+		const oob = await app.request('/api/sessions/ro/output?path=clip.mp4', { headers: { range: 'bytes=5000-' } });
+		assert.equal(oob.status, 416);
+		assert.equal(oob.headers.get('Content-Range'), 'bytes */4096');
+		assert.equal(fullGetCalls, 0);
+	} finally {
+		setProviders(orig);
+	}
+
+	// Verify s3Store.getRange against mocked fetch responses (206, 416 with/without Content-Range, 404, 200 fallback).
+	const origFetch = globalThis.fetch;
+	let handler: (input: Parameters<typeof fetch>[0], init?: RequestInit) => Promise<Response> = async () => new Response(null, { status: 404 });
+	globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => handler(input, init)) as typeof fetch;
+	try {
+		const s3 = s3Store({ endpoint: 'https://s3.example.test', bucket: 'bkt', accessKeyId: 'ak', secretAccessKey: 'sk', region: 'us-east-1' });
+
+		handler = async () => new Response(new Uint8Array([10, 11, 12]), { status: 206, headers: { 'Content-Range': 'bytes 10-12/100' } });
+		const r206 = await s3.getRange!('k', 'bytes=10-12');
+		assert.deepEqual(r206, { status: 206, bytes: new Uint8Array([10, 11, 12]), start: 10, end: 12, total: 100 });
+
+		handler = async () => new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */100' } });
+		assert.deepEqual(await s3.getRange!('k', 'bytes=200-'), { status: 416, total: 100 });
+
+		let methodSeq: string[] = [];
+		handler = async (input, init) => {
+			const method = input instanceof Request ? input.method : (init?.method ?? 'GET');
+			methodSeq.push(method);
+			if (method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Length': '100' } });
+			return new Response(null, { status: 416 });
+		};
+		assert.deepEqual(await s3.getRange!('k', 'bytes=200-'), { status: 416, total: 100 });
+		assert.deepEqual(methodSeq, ['GET', 'HEAD']);
+
+		handler = async () => new Response(null, { status: 404 });
+		assert.equal(await s3.getRange!('k', 'bytes=0-1'), null);
+
+		handler = async () => new Response(new Uint8Array([0, 1, 2, 3, 4]), { status: 200 });
+		assert.deepEqual(await s3.getRange!('k', 'bytes=1-2'), { status: 206, bytes: new Uint8Array([1, 2]), start: 1, end: 2, total: 5 });
+	} finally {
+		globalThis.fetch = origFetch;
+	}
+});

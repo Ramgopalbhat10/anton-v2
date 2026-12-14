@@ -46,3 +46,38 @@ test('a sandbox starts without waiting for the copy, and an activated skill wait
 	// A task with no copy running is ready at once.
 	await skillFilesReady('no-such-task');
 });
+
+test('tar.gz packaging handles USTAR prefix splits, PAX long and UTF-8 paths, empty files, and rejects unsafe paths', async () => {
+	const { packTarGz } = await import('../src/services/sandbox/skill-files.ts');
+	const { existsSync } = await import('node:fs');
+	const { machine } = await localSandboxProvider(dir).acquire({ key: 'edge-tar', state: null, image: null, baseImage: null, ports: [], resources: { runtime: 'container', cpu: 1, memoryMiB: 1024, idleTimeoutMs: 60_000, lifetimeMs: 60_000, regions: [], allowedDomains: [] } });
+
+	const ustarSplitPath = `${'folder/'.repeat(18)}split.md`; // >100 chars, <=155 prefix + <=100 name
+	const paxLongPath = `${'very-long-segment-name/'.repeat(13)}deep.txt`; // >280 chars
+	const utf8Path = 'references/résumé-日本語.md';
+	const bin = new Uint8Array([0, 255, 13, 10, 42]);
+	const edge = {
+		name: 'edge',
+		description: 'Edge cases.',
+		instructions: 'Check paths.',
+		files: {
+			[ustarSplitPath]: 'split content',
+			[paxLongPath]: 'deep pax content',
+			[utf8Path]: 'utf8 content',
+			'empty.txt': '',
+			'raw.bin': bin,
+		},
+	};
+	await copySkillFiles(machine, [edge]);
+	const root = path.join(skillsDir(machine), 'edge');
+	assert.equal(readFileSync(path.join(root, ustarSplitPath), 'utf8'), 'split content');
+	assert.equal(readFileSync(path.join(root, paxLongPath), 'utf8'), 'deep pax content');
+	assert.equal(readFileSync(path.join(root, utf8Path), 'utf8'), 'utf8 content');
+	assert.equal(readFileSync(path.join(root, 'empty.txt'), 'utf8'), '');
+	assert.deepEqual(new Uint8Array(readFileSync(path.join(root, 'raw.bin'))), bin);
+	assert.equal(existsSync(path.join(skillsDir(machine), 'PaxHeader')), false);
+
+	assert.throws(() => packTarGz([{ path: '../escape.txt', content: new Uint8Array(1) }]), /Invalid skill archive path/);
+	assert.throws(() => packTarGz([{ path: '/abs.txt', content: new Uint8Array(1) }]), /Invalid skill archive path/);
+	assert.throws(() => packTarGz([{ path: 'bad\0name.txt', content: new Uint8Array(1) }]), /Invalid skill archive path/);
+});

@@ -18,6 +18,11 @@ export const taskQueries = {
 	scripts: (id: string) => queryOptions({ queryKey: ['scripts', id], queryFn: () => api.scripts(id) }),
 	todos: (id: string) => queryOptions({ queryKey: ['todos', id], queryFn: () => api.todos(id) }),
 	subagents: (id: string) => queryOptions({ queryKey: ['subagents', id], queryFn: () => api.subagents(id) }),
+	subagentSummaries: (id: string) =>
+		queryOptions({
+			queryKey: ['subagents', id, 'summary'],
+			queryFn: () => (typeof api.subagentSummaries === 'function' ? api.subagentSummaries(id) : api.subagents(id)),
+		}),
 	findings: (id: string) => queryOptions({ queryKey: ['findings', id], queryFn: () => api.findings(id) }),
 	budget: (id: string) => queryOptions({ queryKey: ['budget', id], queryFn: () => api.budget(id) }),
 	context: (id: string) => queryOptions({ queryKey: ['context', id], queryFn: () => api.context(id) }),

@@ -9,11 +9,11 @@ import type { SessionRecord } from '../../core/types.ts';
 import { hasCommit } from '../git/host-commits.ts';
 import { logProblem } from '../../core/log.ts';
 import { getProviders } from '../../providers/index.ts';
-import { type Checkpoint, type SavedOutput, deleteOutput, readBlob, readCheckpoint, readCheckpointAt, readCheckpointPatch, readOutput, readUnpushedPatch, saveOutput, savedOutputs } from '../git/checkpoints.ts';
+import { type Checkpoint, type SavedOutput, deleteOutput, readBlob, readCheckpoint, readCheckpointAt, readCheckpointPatch, readOutput, readOutputRange, readUnpushedPatch, saveOutput, savedOutputs } from '../git/checkpoints.ts';
 import { announce } from '../../core/changes.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
 import { type ChangeFileSummary, type FileChange, type LogEntry, changedFiles, changesSummaryWithPushed, changesWithPushed, listFiles, repoDir } from '../git/git.ts';
-import type { Machine } from '../../core/ports.ts';
+import type { Machine, ObjectRange } from '../../core/ports.ts';
 import { liveMachine } from '../sandbox/workspace.ts';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 
@@ -505,6 +505,20 @@ export async function removeOutput(id: string, rawPath: string): Promise<void> {
 /** Outputs reach storage at a reply's end, so one made this reply is read from the running sandbox until then; a stopped one is never started. */
 export function readOutputFile(id: string, rawPath: string): Promise<Uint8Array | null> {
 	return outputReader(id)(rawPath);
+}
+
+/** Reads only the requested byte range from storage when supported, keeping `readOutputFile`'s storage-then-sandbox precedence. */
+export async function readOutputFileRange(
+	id: string,
+	rawPath: string,
+	range: string,
+): Promise<{ kind: 'range'; result: ObjectRange } | { kind: 'full'; data: Uint8Array | null } | null> {
+	const path = safeRelativePath(rawPath);
+	const partial = await readOutputRange(id, path, range);
+	if (partial === 'unsupported') return null;
+	if (partial) return { kind: 'range', result: partial };
+	const found = await liveMachine(id).catch(() => null);
+	return { kind: 'full', data: found ? await readMachineOutput(found, path) : null };
 }
 
 /**

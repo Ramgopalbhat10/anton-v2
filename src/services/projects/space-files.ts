@@ -2,7 +2,7 @@ import { uploadName } from '../../core/upload-name.ts';
 import { announce } from '../../core/changes.ts';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { listMachineFiles, readMachineFile, writeMachineFile } from '../../core/machine-fs.ts';
-import type { Machine } from '../../core/ports.ts';
+import type { Machine, ObjectRange } from '../../core/ports.ts';
 import { quote, safeRelativePath } from '../../core/shell.ts';
 import { getSessionRecord, listThreadRecords } from '../../db/sessions.ts';
 import { getSpace } from '../../db/spaces.ts';
@@ -72,6 +72,12 @@ export async function removeSpaceFile(spaceId: string, rawPath: string): Promise
 
 export async function readSpaceFile(spaceId: string, rawPath: string): Promise<Uint8Array | null> {
 	return getProviders().store.get(`${prefix(spaceId)}${safeRelativePath(rawPath)}`);
+}
+
+export async function readSpaceFileRange(spaceId: string, rawPath: string, range: string): Promise<ObjectRange | null | 'unsupported'> {
+	const { store } = getProviders();
+	if (!store.getRange) return 'unsupported';
+	return store.getRange(`${prefix(spaceId)}${safeRelativePath(rawPath)}`, range);
 }
 
 async function writeInto(machine: Machine, path: string, bytes: Uint8Array): Promise<void> {

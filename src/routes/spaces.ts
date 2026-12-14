@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
+import { isSingleByteRange } from '../core/byte-range.ts';
 import { InvalidInputError, NotFoundError } from '../core/errors.ts';
 import { getSpace } from '../db/spaces.ts';
 import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
@@ -7,9 +8,10 @@ import { listThreads } from '../services/tasks/sessions.ts';
 import { createSpace, editSpace, MAX_INSTRUCTIONS, MAX_SPACE_MEMORY, nudgeThread, removeSpace, spaceUsage, spacesView, spaceView, startThread } from '../services/projects/spaces.ts';
 import { createTodo, editTodo, listTodos, removeTodo, startTodo } from '../services/projects/todos.ts';
 import { threadStarted } from '../services/projects/thread-reports.ts';
-import { listSpaceFiles, readSpaceFile, removeSpaceFile, uploadSpaceFile } from '../services/projects/space-files.ts';
+import { listSpaceFiles, readSpaceFile, readSpaceFileRange, removeSpaceFile, uploadSpaceFile } from '../services/projects/space-files.ts';
 import { attachToProject } from '../services/artifacts/attachments.ts';
 import { REASONING, AGENT_MODEL, body, contentType, bytes } from './shared.ts';
+import { videoRangeResponse } from './video-response.ts';
 import { CREATE_TODO, EDIT_TODO } from './space-todo-input.ts';
 
 const app = new Hono();
@@ -86,8 +88,17 @@ app.get('/api/spaces/:id/usage', async (c) => c.json(await spaceUsage(c.req.para
 
 app.get('/api/spaces/:id/files', async (c) => c.json({ files: await listSpaceFiles(c.req.param('id')) }));
 app.get('/api/spaces/:id/file', async (c) => {
+	const id = c.req.param('id');
 	const path = c.req.query('path') ?? '';
-	return bytes(c, await readSpaceFile(c.req.param('id'), path), contentType(path));
+	const type = contentType(path);
+	const range = c.req.method === 'GET' && !c.req.header('if-range') ? c.req.header('range') : undefined;
+	if (type.startsWith('video/') && isSingleByteRange(range)) {
+		const partial = await readSpaceFileRange(id, path, range!);
+		if (partial !== 'unsupported') {
+			return partial ? videoRangeResponse(partial, type) : c.json({ error: 'Not found' }, 404);
+		}
+	}
+	return bytes(c, await readSpaceFile(id, path), type);
 });
 app.post('/api/spaces/:id/files', async (c) => {
 	const name = c.req.query('name') ?? '';

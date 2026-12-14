@@ -41,25 +41,50 @@ async function fetchBlobs(repo: string, shas: string[]): Promise<Map<string, Uin
 	return blobs;
 }
 
-async function writeBlobs(machine: Machine, blobs: Map<string, Uint8Array>): Promise<void> {
+export function buildFastImportBlobBatch(batch: Array<[string, Uint8Array]>): Uint8Array {
+	const encoder = new TextEncoder();
+	const newline = new Uint8Array([10]);
+	const chunks: Uint8Array[] = [];
+	for (let index = 0; index < batch.length; index += 1) {
+		const content = batch[index]![1];
+		chunks.push(encoder.encode(`blob\nmark :${index + 1}\ndata ${content.byteLength}\n`), content, newline);
+	}
+	chunks.push(encoder.encode('done\n'));
+	return Buffer.concat(chunks);
+}
+
+export function parseFastImportMarks(out: string): Map<number, string> {
+	const written = new Map<number, string>();
+	for (const line of out.split('\n')) {
+		const match = /^:(\d+)\s+([0-9a-f]{40})$/.exec(line.trim());
+		if (match) written.set(Number(match[1]), match[2]!);
+	}
+	return written;
+}
+
+export async function writeBlobs(machine: Machine, blobs: Map<string, Uint8Array>): Promise<void> {
 	const entries = [...blobs];
 	for (let start = 0; start < entries.length; ) {
 		const batch: Array<[string, Uint8Array]> = [];
 		for (let bytes = 0; start < entries.length && (batch.length === 0 || bytes < BATCH_BYTES); start += 1) {
-			batch.push(entries[start]);
-			bytes += entries[start][1].length;
+			batch.push(entries[start]!);
+			bytes += entries[start]![1].length;
 		}
-		const lines = batch.map(([, content]) => Buffer.from(content).toString('base64')).join('\n');
-		const out = await run(machine, `while IFS= read -r line; do printf '%s' "$line" | base64 -d | git hash-object -w --stdin || exit 1; done`, {
-			cwd: repoDir(machine),
-			env: OFFLINE_GIT,
-			stdin: new TextEncoder().encode(`${lines}\n`),
-			timeoutMs: 5 * 60_000,
-			plain: true,
-		});
-		const written = out.split('\n').filter(Boolean);
+		const out = await run(
+			machine,
+			`marks=$(mktemp) && trap 'rm -f "$marks"' EXIT && git fast-import --quiet --done --export-marks="$marks" && cat "$marks"`,
+			{
+				cwd: repoDir(machine),
+				env: OFFLINE_GIT,
+				stdin: buildFastImportBlobBatch(batch),
+				timeoutMs: 5 * 60_000,
+				plain: true,
+			},
+		);
+		const written = parseFastImportMarks(out);
 		batch.forEach(([sha], index) => {
-			if (written[index] !== sha) throw new Error(`A file came out as ${written[index] ?? 'nothing'} instead of ${sha}`);
+			const got = written.get(index + 1);
+			if (got !== sha) throw new Error(`A file came out as ${got ?? 'nothing'} instead of ${sha}`);
 		});
 	}
 }

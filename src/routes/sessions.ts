@@ -1,10 +1,11 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
+import { isSingleByteRange } from '../core/byte-range.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../core/errors.ts';
 import { isIncognitoId } from '../core/incognito.ts';
 import { pageFetch } from '../services/browser/page-fetch.ts';
 import { PAGE_CSP, pageFrame, pageState, renderPage, savePageState } from '../services/artifacts/renders.ts';
-import { changesSummaryView, changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
+import { changesSummaryView, changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, readOutputFileRange, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
 import { wakeMachine } from '../services/sandbox/workspace.ts';
 import { sessionSkills } from '../services/settings/plugins.ts';
 import { createSession, getSession, listSessionRows, listSessions, editSession, fallbackModel, switchToFallbackModel, forkSession, requireSession, resumeSession, stopSession } from '../services/tasks/sessions.ts';
@@ -14,7 +15,7 @@ import { computerScreenshot, computerView, connectBrowser, connectComputer, setC
 import { browserScreenshot, browserView, clearHighlight, closeBrowser, inspectAt, navigate, openBrowser, watchBrowser } from '../services/browser/live-browser.ts';
 import { restoreCheckpoint, revertFile } from '../services/git/restore.ts';
 import { getSettledTrace, getTrace } from '../db/traces.ts';
-import { stopSubagent, subagentRuns } from '../services/tasks/subagent-runs.ts';
+import { stopSubagent, subagentRuns, subagentRunSummaries } from '../services/tasks/subagent-runs.ts';
 import { scriptCalls } from '../services/tasks/script-runs.ts';
 import { todosFor } from '../services/replies/todos.ts';
 import { joinsFor } from '../services/tasks/joins.ts';
@@ -33,6 +34,7 @@ import { FINDING_STATUSES } from '../core/findings.ts';
 import { secondOpinion } from '../services/git/second-opinion.ts';
 import { taskRows } from '../core/task-rows.ts';
 import { REASONING, ROUTE, RUN_ON, body, contentType, bytes } from './shared.ts';
+import { videoRangeResponse } from './video-response.ts';
 
 const app = new Hono();
 
@@ -191,7 +193,7 @@ app.get('/api/sessions/:id/traces/:trace', async (c) => {
 });
 app.get('/api/sessions/:id/subagents', async (c) => {
 	const id = await requireSession(c.req.param('id'));
-	return c.json({ runs: await subagentRuns(id) });
+	return c.json({ runs: await (c.req.query('view') === 'summary' ? subagentRunSummaries(id) : subagentRuns(id)) });
 });
 app.post('/api/sessions/:id/subagents/:run/stop', async (c) => {
 	const id = await requireSession(c.req.param('id'));
@@ -324,12 +326,20 @@ export function truncateUtf8Prefix(data: Uint8Array, maxBytes: number): Uint8Arr
 }
 
 app.get('/api/sessions/:id/output', async (c) => {
+	const id = c.req.param('id');
 	const path = c.req.query('path') ?? '';
-	const data = await readOutputFile(c.req.param('id'), path);
+	const type = contentType(path);
+	const range = c.req.method === 'GET' && !c.req.header('if-range') ? c.req.header('range') : undefined;
+	if (type.startsWith('video/') && isSingleByteRange(range) && c.req.query('maxBytes') === undefined) {
+		const partial = await readOutputFileRange(id, path, range!);
+		if (partial?.kind === 'range') return videoRangeResponse(partial.result, type);
+		if (partial?.kind === 'full') return bytes(c, partial.data, type);
+	}
+	const data = await readOutputFile(id, path);
 	const rawMax = c.req.query('maxBytes');
 	const maxBytes = rawMax !== undefined ? Number(rawMax) : NaN;
 	const sliced = data && Number.isInteger(maxBytes) && maxBytes > 0 && maxBytes < data.byteLength ? truncateUtf8Prefix(data, maxBytes) : data;
-	return bytes(c, sliced, contentType(path));
+	return bytes(c, sliced, type);
 });
 app.get('/api/sessions/:id/render-frame', async (c) => {
 	const { html, csp } = await pageFrame(c.req.param('id'), c.req.query('path') ?? '');
