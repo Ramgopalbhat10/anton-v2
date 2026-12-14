@@ -1095,7 +1095,38 @@ test('the review queue groups the agent\'s pull requests by what each waits on',
 		[['Ready', 'ready', false], ['Failing', 'failing', true], ['Merged', 'merged', false]],
 	);
 	assert.deepEqual(queue[1].checks, { passed: 1, failed: 1, pending: 0 });
+
+	// A cold merged pull request stored on the session skips GitHub activity fetches altogether.
+	const { getProviders, setProviders } = await import('../src/providers/index.ts');
+	const coldMerged = await sessions.createSession({ projectId: project.id, title: 'Cold merged' });
+	const coldUrl = `https://example.test/acme/demo/pull/cold-${coldMerged.id.slice(0, 6)}`;
+	await updateSession(coldMerged.id, {
+		prUrl: coldUrl,
+		pullRequestJson: JSON.stringify({ url: coldUrl, state: 'merged', checks: null, runs: [] }),
+	});
+	const orig = getProviders();
+	const fetchedUrls: string[] = [];
+	setProviders({
+		...orig,
+		git: {
+			...orig.git,
+			pullRequestActivity: async (url: string) => {
+				fetchedUrls.push(url);
+				return orig.git.pullRequestActivity(url);
+			},
+		},
+	});
+	try {
+		const coldQueue = await reviewQueue();
+		assert.equal(fetchedUrls.includes(coldUrl), false, 'skips GitHub activity fetch for cold merged PR');
+		const coldItem = coldQueue.reviews.find((item) => item.sessionId === coldMerged.id);
+		assert.equal(coldItem?.group, 'merged');
+	} finally {
+		setProviders(orig);
+	}
+
 	for (const item of queue) await sessions.deleteSession(item.sessionId!);
+	await sessions.deleteSession(coldMerged.id);
 });
 
 test('the review queue adds the pull requests GitHub finds for you, once each, with what Anton found in them', async () => {

@@ -51,3 +51,30 @@ test('a completed reply, or another agent’s, keeps nothing here', async () => 
 	assert.equal(await getSettledTrace('task-3', 'sub-3'), null);
 	assert.equal(await getSettledTrace('task-3', 'sub-4'), null);
 });
+
+test('replacing or pruning a trace updates and cleans settled_trace_submissions', async () => {
+	const { KEEP_TRACES } = await import('../src/db/traces.ts');
+	failedReply('task-prune');
+	keepSettledReply({ type: 'submission_settled', instanceId: 'task-prune', agentName: 'Coder', submissionId: 'sub-old', outcome: 'failed' });
+	const initial = (await getSettledTrace('task-prune', 'sub-old'))!;
+	assert.ok(initial);
+
+	// Replacing the same trace with updated submissions removes stale submission index rows.
+	await saveTrace({ ...initial, settled: { ...initial.settled!, submissions: ['sub-new'] } });
+	for (let i = 0; i < 60; i += 1) await saveTrace({ ...initial, id: `evict-${i}`, sessionId: 'other-evict', settled: undefined });
+	assert.equal(await getSettledTrace('task-prune', 'sub-old'), null);
+	assert.equal((await getSettledTrace('task-prune', 'sub-new'))?.id, initial.id);
+
+	// Writing KEEP_TRACES newer traces for task-prune evicts the oldest trace and its submission index entry.
+	const base = Date.parse(initial.startedAt) + 1000;
+	for (let i = 0; i < KEEP_TRACES; i += 1) {
+		await saveTrace({
+			...initial,
+			id: `newer-${i}`,
+			startedAt: new Date(base + i * 1000).toISOString(),
+			settled: { ...initial.settled!, submissions: [`sub-kept-${i}`] },
+		});
+	}
+	assert.equal(await getSettledTrace('task-prune', 'sub-new'), null);
+	assert.equal((await getSettledTrace('task-prune', 'sub-kept-0'))?.id, 'newer-0');
+});

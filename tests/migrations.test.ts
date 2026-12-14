@@ -144,3 +144,24 @@ test('recap events backfill only the kinds the recap counts', async () => {
 	assert.deepEqual(rows, ['approval', 'checks-failed', 'done', 'failed', 'merged', 'plan', 'question', 'sandbox-failed']);
 	db.close();
 });
+
+test('migration 64 backfills settled_trace_submissions from pre-existing settled response_traces', async () => {
+	const db = createClient({ url: `file:${path.join(dir, 'settled-backfill.db')}` });
+	const beforeIdx = migrations.findIndex((statements) => statements.some((sql) => sql.includes('settled_trace_submissions')));
+	await migrate(db, beforeIdx);
+	await db.execute({
+		sql: 'INSERT INTO response_traces (id, session_id, created_at, trace_json) VALUES (?, ?, ?, ?)',
+		args: ['tr-1', 'sess-1', '2026-11-01T00:00:00.000Z', JSON.stringify({ id: 'tr-1', settled: { submissions: ['sub-a', 'sub-b'] } })],
+	});
+	await db.execute({
+		sql: 'INSERT INTO response_traces (id, session_id, created_at, trace_json) VALUES (?, ?, ?, ?)',
+		args: ['tr-2', 'sess-1', '2026-11-01T00:01:00.000Z', JSON.stringify({ id: 'tr-2' })],
+	});
+	await migrate(db);
+	const rows = (await db.execute('SELECT session_id, submission_id, trace_id FROM settled_trace_submissions ORDER BY submission_id')).rows.map((row) => ({ ...row }));
+	assert.deepEqual(rows, [
+		{ session_id: 'sess-1', submission_id: 'sub-a', trace_id: 'tr-1' },
+		{ session_id: 'sess-1', submission_id: 'sub-b', trace_id: 'tr-1' },
+	]);
+	db.close();
+});

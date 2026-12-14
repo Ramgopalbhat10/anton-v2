@@ -265,6 +265,15 @@ export const migrations: string[][] = [
 			SELECT id, kind, session_id, space_id, title, url, created_at FROM notifications
 			WHERE kind IN ('merged','done','question','plan','approval','failed','checks-failed','sandbox-failed')`,
 	],
+	// 64: indexed settled submissions, so reading a settled trace avoids scanning trace_json.
+	[
+		`CREATE TABLE IF NOT EXISTS settled_trace_submissions (session_id TEXT NOT NULL, submission_id TEXT NOT NULL, trace_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, submission_id, trace_id))`,
+		`CREATE INDEX IF NOT EXISTS settled_trace_submissions_lookup ON settled_trace_submissions (session_id, submission_id, created_at DESC)`,
+		`INSERT OR IGNORE INTO settled_trace_submissions (session_id, submission_id, trace_id, created_at)
+			SELECT rt.session_id, CAST(sub.value AS TEXT), rt.id, rt.created_at
+			FROM response_traces rt, json_each(rt.trace_json, '$.settled.submissions') AS sub
+			WHERE json_valid(rt.trace_json) AND json_type(rt.trace_json, '$.settled.submissions') = 'array' AND sub.value IS NOT NULL`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

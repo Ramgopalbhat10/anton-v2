@@ -82,6 +82,16 @@ export async function readOutputIndex(): Promise<Map<string, IndexedOutput[]>> {
 	return new Map(result.rows.map((row) => [String(row.session_id), JSON.parse(String(row.outputs_json)) as IndexedOutput[]]));
 }
 
+export async function readOutputIndexFor(sessionIds: string[]): Promise<Map<string, IndexedOutput[]>> {
+	if (!sessionIds.length) return new Map();
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT session_id, outputs_json FROM output_index WHERE session_id IN (${sessionIds.map(() => '?').join(', ')})`,
+		args: sessionIds,
+	});
+	return new Map(result.rows.map((row) => [String(row.session_id), JSON.parse(String(row.outputs_json)) as IndexedOutput[]]));
+}
+
 /** Bumped each time a task's Library changes, so a listing read before the change never lands after it. */
 const generations = new Map<string, number>();
 
@@ -95,6 +105,21 @@ export async function writeOutputIndex(sessionId: string, outputs: IndexedOutput
 			ON CONFLICT(session_id) DO UPDATE SET outputs_json = excluded.outputs_json, updated_at = excluded.updated_at`,
 		args: [sessionId, JSON.stringify(outputs), new Date().toISOString()],
 	});
+}
+
+export async function writeOutputIndexBatch(entries: Array<{ sessionId: string; outputs: IndexedOutput[]; generation: number }>): Promise<void> {
+	const current = entries.filter((entry) => outputIndexGeneration(entry.sessionId) === entry.generation);
+	if (!current.length) return;
+	const db = await appDb();
+	const updatedAt = new Date().toISOString();
+	await db.batch(
+		current.map((entry) => ({
+			sql: `INSERT INTO output_index (session_id, outputs_json, updated_at) VALUES (?, ?, ?)
+				ON CONFLICT(session_id) DO UPDATE SET outputs_json = excluded.outputs_json, updated_at = excluded.updated_at`,
+			args: [entry.sessionId, JSON.stringify(entry.outputs), updatedAt],
+		})),
+		'write',
+	);
 }
 
 export async function forgetOutputIndex(sessionId: string): Promise<void> {

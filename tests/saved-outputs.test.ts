@@ -194,3 +194,55 @@ test('the output endpoint serves browser video types and gives a player the byte
 	assert.equal((await app.request('/api/sessions/ro/output?path=unsafe.html')).headers.get('Content-Type'), 'application/octet-stream');
 	assert.equal((await app.request('/api/sessions/ro/output?path=missing.webm')).status, 404);
 });
+
+test('storedOutputsOf reads saved Libraries from output_index without storage reads on warm calls and refreshes after edits', async () => {
+	const { deleteOutput } = await import('../src/services/git/checkpoints.ts');
+	const { readOutputIndexFor } = await import('../src/db/pages.ts');
+	const { getProviders, setProviders } = await import('../src/providers/index.ts');
+
+	await insertSession({ id: 'idx_ro', projectId: project.id, title: 'Indexed', model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	await saveOutput('idx_ro', 'first.md', new TextEncoder().encode('# 1\n'), 'text/markdown');
+
+	const orig = getProviders();
+	let gets = 0;
+	setProviders({
+		...orig,
+		store: {
+			...orig.store,
+			get: async (key) => {
+				gets++;
+				return orig.store.get(key);
+			},
+		},
+	});
+	try {
+		const first = await storedOutputsOf(['idx_ro', 'missing_task_id']);
+		assert.equal(first.idx_ro.map((o) => o.path).join(','), 'first.md');
+		assert.deepEqual(first.missing_task_id, []);
+		assert.ok(gets > 0);
+		assert.equal((await readOutputIndexFor(['idx_ro', 'missing_task_id'])).has('missing_task_id'), false);
+
+		gets = 0;
+		const second = await storedOutputsOf(['idx_ro']);
+		assert.equal(gets, 0, 'warm output_index skips object storage entirely');
+		assert.deepEqual(second.idx_ro, first.idx_ro);
+
+		await saveOutput('idx_ro', 'second.md', new TextEncoder().encode('# 2\n'), 'text/markdown');
+		gets = 0;
+		const afterSave = await storedOutputsOf(['idx_ro']);
+		assert.ok(gets > 0, 'saveOutput invalidates output_index');
+		assert.deepEqual(afterSave.idx_ro.map((o) => o.path).sort(), ['first.md', 'second.md']);
+
+		gets = 0;
+		await storedOutputsOf(['idx_ro']);
+		assert.equal(gets, 0);
+
+		await deleteOutput('idx_ro', 'second.md');
+		gets = 0;
+		const afterDelete = await storedOutputsOf(['idx_ro']);
+		assert.ok(gets > 0, 'deleteOutput invalidates output_index');
+		assert.deepEqual(afterDelete.idx_ro.map((o) => o.path), ['first.md']);
+	} finally {
+		setProviders(orig);
+	}
+});

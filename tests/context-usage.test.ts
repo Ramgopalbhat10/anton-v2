@@ -270,3 +270,44 @@ test('agents that keep their own context get no threshold compaction', () => {
 	assert.equal(agentCompaction('antigravity/gemini-4-neon'), false);
 	assert.notEqual(agentCompaction('openrouter/deepseek/deepseek-v4'), false);
 });
+
+test('planUsage fetches the model list once across plans and prefers a vendor listPrice over OpenRouter', async () => {
+	const { getProviders } = await import('../src/providers/index.ts');
+	const orig = getProviders();
+	let listCalls = 0;
+	setProviders({
+		...orig,
+		models: {
+			...orig.models,
+			list: async () => {
+				listCalls++;
+				return orig.models.list();
+			},
+		},
+	});
+	try {
+		await setSetting('subscription.chatgpt', {
+			enabled: true,
+			countAtApiPrices: false,
+			credential: { access: 'a', refresh: 'r', expiresAt: Date.now() + 3600_000, clientId: 'oaiapp_1', scopes: [], email: null },
+			connectedAt: new Date().toISOString(),
+			models: [
+				{
+					...model('openai/gpt-6-luna', 272_000, 128_000),
+					listPrice: { input: 2, output: 8, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+			modelsAt: Date.now(),
+			problem: null,
+			limitHitAt: null,
+		});
+		await task('own-price');
+		await addSessionUsage('own-price', { inputTokens: 1_000_000, outputTokens: 0, cost: 0, cachedTokens: 500_000 }, new Date(), 'openai/gpt-6-luna', 'own-1');
+		const list = await planUsage();
+		assert.equal(listCalls, 1, 'models.list() is hoisted once per planUsage call');
+		const gpt = list.find((item) => item.id === 'chatgpt')!;
+		assert.ok(gpt.apiValue !== null && gpt.apiValue > 0);
+	} finally {
+		setProviders(orig);
+	}
+});

@@ -78,3 +78,56 @@ test('a message waits for an MCP server never read, but not for one read before 
 		await new Promise((resolve) => http.close(resolve));
 	}
 });
+
+test('primeAllAgents populates agent settings and skips git.tree calls for settled historical tasks', async () => {
+	const { primeAllAgents, agentSettingsNow } = await import('../src/services/tasks/agent-runner.ts');
+	const { getProviders, setProviders } = await import('../src/providers/index.ts');
+	const { upsertProject } = await import('../src/db/projects.ts');
+	const { insertSession } = await import('../src/db/sessions.ts');
+	const { setSetting } = await import('../src/db/settings.ts');
+
+	const orig = getProviders();
+	const treeShas: string[] = [];
+	setProviders({
+		sandbox: { name: 'none', find: async () => null } as never,
+		store: {} as never,
+		git: {
+			tree: async (_repo: string, sha: string) => {
+				treeShas.push(sha);
+				return ['README.md'];
+			},
+		} as never,
+		models: { name: 'x', list: async () => [] },
+		subscriptions: [],
+		runtimes: [],
+	});
+
+	try {
+		await setSetting('general', { codeMode: false, visualReplies: 'some', pageNetwork: true, agentModels: { reviewer: { model: 'openrouter/acme/x', reasoning: 'low' } } });
+		const project = await upsertProject('acme/startup-demo', 'main');
+		await insertSession({ id: 'settled-task', projectId: project.id, title: 'Settled', model: 'openrouter/acme/x', reasoning: null, branch: 'b1', baseBranch: 'main', baseSha: 'sha-settled', planMode: false });
+		await insertSession({ id: 'resumed-task', projectId: project.id, title: 'Resumed', model: 'openrouter/acme/x', reasoning: null, branch: 'b2', baseBranch: 'main', baseSha: 'sha-resumed', planMode: false });
+
+		const flueFile = path.join(dir, 'prime-flue.db');
+		const flue = createClient({ url: `file:${flueFile}` });
+		await flue.execute('CREATE TABLE flue_agent_submissions (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_key TEXT NOT NULL, status TEXT NOT NULL)');
+		await flue.execute({ sql: 'INSERT INTO flue_agent_submissions (session_key, status) VALUES (?, ?)', args: [`agent-session:${JSON.stringify(['Coder', 'settled-task', 'default', 'default'])}`, 'settled'] });
+		await flue.execute({ sql: 'INSERT INTO flue_agent_submissions (session_key, status) VALUES (?, ?)', args: [`agent-session:${JSON.stringify(['Coder', 'resumed-task', 'default', 'default'])}`, 'running'] });
+		flue.close();
+
+		await primeAllAgents(flueFile);
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		assert.deepEqual(treeShas, ['sha-resumed']);
+		assert.equal(agentSettingsNow().codeMode, false);
+		assert.equal(agentSettingsNow().models.reviewer?.model, 'openrouter/acme/x');
+
+		// When nothing is unsettled, settings still load while settled tasks make zero git.tree calls.
+		treeShas.length = 0;
+		const idleFile = path.join(dir, 'prime-idle.db');
+		await primeAllAgents(idleFile);
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		assert.deepEqual(treeShas, []);
+	} finally {
+		setProviders(orig);
+	}
+});
