@@ -608,3 +608,114 @@ test('commitSource executes 1 command per commit (root, normal, merge) and 1 bat
 		await local.stop(sb.state);
 	}
 });
+
+test('changedFiles matches changes().files without generating a binary diff and changesWithPushed checks commit + diffs in 1 exec', async () => {
+	const { changedFiles, changes, changesWithPushed, SCRATCH_BASE } = await import('../src/services/git/git.ts');
+	const { fileTree } = await import('../src/services/artifacts/files.ts');
+	const { symlinkSync } = await import('node:fs');
+
+	const session = await sessions.createSession({ projectId: project.id, title: 'ChangedFiles and Pushed' });
+	const rawMachine = await machineFor(session.id);
+	const repo = `${rawMachine.root}/repo`;
+
+	const seenCommands: string[] = [];
+	const counted = {
+		...rawMachine,
+		exec: async (command: string, options?: Parameters<typeof rawMachine.exec>[1]) => {
+			seenCommands.push(command);
+			return rawMachine.exec(command, options);
+		},
+	};
+
+	// Commit 1 (pushed), then Commit 2 (unpushed), plus working tree edits, delete, untracked, and symlink.
+	git(repo, 'config', 'user.email', 'test@example.com');
+	git(repo, 'config', 'user.name', 'Test');
+	git(repo, 'config', 'commit.gpgsign', 'false');
+	writeFileSync(path.join(repo, 'pushed-only.txt'), 'on host\n');
+	git(repo, 'add', 'pushed-only.txt');
+	git(repo, 'commit', '-q', '-m', 'pushed commit');
+	const pushedSha = git(repo, 'rev-parse', 'HEAD');
+
+	writeFileSync(path.join(repo, 'local-commit.txt'), 'unpushed commit\n');
+	git(repo, 'add', 'local-commit.txt');
+	git(repo, 'commit', '-q', '-m', 'local commit');
+	const localSha = git(repo, 'rev-parse', 'HEAD');
+
+	writeFileSync(path.join(repo, 'README.md'), 'dirty edit\n');
+	writeFileSync(path.join(repo, 'untracked.txt'), 'untracked\n');
+	symlinkSync('README.md', path.join(repo, 'readme-link'));
+	rmSync(path.join(repo, 'old.txt'));
+
+	// 1. changedFiles matches changes().files in 1 exec without --binary.
+	seenCommands.length = 0;
+	const filesOnly = await changedFiles(counted, session.baseSha);
+	assert.equal(seenCommands.length, 1);
+	assert.doesNotMatch(seenCommands[0], /--binary/);
+	assert.deepEqual(filesOnly, (await changes(counted, session.baseSha)).files);
+
+	// Since pushedSha matches too.
+	assert.deepEqual(await changedFiles(counted, session.baseSha, pushedSha), (await changes(counted, session.baseSha, pushedSha)).files);
+
+	// 2. changesWithPushed (existing pushedSha, unpushed scope) -> 1 exec.
+	seenCommands.length = 0;
+	const unpushed = await changesWithPushed(counted, session.baseSha, pushedSha, 'unpushed');
+	assert.equal(seenCommands.length, 1);
+	assert.equal(unpushed.pushedSha, pushedSha);
+	assert.deepEqual(unpushed.files, (await changes(counted, session.baseSha, pushedSha)).files);
+	assert.doesNotMatch(unpushed.patch, /pushed-only\.txt/);
+	assert.match(unpushed.patch, /local-commit\.txt/);
+	assert.deepEqual(
+		unpushed.log.map((entry) => ({ sha: entry.sha, pushed: entry.pushed })),
+		[
+			{ sha: localSha, pushed: false },
+			{ sha: pushedSha, pushed: true },
+		],
+	);
+
+	// 3. changesWithPushed (existing pushedSha, branch scope) -> 1 exec, full diff + pushed marks.
+	seenCommands.length = 0;
+	const branchView = await changesWithPushed(counted, session.baseSha, pushedSha, 'branch');
+	assert.equal(seenCommands.length, 1);
+	assert.equal(branchView.pushedSha, pushedSha);
+	assert.match(branchView.patch, /pushed-only\.txt/);
+	assert.deepEqual(
+		branchView.log.map((entry) => ({ sha: entry.sha, pushed: entry.pushed })),
+		[
+			{ sha: localSha, pushed: false },
+			{ sha: pushedSha, pushed: true },
+		],
+	);
+
+	// 4. changesWithPushed with missing 40-hex commit -> pushedSha: null, full diff, unmarked log in 1 exec.
+	seenCommands.length = 0;
+	const missingSha = 'a'.repeat(40);
+	const missing = await changesWithPushed(counted, session.baseSha, missingSha, 'unpushed');
+	assert.equal(seenCommands.length, 1);
+	assert.equal(missing.pushedSha, null);
+	assert.match(missing.patch, /pushed-only\.txt/);
+	assert.equal(missing.log.every((entry) => entry.pushed === undefined), true);
+
+	// 5. changesWithPushed with null or invalid SHA -> pushedSha: null in 1 exec.
+	seenCommands.length = 0;
+	const invalid = await changesWithPushed(counted, session.baseSha, 'not-a-sha', 'unpushed');
+	assert.equal(seenCommands.length, 1);
+	assert.equal(invalid.pushedSha, null);
+	seenCommands.length = 0;
+	const nil = await changesWithPushed(counted, session.baseSha, null, 'unpushed');
+	assert.equal(seenCommands.length, 1);
+	assert.equal(nil.pushedSha, null);
+
+	// 6. live fileTree skips --binary diff generation too.
+	const tree = await fileTree(session.id);
+	assert.ok(tree.changes.some((c) => c.path === 'README.md'));
+	await sessions.stopSession(session.id);
+
+	// 7. Scratch base ignores node_modules inside changedFiles too.
+	const chatSession = await sessions.createSession({ title: 'Scratch changedFiles' });
+	const chatMachine = await machineFor(chatSession.id);
+	mkdirSync(path.join(chatMachine.root, 'repo', 'node_modules', 'pkg'), { recursive: true });
+	writeFileSync(path.join(chatMachine.root, 'repo', 'node_modules', 'pkg', 'index.js'), 'x\n');
+	writeFileSync(path.join(chatMachine.root, 'repo', 'app.py'), 'print(1)\n');
+	assert.deepEqual((await changedFiles(chatMachine, SCRATCH_BASE)).map((f) => f.path), ['app.py']);
+	await sessions.stopSession(chatSession.id);
+});

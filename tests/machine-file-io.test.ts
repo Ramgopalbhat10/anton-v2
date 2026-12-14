@@ -4,11 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { type Sandbox, SandboxFilesystemFileTooLargeError, SandboxFilesystemNotFoundError } from 'modal';
+import { withEnv, withSignal } from '../src/core/machine-env.ts';
 import { readMachineFile, writeMachineFile } from '../src/core/machine-fs.ts';
 import type { ExecResult, Machine } from '../src/core/ports.ts';
 import { CommandError } from '../src/core/shell.ts';
 import { localSandboxProvider } from '../src/providers/local/sandbox.ts';
-import { modalMachine } from '../src/providers/modal/sandbox.ts';
+import { collectRunningKeys, modalMachine } from '../src/providers/modal/sandbox.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-fileio-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -186,4 +187,88 @@ test('modalMachine coalesces previewUrl tunnel lookups and retries after empty o
 	answer = async () => ({ 3000: { url: 'https://recovered.example.test' } });
 	assert.equal(await retryMachine.previewUrl(3000), 'https://recovered.example.test');
 	assert.equal(tunnelCalls, 3);
+});
+
+test('withEnv and withSignal(withEnv) preserve direct readFile/writeFile while merging exec/openPty env', async () => {
+	const { direct, commands } = counted(machine);
+	const seenExecEnv: Array<Record<string, string> | undefined> = [];
+	const seenPtyEnv: Array<Record<string, string> | undefined> = [];
+	const instrumented: Machine = {
+		...direct,
+		exec: (command, options) => {
+			seenExecEnv.push(options?.env);
+			return direct.exec(command, options);
+		},
+		openPty: (options) => {
+			seenPtyEnv.push(options.env);
+			return direct.openPty(options);
+		},
+	};
+	const controller = new AbortController();
+	const wrapped = withSignal(withEnv(instrumented, { REPO_VAR: 'from-repo', SHARED: 'wrapper' }), controller.signal);
+
+	const beforeExecs = commands.length;
+	const target = `${machine.root}/with-env-direct.bin`;
+	await writeMachineFile(wrapped, target, every);
+	sameBytes(await readMachineFile(wrapped, target), every);
+	assert.equal(commands.length, beforeExecs, 'local direct readFile/writeFile bypass exec even through withEnv + withSignal');
+
+	await wrapped.exec('true', { env: { SHARED: 'command', EXTRA: '1' } });
+	assert.deepEqual(seenExecEnv.at(-1), { REPO_VAR: 'from-repo', SHARED: 'command', EXTRA: '1' });
+	const pty = await wrapped.openPty({ cols: 80, rows: 24, cwd: machine.root, env: { SHARED: 'pty' } });
+	pty.close();
+	assert.deepEqual(seenPtyEnv.at(-1), { REPO_VAR: 'from-repo', SHARED: 'pty' });
+
+	// Modal file API also survives withEnv + withSignal.
+	const fake = fakeModal({});
+	const modalWrapped = withSignal(withEnv(modalMachine(fake.sandbox, true), { SECRET: 'v' }), controller.signal);
+	await writeMachineFile(modalWrapped, '/workspace/modal-wrapped.txt', new TextEncoder().encode('ok'));
+	assert.equal(new TextDecoder().decode(await readMachineFile(modalWrapped, '/workspace/modal-wrapped.txt')), 'ok');
+	assert.deepEqual(fake.calls, ['writeBytes /workspace/modal-wrapped.txt', 'readBytes /workspace/modal-wrapped.txt']);
+});
+
+test('collectRunningKeys caches immutable sandbox tags across polls, bounds concurrency, prunes exited ids, and retries errors', async () => {
+	const cache = new Map<string, string | null>();
+	let rpcCalls = 0;
+	let active = 0;
+	let maxConcurrent = 0;
+	let failTransient = true;
+
+	const makeSandbox = (sandboxId: string, tags: Record<string, string>, transientFail = false) => ({
+		sandboxId,
+		async getTags() {
+			rpcCalls += 1;
+			active += 1;
+			maxConcurrent = Math.max(maxConcurrent, active);
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			active -= 1;
+			if (transientFail && failTransient) throw new Error('rpc hiccup');
+			return tags;
+		},
+	});
+
+	const s1 = makeSandbox('sb-1', { 'anton-task': 'task-1' });
+	const s2 = makeSandbox('sb-2', { 'anton-task': 'task-2' });
+	const sUntagged = makeSandbox('sb-untagged', {});
+	const sRetry = makeSandbox('sb-retry', { 'anton-task': 'task-retry' }, true);
+
+	// Poll 1: fetches uncached concurrently; failed lookup stays uncached.
+	const first = await collectRunningKeys([s1, s2, sUntagged, sRetry], cache);
+	assert.deepEqual([...first].sort(), ['task-1', 'task-2']);
+	assert.ok(maxConcurrent >= 2, `tag lookups ran concurrently (max=${maxConcurrent})`);
+	assert.equal(rpcCalls, 4);
+	assert.equal(cache.get('sb-untagged'), null, 'untagged sandboxes are also cached as null');
+	assert.equal(cache.has('sb-retry'), false, 'failed lookup is not cached');
+
+	// Poll 2: steady state makes zero RPCs for cached entries; transient failure retries and succeeds; exited sb-2 is pruned.
+	failTransient = false;
+	const second = await collectRunningKeys([s1, sUntagged, sRetry], cache);
+	assert.deepEqual([...second].sort(), ['task-1', 'task-retry']);
+	assert.equal(rpcCalls, 5, 'only the uncached retry triggered getTags()');
+	assert.equal(cache.has('sb-2'), false, 'exited sandbox was pruned from cache');
+
+	// Poll 3: all cached -> zero RPCs.
+	const third = await collectRunningKeys([s1, sUntagged, sRetry], cache);
+	assert.deepEqual([...third].sort(), ['task-1', 'task-retry']);
+	assert.equal(rpcCalls, 5);
 });
