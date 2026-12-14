@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import type { Context } from 'hono';
 import * as v from 'valibot';
+import { tagMatches } from '../core/conditional.ts';
 import { InvalidInputError } from '../core/errors.ts';
 import { REASONING_LEVELS } from '../core/ports.ts';
 import { ROUTE_SORTS } from '../core/model-route.ts';
@@ -54,9 +56,16 @@ export function bytes(c: Context, data: Uint8Array | null, type = 'application/o
 		// There is no validator for these mutable paths, so an If-Range request gets the whole file.
 		return videoResponse(data, type, c.req.method === 'GET' && !c.req.header('if-range') ? c.req.header('range') : undefined);
 	}
-	return c.body(data as Uint8Array<ArrayBuffer>, 200, {
+	const etag = `"${createHash('sha256').update(data).digest('base64url').slice(0, 27)}"`;
+	const headers: Record<string, string> = {
 		'Content-Type': type,
 		'X-Content-Type-Options': 'nosniff',
+		'Cache-Control': 'private, no-cache',
+		ETag: etag,
 		...(type === 'image/svg+xml' ? { 'Content-Security-Policy': SVG_CSP } : {}),
-	});
+	};
+	if ((c.req.method === 'GET' || c.req.method === 'HEAD') && tagMatches(c.req.header('if-none-match'), etag)) {
+		return c.body(null, 304, headers);
+	}
+	return c.body(data as Uint8Array<ArrayBuffer>, 200, headers);
 }

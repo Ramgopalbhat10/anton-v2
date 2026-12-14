@@ -8,7 +8,7 @@ import { TodoItems, TodoProgress } from '@/components/composer/todo-list';
 import { FindingRow, SeverityBars, useFindings, useFixQueueSender } from '@/components/workspace/bugs';
 import type { Finding, Severity } from '@/lib/api/findings';
 import { isChat } from '@/lib/api/sessions';
-import { useChanges } from '@/lib/changes';
+import { useChangesSummary } from '@/lib/changes';
 import { clearQueuedFixes, toggleQueuedFix } from '@/lib/fix-queue';
 import { taskQueries } from '@/lib/task-queries';
 import { cn } from '@/lib/utils';
@@ -87,7 +87,7 @@ function Divider() {
 
 function ChangedFiles({ sessionId }: { sessionId: string }) {
 	const showPanel = useContext(ShowPanel);
-	const { files } = useChanges(sessionId);
+	const { files } = useChangesSummary(sessionId);
 	return (
 		<FileIcons>
 			<ul aria-label="Changed files" className="m-0 flex list-none flex-col gap-px p-0">
@@ -123,7 +123,7 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 	const session = useQuery(taskQueries.session(sessionId)).data;
 	const chat = session ? isChat(session) : true;
 	const working = session?.working ?? false;
-	const { files } = useChanges(sessionId);
+	const { files } = useChangesSummary(sessionId, 'unpushed', { enabled: !chat });
 	const todos = useQuery({ ...taskQueries.todos(sessionId), staleTime: Infinity }).data?.list?.todos ?? [];
 	const findings = useFindings(sessionId).data?.findings ?? [];
 	const fixes = useFixQueueSender(sessionId, idle, asking);

@@ -8,7 +8,8 @@ export const ADDED_FILES = 'added-files';
 export type Artifact = Output & { sessionId: string; title: string; task: { title: string; spaceId: string | null; chat: boolean }; /** You added it on the Artifacts page, so it is from no task. */ added?: boolean };
 export type OutputsPayload = { source: Source; at: string | null; outputs: Output[]; /** Files you deleted from the Library, which replies show as deleted. */ deleted: string[] };
 
-export const outputUrl = (id: string, path: string) => `/api/sessions/${id}/output?path=${encodeURIComponent(path)}`;
+export const outputUrl = (id: string, path: string, maxBytes?: number) =>
+	`/api/sessions/${id}/output?path=${encodeURIComponent(path)}${maxBytes && Number.isInteger(maxBytes) && maxBytes > 0 ? `&maxBytes=${maxBytes}` : ''}`;
 
 /** Ids asked for in the same moment, read together; each caller gets its own task's list. */
 let batch: Map<string, { resolve: (value: { outputs: Output[] }) => void; reject: (error: unknown) => void }[]> | null = null;
@@ -55,7 +56,7 @@ export const outputsApi = {
 			body: file,
 			headers: { 'Content-Type': file.type || 'application/octet-stream' },
 		}),
-	outputText: async (id: string, path: string) => (await request(outputUrl(id, path))).text(),
+	outputText: async (id: string, path: string, maxBytes?: number) => (await request(outputUrl(id, path, maxBytes))).text(),
 	/** Adds a file to the task's Library, under uploads/. */
 	uploadOutput: (id: string, file: File) =>
 		json<{ path: string }>(`/api/sessions/${id}/outputs?name=${encodeURIComponent(file.name)}`, {

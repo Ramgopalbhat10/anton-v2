@@ -6,13 +6,15 @@ import type { TodoList } from '@/lib/api/sessions';
 import { ShowPanel, useFocusedPullSection } from '@/lib/workspace';
 import { renderWithQueries, session } from './render';
 
-const api = vi.hoisted(() => ({ changes: vi.fn(), claimFindings: vi.fn(), session: vi.fn(), findings: vi.fn(), todos: vi.fn() }));
+const api = vi.hoisted(() => ({ changes: vi.fn(), changesSummary: vi.fn(), claimFindings: vi.fn(), session: vi.fn(), findings: vi.fn(), todos: vi.fn() }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 
 const { ComposerDock } = await import('@/components/composer/composer-dock');
 const { fixesMessage } = await import('@/components/workspace/bugs');
 const { registerThreadSend } = await import('@/lib/thread-send');
 const { clearQueuedFixes, queuedFixes, toggleQueuedFix } = await import('@/lib/fix-queue');
+const { useChanges } = await import('@/lib/changes');
+const { parsePatch } = await import('@/lib/diff');
 
 function PullFocusProbe({ id }: { id: string }) {
 	const focus = useFocusedPullSection(id);
@@ -21,6 +23,15 @@ function PullFocusProbe({ id }: { id: string }) {
 
 const patch = (path: string, lines: number) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,0 +1,${lines} @@\n${'+x\n'.repeat(lines)}`;
 const changes = (text: string) => ({ source: 'saved', at: null, branch: 'anton/task', baseBranch: 'main', scope: 'unpushed', pushedSha: null, patch: text, log: [] });
+const changesSummary = (text: string) => ({
+	source: 'saved' as const,
+	at: null,
+	branch: 'anton/task',
+	baseBranch: 'main',
+	scope: 'unpushed' as const,
+	pushedSha: null,
+	files: parsePatch(text).map(({ path, status, added, removed }) => ({ path, status, added, removed })),
+});
 const todos: TodoList = { updatedAt: '', todos: [{ content: 'Read the code', status: 'completed' }, { content: 'Measure renders', status: 'in_progress' }, { content: 'Open a PR', status: 'pending' }] };
 const finding = (patch: Partial<Finding>): Finding => ({
 	id: `f${patch.number}`, ref: `bug-${patch.number}`, number: 1, source: 'pre-push', runId: null, prUrl: null, severity: 'medium', kind: 'bug', title: 'A problem', body: 'Body.',
@@ -29,6 +40,7 @@ const finding = (patch: Partial<Finding>): Finding => ({
 
 function dock(id: string, seed: { changes?: string; todos?: TodoList | null; findings?: Finding[]; working?: boolean }, props: { idle?: boolean; asking?: boolean } = {}) {
 	api.changes.mockResolvedValue(changes(seed.changes ?? ''));
+	api.changesSummary.mockResolvedValue(changesSummary(seed.changes ?? ''));
 	const panels: string[] = [];
 	const ui = (idle = props.idle ?? false, asking = props.asking ?? false) => (
 		<ShowPanel.Provider value={(name) => panels.push(name)}>
@@ -124,5 +136,58 @@ describe('Composer dock', () => {
 		await waitFor(() => expect(api.claimFindings).toHaveBeenCalledWith('d2', [3, 5]));
 		expect(queuedFixes('d2')).toEqual([]);
 		stop();
+	});
+
+	it('queries changesSummary instead of full changes for repo tasks, skips both for chats, and shares WeakMap parsed files', async () => {
+		vi.clearAllMocks();
+		api.changes.mockResolvedValue(changes(''));
+		api.changesSummary.mockResolvedValue(changesSummary(patch('src/sum.ts', 2)));
+		renderWithQueries(
+			<ComposerDock sessionId="sum1" busy={false} idle={true} asking={false}>
+				<textarea aria-label="Message" />
+			</ComposerDock>,
+			[
+				[['session', 'sum1'], session({ id: 'sum1', projectId: 'p1', repo: 'acme/demo' })],
+				[['todos', 'sum1'], { list: null }],
+				[['findings', 'sum1'], { findings: [] }],
+			],
+		);
+		expect(await screen.findByRole('button', { name: 'Changes: 1 file, 2 additions, 0 deletions' })).toBeTruthy();
+		expect(api.changesSummary).toHaveBeenCalledWith('sum1', 'unpushed');
+		expect(api.changes).not.toHaveBeenCalled();
+
+		vi.clearAllMocks();
+		renderWithQueries(
+			<ComposerDock sessionId="chat1" busy={false} idle={true} asking={false}>
+				<textarea aria-label="Chat message" />
+			</ComposerDock>,
+			[
+				[['session', 'chat1'], session({ id: 'chat1', projectId: null, repo: undefined })],
+				[['todos', 'chat1'], { list: null }],
+				[['findings', 'chat1'], { findings: [] }],
+			],
+		);
+		expect(screen.getByRole('textbox', { name: 'Chat message' })).toBeTruthy();
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		expect(api.changesSummary).not.toHaveBeenCalled();
+		expect(api.changes).not.toHaveBeenCalled();
+
+		const payload = changes(patch('src/cached.ts', 2));
+		const seen: Array<ReturnType<typeof useChanges>['files']> = [];
+		function Probe() {
+			const { files } = useChanges('weak1');
+			seen.push(files);
+			return null;
+		}
+		renderWithQueries(
+			<>
+				<Probe />
+				<Probe />
+			</>,
+			[[['changes', 'weak1', 'unpushed'], payload]],
+		);
+		expect(seen).toHaveLength(2);
+		expect(seen[0]).toHaveLength(1);
+		expect(seen[0]).toBe(seen[1]);
 	});
 });

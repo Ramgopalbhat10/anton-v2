@@ -12,7 +12,7 @@ import { getProviders } from '../../providers/index.ts';
 import { type Checkpoint, type SavedOutput, deleteOutput, readBlob, readCheckpoint, readCheckpointAt, readCheckpointPatch, readOutput, readUnpushedPatch, saveOutput, savedOutputs } from '../git/checkpoints.ts';
 import { announce } from '../../core/changes.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
-import { type FileChange, type LogEntry, changedFiles, changesWithPushed, listFiles, repoDir } from '../git/git.ts';
+import { type ChangeFileSummary, type FileChange, type LogEntry, changedFiles, changesSummaryWithPushed, changesWithPushed, listFiles, repoDir } from '../git/git.ts';
 import type { Machine } from '../../core/ports.ts';
 import { liveMachine } from '../sandbox/workspace.ts';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
@@ -32,6 +32,15 @@ export type ChangesView = {
 	pushedSha: string | null;
 	patch: string;
 	log: LogEntry[];
+};
+export type ChangesSummaryView = {
+	source: Source;
+	at: string | null;
+	branch: string;
+	baseBranch: string;
+	scope: ChangesScope;
+	pushedSha: string | null;
+	files: ChangeFileSummary[];
 };
 export type OutputsView = {
 	source: Source;
@@ -330,6 +339,72 @@ async function computeChangesView(id: string, scope: ChangesScope): Promise<Chan
 
 export function changesView(id: string, scope: ChangesScope = 'unpushed'): Promise<ChangesView> {
 	return memoizeInChangesView(`changes\0${id}\0${scope}`, () => computeChangesView(id, scope));
+}
+
+export function summarizePatch(patch: string): ChangeFileSummary[] {
+	if (!patch) return [];
+	const files: ChangeFileSummary[] = [];
+	let current: ChangeFileSummary | null = null;
+	let binary = false;
+	let inHunk = false;
+	const flush = () => {
+		if (!current) return;
+		if (binary) current.binary = true;
+		files.push(current);
+		binary = false;
+		inHunk = false;
+	};
+	let start = 0;
+	while (start < patch.length) {
+		const end = patch.indexOf('\n', start);
+		const raw = end === -1 ? patch.slice(start) : patch.slice(start, end);
+		start = end === -1 ? patch.length : end + 1;
+		if (raw.startsWith('diff --git ')) {
+			flush();
+			const match = / b\/(.+)$/.exec(raw);
+			current = { path: match?.[1] ?? raw.slice(11), status: 'M', added: 0, removed: 0 };
+			continue;
+		}
+		if (!current) continue;
+		if (!inHunk) {
+			if (raw.startsWith('new file mode')) current.status = 'A';
+			else if (raw.startsWith('deleted file mode')) current.status = 'D';
+			else if (raw.startsWith('rename to ')) current.path = raw.slice('rename to '.length);
+			else if (raw.startsWith('GIT binary patch') || raw.startsWith('Binary files ')) binary = true;
+			else if (raw.startsWith('@@')) inHunk = true;
+			continue;
+		}
+		if (raw.startsWith('@@')) continue;
+		if (raw.startsWith('+')) current.added += 1;
+		else if (raw.startsWith('-')) current.removed += 1;
+	}
+	flush();
+	return files;
+}
+
+async function computeChangesSummaryView(id: string, scope: ChangesScope): Promise<ChangesSummaryView> {
+	const ctx = await context(id);
+	const header = { source: ctx.source, at: ctx.checkpointAt, branch: ctx.branch, baseBranch: ctx.baseBranch, scope };
+	if (ctx.machine) {
+		const summary = await changesSummaryWithPushed(ctx.machine, ctx.baseSha, ctx.pushedSha, scope);
+		return { ...header, pushedSha: summary.pushedSha, files: summary.files };
+	}
+	const checkpoint = ctx.checkpoint;
+	if (!checkpoint) return { ...header, pushedSha: ctx.pushedSha, files: [] };
+	if (scope === 'branch' && checkpoint.files.length === 0) return { ...header, pushedSha: ctx.pushedSha, files: [] };
+	if (scope === 'unpushed') {
+		const matchesPushed = Boolean(checkpoint.unpushed && checkpoint.unpushed.pushedSha === ctx.pushedSha);
+		if (matchesPushed && checkpoint.unpushed!.files.length === 0) return { ...header, pushedSha: ctx.pushedSha, files: [] };
+		if (!matchesPushed && (checkpoint.files.length === 0 || (ctx.pushedSha && checkpoint.log[0]?.sha === ctx.pushedSha))) {
+			return { ...header, pushedSha: ctx.pushedSha, files: [] };
+		}
+	}
+	const patch = scope === 'unpushed' ? await savedUnpushed(ctx) : await readCheckpointPatch(id);
+	return { ...header, pushedSha: ctx.pushedSha, files: summarizePatch(patch) };
+}
+
+export function changesSummaryView(id: string, scope: ChangesScope = 'unpushed'): Promise<ChangesSummaryView> {
+	return memoizeInChangesView(`changes-summary\0${id}\0${scope}`, () => computeChangesSummaryView(id, scope));
 }
 
 function library(checkpoint: Checkpoint | null, saved: SavedOutput[]): OutputsView['outputs'] {

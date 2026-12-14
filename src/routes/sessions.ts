@@ -4,7 +4,7 @@ import { ConflictError, InvalidInputError, NotFoundError } from '../core/errors.
 import { isIncognitoId } from '../core/incognito.ts';
 import { pageFetch } from '../services/browser/page-fetch.ts';
 import { PAGE_CSP, pageFrame, pageState, renderPage, savePageState } from '../services/artifacts/renders.ts';
-import { changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
+import { changesSummaryView, changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
 import { wakeMachine } from '../services/sandbox/workspace.ts';
 import { sessionSkills } from '../services/settings/plugins.ts';
 import { createSession, getSession, listSessions, editSession, fallbackModel, switchToFallbackModel, forkSession, requireSession, resumeSession, stopSession } from '../services/tasks/sessions.ts';
@@ -67,6 +67,7 @@ const INCOGNITO_SESSION_VIEWS: Record<string, unknown> = {
 	'/waiting': { messages: [] },
 	'/joins': { joins: [] },
 	'/files': { paths: [] },
+	'/changes/summary': { source: 'base', at: null, branch: '', baseBranch: '', scope: 'unpushed', pushedSha: null, files: [] },
 	'/now': { now: null },
 	'/subagents': { runs: [] },
 	'/outputs': { source: null, at: null, outputs: [], deleted: [] },
@@ -291,6 +292,9 @@ app.post('/api/sessions/:id/pulls/:number/merge', async (c) => {
 });
 
 app.get('/api/sessions/:id/changes', async (c) => c.json(await changesView(c.req.param('id'), c.req.query('scope') === 'branch' ? 'branch' : 'unpushed')));
+app.get('/api/sessions/:id/changes/summary', async (c) =>
+	c.json(await changesSummaryView(c.req.param('id'), c.req.query('scope') === 'branch' ? 'branch' : 'unpushed')),
+);
 app.get('/api/sessions/:id/diff-files', async (c) =>
 	c.json(await diffFilesView(c.req.param('id'), { ...requiredPath(c), scope: c.req.query('scope') === 'branch' ? 'branch' : 'unpushed' })),
 );
@@ -302,9 +306,30 @@ app.get('/api/outputs', async (c) => {
 	const ids = (c.req.query('ids') ?? '').split(',').filter((id) => /^[\w-]{1,80}$/.test(id));
 	return c.json({ outputs: await storedOutputsOf(ids) });
 });
+
+export function truncateUtf8Prefix(data: Uint8Array, maxBytes: number): Uint8Array {
+	if (maxBytes <= 0) return data.subarray(0, 0);
+	if (data.byteLength <= maxBytes) return data;
+	let end = maxBytes;
+	if ((data[end - 1]! & 0xc0) === 0xc0) {
+		end -= 1;
+	} else if ((data[end - 1]! & 0xc0) === 0x80) {
+		let start = end - 1;
+		while (start > Math.max(0, end - 4) && (data[start]! & 0xc0) === 0x80) start -= 1;
+		const lead = data[start]!;
+		const need = (lead & 0xf8) === 0xf0 ? 4 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xe0) === 0xc0 ? 2 : 0;
+		if (need > 0 && end - start < need) end = start;
+	}
+	return data.subarray(0, end);
+}
+
 app.get('/api/sessions/:id/output', async (c) => {
 	const path = c.req.query('path') ?? '';
-	return bytes(c, await readOutputFile(c.req.param('id'), path), contentType(path));
+	const data = await readOutputFile(c.req.param('id'), path);
+	const rawMax = c.req.query('maxBytes');
+	const maxBytes = rawMax !== undefined ? Number(rawMax) : NaN;
+	const sliced = data && Number.isInteger(maxBytes) && maxBytes > 0 && maxBytes < data.byteLength ? truncateUtf8Prefix(data, maxBytes) : data;
+	return bytes(c, sliced, contentType(path));
 });
 app.get('/api/sessions/:id/render-frame', async (c) => {
 	const { html, csp } = await pageFrame(c.req.param('id'), c.req.query('path') ?? '');

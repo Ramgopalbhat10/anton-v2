@@ -121,7 +121,7 @@ describe('Artifacts', () => {
 		expect(document.querySelectorAll('img').length).toBe(0);
 		const { act } = await import('@testing-library/react');
 		act(() => callbacks.forEach((cb) => cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)));
-		await waitFor(() => expect(api.outputText).toHaveBeenCalledWith('s1', 'reports/findings.md'));
+		await waitFor(() => expect(api.outputText).toHaveBeenCalledWith('s1', 'reports/findings.md', 4800));
 		expect(document.querySelectorAll('img').length).toBe(1);
 		act(() => callbacks.forEach((cb) => cb([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)));
 		expect(document.querySelectorAll('img, pre').length).toBe(0);
@@ -146,6 +146,7 @@ describe('Artifacts', () => {
 		await userEvent.click(screen.getByRole('link', { name: 'findings.md, document from Budget task' }));
 		await userEvent.click(within(screen.getByRole('complementary', { name: 'findings.md, picked' })).getByRole('link', { name: 'Open' }));
 		expect(await screen.findByText('END OF DOCUMENT')).toBeTruthy();
+		expect(api.outputText).toHaveBeenCalledWith('s1', 'reports/findings.md');
 	});
 
 	it('disables selection and conflicting bulk actions while a download is pending', async () => {

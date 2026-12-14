@@ -43,7 +43,7 @@ const { StateSplit, countKinds, activity, dailyActivity, ProjectPulse, BurnCard,
 const { ProjectRoutines } = await import('@/components/projects/project-panel');
 const { ProjectIcon, parseIcon } = await import('@/components/marks/project-icon');
 const { IconPicker, suggestIcon } = await import('@/components/marks/project-icon-picker');
-const { NewThreadForm, ProjectFeed } = await import('@/components/projects/project-feed');
+const { chipReports, NewThreadForm, ProjectFeed } = await import('@/components/projects/project-feed');
 const { OutputViewerHost } = await import('@/components/content/output-viewer');
 const { ProjectReposChip } = await import('@/components/projects/project-page');
 const { ProjectsPage } = await import('@/components/projects/projects-page');
@@ -1496,5 +1496,95 @@ describe('project header repo chip', () => {
 
 		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Project repositories' })).toBeNull());
 		expect(document.activeElement).toBe(settings);
+	});
+});
+
+describe('chipReports', () => {
+	const block = (key: string, text: string) => ({ kind: 'text' as const, key, text });
+
+	it('links prose titles in a single pass, skips already linked threads, and leaves code and links alone', () => {
+		const reported = [
+			{ id: 't111111', title: 'Auth flow' },
+			{ id: 't222222', title: 'Billing plan' },
+			{ id: 't333333', title: 'Already linked' },
+			{ id: 't444444', title: 'Code symbol' },
+			{ id: 't555555', title: 'External item' },
+		];
+		const input = [
+			block(
+				'b1',
+				[
+					'# Summary',
+					'',
+					'Reviewed Auth flow alongside [Done](#thread-t333333), `Code symbol`, and [External item](https://example.com).',
+					'',
+					'```ts',
+					'const Code_symbol = "External item";',
+					'```',
+					'',
+					'Next up is Billing plan rollout.',
+				].join('\n'),
+			),
+		];
+		const first = chipReports(input, reported);
+		const second = chipReports(input, reported);
+		expect(second).toEqual(first);
+		expect(first.lead).toEqual([
+			{ id: 't444444', title: 'Code symbol' },
+			{ id: 't555555', title: 'External item' },
+		]);
+		expect(first.blocks[0]).toEqual({
+			kind: 'text',
+			key: 'b1',
+			text: [
+				'# Summary',
+				'',
+				'Reviewed [Auth flow](#thread-t111111) alongside [Done](#thread-t333333), `Code symbol`, and [External item](https://example.com).',
+				'',
+				'```ts',
+				'const Code_symbol = "External item";',
+				'```',
+				'',
+				'Next up is [Billing plan](#thread-t222222) rollout.',
+			].join('\n'),
+		});
+	});
+
+	it('preserves exact byte offsets across Turkish dotted uppercase I matches without re-linking matched spans', () => {
+		const reported = [
+			{ id: 't111111', title: 'i\u0307stanbul' },
+			{ id: 't222222', title: 'Billing' },
+			{ id: 't333333', title: 'istanbul' },
+		];
+		// Uppercase 'İ' has length 1 while toLowerCase() expands to 2 code units; offsets for later titles must stay exact.
+		const out = chipReports([block('b1', 'Deployed İStanbul? Wait: deployed istanbul and Billing together.')], [
+			{ id: 't111111', title: 'İ' },
+			{ id: 't222222', title: 'Billing' },
+			{ id: 't333333', title: 'Stanbul' },
+		]);
+		expect(out.lead).toEqual([]);
+		expect((out.blocks[0] as { kind: 'text'; text: string }).text).toBe(
+			'Deployed [İ](#thread-t111111)[Stanbul](#thread-t333333)? Wait: deployed istanbul and [Billing](#thread-t222222) together.',
+		);
+		expect(reported).toHaveLength(3);
+	});
+
+	it('prepends unmentioned reports to an opening paragraph via leadWith but falls back to lead for blocks it would alter', () => {
+		const unmentioned = [{ id: 't111111', title: 'Side task' }];
+
+		const paragraph = chipReports([block('p', 'Everything else is ready.')], unmentioned);
+		expect(paragraph.lead).toEqual([]);
+		expect((paragraph.blocks[0] as { kind: 'text'; text: string }).text).toBe('[Side task](#thread-t111111) Everything else is ready.');
+
+		for (const source of [
+			'# Heading\n\nBody text.',
+			'- First item\n- Second item',
+			'```sh\necho hi\n```',
+			'| A | B |\n| --- | --- |\n| 1 | 2 |',
+		]) {
+			const res = chipReports([block('x', source)], unmentioned);
+			expect(res.lead).toEqual(unmentioned);
+			expect((res.blocks[0] as { kind: 'text'; text: string }).text).toBe(source);
+		}
 	});
 });

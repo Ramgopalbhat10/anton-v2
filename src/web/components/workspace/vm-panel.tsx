@@ -4,7 +4,7 @@ import { type ComponentType, lazy, memo, useState } from 'react';
 import { WorkspacePane } from '@/components/workspace/workspace-pane';
 import { LazyPart } from '@/components/kit/error-boundary';
 import { GitTab } from '@/components/workspace/git-tab';
-import { useChanges } from '@/lib/changes';
+import { useChangesSummary } from '@/lib/changes';
 import { LibraryTab } from '@/components/workspace/library-tab';
 import { useResume } from '@/components/workspace/source-bar';
 import { Count, PanelTab, PanelTabs } from '@/components/kit/instrument';
@@ -107,7 +107,7 @@ export const VmPanel = memo(function VmPanel({ contentOpen = true, closingExpand
 
 function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange, expanded, onToggleExpanded, onClose }: VmPanelProps) {
 	const [menuOpen, setMenuOpen] = useState(false);
-	const changed = useChanges(sessionId).files.length;
+	const changed = useChangesSummary(sessionId, 'unpushed', { enabled: tabs.includes('Changes') }).files.length;
 	const pinned = usePinnedPanels();
 
 	function show(name: PanelName) {
