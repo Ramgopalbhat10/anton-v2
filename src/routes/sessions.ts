@@ -7,7 +7,7 @@ import { PAGE_CSP, pageFrame, pageState, renderPage, savePageState } from '../se
 import { changesSummaryView, changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
 import { wakeMachine } from '../services/sandbox/workspace.ts';
 import { sessionSkills } from '../services/settings/plugins.ts';
-import { createSession, getSession, listSessions, editSession, fallbackModel, switchToFallbackModel, forkSession, requireSession, resumeSession, stopSession } from '../services/tasks/sessions.ts';
+import { createSession, getSession, listSessionRows, listSessions, editSession, fallbackModel, switchToFallbackModel, forkSession, requireSession, resumeSession, stopSession } from '../services/tasks/sessions.ts';
 import { listCheckpoints, readCheckpointPatchAt } from '../services/git/checkpoints.ts';
 import { previewsView } from '../services/browser/previews.ts';
 import { computerScreenshot, computerView, connectBrowser, connectComputer, setComputerControl, startComputer, stopComputer } from '../services/browser/computer.ts';
@@ -38,8 +38,8 @@ const app = new Hono();
 
 // `?view=rows` cuts long texts to what a list row shows; the whole task is `GET /api/sessions/:id`.
 app.get('/api/sessions', async (c) => {
-	const sessions = await listSessions();
-	return c.json({ sessions: c.req.query('view') === 'rows' ? taskRows(sessions) : sessions });
+	if (c.req.query('view') === 'rows') return c.json({ sessions: taskRows(await listSessionRows()) });
+	return c.json({ sessions: await listSessions() });
 });
 app.get('/api/sessions/:id/skills', async (c) => c.json({ skills: await sessionSkills(c.req.param('id')) }));
 app.post('/api/sessions', async (c) => {

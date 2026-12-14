@@ -36,3 +36,31 @@ test('a page that mostly changed comes back whole, and browsers are remembered a
 	assert.equal(pageForAgent('t:panel', 'http://x.test/', other), other);
 	assert.equal(pageForAgent('t:sandbox', 'http://x.test/', other), other, 'the sandbox browser has not seen it');
 });
+
+test('prefix/suffix trimmed diff handles pure insertions, pure deletions, uneven middle edits, and 1400-line pages', () => {
+	forgetPages('t:trim');
+	const rows = Array.from({ length: 1400 }, (_, i) => `  - text: Row ${i}`);
+	pageForAgent('t:trim', 'http://trim.test/', rows.join('\n'));
+
+	// Pure insertion (midN === 0)
+	const withInsert = [...rows.slice(0, 700), '  - text: Inserted A', '  - text: Inserted B', ...rows.slice(700)];
+	const insertDiff = pageForAgent('t:trim', 'http://trim.test/', withInsert.join('\n'));
+	assert.match(insertDiff, /^\+ {3}- text: Inserted A$/m);
+	assert.match(insertDiff, /^\+ {3}- text: Inserted B$/m);
+	assert.ok(!insertDiff.includes('Row 100'));
+
+	// Pure deletion (midM === 0)
+	const deleteDiff = pageForAgent('t:trim', 'http://trim.test/', rows.join('\n'));
+	assert.match(deleteDiff, /^- {3}- text: Inserted A$/m);
+	assert.match(deleteDiff, /^- {3}- text: Inserted B$/m);
+	assert.ok(!deleteDiff.includes('Row 1300'));
+
+	// Replacement + extra appended line inside middle
+	const withEdit = [...rows];
+	withEdit.splice(700, 1, '  - text: Replaced 700', '  - text: Extra 700b');
+	const editDiff = pageForAgent('t:trim', 'http://trim.test/', withEdit.join('\n'));
+	assert.match(editDiff, /^- {3}- text: Row 700$/m);
+	assert.match(editDiff, /^\+ {3}- text: Replaced 700$/m);
+	assert.match(editDiff, /^\+ {3}- text: Extra 700b$/m);
+	assert.match(editDiff, /^ {4}- text: Row 699$/m);
+});

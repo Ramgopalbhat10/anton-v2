@@ -1,5 +1,6 @@
 import { asRoute } from '../core/model-route.ts';
 import type { Reasoning } from '../core/ports.ts';
+import { ROW_TEXT_CHARS, WHOLE_REPLY_THREADS } from '../core/task-rows.ts';
 import type { PullRequestStatus, ReviewOf, ReviewSkip, SessionRecord, Usage } from '../core/types.ts';
 import { announce } from '../core/changes.ts';
 import { appDb } from './client.ts';
@@ -218,9 +219,62 @@ export async function listSessionSummaries(): Promise<Array<{ id: string; title:
 	}));
 }
 
+export async function existingSessionIds(ids: string[]): Promise<Set<string>> {
+	if (!ids.length) return new Set();
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT id FROM sessions WHERE id IN (${ids.map(() => '?').join(', ')})`,
+		args: ids,
+	});
+	return new Set(result.rows.map((row) => String(row.id)));
+}
+
+const SESSION_FIXED_COLUMNS =
+	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input_at, s.asking, s.space_id, s.resolved_at, s.stopped_at, s.reported_state, s.review_json, s.automation_id, s.run_on, s.review_skip_json';
+
+export async function listSessionRowRecords(options: { replyChars?: number; textChars?: number; wholeReplyThreads?: number } = {}): Promise<SessionRecord[]> {
+	const db = await appDb();
+	const replyChars = options.replyChars ?? ROW_TEXT_CHARS.lastReply;
+	const textChars = options.textChars ?? ROW_TEXT_CHARS.lastInput;
+	const whole = options.wholeReplyThreads ?? WHOLE_REPLY_THREADS;
+	if (whole > 0) {
+		const sql = `WITH ranked AS (
+				SELECT s.rowid AS rid, ROW_NUMBER() OVER (PARTITION BY s.space_id ORDER BY s.created_at DESC, s.rowid ASC) AS rn
+				FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+				WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.space_id IS NOT NULL AND s.base_sha IS NOT NULL
+			)
+			SELECT ${SESSION_FIXED_COLUMNS},
+				substr(s.last_input, 1, ?) AS last_input,
+				substr(s.plan, 1, ?) AS plan,
+				substr(s.brief, 1, ?) AS brief,
+				substr(s.handing_brief, 1, ?) AS handing_brief,
+				CASE WHEN r.rn <= ? THEN s.last_reply ELSE substr(s.last_reply, 1, ?) END AS last_reply,
+				p.repo_full_name AS repo
+			FROM sessions s
+			LEFT JOIN ranked r ON r.rid = s.rowid
+			LEFT JOIN projects p ON p.id = s.project_id
+			WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.base_sha IS NOT NULL
+			ORDER BY s.created_at DESC, s.rowid ASC`;
+		const result = await db.execute({ sql, args: [textChars + 1, textChars + 1, textChars + 1, textChars + 1, whole, replyChars + 1] });
+		return result.rows.map((row) => toRecord(row as Row));
+	}
+	const sql = `SELECT ${SESSION_FIXED_COLUMNS},
+			substr(s.last_input, 1, ?) AS last_input,
+			substr(s.plan, 1, ?) AS plan,
+			substr(s.brief, 1, ?) AS brief,
+			substr(s.handing_brief, 1, ?) AS handing_brief,
+			substr(s.last_reply, 1, ?) AS last_reply,
+			p.repo_full_name AS repo
+		FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+		WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.base_sha IS NOT NULL
+		ORDER BY s.created_at DESC, s.rowid ASC`;
+	const result = await db.execute({ sql, args: [textChars + 1, textChars + 1, textChars + 1, textChars + 1, replyChars + 1] });
+	return result.rows.map((row) => toRecord(row as Row));
+}
+
 export async function listSessionRecords(): Promise<SessionRecord[]> {
 	const db = await appDb();
-	const result = await db.execute(`${SELECT} AND s.base_sha IS NOT NULL ORDER BY s.created_at DESC`);
+	const result = await db.execute(`${SELECT} AND s.base_sha IS NOT NULL ORDER BY s.created_at DESC, s.rowid ASC`);
 	return result.rows.map((row) => toRecord(row as Row));
 }
 
@@ -378,7 +432,7 @@ export async function deleteSessionRecord(id: string): Promise<void> {
 	const db = await appDb();
 	await db.batch(
 		[
-			...['DELETE FROM sessions WHERE id = ?', 'DELETE FROM pages WHERE session_id = ?', 'DELETE FROM output_index WHERE session_id = ?', 'DELETE FROM deleted_outputs WHERE session_id = ?', 'DELETE FROM mail_approvals WHERE session_id = ?', 'DELETE FROM response_traces WHERE session_id = ?', 'DELETE FROM pull_requests WHERE session_id = ?', 'DELETE FROM task_gate_state WHERE session_id = ?', 'DELETE FROM prune_state WHERE session_id = ?', 'DELETE FROM review_findings WHERE session_id = ?', 'DELETE FROM review_runs WHERE session_id = ?', 'DELETE FROM tool_approvals WHERE session_id = ?'].map((sql) => ({ sql, args: [id] })),
+			...['DELETE FROM sessions WHERE id = ?', 'DELETE FROM pages WHERE session_id = ?', 'DELETE FROM output_index WHERE session_id = ?', 'DELETE FROM deleted_outputs WHERE session_id = ?', 'DELETE FROM mail_approvals WHERE session_id = ?', 'DELETE FROM response_traces WHERE session_id = ?', 'DELETE FROM settled_trace_submissions WHERE session_id = ?', 'DELETE FROM pull_requests WHERE session_id = ?', 'DELETE FROM task_gate_state WHERE session_id = ?', 'DELETE FROM prune_state WHERE session_id = ?', 'DELETE FROM review_findings WHERE session_id = ?', 'DELETE FROM review_runs WHERE session_id = ?', 'DELETE FROM tool_approvals WHERE session_id = ?'].map((sql) => ({ sql, args: [id] })),
 			{ sql: 'INSERT OR REPLACE INTO deleted_sessions (session_id, deleted_at) VALUES (?, ?)', args: [id, new Date().toISOString()] },
 		],
 		'write',

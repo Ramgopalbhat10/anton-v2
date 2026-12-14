@@ -30,29 +30,47 @@ const pageOf = (url: string) => url.replace(/#.*$/, '');
 function diffLines(before: string[], after: string[]): { added: boolean[]; removed: Array<{ at: number; line: string }> } {
 	const n = before.length;
 	const m = after.length;
-	// Longest common subsequence lengths, from the end, in one flat array.
-	const table = new Uint32Array((n + 1) * (m + 1));
-	for (let i = n - 1; i >= 0; i--) {
-		for (let j = m - 1; j >= 0; j--) {
-			table[i * (m + 1) + j] = before[i] === after[j] ? table[(i + 1) * (m + 1) + j + 1] + 1 : Math.max(table[(i + 1) * (m + 1) + j], table[i * (m + 1) + j + 1]);
+	let prefix = 0;
+	while (prefix < n && prefix < m && before[prefix] === after[prefix]) prefix++;
+	let suffix = 0;
+	while (suffix < n - prefix && suffix < m - prefix && before[n - 1 - suffix] === after[m - 1 - suffix]) suffix++;
+	const midN = n - prefix - suffix;
+	const midM = m - prefix - suffix;
+	const added = new Array<boolean>(m).fill(false);
+	const removed: Array<{ at: number; line: string }> = [];
+	if (midN === 0) {
+		for (let j = 0; j < midM; j++) added[prefix + j] = true;
+		return { added, removed };
+	}
+	if (midM === 0) {
+		for (let i = 0; i < midN; i++) removed.push({ at: prefix, line: before[prefix + i]! });
+		return { added, removed };
+	}
+	// Longest common subsequence lengths over the changed middle only, from the end, in one flat array.
+	const stride = midM + 1;
+	const table = new Uint32Array((midN + 1) * stride);
+	for (let i = midN - 1; i >= 0; i--) {
+		const line = before[prefix + i];
+		const row = i * stride;
+		const nextRow = (i + 1) * stride;
+		for (let j = midM - 1; j >= 0; j--) {
+			table[row + j] = line === after[prefix + j] ? table[nextRow + j + 1]! + 1 : Math.max(table[nextRow + j]!, table[row + j + 1]!);
 		}
 	}
-	const added = new Array<boolean>(m).fill(true);
-	const removed: Array<{ at: number; line: string }> = [];
 	let i = 0;
 	let j = 0;
-	while (i < n && j < m) {
-		if (before[i] === after[j]) {
-			added[j] = false;
+	while (i < midN && j < midM) {
+		if (before[prefix + i] === after[prefix + j]) {
 			i++;
 			j++;
-		} else if (table[(i + 1) * (m + 1) + j] >= table[i * (m + 1) + j + 1]) {
-			removed.push({ at: j, line: before[i++] });
+		} else if (table[(i + 1) * stride + j]! >= table[i * stride + j + 1]!) {
+			removed.push({ at: prefix + j, line: before[prefix + i++]! });
 		} else {
-			j++;
+			added[prefix + j++] = true;
 		}
 	}
-	while (i < n) removed.push({ at: m, line: before[i++] });
+	while (i < midN) removed.push({ at: prefix + j, line: before[prefix + i++]! });
+	while (j < midM) added[prefix + j++] = true;
 	return { added, removed };
 }
 
@@ -67,8 +85,9 @@ function hunks(before: string[], after: string[]): { text: string; changed: numb
 	for (const gone of removed) mark(Math.min(gone.at, after.length - 1));
 	const out: string[] = [];
 	let skipped = false;
+	let rem = 0;
 	for (let index = 0; index <= after.length; index++) {
-		for (const gone of removed.filter((entry) => entry.at === index)) out.push(`- ${gone.line}`);
+		while (rem < removed.length && removed[rem]!.at === index) out.push(`- ${removed[rem++]!.line}`);
 		if (index === after.length) break;
 		if (keep[index]) {
 			if (skipped) out.push('  …');

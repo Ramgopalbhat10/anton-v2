@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Session } from '../core/types.ts';
-import { getSession, listSessions } from '../services/tasks/sessions.ts';
+import { getSession, listSessionRows, listSessions } from '../services/tasks/sessions.ts';
 import { waitingMessages } from '../services/tasks/waiting.ts';
 import { subagentRuns } from '../services/tasks/subagent-runs.ts';
 import { agentNow } from '../services/tasks/agent-now.ts';
@@ -120,7 +120,9 @@ async function transcript(agents: AgentRouter, id: string) {
 export function mobileApi(agents: AgentRouter, coordinators?: AgentRouter) {
 	const app = new Hono();
 
-	app.get('/sessions', async (c) => c.json({ sessions: (await listSessions()).map(listRow) }));
+	app.get('/sessions', async (c) =>
+		c.json({ sessions: (await listSessionRows({ replyChars: LIST_REPLY_CHARS, textChars: 1, wholeReplyThreads: 0 })).map(listRow) }),
+	);
 
 	app.get('/sessions/:id', async (c) => {
 		const id = c.req.param('id');

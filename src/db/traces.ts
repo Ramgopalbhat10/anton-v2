@@ -15,12 +15,22 @@ export async function saveTrace(trace: Trace): Promise<void> {
 		recent.delete(key);
 	}
 	const db = await appDb();
+	const submissions = [...new Set(trace.settled?.submissions ?? [])];
 	await db.batch(
 		[
 			{ sql: 'INSERT OR REPLACE INTO response_traces (id, session_id, created_at, trace_json) VALUES (?, ?, ?, ?)', args: [trace.id, trace.sessionId, trace.startedAt, JSON.stringify(trace)] },
+			{ sql: 'DELETE FROM settled_trace_submissions WHERE trace_id = ?', args: [trace.id] },
+			...submissions.map((submissionId) => ({
+				sql: 'INSERT OR REPLACE INTO settled_trace_submissions (session_id, submission_id, trace_id, created_at) VALUES (?, ?, ?, ?)',
+				args: [trace.sessionId, submissionId, trace.id, trace.startedAt],
+			})),
 			{
 				sql: 'DELETE FROM response_traces WHERE session_id = ? AND id NOT IN (SELECT id FROM response_traces WHERE session_id = ? ORDER BY created_at DESC LIMIT ?)',
 				args: [trace.sessionId, trace.sessionId, KEEP_TRACES],
+			},
+			{
+				sql: 'DELETE FROM settled_trace_submissions WHERE session_id = ? AND trace_id NOT IN (SELECT id FROM response_traces WHERE session_id = ?)',
+				args: [trace.sessionId, trace.sessionId],
 			},
 		],
 		'write',
@@ -41,7 +51,12 @@ export async function getSettledTrace(sessionId: string, submissionId: string): 
 	for (const trace of [...recent.values()].reverse()) if (trace.sessionId === sessionId && trace.settled?.submissions.includes(submissionId)) return trace;
 	const db = await appDb();
 	const result = await db.execute({
-		sql: "SELECT trace_json FROM response_traces WHERE session_id = ? AND json_valid(trace_json) AND EXISTS (SELECT 1 FROM json_each(trace_json, '$.settled.submissions') WHERE value = ?) ORDER BY created_at DESC LIMIT 1",
+		sql: `SELECT rt.trace_json
+			FROM settled_trace_submissions s
+			JOIN response_traces rt ON rt.id = s.trace_id AND rt.session_id = s.session_id
+			WHERE s.session_id = ? AND s.submission_id = ?
+			ORDER BY s.created_at DESC
+			LIMIT 1`,
 		args: [sessionId, submissionId],
 	});
 	const row = result.rows[0];

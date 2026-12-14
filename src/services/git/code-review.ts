@@ -21,7 +21,7 @@ import type { Reasoning } from '../../core/ports.ts';
 import { ruleSkips, shadowVerdict } from '../../core/review-rules.ts';
 import { finishReviewRun, openReviewRun, pullReviewSpend, startReviewRun } from '../../db/review-runs.ts';
 import { findModel, reasoningFor } from '../models/models.ts';
-import { helperModelFor } from '../tasks/agent-runner.ts';
+import { helperModelFor, primeAgent } from '../tasks/agent-runner.ts';
 import { modelFor, primeModel } from '../tasks/sessions.ts';
 import { repoRule } from './review-rules.ts';
 import { openSeverities, updateGate } from './review-gate.ts';
@@ -180,6 +180,7 @@ async function skippedByRule(session: SessionRecord & { prUrl: string }, activit
 async function startRun(session: SessionRecord & { prUrl: string }, head: string, automatic: boolean): Promise<void> {
 	const rule = await repoRule(session.repo);
 	const own = !session.review;
+	if (own) await primeAgent(session.id, { warm: false, session }).catch(() => undefined);
 	const model = own ? (helperModelFor(session.id, 'reviewer') ?? modelFor(session.id)).model : session.model;
 	if (own) {
 		if (rule.effort) efforts.set(session.id, reasoningFor(await findModel(model).catch(() => undefined), rule.effort));

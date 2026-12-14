@@ -58,8 +58,8 @@ export type ReviewQueue = { viewer: string | null; inboxError: string | null; re
 
 const ORDER: ReviewGroup[] = ['ready', 'failing', 'checking', 'unknown', 'merged', 'closed'];
 
-function groupOf(activity: PullRequestActivity | null): ReviewGroup {
-	if (!activity) return 'unknown';
+function groupOf(activity: PullRequestActivity | null, saved?: SessionRecord['pullRequest']): ReviewGroup {
+	if (!activity) return saved?.state === 'merged' ? 'merged' : 'unknown';
 	if (activity.state === 'merged' || activity.state === 'closed') return activity.state;
 	if (activity.conflicts || activity.checks.some((check) => check.status === 'failed')) return 'failing';
 	return activity.checks.some((check) => check.status === 'pending') ? 'checking' : 'ready';
@@ -173,7 +173,7 @@ function presentTaskItem(
 		url,
 		number: Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0),
 		author: session.review?.author ?? activity?.author ?? null,
-		group: groupOf(activity),
+		group: groupOf(activity, session.pullRequest),
 		draft: activity?.state === 'draft',
 		reviewing: session.review?.author ?? null,
 		conflicts: activity?.conflicts ?? false,
@@ -218,8 +218,10 @@ function inboxItem(pull: InboxPullRequest): ReviewItem {
 export async function reviewQueue(): Promise<ReviewQueue> {
 	const sessions = await listSessionsWithPr();
 	const urls = sessions.map((session) => session.prUrl as string);
+	const mergedUrls = new Set(sessions.filter((session) => session.pullRequest?.state === 'merged').map((session) => session.prUrl as string));
+	const fetchUrls = [...new Set(urls)].filter((url) => cache.has(url) || !mergedUrls.has(url));
 	const [activities, findingsBySession, runsByUrl, found] = await Promise.all([
-		mapLimited([...new Set(urls)], PR_READS_AT_ONCE, async (url) => [url, await activityOf(url)] as const),
+		mapLimited(fetchUrls, PR_READS_AT_ONCE, async (url) => [url, await activityOf(url)] as const),
 		listFindingsForSessions(sessions.map((session) => session.id)).catch(() => new Map<string, FindingRecord[]>()),
 		latestPostedRuns(urls).catch(() => new Map<string, ReviewRun>()),
 		inbox(),

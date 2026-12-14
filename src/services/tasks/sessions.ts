@@ -4,7 +4,7 @@ import type { ReviewOf, RunOn, Session, SessionRecord, SessionStatus } from '../
 import { config } from '../../config.ts';
 import { announce } from '../../core/changes.ts';
 import { getProject } from '../../db/projects.ts';
-import { deleteSessionRecord, getSessionRecord, insertSession, listSessionRecords, listThreadRecords, sessionExists, updateSession, wasDeleted } from '../../db/sessions.ts';
+import { deleteSessionRecord, getSessionRecord, insertSession, listSessionRecords, listSessionRowRecords, listThreadRecords, sessionExists, updateSession, wasDeleted } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
 import { isWorking, stopAgent } from './activity.ts';
 import { copyCheckpoint, deleteCheckpoints, saveCheckpoint } from '../git/checkpoints.ts';
@@ -204,6 +204,11 @@ export async function forkSession(id: string): Promise<Session> {
 
 export async function listSessions(): Promise<Session[]> {
 	const [records, running] = await Promise.all([listSessionRecords(), runningKeys()]);
+	return records.map((record) => present(record, running));
+}
+
+export async function listSessionRows(options?: Parameters<typeof listSessionRowRecords>[0]): Promise<Session[]> {
+	const [records, running] = await Promise.all([listSessionRowRecords(options), runningKeys()]);
 	return records.map((record) => present(record, running));
 }
 

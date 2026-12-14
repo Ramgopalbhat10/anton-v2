@@ -2,9 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { uploadName } from '../../core/upload-name.ts';
 import { readMachineFile } from '../../core/machine-fs.ts';
 import { CommandError, quote, run, safeRelativePath, text } from '../../core/shell.ts';
-import { deletedOutputs, deletePage, noteDeletedOutput } from '../../db/pages.ts';
+import { deletedOutputs, deletePage, noteDeletedOutput, outputIndexGeneration, readOutputIndexFor, writeOutputIndexBatch } from '../../db/pages.ts';
 import { getProject } from '../../db/projects.ts';
-import { getSessionRecord, updateSession } from '../../db/sessions.ts';
+import { existingSessionIds, getSessionRecord, updateSession } from '../../db/sessions.ts';
 import type { SessionRecord } from '../../core/types.ts';
 import { hasCommit } from '../git/host-commits.ts';
 import { logProblem } from '../../core/log.ts';
@@ -434,9 +434,31 @@ export const MAX_OUTPUT_TASKS = 50;
  * checkpoint and the files kept beside it), the same list `outputsView` gives, without asking whether each sandbox runs.
  * A task with nothing saved, or none by that id, has an empty list.
  */
+const STORED_READS_AT_ONCE = 8;
+
 export async function storedOutputsOf(ids: string[]): Promise<Record<string, OutputsView['outputs']>> {
 	const unique = [...new Set(ids)].slice(0, MAX_OUTPUT_TASKS);
-	return Object.fromEntries(await Promise.all(unique.map(async (id) => [id, await storedOutputs(id).catch(() => [])] as const)));
+	if (!unique.length) return {};
+	const indexed = await readOutputIndexFor(unique);
+	const missing = unique.filter((id) => !indexed.has(id));
+	if (missing.length) {
+		const existing = await existingSessionIds(missing);
+		const toWrite: Array<{ sessionId: string; outputs: OutputsView['outputs']; generation: number }> = [];
+		let next = 0;
+		await Promise.all(
+			Array.from({ length: Math.min(STORED_READS_AT_ONCE, missing.length) }, async () => {
+				while (next < missing.length) {
+					const id = missing[next++]!;
+					const generation = outputIndexGeneration(id);
+					const outputs = await storedOutputs(id).catch(() => []);
+					indexed.set(id, outputs);
+					if (existing.has(id)) toWrite.push({ sessionId: id, outputs, generation });
+				}
+			}),
+		);
+		if (toWrite.length) await writeOutputIndexBatch(toWrite).catch(() => undefined);
+	}
+	return Object.fromEntries(unique.map((id) => [id, indexed.get(id) ?? []] as const));
 }
 
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;

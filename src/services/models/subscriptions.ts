@@ -1053,16 +1053,25 @@ export async function planUsage(now = new Date()): Promise<PlanUsage[]> {
 		...agentRuntimes().map((runtime) => ({ ...runtime, connected: async () => (await runtime.status()).signedIn })),
 		...keyPlans().map((plan) => ({ ...plan, connected: async (current: Stored) => current.key !== null && !current.problem })),
 	];
+	// The vendor's own list price, else what OpenRouter lists the same model at.
+	const routed = await getProviders()
+		.models.list()
+		.catch(() => []);
+	const routedPrices = new Map<string, NonNullable<(typeof routed)[number]['price']>>();
+	for (const model of routed) {
+		if (model.id.startsWith('openrouter/') && model.price && !routedPrices.has(model.id)) routedPrices.set(model.id, model.price);
+	}
 	return Promise.all(
 		plans.map(async (provider) => {
-			const current = await stored(provider.id);
-			const rows = await tokensByMinute(`${provider.gateway}/`, since).catch(() => []);
-			// The vendor's own list price, else what OpenRouter lists the same model at.
-			const routed = await getProviders()
-				.models.list()
-				.catch(() => []);
-			const priceOf = (id: string) =>
-				current.models.find((model) => model.id === id)?.listPrice ?? routed.find((model) => model.id === `openrouter/${id}`)?.price ?? null;
+			const [current, rows] = await Promise.all([stored(provider.id), tokensByMinute(`${provider.gateway}/`, since).catch(() => [])]);
+			const ownPrices = new Map<string, NonNullable<(typeof current.models)[number]['listPrice']>>();
+			const seenOwn = new Set<string>();
+			for (const model of current.models) {
+				if (seenOwn.has(model.id)) continue;
+				seenOwn.add(model.id);
+				if (model.listPrice) ownPrices.set(model.id, model.listPrice);
+			}
+			const priceOf = (id: string) => ownPrices.get(id) ?? routedPrices.get(`openrouter/${id}`) ?? null;
 			let priced = false;
 			const tokens = { today: 0, week: 0, month: 0 };
 			let calls = 0;
@@ -1085,8 +1094,9 @@ export async function planUsage(now = new Date()): Promise<PlanUsage[]> {
 					}
 				}
 				if (at >= thirty) {
-					const key = `${localDay(at)} ${row.model}`;
-					const entry = daily.get(key) ?? { day: localDay(at), model: row.model, tokens: 0 };
+					const day = localDay(at);
+					const key = `${day} ${row.model}`;
+					const entry = daily.get(key) ?? { day, model: row.model, tokens: 0 };
 					entry.tokens += total;
 					daily.set(key, entry);
 				}

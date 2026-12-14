@@ -196,20 +196,16 @@ export async function unsettledTasks(file = path.join(config.dataDir, 'flue.db')
 
 const PRIME_AT_ONCE = 4;
 
-/** Startup waits only for the tasks the runtime resumes, whose replies reach the agent without a prompt; the rest prime behind it, a few at a time. */
+/** Startup waits only for the tasks the runtime resumes (plus coordinators); settled tasks prime on demand before their next prompt or review. */
 export async function primeAllAgents(file?: string): Promise<void> {
-	const sessions = await listSessionRecords();
-	const resumed = await unsettledTasks(file);
+	const [sessions, resumed] = await Promise.all([listSessionRecords(), unsettledTasks(file)]);
+	await primeAgentSettings().catch(() => undefined);
 	const first = resumed ? sessions.filter((session) => resumed.has(session.id)) : sessions;
 	// Tool lists are read when a message needs them, not for every task at startup.
-	await Promise.all(first.map((session) => primeAgent(session.id, { warm: false }).catch(() => undefined)));
+	for (let at = 0; at < first.length; at += PRIME_AT_ONCE) {
+		await Promise.all(first.slice(at, at + PRIME_AT_ONCE).map((session) => primeAgent(session.id, { warm: false, session }).catch(() => undefined)));
+	}
 	await primeAllCoordinators().catch(() => undefined);
-	const rest = sessions.filter((session) => !first.includes(session));
-	void (async () => {
-		for (let at = 0; at < rest.length; at += PRIME_AT_ONCE) {
-			await Promise.all(rest.slice(at, at + PRIME_AT_ONCE).map((session) => primeAgent(session.id, { warm: false }).catch(() => undefined)));
-		}
-	})();
 }
 
 export type DeliveredImage = { type: 'image'; data: string; mimeType: string; filename?: string };
