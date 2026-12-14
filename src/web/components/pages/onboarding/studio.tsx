@@ -51,7 +51,7 @@ function GoalPicker({ value, onPick }: { value: Goal | null; onPick: (goal: Goal
 						<span className="text-body leading-5 text-pretty text-(--text-2) @4xl/studio:text-body-lg">{tracks[goal].detail}</span>
 					</span>
 					<span className={cn('absolute top-4 right-4 grid size-5 place-items-center rounded-full border', value === goal ? 'border-(--accent-hover) bg-(--accent) text-(--accent-fg)' : 'border-(--line-control) bg-(--bg-panel)')}>
-						{value === goal && <Icon icon={Check} size={13} />}
+						{value === goal && <Icon icon={Check} size="sm" />}
 					</span>
 				</label>
 			))}
@@ -66,7 +66,7 @@ function GoalPreview({ goal, onEdit }: { goal: Goal; onEdit: () => void }) {
 			<div className="min-w-0 flex-1">
 				<h2 className="text-h3 leading-6 font-semibold tracking-tight @3xl/studio:text-h2">{tracks[goal].title}</h2>
 				<div className="mt-1 flex items-center gap-1.5 text-small text-(--text-2) @3xl/studio:mt-6 @3xl/studio:justify-center @3xl/studio:border-t @3xl/studio:border-(--line-strong) @3xl/studio:pt-6">
-					<Icon icon={Sparkles} size={13} />Your first prompt
+					<Icon icon={Sparkles} size="sm" />Your first prompt
 				</div>
 				<p className="mt-1 text-small leading-5 text-balance @3xl/studio:mt-2 @3xl/studio:text-body-lg">{tracks[goal].prompt}</p>
 			</div>
@@ -98,7 +98,7 @@ function Review({ setup, go }: { setup: SetupView; go: (step: Step) => void }) {
 					<button key={step} type="button" onClick={() => go(step)} className="flex w-full items-center gap-3 p-4 text-left text-body outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)">
 						<span className="shrink-0 text-(--text-2)">{label}</span>
 						<span className="line-clamp-2 min-w-0 flex-1 text-right wrap-anywhere" title={value}>{value}</span>
-						<Icon icon={Pencil} size={13} className="text-(--text-3)" />
+						<Icon icon={Pencil} size="sm" className="text-(--text-3)" />
 					</button>
 				))}
 			</Card>

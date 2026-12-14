@@ -26,7 +26,7 @@ function Choice({ name, description, suggested, mark, onOpen, children }: {
 			<div className="min-w-0 flex-1">
 				<button type="button" onClick={onOpen} className="flex max-w-full items-center gap-1 text-body font-medium outline-none after:absolute after:inset-0 after:rounded-card focus-visible:after:shadow-(--focus-inset)">
 					<span className="truncate" title={name}>{name}</span>
-					{suggested && <><Icon icon={Sparkles} size={13} className="text-(--accent-text)" /><span className="sr-only"> (suggested)</span></>}
+					{suggested && <><Icon icon={Sparkles} size="sm" className="text-(--accent-text)" /><span className="sr-only"> (suggested)</span></>}
 				</button>
 				<p className="mt-0.5 line-clamp-2 text-small leading-4 text-(--text-2) wrap-anywhere" title={description}>{description}</p>
 			</div>
@@ -38,8 +38,8 @@ function Choice({ name, description, suggested, mark, onOpen, children }: {
 function Browse({ kind, suggested }: { kind: 'skills' | 'connectors'; suggested: boolean }) {
 	return (
 		<div className="flex flex-wrap items-center justify-between gap-2">
-			{suggested && <span className="inline-flex items-center gap-1.5 text-small text-(--accent-text)"><Icon icon={Sparkles} size={13} />Suggested for your goal</span>}
-			<Btn variant="ghost" size="sm" className="ml-auto" onClick={() => openSettings(`/settings/${kind}?tab=discover`)}>Browse all {kind} <Icon icon={ArrowUpRight} size={13} /></Btn>
+			{suggested && <span className="inline-flex items-center gap-1.5 text-small text-(--accent-text)"><Icon icon={Sparkles} size="sm" />Suggested for your goal</span>}
+			<Btn variant="ghost" size="sm" className="ml-auto" onClick={() => openSettings(`/settings/${kind}?tab=discover`)}>Browse all {kind} <Icon icon={ArrowUpRight} size="sm" /></Btn>
 		</div>
 	);
 }
@@ -61,7 +61,7 @@ export function ConnectorStep({ goal }: { goal: Goal | null }) {
 						if (!app) return null;
 						const { item, name, open, mark, tagline } = app;
 						return (
-							<Choice key={id} name={name} suggested={suggested.includes(id)} description={tagline} mark={<MarkTile mark={mark} size={32} />}
+							<Choice key={id} name={name} suggested={suggested.includes(id)} description={tagline} mark={<MarkTile mark={mark} size="lg" />}
 								onOpen={() => openSettings(`/settings/connectors/view?${new URLSearchParams(open)}`)}>
 								{!item ? <span aria-hidden className="pointer-events-none text-small text-(--text-2)">Connect</span> : item.state === 'needs-sign-in' ? <StateBadge state={item.state} /> : (
 									<div className="relative flex max-w-1/2 items-center gap-1 wrap-anywhere"><OnSwitch item={item} /></div>

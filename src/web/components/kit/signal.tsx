@@ -10,8 +10,8 @@ type Variant = 'primary' | 'inverse' | 'secondary' | 'ghost' | 'danger' | 'dange
 
 const ICON_SIZE: Record<Size, number> = { xs: 12, sm: 13, md: 14, lg: 16 };
 
-export function Icon({ icon: Glyph, size = 14, className, style }: { icon: IconComponent; size?: number; className?: string; style?: CSSProperties }) {
-	return <Glyph aria-hidden size={size} className={cn('shrink-0', className)} style={style} />;
+export function Icon({ icon: Glyph, size = 'md', className, style }: { icon: IconComponent; size?: number | Size; className?: string; style?: CSSProperties }) {
+	return <Glyph aria-hidden size={typeof size === 'number' ? size : ICON_SIZE[size]} className={cn('shrink-0', className)} style={style} />;
 }
 
 export function Btn({
