@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { mkdirSync } from 'node:fs';
-import { patchFlue, patchFlueEach } from '../scripts/patch-flue.ts';
+import { patchFlue, patchFlueEach, patchPiAi, patchPiAiEach } from '../scripts/patch-flue.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-patch-flue-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -194,13 +194,33 @@ test('applied to the installed runtime, the summary with no compaction model is 
 	assert.equal(reasoningOf(summary, summaryModelOf(store, { model: 'openrouter/fast' }, own)), 'high');
 });
 
-test('flue.db waits for a busy lock instead of failing at once', async () => {
+test('flue.db waits for a busy lock instead of failing at once and sets synchronous=NORMAL under WAL', async () => {
 	const dist = runtime('busy', `${BROKEN}\n${TASK}`);
 	assert.equal((await patchFlueEach(dist))['waiting on a busy database'], 'patched');
 	const patched = readFileSync(new URL('node/index.mjs', dist), 'utf8');
-	assert.match(patched, /PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;/);
+	assert.match(patched, /PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;/);
 	assert.equal((await patchFlueEach(dist))['waiting on a busy database'], 'already');
 	assert.equal(readFileSync(new URL('node/index.mjs', dist), 'utf8'), patched, 'patching twice changes nothing');
+
+	// Upgrading from an earlier busy_timeout-only install adds synchronous=NORMAL cleanly.
+	const earlier = runtime(
+		'busy-earlier',
+		`${BROKEN}\n${TASK}`,
+		OPEN.replace('db.exec("PRAGMA journal_mode=WAL");', 'db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;");'),
+	);
+	assert.equal((await patchFlueEach(earlier))['waiting on a busy database'], 'patched');
+	assert.equal(readFileSync(new URL('node/index.mjs', earlier), 'utf8'), patched);
+
+	// Executing the patched openDatabase actually configures NORMAL synchronous mode and 5000ms busy timeout.
+	const opener = new Function('DatabaseSync', `${patched.replace('if (path !== ":memory:")', 'if (path !== ":memory:")')} return (p) => { const fn = openDatabase.toString().replace(/\\n\\}$/, "\\nreturn db;\\n}"); return new Function("DatabaseSync", fn + "; return openDatabase;")(DatabaseSync)(p); };`);
+	const dbFile = path.join(dir, 'pragma-check.db');
+	const opened = opener(DatabaseSync)(dbFile) as DatabaseSync;
+	try {
+		assert.equal((opened.prepare('PRAGMA synchronous').get() as { synchronous: number }).synchronous, 1);
+		assert.equal((opened.prepare('PRAGMA busy_timeout').get() as { timeout: number }).timeout, 5000);
+	} finally {
+		opened.close();
+	}
 });
 
 const LOCK_FIRST = 'writes that take the lock as they begin';
@@ -292,6 +312,62 @@ test('streamed deltas flush at 100ms while keeping fold checkpoint cadence indep
 	assert.equal(nonDeltaCheckpoints, 1, '64 non-delta batches keep the original checkpoint threshold');
 });
 
+test('pi-ai toolcall_delta patches defer parseStreamingJson cleanly across fixtures and installed adapters', async () => {
+	const piDist = path.join(dir, 'pi-ai-fixture');
+	const apiDir = path.join(piDist, 'api');
+	mkdirSync(apiDir, { recursive: true });
+	writeFileSync(
+		path.join(apiDir, 'anthropic-messages.js'),
+		`if (event.delta.type === "input_json_delta") {\n                            block.partialJson += event.delta.partial_json;\n                            block.arguments = parseStreamingJson(block.partialJson);\n}\nblock.arguments = parseStreamingJson(block.partialJson);`,
+	);
+	writeFileSync(
+		path.join(apiDir, 'openai-completions.js'),
+		`block.partialArgs = (block.partialArgs ?? "") + toolCall.function.arguments;\n                                block.arguments = parseStreamingJson(block.partialArgs);\nblock.arguments = parseStreamingJson(block.partialArgs);`,
+	);
+	writeFileSync(
+		path.join(apiDir, 'openai-responses-shared.js'),
+		`if (event.type === "response.function_call_arguments.delta") {\n            slot.block.partialJson += event.delta;\n            slot.block.arguments = parseStreamingJson(slot.block.partialJson);\n}\nslot.block.arguments = parseStreamingJson(slot.block.partialJson);`,
+	);
+	writeFileSync(
+		path.join(apiDir, 'bedrock-converse-stream.js'),
+		`if (delta?.toolUse && block?.type === "toolCall") {\n        block.partialJson = (block.partialJson || "") + (delta.toolUse.input || "");\n        block.arguments = parseStreamingJson(block.partialJson);\n}\nblock.arguments = parseStreamingJson(block.partialJson);`,
+	);
+	writeFileSync(
+		path.join(apiDir, 'mistral-conversations.js'),
+		`toolBlocksByKey.get(key);\n            block.partialArgs = (block.partialArgs || "") + argsDelta;\n            block.arguments = parseStreamingJson(block.partialArgs);\ntoolBlock.arguments = parseStreamingJson(toolBlock.partialArgs);`,
+	);
+	writeFileSync(
+		path.join(apiDir, 'pi-messages.js'),
+		`toolJson.set(event.contentIndex, json);\n                partial.content[event.contentIndex].arguments =\n                    parseStreamingJson(json);\ncase "toolcall_end":\nbreak;`,
+	);
+
+	const distUrl = pathToFileURL(`${piDist}/`);
+	assert.equal(await patchPiAi(distUrl), 'patched');
+	assert.equal(await patchPiAi(distUrl), 'already');
+
+	// Final block-stop / end-of-stream parseStreamingJson calls must stay untouched.
+	assert.equal((readFileSync(path.join(apiDir, 'anthropic-messages.js'), 'utf8').match(/parseStreamingJson\(/g) ?? []).length, 1);
+	assert.equal((readFileSync(path.join(apiDir, 'openai-completions.js'), 'utf8').match(/parseStreamingJson\(/g) ?? []).length, 1);
+	assert.equal((readFileSync(path.join(apiDir, 'openai-responses-shared.js'), 'utf8').match(/parseStreamingJson\(/g) ?? []).length, 1);
+	assert.equal((readFileSync(path.join(apiDir, 'bedrock-converse-stream.js'), 'utf8').match(/parseStreamingJson\(/g) ?? []).length, 1);
+	assert.equal((readFileSync(path.join(apiDir, 'mistral-conversations.js'), 'utf8').match(/parseStreamingJson\(/g) ?? []).length, 1);
+
+	writeFileSync(path.join(apiDir, 'anthropic-messages.js'), 'event.delta.type === "input_json_delta"\n// changed upstream');
+	assert.equal(await patchPiAi(distUrl), 'not-found', 'upstream changes report not-found');
+});
+
+test('applied to a copy of the installed pi-ai package, every adapter matches cleanly without removing block-end parses', async () => {
+	const installedApi = new URL('../node_modules/@earendil-works/pi-ai/dist/api/', import.meta.url);
+	const copy = path.join(dir, 'pi-ai-installed');
+	mkdirSync(path.join(copy, 'api'), { recursive: true });
+	for (const name of readdirSync(installedApi).filter((file) => file.endsWith('.js'))) {
+		writeFileSync(path.join(copy, 'api', name), readFileSync(new URL(name, installedApi)));
+	}
+	const results = await patchPiAiEach(pathToFileURL(`${copy}/`));
+	assert.deepEqual(Object.entries(results).filter(([, result]) => result === 'not-found'), []);
+	assert.equal(Object.keys(results).length, 6);
+});
+
 test('the installed runtime is patched', () => {
 	const dist = new URL('../node_modules/@flue/runtime/dist/', import.meta.url);
 	const sources = readdirSync(dist).filter((name) => name.endsWith('.mjs')).map((name) => readFileSync(new URL(name, dist), 'utf8'));
@@ -304,7 +380,23 @@ test('the installed runtime is patched', () => {
 	assert.ok(sources.some((source) => source.includes('const CANONICAL_FLUSH_DELAY_MS = 100;')));
 	assert.ok(sources.some((source) => source.includes('records.every((r) => r.type === "assistant_text_delta" || r.type === "assistant_reasoning_delta") ? 0.1 : 1')));
 	const node = readFileSync(new URL('node/index.mjs', dist), 'utf8');
-	assert.match(node, /busy_timeout=5000/);
+	assert.match(node, /PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;/);
 	assert.match(node, /db\.exec\("BEGIN IMMEDIATE"\);/);
 	assert.doesNotMatch(node, /db\.exec\("BEGIN"\);/);
+
+	const piApi = new URL('../node_modules/@earendil-works/pi-ai/dist/api/', import.meta.url);
+	const expected: Array<[file: string, marker: string, remainingParses: number]> = [
+		['anthropic-messages.js', '/* parseStreamingJson deferred to content_block_stop */', 1],
+		['openai-completions.js', '/* parseStreamingJson deferred to finishBlock */', 1],
+		['openai-responses-shared.js', '/* parseStreamingJson deferred to function_call_arguments.done */', 2],
+		['bedrock-converse-stream.js', '/* parseStreamingJson deferred to handleContentBlockStop */', 1],
+		['mistral-conversations.js', '/* parseStreamingJson deferred to end of stream */', 1],
+		['pi-messages.js', '/* parseStreamingJson deferred to toolcall_end */', 0],
+	];
+	for (const [file, marker, remainingParses] of expected) {
+		const content = readFileSync(new URL(file, piApi), 'utf8');
+		assert.ok(content.includes(marker), `${file} has deferred parse marker`);
+		const calls = content.split('\n').filter((line) => !line.trimStart().startsWith('import ') && line.includes('parseStreamingJson('));
+		assert.equal(calls.length, remainingParses, `${file} retains exactly ${remainingParses} block-end parseStreamingJson calls`);
+	}
 });
