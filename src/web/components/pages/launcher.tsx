@@ -5,8 +5,11 @@ import { lazy, Suspense, useState } from 'react';
 import { PlanToggle } from '@/components/composer/plan-toggle';
 import { HomeDashboard, homeSummary } from '@/components/pages/home-dashboard';
 import { TopBar } from '@/components/kit/page-frame';
+import { LazyPart } from '@/components/kit/error-boundary';
+import { useOnboarding } from './onboarding/progress';
 
 const SetupCard = lazy(() => import('@/components/pages/setup-card').then((module) => ({ default: module.SetupCard })));
+const Onboarding = lazy(() => import('./onboarding/studio').then((module) => ({ default: module.Studio })));
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
 import { ComposerInput } from '@/components/composer/composer-input';
@@ -14,7 +17,7 @@ import { Mascot, useMascotMood } from '@/components/marks/mascot';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
 import { useGeneralSettings } from '@/components/settings/general-settings';
-import { Btn, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, PickerChip } from '@/components/kit/signal';
+import { Btn, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, PickerChip, Spinner } from '@/components/kit/signal';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import type { ModelChoice } from '@/lib/api/plans';
 import type { Project } from '@/lib/api/projects';
@@ -226,7 +229,7 @@ export function Launcher() {
 	const navigate = useNavigate();
 	const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile, staleTime: Number.POSITIVE_INFINITY });
 	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: SAFETY_NET_MS });
-	// Until a model can answer, the composer gives way to the setup card.
+	const { progress, update } = useOnboarding();
 	const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, staleTime: 60_000 });
 	const needsSetup = setup.data ? !setup.data.canRunTasks : false;
 	const [prompt, setPrompt] = useState('');
@@ -298,9 +301,31 @@ export function Launcher() {
 		});
 	}
 
+	const empty = sessions.data?.sessions.length === 0 && projects.data?.projects.length === 0;
+	const existing = sessions.data?.sessions.length || projects.data?.projects.length;
+	const deciding = !progress && !existing && !needsSetup && (sessions.isPending || projects.isPending || setup.isPending);
+	if (deciding || (progress && progress !== 'done' && setup.isPending)) {
+		return <div className="grid flex-1 place-items-center"><Spinner tone="neutral" /></div>;
+	}
+	if (setup.data && progress !== 'done' && (progress || needsSetup || empty) && !hasContent && !starting) {
+		return (
+			<LazyPart label="Setup" className="m-4">
+				<Onboarding setup={setup.data} progress={progress ?? { step: 'goal', goal: 'build' }} onChange={update}
+					onFinish={(starter) => {
+						update('done');
+						if (starter !== undefined) {
+							pick(NO_REPO);
+							setPrompt(starter);
+						}
+					}} />
+			</LazyPart>
+		);
+	}
+
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
 			<TopBar>
+				{setup.data && (needsSetup || empty) && !hasContent && <Btn variant="ghost" size="sm" onClick={() => update({ step: 'goal', goal: 'build' })}>Guided setup</Btn>}
 				<IconBtn size="sm" variant="ghost" icon={EyeOff} label="Start a chat that keeps nothing" onMouseEnter={warmIncognito} onFocus={warmIncognito} onClick={() => void navigate({ to: '/incognito' })} />
 			</TopBar>
 			<div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-6">

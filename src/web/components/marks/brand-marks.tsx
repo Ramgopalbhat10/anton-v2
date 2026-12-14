@@ -149,15 +149,16 @@ export function useMcpServers(enabled = true): McpServer[] | undefined {
 }
 
 /** A soft grey tile, not white, so a page of them does not glare on the dark canvas. With `label` it is named to a screen reader; without, it is decoration. */
-export function MarkTile({ mark, size = 26, label, className }: { mark: Mark; size?: number; label?: string; className?: string }) {
+export function MarkTile({ mark, size = 26, label, className }: { mark: Mark; size?: number | 'lg'; label?: string; className?: string }) {
 	const Glyph = mark.icon;
+	const edge = size === 'lg' ? 'var(--h-lg)' : size;
 	return (
 		<span
 			{...(label ? { role: 'img', 'aria-label': label, title: label } : { 'aria-hidden': true })}
 			className={cn('inline-flex shrink-0 items-center justify-center rounded-control border border-black/10 text-(--bg-surface)', className)}
-			style={{ width: size, height: size, background: mark.tile ?? 'var(--text)' }}
+			style={{ width: edge, height: edge, background: mark.tile ?? 'var(--text)' }}
 		>
-			<Glyph size={Math.round(size * 0.58)} aria-hidden />
+			{size === 'lg' ? <Glyph className="size-5" aria-hidden /> : <Glyph size={Math.round(size * 0.58)} aria-hidden />}
 		</span>
 	);
 }

@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { lastDays, shortDay } from '@/components/kit/charts';
 import type { UsageView } from '@/lib/api/settings';
@@ -15,6 +16,8 @@ const { api, iPhone } = vi.hoisted(() => {
 	usage: vi.fn(async (): Promise<UsageView> => ({ since: '2026-10-01T00:00:00Z', today: 1.25, month: 3, byRepo: [], byModel: [], daily: [] })),
 	storage: vi.fn(async () => ({ objects: 0, bytes: 0, lastCleanup: null })),
 	projects: vi.fn(async () => ({ projects: [] })),
+	connectors: vi.fn(async () => ({ accounts: [], mailboxes: [], mcpServers: [], composio: { configured: false, keyFromEnv: false, accounts: [] } })),
+	subscriptions: vi.fn(async () => ({ subscriptions: [] })),
 	secrets: vi.fn(async () => ({ shared: ['NPM_TOKEN'], repos: [{ projectId: 'p1', repo: 'acme/web', names: ['API_KEY', 'DB_URL'] }] })),
 	push: vi.fn(async () => ({ publicKey: 'BKey', finished: false, devices: [iPhone] })),
 	savePushOptions: vi.fn(async (options: { finished: boolean }) => ({ publicKey: 'BKey', finished: options.finished, devices: [iPhone] })),
@@ -25,6 +28,7 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/
 
 const { SectionPage, SettingsLayout } = await import('@/components/settings/layout');
 const { SettingsModal } = await import('@/components/settings/modal');
+const { Studio } = await import('@/components/pages/onboarding/studio');
 const { SettingsOverview } = await import('@/components/settings/overview');
 const { closeSettings, openSettings } = await import('@/lib/settings-modal');
 
@@ -47,10 +51,15 @@ function open(path: string) {
 	);
 }
 
-function openModal() {
+function StudioConnectors() {
+	const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup });
+	return setup.data && <Studio setup={setup.data} progress={{ step: 'connectors', goal: 'design' }} onChange={vi.fn()} onFinish={vi.fn()} />;
+}
+
+function openModal(fromStudio = false) {
 	closeSettings();
-	openSettings();
-	const root = createRootRoute({ component: () => <SettingsModal /> });
+	if (!fromStudio) openSettings();
+	const root = createRootRoute({ component: () => <>{fromStudio && <StudioConnectors />}<SettingsModal /></> });
 	const tree = root.addChildren([createRoute({ getParentRoute: () => root, path: '/', component: () => null })]);
 	const router = createRouter({ routeTree: tree, history: createMemoryHistory({ initialEntries: ['/'] }) });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -59,9 +68,36 @@ function openModal() {
 			<RouterProvider router={router} />
 		</QueryClientProvider>,
 	);
+	return client;
+}
+
+async function openFigma() {
+	const client = openModal(true);
+	const figma = await screen.findByRole('button', { name: 'Figma (suggested)' });
+	figma.focus();
+	await userEvent.keyboard('{Enter}');
+	const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+	await within(dialog).findByRole('heading', { name: 'Figma' });
+	return { figma, client };
 }
 
 describe('Settings', () => {
+	it('returns keyboard focus to the Studio connector after closing its settings detail', async () => {
+		const { figma } = await openFigma();
+		await userEvent.keyboard('{Escape}');
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement === figma).toBe(true));
+	});
+
+	it('returns to the current Studio heading if a provider disconnect removes the opener', async () => {
+		const { figma, client } = await openFigma();
+		act(() => { client.setQueryData(['setup'], { slots: [], plans: [], canRunTasks: false }); });
+		await waitFor(() => expect(figma.isConnected).toBe(false));
+		await userEvent.click(screen.getByRole('button', { name: 'Close settings' }));
+		const heading = await screen.findByRole('heading', { name: 'Choose a model provider' });
+		await waitFor(() => expect(document.activeElement === heading).toBe(true));
+	});
+
 	it('expands the settings card width from its header, then shrinks it back', async () => {
 		openModal();
 		const dialog = await screen.findByRole('dialog', { name: 'Settings' });

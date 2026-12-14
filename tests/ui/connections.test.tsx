@@ -3,6 +3,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { SetupField, SetupSlot } from '@/lib/api/settings';
+import { renderWithQueries } from './render';
 
 const field = (env: string, label: string, extra: Partial<SetupField> = {}): SetupField => ({ env, label, secret: false, optional: false, fallback: null, source: null, value: null, hint: null, ...extra });
 const slot = (id: string, name: string, required: boolean, provider: string | null, options: SetupSlot['options'], extra: Partial<SetupSlot> = {}): SetupSlot => ({
@@ -31,6 +32,7 @@ function freshSlots(): SetupSlot[] {
 const { api } = vi.hoisted(() => ({
 	api: {
 		setup: vi.fn(),
+		subscriptions: vi.fn(async () => ({ subscriptions: [] })),
 		connections: vi.fn(),
 		testSetup: vi.fn(async () => ({ detail: 'OpenRouter accepted the key.' })),
 		saveSetup: vi.fn(async () => ({ detail: 'OpenRouter accepted the key.', restart: false })),
@@ -40,6 +42,7 @@ const { api } = vi.hoisted(() => ({
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 
 const { ConnectionsPage } = await import('@/components/settings/connections');
+const { ModelStep } = await import('@/components/pages/onboarding/model');
 
 function open() {
 	const root = createRootRoute({ component: Outlet });
@@ -57,6 +60,22 @@ function open() {
 }
 
 describe('Connections as the setup', () => {
+	it('keeps each API key label attached to its own input when Connections opens over Studio', async () => {
+		const setup = { slots: freshSlots(), plans: [], canRunTasks: false };
+		api.setup.mockResolvedValue(setup);
+		api.connections.mockResolvedValue({ connections: [] });
+		const studio = renderWithQueries(<ModelStep setup={setup} />);
+		fireEvent.click(screen.getByRole('radio', { name: 'API gateway' }));
+		open();
+		const settings = await screen.findByRole('region', { name: 'Models' });
+		for (const form of [studio.container, settings]) {
+			const label = within(form).getByText('API key') as HTMLLabelElement;
+			const input = form.querySelector('input[type="password"]') as HTMLInputElement;
+			expect(label.control === input).toBe(true);
+			expect(input.labels?.length).toBe(1);
+		}
+	});
+
 	it('opens on the first needed slot, and saves a key only after it passes its test', async () => {
 		api.setup.mockResolvedValue({ slots: freshSlots(), plans: [], canRunTasks: false });
 		api.connections.mockResolvedValue({

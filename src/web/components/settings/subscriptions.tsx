@@ -265,6 +265,15 @@ function PlanTab({ subscription, on, onSelect }: { subscription: Subscription; o
 	);
 }
 
+export function SubscriptionPlan({ subscription }: { subscription: Subscription }) {
+	switch (subscription.kind) {
+		case 'runtime': return <RuntimePlan subscription={subscription} />;
+		case 'key': return <KeyPlan subscription={subscription} />;
+		case 'gateway': return <GatewayPlan subscription={subscription} />;
+		default: return <Plan subscription={subscription} />;
+	}
+}
+
 export function SubscriptionsPage() {
 	const view = useQuery({ queryKey: ['subscriptions'], queryFn: api.subscriptions });
 	const [picked, setPicked] = useState<string | null>(null);
@@ -290,15 +299,7 @@ export function SubscriptionsPage() {
 						))}
 					</Tabs>
 					<div role="tabpanel" id={`plan-panel-${current.id}`} aria-labelledby={`plan-tab-${current.id}`}>
-						{current.kind === 'runtime' ? (
-								<RuntimePlan key={current.id} subscription={current} />
-							) : current.kind === 'key' ? (
-								<KeyPlan key={current.id} subscription={current} />
-							) : current.kind === 'gateway' ? (
-								<GatewayPlan key={current.id} subscription={current} />
-							) : (
-								<Plan key={current.id} subscription={current} />
-							)}
+						<SubscriptionPlan key={current.id} subscription={current} />
 					</div>
 				</div>
 			) : null}

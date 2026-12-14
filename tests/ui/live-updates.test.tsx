@@ -123,6 +123,10 @@ describe('changing pages while the event stream is up', () => {
 		expect(rowsFor({ kind: 'task', id: 't', what: 'meta' })).toEqual(['t']);
 	});
 
+	it('refreshes the first-run provider gate on subscription sign-in and disconnect', () => {
+		expect(staleFor({ kind: 'subscriptions' })).toContainEqual(['setup']);
+	});
+
 	it('keeps only reads that some server event marks stale', () => {
 		const marked = new Set(kinds.flatMap((change) => staleFor(change).map((key) => String(key[0]))));
 		for (const key of LIVE_KEYS) expect(marked, key).toContain(key);

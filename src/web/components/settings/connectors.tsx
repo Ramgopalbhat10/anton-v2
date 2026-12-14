@@ -37,7 +37,7 @@ function categoryFor(entry: CatalogEntry | undefined, item?: ConnectorItem) {
 	}
 }
 
-function useMarketApps(view: ConnectorsView | undefined, hits: ComposioToolkitHit[]) {
+export function useMarketApps(view: ConnectorsView | undefined, hits: ComposioToolkitHit[] = []) {
 	const brands = useBrands();
 	function app(entry?: CatalogEntry, item?: ConnectorItem): MarketApp {
 		const account = item?.kind === 'composio' ? item.account : undefined;

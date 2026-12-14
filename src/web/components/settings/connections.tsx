@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import type { IconComponent } from '@/lib/icons';
 import { ArrowRight, Box, Brain, ChevronDown, CircleAlert, Cloud, Database, ExternalLink, Globe, GitBranch, HardDrive, Info, KeyRound, Link, Lock, Monitor, RotateCw, Search, Split, TriangleAlert, X } from '@/lib/icons';
 import { Card, CardFooter, CardSection, Figure, type Part, Segmented, SegmentedItem, SplitBar, Status, type Tone } from '@/components/kit/instrument';
@@ -103,7 +103,7 @@ type Draft = { provider: string; values: Record<string, string>; open: Record<st
 
 function FieldInput({ field, draft, onChange, onOpen }: { field: SetupField; draft: Draft; onChange: (value: string) => void; onOpen: () => void }) {
 	const look = FIELDS[field.env] ?? {};
-	const id = `setup-${field.env}`;
+	const id = useId();
 	const typed = draft.values[field.env] ?? '';
 	const locked = !draft.open[field.env] && (field.source === 'environment' || (field.source === 'saved' && field.secret));
 	const help =
@@ -169,18 +169,19 @@ const OPTION_NOTES: Record<string, string> = {
 	'database:turso': 'The database is read before anything else, so this is kept in data/anton.env on the server. Tasks so far stay in the SQLite file; the hosted database starts empty.',
 };
 
-function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string | null; plans: string[] }) {
+export function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string | null; plans?: string[] }) {
 	const queryClient = useQueryClient();
 	const [draft, setDraft] = useState<Draft>(() => ({ provider: slot.provider ?? slot.options[0].id, values: {}, open: {} }));
-	const [passed, setPassed] = useState<string | null>(null);
 	const option: SetupOption = slot.options.find((candidate) => candidate.id === draft.provider) ?? slot.options[0];
 	const input = () => ({ provider: option.id, values: Object.fromEntries(Object.entries(draft.values).filter(([env, value]) => value.trim() && option.fields.some((field) => field.env === env))) });
-	const test = useMutation({ mutationFn: () => api.testSetup(slot.id, input()), onSuccess: (result) => setPassed(result.detail), onError: () => setPassed(null) });
+	const test = useMutation({ mutationFn: () => api.testSetup(slot.id, input()) });
+	const passed = test.data?.detail;
 	const save = useMutation({
 		mutationFn: () => api.saveSetup(slot.id, input()),
 		onSuccess: () => {
 			setDraft((current) => ({ ...current, values: {}, open: {} }));
-			setPassed(null);
+			test.reset();
+			if (slot.id === 'models') void queryClient.invalidateQueries({ queryKey: ['models'] });
 			void queryClient.invalidateQueries({ queryKey: ['setup'] });
 			void queryClient.invalidateQueries({ queryKey: ['connections'] });
 		},
@@ -195,7 +196,6 @@ function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string |
 	});
 	const change = (next: Partial<Draft>) => {
 		setDraft((current) => ({ ...current, ...next }));
-		setPassed(null);
 		test.reset();
 		save.reset();
 	};
@@ -220,7 +220,7 @@ function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string |
 			{slot.options.length > 1 ? (
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-(--line) py-3">
 					<div className="flex min-w-0 flex-1 basis-[200px] flex-col gap-0.5">
-						<div id={`setup-pick-${slot.id}`} className="text-body font-medium">
+					<div className="text-body font-medium">
 							Provider
 						</div>
 						<div className="text-small leading-[18px] text-(--text-3)">{look?.help}</div>
@@ -235,7 +235,7 @@ function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: string |
 					</Segmented>
 				</div>
 			) : null}
-			{slot.id === 'models' ? (
+			{slot.id === 'models' && plans ? (
 				<p className="m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-3 text-small text-(--text-3)">
 					Or a plan you already pay for:
 					{planNames.map((name) => (

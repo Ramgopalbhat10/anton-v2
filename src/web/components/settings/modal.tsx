@@ -1,5 +1,5 @@
 import { Dialog } from 'radix-ui';
-import { lazy, useState } from 'react';
+import { lazy, useRef, useState } from 'react';
 import { LazyPart } from '@/components/kit/error-boundary';
 import { FloatingLayerContainer } from '@/components/kit/signal';
 import { closeSettings, useSettingsExpanded, useSettingsHref } from '@/lib/settings-modal';
@@ -11,6 +11,7 @@ export function SettingsModal() {
 	const href = useSettingsHref();
 	const expanded = useSettingsExpanded();
 	const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
+	const returnFocus = useRef<{ opener: HTMLElement; scope: HTMLElement } | null>(null);
 	return (
 		<Dialog.Root open={href !== null} onOpenChange={(open) => (open ? undefined : closeSettings())}>
 			<Dialog.Portal>
@@ -18,6 +19,20 @@ export function SettingsModal() {
 				<Dialog.Content
 					ref={setDialog}
 					aria-describedby={undefined}
+					// Programmatic opens have no Dialog.Trigger for Radix to focus on close.
+					onOpenAutoFocus={() => {
+						const opener = document.activeElement;
+						const scope = opener?.closest<HTMLElement>('[data-settings-focus-scope]');
+						returnFocus.current = scope && opener instanceof HTMLElement ? { opener, scope } : null;
+					}}
+					onCloseAutoFocus={(event) => {
+						const target = returnFocus.current;
+						returnFocus.current = null;
+						if (!target?.scope.isConnected || document.activeElement !== document.body) return;
+						event.preventDefault();
+						target.opener.focus({ preventScroll: true });
+						if (document.activeElement !== target.opener) target.scope.querySelector('h1')?.focus();
+					}}
 					className={cn(
 						'settings-card fixed inset-0 z-50 flex flex-col overflow-hidden outline-none md:m-auto md:h-[min(820px,calc(100dvh-64px))]',
 						expanded ? 'md:w-[calc(100vw-32px)]' : 'md:w-[min(1180px,calc(100vw-64px))]',
