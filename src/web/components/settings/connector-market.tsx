@@ -108,11 +108,11 @@ export function Featured({ apps }: { apps: MarketApp[] }) {
 export function ConnectorRow({ app }: { app: MarketApp }) {
 	const { item, mark, name, tagline, open } = app;
 	return (
-		<div className="relative flex min-h-16 min-w-0 items-center gap-3 border-b border-(--line) py-2.5 last:border-b-0">
+		<div className="relative -mx-2 flex min-h-16 min-w-0 items-center gap-3 px-2 py-2.5">
 			<MarkTile mark={mark} size={32} />
 			<div className="min-w-0 flex-1">
 				<Link to="/settings/connectors/view" search={open}
-					className="block truncate text-body font-medium outline-none after:absolute after:-inset-x-1.5 after:inset-y-px after:rounded-control hover:after:bg-(--bg-hover) focus-visible:after:shadow-(--focus)">
+					className="block truncate text-body font-medium outline-none after:absolute after:inset-x-0 after:inset-y-px after:rounded-control hover:after:bg-(--bg-hover) focus-visible:after:shadow-(--focus)">
 					{name}
 				</Link>
 				<p className="truncate text-small text-(--text-3)" title={tagline}>{tagline}</p>
@@ -133,7 +133,7 @@ export function MarketSection({ title, apps }: { title: string; apps: MarketApp[
 	return (
 		<section aria-label={title}>
 			<h2 className="mb-1.5 text-body-lg font-semibold">{title}</h2>
-			<div className="grid grid-cols-1 gap-x-7 @xl/settings:grid-cols-2">
+			<div className="grid grid-cols-1 gap-x-7 gap-y-1 @xl/settings:grid-cols-2">
 				{apps.map((app) => <ConnectorRow key={app.key} app={app} />)}
 			</div>
 		</section>

@@ -65,7 +65,7 @@ function Collection({ collection, apps }: { collection: typeof collections[numbe
 						<h3 className="mt-4 mb-1 text-body font-semibold">Try this task</h3>
 						<Dialog.Description className="select-text text-body leading-5 text-(--text-2)">{prompt}</Dialog.Description>
 						<h3 className="mt-4 text-body font-semibold">Connect individually</h3>
-						<div>{apps.map((app) => <ConnectorRow key={app.key} app={app} />)}</div>
+						<div className="flex flex-col gap-0.5">{apps.map((app) => <ConnectorRow key={app.key} app={app} />)}</div>
 						{copy === 'failed' && <p role="alert" className="text-small text-(--bad)">Couldn’t copy. Select the prompt above and copy it manually.</p>}
 						<div className="mt-4 flex justify-end gap-2">
 							<Btn icon={copy === 'copied' ? Check : Copy} onClick={() => void copyPrompt()} aria-live="polite">{copy === 'copied' ? 'Copied' : 'Copy prompt'}</Btn>

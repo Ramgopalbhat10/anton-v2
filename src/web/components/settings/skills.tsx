@@ -65,7 +65,7 @@ export function displayName(name: string) {
 }
 
 function Grid({ children }: { children: ReactNode }) {
-	return <div className="grid grid-cols-1 gap-x-7 @xl/settings:grid-cols-2">{children}</div>;
+	return <div className="grid grid-cols-1 gap-x-7 gap-y-1 @xl/settings:grid-cols-2">{children}</div>;
 }
 
 function Source({ plugin }: { plugin: Plugin }) {
@@ -137,7 +137,7 @@ function InstalledRow({ plugin, needle }: { plugin: Plugin; needle: string }) {
 	const open: ViewSearch = { plugin: plugin.id, command: single ? undefined : skill?.name };
 	const inactive = !plugin.enabled ? 'This plugin is off' : !skill?.active ? 'An earlier plugin supplies this skill' : undefined;
 	return (
-		<article className="relative flex min-h-16 min-w-0 items-center gap-2.5 border-b border-(--line) py-2 last:border-b-0 @xl/settings:gap-4">
+		<article className="relative -mx-2 flex min-h-16 min-w-0 items-center gap-2.5 px-2 py-2 @xl/settings:gap-4">
 			<SkillTile art={skillArt(plugin)} />
 			<div className="min-w-0 flex-1">
 				<Link to="/settings/skills/view" search={open} aria-label={plugin.name} title={plugin.name} className={rowLink}>{displayName(plugin.name)}</Link>
@@ -218,7 +218,7 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 					</EmptyState>
 				)}
 				{packs.length > 0 && rows.length > 0 && <h2 className="mt-6 mb-1 flex items-center gap-2 text-body-lg font-semibold @sm/settings:text-h3">Individual skills<Count>{rows.length}</Count></h2>}
-				{rows.map((plugin) => <InstalledRow key={plugin.id} plugin={plugin} needle={needle} />)}
+				{rows.length > 0 && <div className="flex flex-col gap-0.5">{rows.map((plugin) => <InstalledRow key={plugin.id} plugin={plugin} needle={needle} />)}</div>}
 			</section>
 			<Note info="Type / and a skill’s name in a task to ask for it. If two enabled plugins provide the same skill, the earlier installation takes precedence. Sorting here only changes the display.">
 				A repository’s own <code>.agents/skills</code> and <code>.claude/skills</code> come first.
@@ -262,7 +262,7 @@ function CatalogCard({ item, marketplace, featured = false }: {
 		</article>
 	);
 	return (
-		<article className="relative flex min-h-18 min-w-0 items-center gap-3 border-b border-(--line) py-3">
+		<article className="relative -mx-2 flex min-h-18 min-w-0 items-center gap-3 px-2 py-3">
 			<SkillTile art={art} />
 			<div className="min-w-0 flex-1">
 				{link}
@@ -472,7 +472,7 @@ function Discover({ marketplaces, query }: { marketplaces: string[]; query: stri
 				{featured.length > 0 && (
 					<section aria-label="Featured packs" className="my-2 flex flex-col gap-3">
 						<h2 className="text-h3 font-semibold">Featured packs</h2>
-						<div data-noscrollbar className="grid snap-x snap-mandatory auto-cols-[88%] grid-flow-col gap-3 overflow-x-auto @sm/settings:auto-cols-[46%] @3xl/settings:grid-flow-row @3xl/settings:grid-cols-3 @3xl/settings:overflow-visible">
+						<div data-noscrollbar className="grid snap-x snap-mandatory auto-cols-[88%] grid-flow-col gap-3 overflow-x-auto @sm/settings:auto-cols-[46%] @xl/settings:grid-flow-row @xl/settings:grid-cols-2 @xl/settings:overflow-visible">
 							{featured.map(({ item, marketplace }) => <CatalogCard key={`${marketplace}:${item.name}`} item={item} marketplace={marketplace} featured />)}
 						</div>
 					</section>
