@@ -426,6 +426,15 @@ describe('Settings › Connectors', () => {
 		expect(await screen.findByText('Custom Authorization header')).toBeTruthy();
 		expect(screen.queryByText('The server no longer accepts the sign-in. Sign in again.')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+	});
+
+	it('still offers sign-out for a server whose OAuth sign-in needs renewing', async () => {
+		const expired = { ...linear, signIn: { ...NO_SIGN_IN, state: 'needed' as const, problem: 'The server no longer accepts the sign-in. Sign in again.' } };
+		api.mcpServerTools.mockResolvedValue({ tools: [] });
+		open({ accounts: [], mailboxes: [], mcpServers: [expired] }, '/settings/connectors/view?c=mcp:linear');
+		expect(await screen.findByRole('button', { name: 'Sign in again' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
 	});
 
 	it('draws each server as the product its address belongs to, else as an MCP server', async () => {

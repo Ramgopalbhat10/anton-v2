@@ -473,8 +473,15 @@ export function ServerDetail({ server, search }: { server: McpServer; search: Op
 					>
 						<Switch checked={server.codeMode !== false} disabled={codeMode.isPending} onChange={(on) => codeMode.mutate(on)} label={<span className="sr-only">Scripts can call it</span>} />
 					</SettingRow>
-					{signedIn ? (
-						<SettingRow title="Sign-in" help="Anton keeps and renews it; it never reaches a sandbox or the model.">
+					{server.signIn.state !== 'none' ? (
+						<SettingRow
+							title="Sign-in"
+							help={
+								signedIn
+									? 'Anton keeps and renews it; it never reaches a sandbox or the model.'
+									: 'An OAuth sign-in is still stored. Sign out to clear it.'
+							}
+						>
 							<SignOut name={server.name} />
 						</SettingRow>
 					) : null}
