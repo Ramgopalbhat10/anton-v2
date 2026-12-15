@@ -1,4 +1,4 @@
-import type { AgentSpan, ModelSpan, ToolSpan, Trace, TraceSpan } from '../../core/trace';
+import { type AgentSpan, type ModelSpan, reusable, type ToolSpan, type Trace, type TraceSpan } from '../../core/trace';
 
 /** Each conversation's hue: the agent's is Anton's blue, subagents take the next data hues in the order they started. */
 const LANE_HUES = ['var(--data-1)', 'var(--data-2)', 'var(--data-3)', 'var(--data-5)', 'var(--data-4)', 'var(--data-6)'];
@@ -106,6 +106,8 @@ export type TraceStats = {
 	cacheWrite: number;
 	/** The share of all input read from the cache. */
 	hit: number;
+	/** Of what each call's previous call had sent, the share read back; null with no call after another. */
+	reuse: number | null;
 	modelCalls: number;
 	toolCalls: number;
 	agents: number;
@@ -123,6 +125,13 @@ export function traceStats(trace: Trace, lane?: string): TraceStats {
 	const cacheRead = sum((span) => span.usage?.cacheRead ?? 0);
 	const cacheWrite = sum((span) => span.usage?.cacheWrite ?? 0);
 	const timed = spans.filter((span) => span.kind === 'model' || span.kind === 'tool');
+	let reusableTokens = 0;
+	let readBack = 0;
+	for (const span of models) {
+		const most = reusable(span, previousCall(trace, span));
+		reusableTokens += most;
+		readBack += Math.min(span.usage?.cacheRead ?? 0, most);
+	}
 	const slowest = timed.length > 2 ? timed.reduce((best, span) => (span.durationMs > best.durationMs ? span : best)) : null;
 	const end = spans.reduce((latest, span) => Math.max(latest, span.start + span.durationMs), 0);
 	const begin = spans.reduce((earliest, span) => Math.min(earliest, span.start), end);
@@ -134,6 +143,7 @@ export function traceStats(trace: Trace, lane?: string): TraceStats {
 		cacheRead,
 		cacheWrite,
 		hit: input + cacheRead + cacheWrite ? cacheRead / (input + cacheRead + cacheWrite) : 0,
+		reuse: reusableTokens ? readBack / reusableTokens : null,
 		modelCalls: models.length,
 		toolCalls: spans.filter((span) => span.kind === 'tool').length,
 		agents: spans.filter((span) => span.kind === 'agent').length,

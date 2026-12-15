@@ -182,6 +182,7 @@ function ModelDetail({ span, trace, names, onSelect }: { span: ModelSpan; trace:
 					format={(part) => tokens(part.value)}
 					parts={TRACE_PARTS.filter((part) => span.parts[part] > 0).map((part) => ({ key: part, label: PART_LABELS[part], value: span.parts[part], color: PART_COLORS[part] }))}
 				/>
+				<p className="m-0 text-micro leading-[16px] text-pretty text-(--text-4)">The total is the provider's count. The split is estimated from each part's length.</p>
 				<div className="flex flex-col">
 					<Fold label="System prompt" hint={prompt ? `${prompt.length.toLocaleString()} chars${previous && previous.prompt !== span.prompt ? ' · changed' : ''}` : undefined}>
 						<Pre text={prompt} tall />

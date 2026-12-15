@@ -40,7 +40,7 @@ test('a trace keeps each call, what it added to the context, its tools and its s
 	record({ ...base, type: 'tool', toolName: 'task', toolCallId: 'c2', isError: false, durationMs: 620, result: 'tests/login.test.ts', timestamp: at(1920) });
 	const second = [...first, { role: 'assistant', content: [{ type: 'text', text: 'Looking.' }] }, { role: 'toolResult', toolName: 'read', content: [{ type: 'text', text: 'export const a = 1;' }] }];
 	record({ ...base, type: 'turn_request', turnId: 't2', purpose: 'agent', request: request(second), timestamp: at(1930) });
-	record({ ...base, type: 'turn', turnId: 't2', purpose: 'agent', durationMs: 900, timestamp: at(2830), response: { usage: usage(150, 60, 1800) } });
+	record({ ...base, type: 'turn', turnId: 't2', purpose: 'agent', durationMs: 900, timestamp: at(2830), response: { usage: usage(150, 60, 3800) } });
 	// The reviewer and other tasks are not in it.
 	record({ ...base, agentName: 'Reviewer', type: 'tool_start', toolName: 'read', toolCallId: 'r1', timestamp: at(2900) });
 	record({ ...base, instanceId: 'other', type: 'tool_start', toolName: 'read', toolCallId: 'o1', timestamp: at(2900) });
@@ -84,6 +84,51 @@ test('a changed system prompt is named as the cache’s undoing', () => {
 	assert.equal(verdict.label, 'Miss');
 	assert.match(verdict.why, /system prompt changed/);
 	assert.match(open.error ?? '', /Unfinished/, 'a call the reply never closed ends with it');
+});
+
+test('the prompt and tools keep their tokens from call to call, and the messages take what the count grew by', () => {
+	const id = 'trace-steady';
+	const base = { instanceId: id, agentName: 'Coder', session: 'default' };
+	const prompt = 'You are Anton. '.repeat(400);
+	startTrace(id);
+	const first = [{ role: 'user', content: 'Look.' }];
+	record({ ...base, type: 'turn_request', turnId: 'a', purpose: 'agent', request: request(first, prompt) });
+	record({ ...base, type: 'turn', turnId: 'a', purpose: 'agent', durationMs: 10, request: request(first, prompt), response: { usage: usage(1200, 10) } });
+	// Code tokenizes denser than prose, so a length-only estimate of the next call's messages falls short of the count.
+	const second = [...first, { role: 'assistant', content: 'Reading.' }, { role: 'toolResult', toolName: 'read', content: [{ type: 'text', text: 'x'.repeat(4000) }] }];
+	record({ ...base, type: 'turn_request', turnId: 'b', purpose: 'agent', request: request(second, prompt) });
+	record({ ...base, type: 'turn', turnId: 'b', purpose: 'agent', durationMs: 10, request: request(second, prompt), response: { usage: usage(3000, 10, 1200) } });
+	const [a, b] = finishTrace(id)!.spans as [ModelSpan, ModelSpan];
+	assert.equal(b.parts.systemPrompt, a.parts.systemPrompt);
+	assert.equal(b.parts.tools, a.parts.tools);
+	assert.equal(Object.values(b.parts).reduce((x, y) => x + y, 0), 4200, 'still the provider’s count');
+
+	// The task's next reply splits the same prompt and tools as this one did.
+	startTrace(id);
+	const third = [...second, { role: 'user', content: 'More.' }];
+	record({ ...base, type: 'turn_request', turnId: 'c', purpose: 'agent', request: request(third, prompt) });
+	record({ ...base, type: 'turn', turnId: 'c', purpose: 'agent', durationMs: 10, request: request(third, prompt), response: { usage: usage(100, 10, 4200) } });
+	const [c] = finishTrace(id)!.spans as [ModelSpan];
+	assert.equal(c.parts.systemPrompt, a.parts.systemPrompt);
+});
+
+test('a call that read back all the previous call sent is a hit, however much was added since', () => {
+	const span = (input: number, cacheRead: number) => ({ prompt: 'p', toolset: 't', usage: { input, output: 10, cacheRead, cacheWrite: 0, cost: 0 } });
+	const verdict = cacheVerdict(span(7449, 10_427), span(10_430, 0));
+	assert.equal(verdict.tone, 'success');
+	assert.equal(verdict.label, 'Hit · 58%');
+	assert.match(verdict.why, /All but 3 of the 10,430 tokens.*other 7,446 tokens are new since/);
+	const partial = cacheVerdict(span(12_000, 5_000), span(10_000, 0));
+	assert.equal(partial.tone, 'warning');
+	assert.match(partial.why, /Only 5,000 of the 10,000 tokens/);
+	assert.equal(cacheVerdict(span(3000, 7000), span(10_000, 0)).tone, 'warning', 'a large share is still partial when the previous call was not all read back');
+	assert.equal(cacheVerdict(span(50, 0), span(50, 0)).label, 'Miss', 'a short call that read nothing');
+	assert.equal(cacheVerdict(span(100, 100), span(200, 0)).label, 'Partial · 50%', 'half of a short call read back');
+	// OpenAI reads in blocks of 128: the tail it left is told apart from what is new.
+	const block = cacheVerdict(span(1_500, 1_152), span(1_250, 0));
+	assert.equal(block.label, 'Hit · 43%');
+	assert.match(block.why, /All but 98 of the 1,250 tokens/);
+	assert.match(block.why, /other 1,402 tokens are new since/);
 });
 
 test('a reply whose start was not seen has no trace', () => {
