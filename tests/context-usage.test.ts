@@ -10,7 +10,7 @@ const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-context-'));
 process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-const { agentCompaction, COMPACTION_SUMMARY_EFFORT, compactionFor, compactionReserve, contextView, keptAfterCompaction, measureRequest, recordContext, scaleParts } = await import('../src/services/context/context-usage.ts');
+const { agentCompaction, COMPACTION_SUMMARY_EFFORT, compactionFor, compactionReserve, contextView, keptAfterCompaction, measureRequest, recordContext, scaleParts, steadyParts } = await import('../src/services/context/context-usage.ts');
 const { backfillLatestInputs, recordLatestInput } = await import('../src/services/tasks/latest-input.ts');
 const { planUsage, recordPlanLimit, resetSubscriptionsForTests } = await import('../src/services/models/subscriptions.ts');
 const { setProviders } = await import('../src/providers/index.ts');
@@ -80,6 +80,19 @@ test('the parts are scaled to the count the provider gave, in whole tokens that 
 	assert.equal(parts.reduce((sum, part) => sum + part.tokens, 0), 10_001);
 	assert.equal(parts.find((part) => part.key === 'tools')?.tokens, 2000);
 	assert.deepEqual(scaleParts({ messages: 0, tools: 0, systemPrompt: 0, skills: 0, mcpTools: 0 }, 50)[0], { key: 'messages', tokens: 50 });
+});
+
+test('the unchanging parts keep the tokens they were first given while their key holds', () => {
+	const estimates = { messages: 100, tools: 100, systemPrompt: 100, skills: 50, mcpTools: 50 };
+	const first = steadyParts(estimates, 400, 'k', null);
+	const later = steadyParts({ ...estimates, messages: 1000 }, 2000, 'k', first.held);
+	assert.deepEqual(
+		later.parts.filter((part) => part.key !== 'messages'),
+		first.parts.filter((part) => part.key !== 'messages'),
+	);
+	assert.equal(later.parts.find((part) => part.key === 'messages')?.tokens, 2000 - 300);
+	assert.notDeepEqual(steadyParts(estimates, 2000, 'other', first.held).held, first.held, 'a changed prompt or model is scaled afresh');
+	assert.equal(steadyParts(estimates, 100, 'k', first.held).parts.reduce((sum, part) => sum + part.tokens, 0), 100, 'and so is a count smaller than they were given');
 });
 
 test('room is kept for the next reply as the runtime does: up to 20K, no more than the model writes, a third of a small window', () => {

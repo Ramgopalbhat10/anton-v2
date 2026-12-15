@@ -86,6 +86,43 @@ test('a changed system prompt is named as the cache’s undoing', () => {
 	assert.match(open.error ?? '', /Unfinished/, 'a call the reply never closed ends with it');
 });
 
+test('the prompt and tools keep their tokens from call to call, and the messages take what the count grew by', () => {
+	const id = 'trace-steady';
+	const base = { instanceId: id, agentName: 'Coder', session: 'default' };
+	const prompt = 'You are Anton. '.repeat(400);
+	startTrace(id);
+	const first = [{ role: 'user', content: 'Look.' }];
+	record({ ...base, type: 'turn_request', turnId: 'a', purpose: 'agent', request: request(first, prompt) });
+	record({ ...base, type: 'turn', turnId: 'a', purpose: 'agent', durationMs: 10, request: request(first, prompt), response: { usage: usage(1200, 10) } });
+	// Code tokenizes denser than prose, so a length-only estimate of the next call's messages falls short of the count.
+	const second = [...first, { role: 'assistant', content: 'Reading.' }, { role: 'toolResult', toolName: 'read', content: [{ type: 'text', text: 'x'.repeat(4000) }] }];
+	record({ ...base, type: 'turn_request', turnId: 'b', purpose: 'agent', request: request(second, prompt) });
+	record({ ...base, type: 'turn', turnId: 'b', purpose: 'agent', durationMs: 10, request: request(second, prompt), response: { usage: usage(3000, 10, 1200) } });
+	const [a, b] = finishTrace(id)!.spans as [ModelSpan, ModelSpan];
+	assert.equal(b.parts.systemPrompt, a.parts.systemPrompt);
+	assert.equal(b.parts.tools, a.parts.tools);
+	assert.equal(Object.values(b.parts).reduce((x, y) => x + y, 0), 4200, 'still the provider’s count');
+
+	// The task's next reply splits the same prompt and tools as this one did.
+	startTrace(id);
+	const third = [...second, { role: 'user', content: 'More.' }];
+	record({ ...base, type: 'turn_request', turnId: 'c', purpose: 'agent', request: request(third, prompt) });
+	record({ ...base, type: 'turn', turnId: 'c', purpose: 'agent', durationMs: 10, request: request(third, prompt), response: { usage: usage(100, 10, 4200) } });
+	const [c] = finishTrace(id)!.spans as [ModelSpan];
+	assert.equal(c.parts.systemPrompt, a.parts.systemPrompt);
+});
+
+test('a call that read back all the previous call sent is a hit, however much was added since', () => {
+	const span = (input: number, cacheRead: number) => ({ prompt: 'p', toolset: 't', usage: { input, output: 10, cacheRead, cacheWrite: 0, cost: 0 } });
+	const verdict = cacheVerdict(span(7449, 10_427), span(10_430, 0));
+	assert.equal(verdict.tone, 'success');
+	assert.equal(verdict.label, 'Hit · 58%');
+	assert.match(verdict.why, /7,449 tokens are new since/);
+	const partial = cacheVerdict(span(12_000, 5_000), span(10_000, 0));
+	assert.equal(partial.tone, 'warning');
+	assert.match(partial.why, /Only 5,000 of the 10,000 tokens/);
+});
+
 test('a reply whose start was not seen has no trace', () => {
 	record({ type: 'tool_start', instanceId: 'unseen', toolCallId: 'x', toolName: 'read' });
 	assert.equal(finishTrace('unseen'), null);

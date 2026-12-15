@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isIncognitoId } from '../../core/incognito.ts';
 import { unrouted } from '../../core/model-route.ts';
 import type { AgentSpan, CompactionSpan, ModelSpan, ToolSpan, Trace, TraceMessage, TracePart, TraceSpan } from '../../core/trace.ts';
-import { measureRequest, scaleParts } from './context-usage.ts';
+import { type HeldParts, measureRequest, scaleParts, steadyParts } from './context-usage.ts';
 import { innerCall } from '../../core/deferred-calls.ts';
 
 /** Kept per reply, cut to sizes that stay readable, and saved when the reply finishes (`src/db/traces.ts`). */
@@ -53,6 +53,8 @@ type Open = {
 	agents: Map<string, AgentSpan>;
 	compactions: Map<string, CompactionSpan>;
 	sent: Map<string, number>;
+	/** By lane: the tokens the prompt, skills and tools were given (`steadyParts`). */
+	held: Map<string, HeldParts>;
 	/** The runtime's start event names neither the call nor its lane, so they are matched by brief. */
 	delegating: Map<string, { call: string; lane: string; description: string | null }>;
 };
@@ -61,6 +63,12 @@ type Open = {
 const openKey = Symbol.for('anton.response-trace-open');
 const openState = globalThis as typeof globalThis & { [openKey]?: Map<string, Open> };
 const open = (openState[openKey] ??= new Map<string, Open>());
+
+/** A task's main conversation's, kept across its replies so the next reply splits the same prompt and tools as the last. */
+const heldKey = Symbol.for('anton.response-trace-held');
+const heldState = globalThis as typeof globalThis & { [heldKey]?: Map<string, HeldParts> };
+const mainHeld = (heldState[heldKey] ??= new Map<string, HeldParts>());
+const MAX_HELD = 500;
 
 /** `resumed` marks one begun mid-reply, after a restart. */
 export function startTrace(id: string, resumed = false): void {
@@ -72,6 +80,7 @@ export function startTrace(id: string, resumed = false): void {
 		agents: new Map(),
 		compactions: new Map(),
 		sent: new Map(),
+		held: new Map(),
 		delegating: new Map(),
 	});
 }
@@ -185,7 +194,7 @@ export function recordTraceEvent(event: TraceEvent): void {
 			if (lane === 'main' && (event.purpose === undefined || event.purpose === 'agent') && event.request?.requestedModel) state.trace.model = model;
 			const total = traced ? traced.input + traced.cacheRead + traced.cacheWrite : 0;
 			const estimates = request?.parts ?? { systemPrompt: 0, skills: 0, tools: 0, mcpTools: 0, messages: 0 };
-			const parts = Object.fromEntries(scaleParts(estimates, total || Object.values(estimates).reduce((a, b) => a + b, 0)).map((part) => [part.key, part.tokens])) as Record<TracePart, number>;
+			const parts = Object.fromEntries(splitParts(state, event.instanceId, lane, event, model, request, estimates, total).map((part) => [part.key, part.tokens])) as Record<TracePart, number>;
 			const content = event.response?.output?.content ?? [];
 			const span: ModelSpan = {
 				kind: 'model',
@@ -287,6 +296,21 @@ export function recordTraceEvent(event: TraceEvent): void {
 		default:
 			return;
 	}
+}
+
+/** Compaction's summaries send another prompt and conversation, so only a conversation's own calls hold its parts. */
+function splitParts(state: Open, id: string, lane: string, event: TraceEvent, model: string, request: Request | undefined, estimates: Record<TracePart, number>, total: number) {
+	const own = event.purpose === undefined || event.purpose === 'agent';
+	if (!own || !total || !request) return scaleParts(estimates, total || Object.values(estimates).reduce((a, b) => a + b, 0));
+	const before = state.held.get(lane) ?? (lane === 'main' ? mainHeld.get(id) : undefined);
+	const { parts, held } = steadyParts(estimates, total, `${model} ${request.prompt} ${request.toolset}`, before);
+	state.held.set(lane, held);
+	if (lane === 'main') {
+		mainHeld.delete(id);
+		mainHeld.set(id, held);
+		if (mainHeld.size > MAX_HELD) mainHeld.delete(mainHeld.keys().next().value!);
+	}
+	return parts;
 }
 
 /** Null when its start was not seen (a reply resumed after a restart) or it did nothing. */

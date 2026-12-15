@@ -224,7 +224,21 @@ function findNode(node: TraceNode, key: string): TraceNode | null {
 }
 
 function TraceStatsRow({ stats, trace }: { stats: ReturnType<typeof traceStats>; trace: Trace }) {
-	const hitTone: Tone = !stats.input ? 'neutral' : stats.hit >= 0.6 ? 'success' : stats.hit >= 0.25 ? 'warning' : 'danger';
+	// The first call and what each call adds are new to any cache, so the tone follows how much of the rest was read back.
+	const hitTone: Tone = !stats.input
+		? 'neutral'
+		: stats.reuse !== null
+			? stats.reuse >= 0.9
+				? 'success'
+				: stats.reuse >= 0.5
+					? 'warning'
+					: 'danger'
+			: stats.hit >= 0.6
+				? 'success'
+				: stats.hit >= 0.25
+					? 'warning'
+					: 'danger';
+	const reused = stats.reuse !== null ? `${Math.round(stats.reuse * 100)}%` : null;
 	const items: Array<{ label: string; value: string; note?: string; tone?: Tone; title?: string }> = [
 		{ label: 'Duration', value: seconds(stats.durationMs) },
 		{ label: 'Cost', value: dollars(stats.cost), note: stats.cost === 0 ? 'on a plan, or free' : undefined },
@@ -232,9 +246,11 @@ function TraceStatsRow({ stats, trace }: { stats: ReturnType<typeof traceStats>;
 		{
 			label: 'Cache',
 			value: stats.input ? `${Math.round(stats.hit * 100)}%` : '—',
-			note: stats.input ? `${tokens(stats.cacheRead)} read · ${tokens(stats.cacheWrite)} written` : undefined,
+			note: stats.input ? `${tokens(stats.cacheRead)} read · ${reused ? `${reused} reused` : `${tokens(stats.cacheWrite)} written`}` : undefined,
 			tone: hitTone,
-			title: 'The share of all input read from the provider’s cache',
+			title: reused
+				? `The share of all input read from the provider’s cache (${tokens(stats.cacheWrite)} written). Of what each call’s previous call had sent, ${reused} was read back; the rest of the input was new: the first call, and the replies and tool results each call added.`
+				: 'The share of all input read from the provider’s cache',
 		},
 		{ label: 'Model calls', value: String(stats.modelCalls), note: stats.agents ? `${stats.agents} subagent${stats.agents === 1 ? '' : 's'}` : undefined },
 		{ label: 'Tool calls', value: String(stats.toolCalls) },

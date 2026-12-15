@@ -17,6 +17,8 @@ type Snapshot = {
 	/** The last call's whole input plus its reply: the runtime's measure of the context. */
 	used: number;
 	estimates: Record<ContextPart, number>;
+	/** Missing from snapshots saved before the fixed parts were held. */
+	held?: HeldParts;
 	at: string;
 };
 
@@ -131,11 +133,15 @@ export async function recordContext(event: ContextEvent): Promise<void> {
 	if (noted === 0) return;
 	const used = noted || usage.totalTokens || (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 	if (!used) return;
+	const model = unrouted(`${event.request?.providerId}/${event.request?.requestedModel}`);
 	// The reply joins the conversation, so it counts with the messages.
+	const measured = { ...estimates, messages: estimates.messages + (usage.output ?? 0) };
+	const before = await getSetting<Snapshot | null>(key(id), null).catch(() => null);
 	const snapshot: Snapshot = {
-		model: unrouted(`${event.request?.providerId}/${event.request?.requestedModel}`),
+		model,
 		used,
-		estimates: { ...estimates, messages: estimates.messages + (usage.output ?? 0) },
+		estimates: measured,
+		held: steadyParts(measured, used, fixedKey(model, measured), before?.held).held,
 		at: new Date().toISOString(),
 	};
 	await setSetting(key(id), snapshot).catch((error: unknown) => logProblem('warn', 'Context usage not kept', error, id));
@@ -185,13 +191,38 @@ export function compactionFor(
 /** What an agent's `useModel` takes: no threshold compaction for an agent that keeps its own context. */
 export const agentCompaction = (model: string): false | ReturnType<typeof compactionFor> => (agentKeepsContext(model) ? false : compactionFor(model));
 
+const PART_ORDER: ContextPart[] = ['messages', 'tools', 'systemPrompt', 'skills', 'mcpTools'];
+type FixedPart = Exclude<ContextPart, 'messages'>;
+const FIXED_PARTS = PART_ORDER.filter((part): part is FixedPart => part !== 'messages');
+
+/** The tokens the unchanging parts were given, and what they were given for. */
+export type HeldParts = { key: string; tokens: Record<FixedPart, number> };
+
+/** Equal sizes on one model: the same prompt, skills and tools, as near as an estimate can tell. */
+export const fixedKey = (model: string, estimates: Record<ContextPart, number>) => [model, ...FIXED_PARTS.map((part) => estimates[part])].join(' ');
+
 export function scaleParts(estimates: Record<ContextPart, number>, total: number): Array<{ key: ContextPart; tokens: number }> {
-	const order: ContextPart[] = ['messages', 'tools', 'systemPrompt', 'skills', 'mcpTools'];
+	const order = PART_ORDER;
 	const sum = order.reduce((acc, part) => acc + estimates[part], 0);
 	if (!sum) return order.map((part) => ({ key: part, tokens: part === 'messages' ? total : 0 }));
 	const parts = order.map((part) => ({ key: part, tokens: Math.floor((estimates[part] / sum) * total) }));
 	parts[0].tokens += total - parts.reduce((acc, part) => acc + part.tokens, 0);
 	return parts;
+}
+
+/**
+ * Code and tool output take more tokens per character than the prompt and tool schemas, so rescaling every call made
+ * the unchanging parts grow as the conversation did. Scaled once, they keep their tokens while `key` holds, and the
+ * messages take the rest of the provider's count.
+ */
+export function steadyParts(estimates: Record<ContextPart, number>, total: number, key: string, held: HeldParts | null | undefined): { parts: Array<{ key: ContextPart; tokens: number }>; held: HeldParts } {
+	if (held?.key === key) {
+		const fixed = FIXED_PARTS.reduce((sum, part) => sum + held.tokens[part], 0);
+		if (fixed <= total) return { parts: PART_ORDER.map((part) => ({ key: part, tokens: part === 'messages' ? total - fixed : held.tokens[part] })), held };
+	}
+	const parts = scaleParts(estimates, total);
+	const tokens = Object.fromEntries(FIXED_PARTS.map((part) => [part, parts.find((entry) => entry.key === part)!.tokens])) as Record<FixedPart, number>;
+	return { parts, held: { key, tokens } };
 }
 
 export async function contextView(id: string): Promise<ContextView> {
@@ -206,7 +237,7 @@ export async function contextView(id: string): Promise<ContextView> {
 		window,
 		used: snapshot.used,
 		autocompactAt: window ? window - compactionReserve(window, info?.maxOutput ?? null, compactAt) : 0,
-		parts: scaleParts(snapshot.estimates, snapshot.used),
+		parts: steadyParts(snapshot.estimates, snapshot.used, fixedKey(snapshot.model, snapshot.estimates), snapshot.held).parts,
 		at: snapshot.at,
 		task,
 	};

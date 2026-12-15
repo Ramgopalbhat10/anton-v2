@@ -57,6 +57,11 @@ describe('a reply’s trace', () => {
 		expect(traceRows(traceTree(trace), new Set(), 'login.ts').map((row) => row.key)).toEqual(['reply', 'tool:c1']);
 		const stats = traceStats(trace);
 		expect([stats.modelCalls, stats.toolCalls, stats.agents, stats.errors, stats.slowest]).toEqual([3, 3, 1, 1, 'c2']);
+		expect(stats.reuse).toBe(0);
+		// The first call's 8,200 tokens could be read by no call; the second read back all of them.
+		const reread = { ...trace, spans: [trace.spans[0], model('m2', 'main', 4000, { usage: usage(3000, 8200) })] };
+		expect(traceStats(reread).reuse).toBe(1);
+		expect(traceStats(reread).hit).toBeLessThan(0.6);
 	});
 
 	it('shows the timeline, and a model call’s context, cache and what it added when picked', async () => {
