@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
@@ -587,6 +587,48 @@ test('what a thread saves in ../project-files reaches the project, and the next 
 	// A machine with no record of what it matched, as one running before this was kept, saves only what differs.
 	rmSync(path.join(second.root, '.anton-project-files.json'));
 	assert.deepEqual(await files.saveSpaceFiles(second, tuesday.id), []);
+});
+
+test('a machine back from its snapshot with new file times saves nothing it did not change', async () => {
+	const space = await spaces.createSpace({ name: 'Screenshots', goal: 'Keep them' });
+	const thread = await spaces.startThread(space.id, { title: 'Resume', brief: 'Look' });
+	const machine = (
+		await localSandboxProvider(path.join(dir, 'machines')).acquire({
+			key: thread.id,
+			state: null,
+			image: null,
+			baseImage: null,
+			ports: [],
+			resources: { runtime: 'container', cpu: 1, memoryMiB: 1024, idleTimeoutMs: 60_000, lifetimeMs: 60_000, regions: [], allowedDomains: [] },
+		})
+	).machine;
+	const enc = (value: string) => new TextEncoder().encode(value);
+	const file = (name: string) => path.join(machine.root, 'project-files', name);
+	const later = (name: string) => utimesSync(file(name), new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+	const libraryTimes = async () => Object.fromEntries((await files.listSpaceFiles(space.id)).map((entry) => [entry.path, entry.modifiedAt]));
+	await files.uploadSpaceFile(space.id, 'a.png', enc('first picture'));
+	await files.uploadSpaceFile(space.id, 'b.png', enc('other picture'));
+	await files.copySpaceFiles(machine, thread.id);
+	const before = await libraryTimes();
+
+	later('a.png');
+	later('b.png');
+	assert.deepEqual(await files.saveSpaceFiles(machine, thread.id), [], 'only the times moved');
+	assert.deepEqual(await libraryTimes(), before, 'nothing was uploaded again');
+
+	// A record kept before contents were, compared with the Library instead.
+	const seenPath = path.join(machine.root, '.anton-project-files.json');
+	const seen = JSON.parse(readFileSync(seenPath, 'utf8')) as Record<string, { sha?: string }>;
+	for (const entry of Object.values(seen)) delete entry.sha;
+	writeFileSync(seenPath, JSON.stringify(seen));
+	later('a.png');
+	assert.deepEqual(await files.saveSpaceFiles(machine, thread.id), []);
+	assert.deepEqual(await libraryTimes(), before);
+
+	// A change that keeps the size is still a change.
+	writeFileSync(file('b.png'), 'other pictur!');
+	later('b.png');
+	assert.deepEqual(await files.saveSpaceFiles(machine, thread.id), ['b.png']);
 });
 
 test('a deleted thread leaves the project and keeps its files as project files; a resolved one is reopened first', async () => {
