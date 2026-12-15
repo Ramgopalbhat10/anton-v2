@@ -117,12 +117,18 @@ test('a call that read back all the previous call sent is a hit, however much wa
 	const verdict = cacheVerdict(span(7449, 10_427), span(10_430, 0));
 	assert.equal(verdict.tone, 'success');
 	assert.equal(verdict.label, 'Hit · 58%');
-	assert.match(verdict.why, /7,449 tokens are new since/);
+	assert.match(verdict.why, /All but 3 of the 10,430 tokens.*other 7,446 tokens are new since/);
 	const partial = cacheVerdict(span(12_000, 5_000), span(10_000, 0));
 	assert.equal(partial.tone, 'warning');
 	assert.match(partial.why, /Only 5,000 of the 10,000 tokens/);
 	assert.equal(cacheVerdict(span(3000, 7000), span(10_000, 0)).tone, 'warning', 'a large share is still partial when the previous call was not all read back');
 	assert.equal(cacheVerdict(span(50, 0), span(50, 0)).label, 'Miss', 'a short call that read nothing');
+	assert.equal(cacheVerdict(span(100, 100), span(200, 0)).label, 'Partial · 50%', 'half of a short call read back');
+	// OpenAI reads in blocks of 128: the tail it left is told apart from what is new.
+	const block = cacheVerdict(span(1_500, 1_152), span(1_250, 0));
+	assert.equal(block.label, 'Hit · 43%');
+	assert.match(block.why, /All but 98 of the 1,250 tokens/);
+	assert.match(block.why, /other 1,402 tokens are new since/);
 });
 
 test('a reply whose start was not seen has no trace', () => {

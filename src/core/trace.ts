@@ -99,11 +99,14 @@ export function reusable(span: Pick<ModelSpan, 'usage'>, previous: { usage?: Tra
 
 const BLOCK_SLACK = 128;
 
-/** Whether a call read back all it could. The slack never passes half, so a short call that read nothing is no hit. */
+/**
+ * Whether a call read back all it could, short of a block. The slack never passes a tenth: OpenAI caches nothing under
+ * 1,024 tokens, so a call that small reading back part of the last one read part, not all.
+ */
 export function readAll(span: Pick<ModelSpan, 'usage'>, previous: { usage?: TraceUsage | null } | null): boolean {
 	const most = reusable(span, previous);
 	const read = span.usage?.cacheRead ?? 0;
-	return most > 0 && read > 0 && read >= most - Math.min(Math.max(BLOCK_SLACK, most * 0.02), most / 2);
+	return most > 0 && read > 0 && read >= most - Math.min(Math.max(BLOCK_SLACK, most * 0.02), most * 0.1);
 }
 
 /** A cache keys on the request's prefix (system prompt, tools, then messages), so a changed prompt or tool list undoes it. */
@@ -121,14 +124,17 @@ export function cacheVerdict(span: Pick<ModelSpan, 'usage' | 'prompt' | 'toolset
 		};
 	}
 	if (readAll(span, previous)) {
-		const added = total - read;
+		const most = reusable(span, previous);
+		const unread = Math.max(0, most - read);
+		// What the previous call left unread was sent before; only what lies past it is new.
+		const added = total - Math.max(read, most);
+		const held = unread
+			? `All but ${unread.toLocaleString('en-US')} of the ${most.toLocaleString('en-US')} tokens the previous call sent were read from the cache; providers cache in blocks.`
+			: 'Everything the previous call sent was read from the cache.';
 		return {
 			tone: 'success',
 			label: `Hit · ${percent}`,
-			why:
-				added > 0
-					? `Everything the previous call sent was read from the cache. The other ${added.toLocaleString('en-US')} tokens are new since (its reply and the tool results), so no cache could hold them yet.`
-					: 'Everything the previous call sent was read from the cache.',
+			why: added > 0 ? `${held} The other ${added.toLocaleString('en-US')} tokens are new since (its reply and the tool results), so no cache could hold them yet.` : held,
 		};
 	}
 	const most = reusable(span, previous);
