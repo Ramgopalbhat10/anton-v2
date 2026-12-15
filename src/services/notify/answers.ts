@@ -32,8 +32,8 @@ export async function answerNotification(notificationId: string, answer: InboxAn
 		if (isWorking(id)) throw new ConflictError('Anton is already working on this task.');
 		if (row.kind === 'question' && !task.asking) throw new ConflictError('This question was already answered.');
 		if (row.kind === 'plan' && !(task.planMode && task.plan)) throw new ConflictError('This plan was already approved or changed.');
-		// A message given after the row was written (in the thread, say) answered it, even before the reply it started writes its own row.
-		if (task.lastInputAt && Date.parse(task.lastInputAt) > Date.parse(row.createdAt)) throw new ConflictError('Anton has moved on since. Open the thread to see where it is.');
+		// A message given once the row was written (in the thread, say) answered it, even before the reply it started writes its own row. The row comes at a reply's end, long after the message that started it, so the same millisecond counts as after.
+		if (task.lastInputAt && Date.parse(task.lastInputAt) >= Date.parse(row.createdAt)) throw new ConflictError('Anton has moved on since. Open the thread to see where it is.');
 		if ('approve' in answer && answer.plan !== task.plan) throw new ConflictError('The plan changed since. Read the new one before approving it.');
 		const turnedAway = noteSending(id);
 		try {

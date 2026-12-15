@@ -323,6 +323,16 @@ describe('answering from the Inbox', () => {
 		assert.deepEqual(sent, [{ id: 'chat-2', text: PLAN_APPROVED }]);
 	});
 
+	test('a message in the same millisecond as the row still means Anton has moved on', async () => {
+		await updateSession('chat-2', { planMode: true, plan: '1. Add the table' });
+		await notifications.replyNotification('chat-2', 'Here is the plan.');
+		const old = await rowOf('chat-2');
+		await recordLatestInput('chat-2', 'Use a view instead', new Date(old.createdAt));
+		await updateSession('chat-2', { planMode: true, plan: '1. Add a view' });
+		await assert.rejects(answerNotification(old.id, { approve: true, plan: '1. Add a view' }), refused(409, /moved on/));
+		assert.deepEqual(sent, []);
+	});
+
 	test('an approval that cannot be delivered leaves the plan waiting, to approve again', async () => {
 		const plan = '1. Add the table';
 		await updateSession('chat-2', { planMode: true, plan });
