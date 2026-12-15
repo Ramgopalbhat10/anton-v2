@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/api/sessions';
-import type { Space, SpaceTodo } from '@/lib/api/spaces';
+import type { Channel, Space, SpaceChannels, SpaceTodo } from '@/lib/api/spaces';
 import type { ModelInfo } from '@/lib/api/plans';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Thread } from '@/components/thread/thread';
@@ -47,6 +47,10 @@ const api = vi.hoisted(() => ({
 	editSpaceTodo: vi.fn(async (_spaceId: string, todoId: string, change: Record<string, unknown>) => makeTodo({ id: todoId, ...change })),
 	deleteSpaceTodo: vi.fn(async () => undefined),
 	startSpaceTodo: vi.fn(async (): Promise<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string }> => ({ todo: makeTodo({ id: 'todo_open', status: 'in_progress' }) })),
+	spaceChannels: vi.fn(async (_spaceId: string): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
+	assignChannel: vi.fn(async (_spaceId: string, _channelId: string | null, _work: { threads: string[]; todos: string[] }): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
+	createChannel: vi.fn(async (_spaceId: string, _input: { name: string; groupId?: string | null }) => ({ channel: null as unknown as Channel, view: { groups: [], channels: [], threads: {}, todos: {} } as SpaceChannels })),
+	deleteChannel: vi.fn(async (_spaceId: string, _channelId: string): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	attachToProject: vi.fn(async (_spaceId: string, file: File) => ({ name: file.name, path: file.name, kind: 'Text', size: file.size, text: 'hello', cut: null })),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -157,6 +161,7 @@ beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
 	api.spaceTodos.mockResolvedValue({ todos: [] });
+	api.spaceChannels.mockResolvedValue({ groups: [], channels: [], threads: {}, todos: {} });
 	api.runners.mockResolvedValue({ sandbox: 'modal', host: true });
 });
 
@@ -1192,5 +1197,122 @@ describe('workspace views', () => {
 		await userEvent.click(await screen.findByRole('button', { name: 'Actions for Invoice emails' }));
 		await userEvent.click(await screen.findByRole('menuitem', { name: 'Start a thread' }));
 		expect(api.startSpaceTodo).toHaveBeenCalledExactlyOnceWith('space_1', 'todo_invoice1x', 'thread');
+	});
+});
+
+describe('channels', () => {
+	const channel = (id: string, name: string, groupId: string | null, position: number): Channel => ({ id, spaceId: 'space_1', groupId, name, description: '', position, archivedAt: null });
+	const organized = (homes: Partial<Pick<SpaceChannels, 'threads' | 'todos'>> = {}): SpaceChannels => ({
+		groups: [{ id: 'grp_e', spaceId: 'space_1', name: 'Engineering', position: 0 }],
+		channels: [channel('ch_b', 'billing', 'grp_e', 0), channel('ch_r', 'roadmap', null, 1)],
+		threads: { thread_1: 'ch_b', ...homes.threads },
+		todos: { ...homes.todos },
+	});
+	const listed = [
+		...threads,
+		session({ id: 'thread_2abcdefgh', spaceId: 'space_1', projectId: 'p2', repo: 'acme/web', title: 'Pricing page', threadState: 'waiting', asking: 'Keep old prices?' }),
+	];
+	const pickChannel = async (name: RegExp) => {
+		await userEvent.click(screen.getByRole('button', { name: /^Channel/ }));
+		await userEvent.click(await screen.findByRole('menuitem', { name }));
+	};
+
+	beforeEach(() => {
+		api.space.mockResolvedValue(space);
+		api.sessions.mockResolvedValue({ sessions: listed });
+		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' })] });
+		api.spaceChannels.mockResolvedValue(organized());
+	});
+
+	it('filters the List by channel or Unassigned, shows each row’s channel, and moves the selection to a channel', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const table = await screen.findByRole('table', { name: 'Work in Billing' });
+		await waitFor(() => expect(within(table).getByRole('columnheader', { name: 'Channel' })).toBeTruthy());
+		await waitFor(() => expect(within(table).getAllByText('#billing')).toHaveLength(1));
+
+		await pickChannel(/^billing/);
+		expect(screen.getByRole('button', { name: 'Channel: #billing' })).toBeTruthy();
+		expect(within(table).getByRole('button', { name: 'Add invoices table' })).toBeTruthy();
+		expect(within(table).queryByRole('button', { name: 'Pricing page' })).toBeNull();
+		expect(JSON.parse(localStorage.getItem('anton.project-channel.space_1')!)).toEqual({ version: 1, channel: 'ch_b' });
+
+		await pickChannel(/^Unassigned/);
+		expect(within(table).queryByRole('button', { name: 'Add invoices table' })).toBeNull();
+		expect(within(table).getByRole('button', { name: 'Pricing page' })).toBeTruthy();
+		expect(within(table).getByRole('button', { name: 'Invoice emails' })).toBeTruthy();
+
+		api.assignChannel.mockResolvedValueOnce(organized({ threads: { thread_2abcdefgh: 'ch_r' } }));
+		await userEvent.click(within(table).getByRole('checkbox', { name: 'Select Pricing page' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Move to…' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /^roadmap/ }));
+		expect(api.assignChannel).toHaveBeenCalledWith('space_1', 'ch_r', { threads: ['thread_2abcdefgh'], todos: [] });
+		expect(await screen.findByText('Moved 1 to #roadmap')).toBeTruthy();
+		// It left Unassigned, which the List still shows.
+		await waitFor(() => expect(within(table).queryByRole('button', { name: 'Pricing page' })).toBeNull());
+	});
+
+	it('groups the Board by channel, and writes a new to-do in the channel it shows', async () => {
+		renderWithRouter(() => (
+			<ProjectBoard space={space} threads={listed} todos={[makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' })]} onNewThread={() => undefined} onOpenCoordinator={() => undefined} onHandTodo={() => undefined} />
+		));
+		await userEvent.click(await screen.findByRole('button', { name: 'Group' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Channel' }));
+		const billing = await screen.findByRole('region', { name: 'billing' });
+		expect(within(billing).getByText('Add invoices table')).toBeTruthy();
+		const unassigned = screen.getByRole('region', { name: 'Unassigned' });
+		expect(within(unassigned).getByText('Pricing page')).toBeTruthy();
+		expect(within(unassigned).getByText('Invoice emails')).toBeTruthy();
+		expect(screen.queryByRole('region', { name: 'roadmap' })).toBeNull();
+
+		await pickChannel(/^roadmap/);
+		await userEvent.click(screen.getAllByRole('button', { name: 'New to-do' })[0]!);
+		const dialog = await screen.findByRole('dialog', { name: 'New to-do' });
+		expect(within(dialog).getByRole('button', { name: 'Channel: #roadmap' })).toBeTruthy();
+		await userEvent.type(within(dialog).getByRole('textbox', { name: 'Title' }), 'Draft the Q3 plan');
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Add to-do' }));
+		await waitFor(() => expect(api.createSpaceTodo).toHaveBeenCalledWith('space_1', expect.objectContaining({ title: 'Draft the Q3 plan', channelId: 'ch_r' })));
+		// Shown in its channel while it saves, and once saved.
+		expect(await screen.findByText('Draft the Q3 plan')).toBeTruthy();
+	});
+
+	it('puts a to-do back in its channel when its edit fails to save', async () => {
+		api.editSpaceTodo.mockRejectedValueOnce(new Error('The server is away'));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const table = await screen.findByRole('table', { name: 'Work in Billing' });
+		await waitFor(() => expect(within(table).getAllByText('#billing')).toHaveLength(1));
+		await userEvent.click(within(table).getByRole('button', { name: 'Invoice emails' }));
+		const dialog = await screen.findByRole('dialog', { name: 'Edit to-do' });
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Channel: none' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /^roadmap/ }));
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		expect(await screen.findByText(/The server is away/)).toBeTruthy();
+		expect(api.editSpaceTodo).toHaveBeenCalledWith('space_1', 'todo_invoice1x', expect.objectContaining({ channelId: 'ch_r' }));
+		await waitFor(() => expect(within(table).queryByText('#roadmap')).toBeNull());
+		expect(api.assignChannel).not.toHaveBeenCalled();
+	});
+
+	it('offers channels on an empty project too', async () => {
+		renderWithRouter(() => <ProjectBoard space={space} threads={[]} todos={[]} onNewThread={() => undefined} onOpenCoordinator={() => undefined} onHandTodo={() => undefined} />);
+		await userEvent.click(await screen.findByRole('button', { name: 'Manage channels' }));
+		expect(await screen.findByRole('dialog', { name: 'Channels' })).toBeTruthy();
+	});
+
+	it('adds a channel, and deletes one after saying where its work goes', async () => {
+		renderWithRouter(() => <ProjectBoard space={space} threads={listed} todos={[]} onNewThread={() => undefined} onOpenCoordinator={() => undefined} onHandTodo={() => undefined} />);
+		await userEvent.click(await screen.findByRole('button', { name: /^Channel/ }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Manage channels…' }));
+		const dialog = await screen.findByRole('dialog', { name: 'Channels' });
+		api.createChannel.mockResolvedValueOnce({ channel: channel('ch_d', 'design', null, 2), view: { ...organized(), channels: [...organized().channels, channel('ch_d', 'design', null, 2)] } });
+		await userEvent.type(within(dialog).getByRole('textbox', { name: 'New channel name' }), '#design');
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Add channel' }));
+		expect(api.createChannel).toHaveBeenCalledWith('space_1', { name: '#design', groupId: null });
+
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Actions for #billing' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+		expect(within(dialog).getByText(/Its 1 item goes to Unassigned/)).toBeTruthy();
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+		expect(api.deleteChannel).toHaveBeenCalledWith('space_1', 'ch_b');
 	});
 });

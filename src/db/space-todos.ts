@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import type { InStatement } from '@libsql/client';
+import { homeStatement, homeWriteError } from './space-channels.ts';
 import type { RunOn } from '../core/types.ts';
 import { announce } from '../core/changes.ts';
 import { SPACE_TODO_STATUSES, type SpaceTodo, type SpaceTodoStatus, type TodoAttachment } from '../core/space-todos.ts';
@@ -106,14 +108,18 @@ export async function getSpaceTodo(id: string): Promise<SpaceTodo | null> {
 
 const modelJson = (choice: SpaceTodo['threadModel'] | undefined) => choice ? JSON.stringify(choice) : null;
 
-export async function insertSpaceTodo(input: { spaceId: string; title: string; description: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; createdBy: SpaceTodo['createdBy'] }): Promise<SpaceTodo> {
+export async function insertSpaceTodo(input: { spaceId: string; title: string; description: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; createdBy: SpaceTodo['createdBy']; channelId?: string | null }): Promise<SpaceTodo> {
 	const db = await appDb();
 	const id = `todo_${randomUUID()}`;
 	const now = new Date().toISOString();
-	await db.execute({
+	const insert: InStatement = {
 		sql: 'INSERT INTO space_todos (id, space_id, title, description, attachments_json, thread_model_json, repos_json, run_on, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 		args: [id, input.spaceId, input.title, input.description, JSON.stringify(input.attachments ?? []), modelJson(input.threadModel), JSON.stringify(input.repos ?? []), input.runOn === 'host' ? 'host' : null, input.createdBy, now, now],
-	});
+	};
+	if (input.channelId) {
+		await db.batch([insert, homeStatement('todo', input.spaceId, id, input.channelId, now)], 'write').catch(homeWriteError);
+		announce({ kind: 'space', id: input.spaceId, what: 'channels' });
+	} else await db.execute(insert);
 	announce({ kind: 'space', id: input.spaceId, what: 'todos' });
 	return (await getSpaceTodo(id))!;
 }
@@ -123,10 +129,11 @@ const COLUMNS = { title: 'title', description: 'description', attachments: 'atta
 export type SpaceTodoUpdate = Partial<Pick<SpaceTodo, keyof typeof COLUMNS>>;
 
 /** `quiet` while a read settles it: the read already returns the new state. */
-export async function updateSpaceTodo(id: string, update: SpaceTodoUpdate, { quiet = false } = {}): Promise<SpaceTodo | null> {
+export async function updateSpaceTodo(id: string, update: SpaceTodoUpdate, { quiet = false, home, revokeGrants }: { quiet?: boolean; home?: { spaceId: string; channelId: string | null }; revokeGrants?: boolean } = {}): Promise<SpaceTodo | null> {
 	const entries = Object.entries(COLUMNS).filter(([key]) => key in update);
 	const db = await appDb();
-	await db.execute({
+	const now = new Date().toISOString();
+	const fields: InStatement = {
 		sql: `UPDATE space_todos SET ${entries.map(([, column]) => `${column} = ?, `).join('')}updated_at = ? WHERE id = ?`,
 		args: [...entries.map(([key]) => {
 			if (key === 'attachments') return JSON.stringify(update.attachments ?? []);
@@ -134,8 +141,14 @@ export async function updateSpaceTodo(id: string, update: SpaceTodoUpdate, { qui
 			if (key === 'repos') return JSON.stringify(update.repos ?? []);
 			if (key === 'runOn') return update.runOn === 'host' ? 'host' : null;
 			return update[key as Exclude<keyof SpaceTodoUpdate, 'attachments' | 'threadModel' | 'repos' | 'runOn'>] ?? null;
-		}), new Date().toISOString(), id],
-	});
+		}), now, id],
+	};
+	const statements: InStatement[] = [fields];
+	if (home) statements.push(homeStatement('todo', home.spaceId, id, home.channelId, now));
+	if (revokeGrants) statements.push({ sql: 'UPDATE space_todo_handoffs SET revoked_at = ? WHERE todo_id = ? AND revoked_at IS NULL', args: [now, id] });
+	if (statements.length === 1) await db.execute(fields);
+	else await db.batch(statements, 'write').catch(homeWriteError);
+	if (home) announce({ kind: 'space', id: home.spaceId, what: 'channels' });
 	const todo = await getSpaceTodo(id);
 	if (todo && !quiet) announce({ kind: 'space', id: todo.spaceId, what: 'todos' });
 	return todo;
@@ -147,6 +160,7 @@ export async function deleteSpaceTodoRecord(todo: SpaceTodo): Promise<void> {
 		[
 			{ sql: 'DELETE FROM space_todo_handoffs WHERE todo_id = ?', args: [todo.id] },
 			{ sql: 'DELETE FROM space_todo_threads WHERE todo_id = ?', args: [todo.id] },
+			{ sql: 'DELETE FROM space_todo_channels WHERE todo_id = ?', args: [todo.id] },
 			{ sql: 'DELETE FROM space_todos WHERE id = ?', args: [todo.id] },
 		],
 		'write',
@@ -200,14 +214,6 @@ export async function hasValidTodoHostGrant(spaceId: string, todoId: string, gra
 		args: [grantId, spaceId, todoId],
 	});
 	return result.rows.length > 0;
-}
-
-export async function revokeTodoHandoffGrants(todoId: string): Promise<void> {
-	const db = await appDb();
-	await db.execute({
-		sql: 'UPDATE space_todo_handoffs SET revoked_at = ? WHERE todo_id = ? AND revoked_at IS NULL',
-		args: [new Date().toISOString(), todoId],
-	});
 }
 
 export async function revokeHandoffGrantsByIds(grantIds: string[]): Promise<void> {

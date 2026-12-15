@@ -421,6 +421,27 @@ export function Badge({ tone = 'neutral', children }: { tone?: keyof typeof BADG
 	return <span className={cn('inline-flex h-[18px] shrink-0 items-center gap-1 rounded-inner px-1.5 text-micro font-medium whitespace-nowrap', BADGE_TONE[tone])}>{children}</span>;
 }
 
+/** The button of a filter menu: accent while a value narrows what shows. */
+export function FilterTrigger({ icon, label, on, className, ...rest }: ComponentProps<'button'> & { icon: IconComponent; label: string; on: boolean }) {
+	return (
+		<button
+			type="button"
+			className={cn(
+				'sg-press inline-flex h-6 max-w-[220px] shrink-0 items-center gap-1.5 rounded-control px-2 text-small whitespace-nowrap outline-none focus-visible:shadow-(--focus) disabled:pointer-events-none disabled:opacity-50',
+				on
+					? 'bg-(--accent-soft) text-(--accent-text) shadow-[inset_0_0_0_1px_var(--accent-line)]'
+					: 'text-(--text-2) shadow-[inset_0_0_0_1px_var(--line-strong)] hover:bg-(--bg-hover) hover:text-(--text)',
+				className,
+			)}
+			{...rest}
+		>
+			<Icon icon={icon} size={12} className="shrink-0" />
+			<span className="truncate">{label}</span>
+			<Icon icon={ChevronDown} size={12} className="shrink-0 text-(--text-3)" />
+		</button>
+	);
+}
+
 export function FilterMenu({
 	icon,
 	label,
@@ -443,19 +464,7 @@ export function FilterMenu({
 	return (
 		<Menu>
 			<MenuTrigger asChild disabled={disabled}>
-				<button
-					type="button"
-					className={cn(
-						'sg-press inline-flex h-6 max-w-[220px] shrink-0 items-center gap-1.5 rounded-control px-2 text-small whitespace-nowrap outline-none focus-visible:shadow-(--focus) disabled:pointer-events-none disabled:opacity-50',
-						value
-							? 'bg-(--accent-soft) text-(--accent-text) shadow-[inset_0_0_0_1px_var(--accent-line)]'
-							: 'text-(--text-2) shadow-[inset_0_0_0_1px_var(--line-strong)] hover:bg-(--bg-hover) hover:text-(--text)',
-					)}
-				>
-					<Icon icon={icon} size={12} className="shrink-0" />
-					<span className="truncate">{value ? `${label}: ${valueLabel}` : label}</span>
-					<Icon icon={ChevronDown} size={12} className="shrink-0 text-(--text-3)" />
-				</button>
+				<FilterTrigger icon={icon} label={value ? `${label}: ${valueLabel}` : label} on={value !== null} />
 			</MenuTrigger>
 			<MenuContent align="start">
 				<MenuItem checked={value === null} onSelect={() => onPick(null)}>

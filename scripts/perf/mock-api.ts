@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 import * as v from 'valibot';
+import type { SpaceChannels } from '../../src/core/space-channels.ts';
 import type { SpaceTodo } from '../../src/core/space-todos.ts';
 import { hunkId, isTestPath, splitPatch } from '../../src/core/patch-hunks.ts';
 import { videoContentType } from '../../src/core/outputs.ts';
@@ -373,6 +374,18 @@ const models = [...antigravityModels, ...openRouterModels];
 export function mockApi({ working = true }: { working?: boolean } = {}): Plugin {
 	const skills = skillFixture();
 	const spaceTodos = new Map<string, SpaceTodo[]>([['space-billing', billingTodos.map((item) => ({ ...item }))]]);
+	const channel = (id: string, name: string, groupId: string | null, position: number, archivedAt: string | null = null) => ({ id, spaceId: 'space-billing', groupId, name, description: '', position, archivedAt });
+	const spaceChannels = new Map<string, SpaceChannels>([
+		[
+			'space-billing',
+			{
+				groups: [{ id: 'grp-eng', spaceId: 'space-billing', name: 'Engineering', position: 0 }, { id: 'grp-product', spaceId: 'space-billing', name: 'Product', position: 1 }],
+				channels: [channel('ch-invoices', 'invoices', 'grp-eng', 0), channel('ch-api', 'api', 'grp-eng', 1), channel('ch-pricing', 'pricing', 'grp-product', 2), channel('ch-launch', 'launch', null, 3), channel('ch-legacy', 'legacy-exporter', null, 4, ago(60 * 24))],
+				threads: { 'th-invoices': 'ch-invoices', 'th-schema': 'ch-invoices', 'th-api': 'ch-api', 'th-cleanup': 'ch-api' },
+				todos: { 'todo-proration': 'ch-pricing' },
+			},
+		],
+	]);
 	const enabledModels = new Set<string>();
 	const subscriptionEnabled = new Map<string, { enabled: boolean; countAtApiPrices: boolean }>([
 		['antigravity', { enabled: true, countAtApiPrices: false }],
@@ -847,6 +860,47 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/profile') return json(res, { name: 'Perf' });
 		if (path === '/api/spaces') return json(res, { spaces });
 		if (/^\/api\/spaces\/[^/]+\/usage$/.test(path)) return json(res, { today: 0, month: 0, byThread: [], byModel: [], daily: [] });
+		const channelsRoute = path.match(/^\/api\/spaces\/([^/]+)\/channels(?:\/([^/]+))?$/);
+		if (channelsRoute) {
+			const [, spaceId, rest] = channelsRoute;
+			const view = spaceChannels.get(spaceId) ?? { groups: [], channels: [], threads: {}, todos: {} };
+			spaceChannels.set(spaceId, view);
+			if (req.method === 'GET' && !rest) return json(res, view);
+			if (req.method === 'DELETE' && rest) {
+				view.channels = view.channels.filter((item) => item.id !== rest);
+				for (const homes of [view.threads, view.todos]) for (const [id, home] of Object.entries(homes)) if (home === rest) delete homes[id];
+				return json(res, view);
+			}
+			const chunks: Buffer[] = [];
+			req.on('data', (chunk: Buffer) => chunks.push(chunk));
+			req.on('end', () => {
+				const input = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>;
+				if (rest === 'assign') {
+					for (const [list, homes] of [[input.threads, view.threads], [input.todos, view.todos]] as const) {
+						for (const id of (list as string[]) ?? []) {
+							if (input.channelId) homes[id] = String(input.channelId);
+							else delete homes[id];
+						}
+					}
+					return json(res, view);
+				}
+				if (req.method === 'POST' && !rest) {
+					const created = { ...channel(`ch-${randomUUID()}`, String(input.name).replace(/^#+/, '').trim(), (input.groupId as string | null) ?? null, view.channels.length), spaceId };
+					view.channels.push(created);
+					return json(res, { channel: created, view });
+				}
+				const found = view.channels.find((item) => item.id === rest);
+				if (req.method === 'PATCH' && found) {
+					if (typeof input.name === 'string') found.name = input.name.replace(/^#+/, '').trim();
+					if (typeof input.archived === 'boolean') found.archivedAt = input.archived ? new Date().toISOString() : null;
+					if (input.groupId !== undefined) found.groupId = (input.groupId as string | null) ?? null;
+					return json(res, view);
+				}
+				res.statusCode = 404;
+				json(res, { error: 'Not found' });
+			});
+			return;
+		}
 		const todosRoute = path.match(/^\/api\/spaces\/([^/]+)\/todos(?:\/([^/]+))?$/);
 		if (todosRoute) {
 			const [, spaceId, todoId] = todosRoute;
@@ -882,8 +936,12 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 					const index = todoId ? todos.findIndex((item) => item.id === todoId) : todos.length;
 					if (index < 0) return void res.writeHead(404).end();
 					const item = todos[index] ?? todo(`todo_${randomUUID()}`, '', '', { spaceId, createdAt: updatedAt });
-					const saved = { ...item, ...change.output, updatedAt };
+					const { channelId, ...fields } = change.output as typeof change.output & { channelId?: string | null };
+					const saved = { ...item, ...fields, updatedAt };
 					todos[index] = saved;
+					const homes = spaceChannels.get(spaceId);
+					if (channelId && homes) homes.todos[saved.id] = channelId;
+					else if (channelId === null && homes) delete homes.todos[saved.id];
 					spaceTodos.set(spaceId, todos);
 					json(res, saved);
 				});

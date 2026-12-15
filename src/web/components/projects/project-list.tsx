@@ -1,4 +1,4 @@
-import { FolderGit2, ListTodo, MessageSquare, Plus } from '@/lib/icons';
+import { FolderGit2, Hash, ListTodo, MessageSquare, Plus } from '@/lib/icons';
 import { memo, useMemo, useState } from 'react';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Btn, EmptyState, Icon, SearchField } from '@/components/kit/signal';
@@ -8,6 +8,7 @@ import { COLUMNS, columnThreads, taggedRepos, TodoDialog, TodoMenu, TodoSaveNoti
 import { useOpenThread } from '@/components/projects/thread-card';
 import { todoIsUnsaved, type TodoSaves } from '@/components/projects/todo-saves';
 import { itemKey, itemRepoIds, matchesQuery, RepoFilter, repoGroups, SelectBox, SelectionBar, threadItem, todoItem, useSelection, type WorkItem } from '@/components/projects/work-items';
+import { ChannelFilter, channelLabel, ChannelsDialog, MoveToChannel, UNASSIGNED, useWorkChannels } from '@/components/projects/channels';
 import { repoShort, type Session } from '@/lib/api/sessions';
 import type { Space, SpaceTodo } from '@/lib/api/spaces';
 import { age } from '@/lib/format';
@@ -27,7 +28,12 @@ const FILTERS: Filter[] = ['all', 'todo', 'needs', 'working', 'review', 'done'];
 const CELL = 'h-9 border-t border-(--line) px-2 align-middle';
 const MUTED = 'text-small text-(--text-3)';
 
-const ThreadRowCells = memo(function ThreadRowCells({ thread }: { thread: Session }) {
+/** `channel`: as `#name`, or null in none. */
+function ChannelCell({ channel }: { channel: string | null }) {
+	return <td className={cn(CELL, MUTED, 'hidden max-w-[160px] truncate whitespace-nowrap @4xl/list:table-cell')}>{channel ?? '—'}</td>;
+}
+
+const ThreadRowCells = memo(function ThreadRowCells({ thread, channel }: { thread: Session; channel: string | null }) {
 	const open = useOpenThread();
 	const kind = glyphKind(thread);
 	return (
@@ -46,6 +52,7 @@ const ThreadRowCells = memo(function ThreadRowCells({ thread }: { thread: Sessio
 					<span className="truncate">{repoShort(thread)}</span>
 				</span>
 			</td>
+			<ChannelCell channel={channel} />
 			<td className={cn(CELL, MUTED, 'hidden whitespace-nowrap @3xl/list:table-cell')}>{thread.prUrl ? <PrStatus thread={thread} /> : '—'}</td>
 			<td className={cn(CELL, MUTED, 'in-num hidden text-right whitespace-nowrap @lg/list:table-cell')}>{age(threadActiveAt(thread))}</td>
 			<td className={cn(CELL, 'w-8')} />
@@ -53,7 +60,7 @@ const ThreadRowCells = memo(function ThreadRowCells({ thread }: { thread: Sessio
 	);
 });
 
-function TodoRowCells({ space, todo, saves, handingOff, onEdit, onHandTodo, onHandoffFocus }: Pick<TodoActions, 'onHandTodo' | 'onHandoffFocus'> & { space: Space; todo: SpaceTodo; saves: TodoSaves; handingOff: boolean; onEdit: (todo: SpaceTodo) => void }) {
+function TodoRowCells({ space, todo, channel, saves, handingOff, onEdit, onHandTodo, onHandoffFocus }: Pick<TodoActions, 'onHandTodo' | 'onHandoffFocus'> & { space: Space; todo: SpaceTodo; channel: string | null; saves: TodoSaves; handingOff: boolean; onEdit: (todo: SpaceTodo) => void }) {
 	const start = useStartTodo(space.id, todo);
 	const save = saves.stateOf(todo);
 	const tagged = taggedRepos(space.repos, todo.repos);
@@ -78,6 +85,7 @@ function TodoRowCells({ space, todo, saves, handingOff, onEdit, onHandTodo, onHa
 					</span>
 				) : '—'}
 			</td>
+			<ChannelCell channel={channel} />
 			<td className={cn(CELL, MUTED, 'hidden @3xl/list:table-cell')}>—</td>
 			<td className={cn(CELL, MUTED, 'in-num hidden text-right whitespace-nowrap @lg/list:table-cell')}>{age(todo.updatedAt)}</td>
 			<td className={cn(CELL, 'w-8 text-right')}>
@@ -109,6 +117,8 @@ export const ProjectList = memo(function ProjectList({
 	const [repo, setRepo] = useState<string | null>(null);
 	const [query, setQuery] = useState('');
 	const [editing, setEditing] = useState<SpaceTodo | 'new' | null>(null);
+	const channels = useWorkChannels(space.id, saves.homeOf);
+	const { inChannel, home } = channels;
 	const needle = query.trim().toLowerCase();
 
 	const sections = useMemo<Section[]>(() => {
@@ -126,9 +136,9 @@ export const ProjectList = memo(function ProjectList({
 		() =>
 			sections
 				.filter((section) => filter === 'all' || section.id === filter)
-				.map((section) => ({ ...section, rows: section.rows.filter((row) => matchesQuery(row, needle) && (repo === null || itemRepoIds(row, space.repos).includes(repo))) }))
+				.map((section) => ({ ...section, rows: section.rows.filter((row) => matchesQuery(row, needle) && (repo === null || itemRepoIds(row, space.repos).includes(repo)) && inChannel(row)) }))
 				.filter((section) => section.rows.length > 0),
-		[sections, filter, needle, repo, space.repos],
+		[sections, filter, needle, repo, space.repos, inChannel],
 	);
 	const visibleKeys = useMemo(() => shown.flatMap((section) => section.rows.map(itemKey)), [shown]);
 
@@ -145,6 +155,11 @@ export const ProjectList = memo(function ProjectList({
 		return next;
 	});
 
+	const channelText = (row: WorkItem) => {
+		const id = home(row);
+		return id === UNASSIGNED ? null : channelLabel(channels.view, id);
+	};
+
 	const counts = useMemo(() => {
 		const total: Record<Filter, number> = { all: 0, todo: 0, needs: 0, working: 0, review: 0, done: 0 };
 		for (const section of sections) {
@@ -159,21 +174,27 @@ export const ProjectList = memo(function ProjectList({
 			spaceId={space.id}
 			repos={space.repos}
 			todo={editing === 'new' ? null : editing}
+			channelId={channels.writeIn}
 			onSave={(draft) => (editing === 'new' ? saves.create(draft) : saves.edit(editing, draft))}
 			onClose={() => setEditing(null)}
 		/>
+	) : channels.managing ? (
+		<ChannelsDialog spaceId={space.id} spaceName={space.name} view={channels.view} onClose={channels.closeManage} />
 	) : null;
 
 	if (counts.all === 0) {
 		return (
 			<div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 p-6 text-center">
 				<EmptyState icon={ListTodo} title="No work yet" body="Start a thread, or note work to start later. Everything in this project lists here." />
-				<div className="flex gap-2">
+				<div className="flex flex-wrap justify-center gap-2">
 					<Btn size="sm" variant="primary" icon={Plus} onClick={onNewThread}>
 						New thread
 					</Btn>
 					<Btn size="sm" variant="secondary" icon={ListTodo} onClick={() => setEditing('new')}>
 						New to-do
+					</Btn>
+					<Btn size="sm" variant="ghost" icon={Hash} onClick={channels.manage}>
+						Manage channels
 					</Btn>
 				</div>
 				{dialog}
@@ -195,6 +216,7 @@ export const ProjectList = memo(function ProjectList({
 				<span className="flex-1" />
 				<div className="flex w-full min-w-0 items-center gap-2 @2xl/list:w-auto">
 					<RepoFilter groups={groups} items={everything} repos={space.repos} value={repo} onPick={setRepo} />
+					<ChannelFilter view={channels.view} items={everything} home={home} value={channels.channel} onPick={channels.setChannel} onManage={channels.manage} />
 					<SearchField size="sm" value={query} onChange={setQuery} placeholder="Search work" className="min-w-0 flex-1 @2xl/list:w-[180px] @2xl/list:flex-none" />
 					<Btn size="sm" variant="secondary" icon={ListTodo} aria-label="New to-do" onClick={() => setEditing('new')}>
 						<span className="hidden @5xl/list:inline">New to-do</span>
@@ -205,7 +227,7 @@ export const ProjectList = memo(function ProjectList({
 				{shown.length === 0 ? (
 					<p className="m-0 px-3 py-6 text-center text-body text-(--text-3)">
 						Nothing here matches{needle ? ` “${query.trim()}”` : ''}.{' '}
-						<button type="button" onClick={() => { setQuery(''); setFilter('all'); setRepo(null); }} className="font-medium text-(--accent-text) outline-none hover:underline focus-visible:underline">
+						<button type="button" onClick={() => { setQuery(''); setFilter('all'); setRepo(null); channels.setChannel(null); }} className="font-medium text-(--accent-text) outline-none hover:underline focus-visible:underline">
 							Show all work
 						</button>
 					</p>
@@ -221,6 +243,7 @@ export const ProjectList = memo(function ProjectList({
 								<th scope="col" className="hidden h-8 px-2 font-medium @xl/list:table-cell">Type</th>
 								<th scope="col" className="h-8 px-2 font-medium">State</th>
 								<th scope="col" className="hidden h-8 px-2 font-medium @2xl/list:table-cell">Repository</th>
+								<th scope="col" className="hidden h-8 px-2 font-medium @4xl/list:table-cell">Channel</th>
 								<th scope="col" className="hidden h-8 px-2 font-medium @3xl/list:table-cell">PR</th>
 								<th scope="col" className="hidden h-8 px-2 text-right font-medium @lg/list:table-cell">Updated</th>
 								<th scope="col" className="h-8 w-8 px-2"><span className="sr-only">Actions</span></th>
@@ -229,7 +252,7 @@ export const ProjectList = memo(function ProjectList({
 						{shown.map((section) => (
 							<tbody key={section.id}>
 								<tr>
-									<th scope="colgroup" colSpan={8} className="h-8 border-t border-(--line) px-2 text-left text-small font-medium text-(--text-2)">
+									<th scope="colgroup" colSpan={9} className="h-8 border-t border-(--line) px-2 text-left text-small font-medium text-(--text-2)">
 										<span className="flex items-center gap-1.5">
 											{section.glyph ? <Glyph kind={section.glyph} size={12} /> : <Icon icon={ListTodo} size={12} className="text-(--text-3)" />}
 											{section.label}
@@ -246,9 +269,9 @@ export const ProjectList = memo(function ProjectList({
 												<SelectBox label={`Select ${row.title}`} checked={on} onChange={() => toggle(key)} />
 											</td>
 											{row.kind === 'thread' ? (
-												<ThreadRowCells thread={row.thread} />
+												<ThreadRowCells thread={row.thread} channel={channelText(row)} />
 											) : (
-												<TodoRowCells space={space} todo={row.todo} saves={saves} handingOff={handingOff?.has(row.id) ?? false} onEdit={setEditing} onHandTodo={onHandTodo} onHandoffFocus={onHandoffFocus} />
+												<TodoRowCells space={space} todo={row.todo} channel={channelText(row)} saves={saves} handingOff={handingOff?.has(row.id) ?? false} onEdit={setEditing} onHandTodo={onHandTodo} onHandoffFocus={onHandoffFocus} />
 											)}
 										</tr>
 									);
@@ -258,7 +281,9 @@ export const ProjectList = memo(function ProjectList({
 					</table>
 				)}
 			</div>
-			{chosen.length > 0 ? <SelectionBar chosen={chosen} hidden={hidden} onAskAbout={onAskAbout} onClear={clear} /> : null}
+			{chosen.length > 0 ? (
+				<SelectionBar chosen={chosen} hidden={hidden} onAskAbout={onAskAbout} onClear={clear} actions={<MoveToChannel spaceId={space.id} view={channels.view} items={chosen} onManage={channels.manage} />} />
+			) : null}
 			{dialog}
 		</div>
 	);

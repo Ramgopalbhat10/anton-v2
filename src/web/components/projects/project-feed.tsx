@@ -19,6 +19,7 @@ import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
 import { Btn, Icon, IconBtn, Kbd, Menu, MenuContent, MenuItem, MenuTrigger, PickerChip, Spinner } from '@/components/kit/signal';
 import { ProjectRoute } from '@/components/projects/project-viz';
+import { ChannelPicker, useWorkChannels } from '@/components/projects/channels';
 import { GoneThreadChip, GoneThreadRow, THREAD_CARD, ThreadChip, ThreadRow, ThreadRows, useOpenThread } from '@/components/projects/thread-card';
 import { field } from '@/components/thread/tool-describe';
 import { api, SAFETY_NET_MS } from '@/lib/api';
@@ -789,6 +790,10 @@ export function NewThreadForm({ space, onDone }: { space: Space; onDone: () => v
 	const [repoId, setRepoId] = useState<string | null>(space.repos[0]?.id ?? null);
 	const [choice, setChoice] = useState<Partial<ModelChoice>>({});
 	const [planMode, setPlanMode] = useState(false);
+	const channels = useWorkChannels(space.id);
+	// Starts in the channel the Board or List shows; picked, it stays as picked.
+	const [pickedChannel, setPickedChannel] = useState<string | null | undefined>(undefined);
+	const channelId = pickedChannel === undefined ? channels.writeIn : pickedChannel;
 	// Images preview like the coordinator composer while retaining overflow images as ordinary Library files; original File objects upload directly.
 	const attachments = useAttachments({ overflowImagesAsFiles: true });
 	const repo = repoId === null ? undefined : (space.repos.find((item) => item.id === repoId) ?? space.repos[0]);
@@ -808,7 +813,7 @@ export function NewThreadForm({ space, onDone }: { space: Space; onDone: () => v
 						pictures: attachments.images.map((image, index) => ({ src: image.preview, name: names[index]! })),
 						files: attachments.files.map((file, index) => ({ name: names[attachments.images.length + index]!, size: file.size })),
 					};
-		const input = { id, projectId: repo?.id ?? null, model: choice.model ?? undefined, reasoning: choice.reasoning ?? undefined, planMode: repo ? planMode : false };
+		const input = { id, projectId: repo?.id ?? null, model: choice.model ?? undefined, reasoning: choice.reasoning ?? undefined, planMode: repo ? planMode : false, channelId };
 		const draft = draftSession({ id, title: titleFrom(brief.trim() || named[0]?.name || 'New thread'), prompt: brief, projectId: repo?.id, repo: repo?.repoFullName, model, reasoning: choice.reasoning, planMode, spaceId: space.id });
 		startInBackground(
 			queryClient,
@@ -880,6 +885,7 @@ export function NewThreadForm({ space, onDone }: { space: Space; onDone: () => v
 					</MenuContent>
 				</Menu>
 				<ModelPicker value={{ model, reasoning: choice.reasoning ?? null }} onChange={(change) => setChoice((current) => ({ ...current, ...change }))} side="bottom" />
+				<ChannelPicker view={channels.view} value={channelId} onChange={setPickedChannel} />
 				{/* Plan mode plans changes to code; a thread with no repository has none to plan. */}
 				{repo ? <PlanToggle on={planMode} onChange={setPlanMode} /> : null}
 				<div className="min-w-0 flex-1" />

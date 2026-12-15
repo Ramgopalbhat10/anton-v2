@@ -2,6 +2,7 @@ import {
 	Activity as KeylineActivity,
 	Anchor as KeylineAnchor,
 	AppWindow as KeylineAppWindow,
+	Archive as KeylineArchive,
 	ArrowDown as KeylineArrowDown,
 	ArrowDownWideNarrow as KeylineArrowDownWideNarrow,
 	ArrowLeft as KeylineArrowLeft,
@@ -97,6 +98,7 @@ import {
 	GraduationCap as KeylineGraduationCap,
 	GridSquares as KeylineGridSquares,
 	Hammer as KeylineHammer,
+	Hash as KeylineHash,
 	HandOpen as KeylineHandOpen,
 	HardDrive as KeylineHardDrive,
 	HeartPulse as KeylineHeartPulse,
@@ -248,6 +250,7 @@ export const Github = /* @__PURE__ */ forwardRef<SVGSVGElement, IconProps>(funct
 export const Activity = /* @__PURE__ */ icon('activity', KeylineActivity);
 export const Anchor = /* @__PURE__ */ icon('anchor', KeylineAnchor);
 export const AppWindow = /* @__PURE__ */ icon('app-window', KeylineAppWindow);
+export const Archive = /* @__PURE__ */ icon('archive', KeylineArchive);
 export const ArrowDown = /* @__PURE__ */ icon('arrow-down', KeylineArrowDown);
 export const ArrowDownWideNarrow = /* @__PURE__ */ icon('arrow-down-wide-narrow', KeylineArrowDownWideNarrow);
 export const ArrowLeft = /* @__PURE__ */ icon('arrow-left', KeylineArrowLeft);
@@ -349,6 +352,7 @@ export const Globe = /* @__PURE__ */ icon('globe', KeylineGlobe);
 export const GraduationCap = /* @__PURE__ */ icon('graduation-cap', KeylineGraduationCap);
 export const Hammer = /* @__PURE__ */ icon('hammer', KeylineHammer);
 export const Hand = /* @__PURE__ */ icon('hand', KeylineHandOpen);
+export const Hash = /* @__PURE__ */ icon('hash', KeylineHash);
 export const HardDrive = /* @__PURE__ */ icon('hard-drive', KeylineHardDrive);
 export const HeartPulse = /* @__PURE__ */ icon('heart-pulse', KeylineHeartPulse);
 export const History = /* @__PURE__ */ icon('history', KeylineHistory);

@@ -274,6 +274,19 @@ export const migrations: string[][] = [
 			FROM response_traces rt, json_each(rt.trace_json, '$.settled.submissions') AS sub
 			WHERE json_valid(rt.trace_json) AND json_type(rt.trace_json, '$.settled.submissions') = 'array' AND sub.value IS NOT NULL`,
 	],
+	// 65: channels a project's threads and to-dos live in. No home row means Unassigned.
+	[
+		`CREATE TABLE IF NOT EXISTS space_channel_groups (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS space_channel_groups_space ON space_channel_groups (space_id, position)`,
+		`CREATE TABLE IF NOT EXISTS space_channels (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, group_id TEXT, name TEXT NOT NULL, name_key TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL, archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(space_id, name_key))`,
+		`CREATE INDEX IF NOT EXISTS space_channels_space ON space_channels (space_id, group_id, position)`,
+		`CREATE TABLE IF NOT EXISTS space_thread_channels (session_id TEXT PRIMARY KEY, space_id TEXT NOT NULL, channel_id TEXT NOT NULL, assigned_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS space_thread_channels_channel ON space_thread_channels (channel_id)`,
+		`CREATE INDEX IF NOT EXISTS space_thread_channels_space ON space_thread_channels (space_id)`,
+		`CREATE TABLE IF NOT EXISTS space_todo_channels (todo_id TEXT PRIMARY KEY, space_id TEXT NOT NULL, channel_id TEXT NOT NULL, assigned_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS space_todo_channels_channel ON space_todo_channels (channel_id)`,
+		`CREATE INDEX IF NOT EXISTS space_todo_channels_space ON space_todo_channels (space_id)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

@@ -12,7 +12,7 @@ type Change =
 	| { kind: 'models' }
 	| { kind: 'catalog' }
 	| { kind: 'spaces' }
-	| { kind: 'space'; id: string; what: 'threads' | 'files' | 'settings' | 'todos' }
+	| { kind: 'space'; id: string; what: 'threads' | 'files' | 'settings' | 'todos' | 'channels' }
 	| { kind: 'automations' }
 	| { kind: 'notifications' }
 	| { kind: 'projects' }
@@ -49,6 +49,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 	if (change.kind === 'spaces') return [['spaces'], ['space']];
 	if (change.kind === 'space' && change.what === 'files') return [['space-files', change.id]];
 	if (change.kind === 'space' && change.what === 'todos') return [['space-todos', change.id]];
+	if (change.kind === 'space' && change.what === 'channels') return [['space-channels', change.id]];
 	if (change.kind === 'space' && change.what === 'settings') return [['spaces'], ['space', change.id], ['space-automations', change.id]];
 	// A to-do's state follows its threads, so a change to them can move it.
 	if (change.kind === 'space') return [['spaces'], ['space', change.id], ['sessions'], ['space-usage', change.id], ['space-todos', change.id]];
@@ -148,6 +149,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'spaces',
 	'space',
 	'space-todos',
+	'space-channels',
 	'space-usage',
 	'space-files',
 	'budget',

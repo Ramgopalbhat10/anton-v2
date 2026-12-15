@@ -12,7 +12,7 @@ export type Change =
 	/** A marketplace's catalog was refreshed behind the copy a page shows. */
 	| { kind: 'catalog' }
 	| { kind: 'spaces' }
-	| { kind: 'space'; id: string; what: 'threads' | 'files' | 'settings' | 'todos' }
+	| { kind: 'space'; id: string; what: 'threads' | 'files' | 'settings' | 'todos' | 'channels' }
 	| { kind: 'automations' }
 	| { kind: 'notifications' }
 	/** The added repos (`/api/projects`): settings, memory, prepared image. */

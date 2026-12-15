@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, Popover } from 'radix-ui';
-import { CircleCheck, Cloud, FolderGit2, ListChecks, ListTodo, MessageSquare, MoreHorizontal, Paperclip, Pencil, Play, Plus, RotateCcw, Rows3, Server, Trash2, Waypoints, X } from '@/lib/icons';
+import { CircleCheck, Cloud, FolderGit2, Hash, type IconComponent, Inbox, ListChecks, ListTodo, MessageSquare, MoreHorizontal, Paperclip, Pencil, Play, Plus, RotateCcw, Rows3, Server, Trash2, Waypoints, X } from '@/lib/icons';
 import { type FormEvent, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PrStatus } from '@/components/marks/pr-status';
 import { AttachButton, AttachmentTray, FileChip, fileSize, ImageThumb, useAttachments } from '@/components/composer/attachments';
@@ -25,6 +25,7 @@ import { threadActiveAt, threadLine } from '@/lib/spaces';
 import { rememberOpeningThread } from '@/lib/starting';
 import { cacheStartedTodo, canStartTodo, todoIsUnsaved, todoThreadStartKey, type TodoDraft, type TodoSaves } from './todo-saves';
 import { itemKey, itemRepoIds, matchesQuery, NO_REPO, RepoFilter, repoGroups, SelectBox, SelectionBar, threadItem, todoItem, useSelection, type WorkItem } from './work-items';
+import { ChannelFilter, ChannelPicker, ChannelsDialog, channelSections, MoveToChannel, UNASSIGNED, useSpaceChannels, useWorkChannels } from './channels';
 import { cn } from '@/lib/utils';
 
 /** Thread states: threads move into these on their own, so only To do creates work. */
@@ -171,7 +172,13 @@ function TodoRunOnPicker({ sandbox, value, onChange }: { sandbox: string; value:
 	);
 }
 
-export function TodoDialog({ spaceId, repos, todo, onSave, onClose }: { spaceId: string; repos: Repos; todo: SpaceTodo | null; onSave: (draft: TodoDraft) => void; onClose: () => void }) {
+/** `channelId`: the channel a new to-do goes in, the one the Board or List shows. */
+export function TodoDialog({ spaceId, repos, todo, channelId, onSave, onClose }: { spaceId: string; repos: Repos; todo: SpaceTodo | null; channelId?: string | null; onSave: (draft: TodoDraft) => void; onClose: () => void }) {
+	const { view: channels } = useSpaceChannels(spaceId);
+	const initialChannel = todo ? (channels.todos[todo.id] ?? null) : (channelId ?? null);
+	// Untouched, an edit leaves its channel as it is, even if it moved while the dialog was open.
+	const [pickedChannel, setPickedChannel] = useState<string | null | undefined>(undefined);
+	const channel = pickedChannel === undefined ? initialChannel : pickedChannel;
 	const [title, setTitle] = useState(todo?.title ?? '');
 	const [description, setDescription] = useState(todo?.description ?? '');
 	const [threadModel, setThreadModel] = useState<SpaceTodo['threadModel']>(todo?.threadModel ?? null);
@@ -188,7 +195,8 @@ export function TodoDialog({ spaceId, repos, todo, onSave, onClose }: { spaceId:
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
 		if (!ready) return;
-		onSave({ title, description, threadModel, repos: tagged, runOn, kept, uploads: [...attachments.images.map(imageFile), ...attachments.files.map((file) => file.file)] });
+		const channelChange = todo ? (pickedChannel === undefined || pickedChannel === initialChannel ? undefined : pickedChannel) : channel;
+		onSave({ title, description, threadModel, repos: tagged, runOn, kept, uploads: [...attachments.images.map(imageFile), ...attachments.files.map((file) => file.file)], channelId: channelChange });
 		onClose();
 	};
 	return (
@@ -228,6 +236,14 @@ export function TodoDialog({ spaceId, repos, todo, onSave, onClose }: { spaceId:
 									{threadModel ? <IconBtn icon={RotateCcw} size="xs" label="Use project default" onClick={() => setThreadModel(null)} /> : null}
 								</div>
 							</div>
+							{channel || channels.channels.some((item) => !item.archivedAt) ? (
+								<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+									<span className="text-small font-medium text-(--text-2)">Channel</span>
+									<FloatingLayerContainer.Provider value={dialog}>
+										<ChannelPicker view={channels} value={channel} onChange={setPickedChannel} />
+									</FloatingLayerContainer.Provider>
+								</div>
+							) : null}
 							{repos.length > 1 ? (
 								<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
 									<span className="text-small font-medium text-(--text-2)">Repositories</span>
@@ -712,14 +728,14 @@ function Capacity({ space, threads }: { space: Space; threads: Session[] }) {
 	);
 }
 
-type GroupBy = 'none' | 'repo';
+type GroupBy = 'none' | 'repo' | 'channel';
 
 const groupKey = (spaceId: string) => `anton.project-board.${spaceId}`;
 
 function readGroupBy(spaceId: string): GroupBy {
 	try {
 		const saved = JSON.parse(localStorage.getItem(groupKey(spaceId)) ?? 'null') as { version?: number; groupBy?: string } | null;
-		return saved?.version === 1 && saved.groupBy === 'repo' ? 'repo' : 'none';
+		return saved?.version === 1 && (saved.groupBy === 'repo' || saved.groupBy === 'channel') ? saved.groupBy : 'none';
 	} catch {
 		return 'none';
 	}
@@ -743,6 +759,8 @@ function useGroupBy(spaceId: string): [GroupBy, (next: GroupBy) => void] {
 	return [groupBy, choose];
 }
 
+type Lane = { id: string; label: string; title: string | null; icon: IconComponent; todos: SpaceTodo[]; columns: Array<(typeof COLUMNS)[number] & { items: Session[] }> };
+
 export const ProjectBoard = memo(function ProjectBoard({
 	space,
 	threads,
@@ -765,15 +783,17 @@ export const ProjectBoard = memo(function ProjectBoard({
 	const [repo, setRepo] = useState<string | null>(null);
 	const [groupBy, setGroupBy] = useGroupBy(space.id);
 	const [selecting, setSelecting] = useState(false);
+	const channels = useWorkChannels(space.id, saves.homeOf);
 	const needle = query.trim().toLowerCase();
-	const filtered = needle !== '' || repo !== null;
+	const filtered = needle !== '' || repo !== null || channels.channel !== null;
 
 	const waiting = useMemo(() => saves.todos.filter(waitingTodo), [saves.todos]);
 	const done = useMemo(() => saves.todos.filter((todo) => todo.status === 'done').length, [saves.todos]);
 	const everything = useMemo<WorkItem[]>(() => [...waiting.map(todoItem), ...threads.map(threadItem)], [waiting, threads]);
 	const all = useMemo(() => new Map(everything.map((item) => [itemKey(item), item] as const)), [everything]);
 	const groups = useMemo(() => repoGroups(space, everything), [space, everything]);
-	const keep = useCallback((item: WorkItem) => matchesQuery(item, needle) && (repo === null || itemRepoIds(item, space.repos).includes(repo)), [needle, repo, space.repos]);
+	const { inChannel } = channels;
+	const keep = useCallback((item: WorkItem) => matchesQuery(item, needle) && (repo === null || itemRepoIds(item, space.repos).includes(repo)) && inChannel(item), [needle, repo, space.repos, inChannel]);
 	const shownTodos = useMemo(() => waiting.filter((todo) => keep(todoItem(todo))), [waiting, keep]);
 	const shownThreads = useMemo(() => threads.filter((thread) => keep(threadItem(thread))), [threads, keep]);
 	const columns = useMemo(() => COLUMNS.map((column) => ({ ...column, items: columnThreads(shownThreads, column.kinds) })), [shownThreads]);
@@ -792,21 +812,27 @@ export const ProjectBoard = memo(function ProjectBoard({
 			spaceId={space.id}
 			repos={space.repos}
 			todo={editing === 'new' ? null : editing}
+			channelId={channels.writeIn}
 			onSave={(draft) => (editing === 'new' ? saves.create(draft) : saves.edit(editing, draft))}
 			onClose={() => setEditing(null)}
 		/>
+	) : channels.managing ? (
+		<ChannelsDialog spaceId={space.id} spaceName={space.name} view={channels.view} onClose={channels.closeManage} />
 	) : null;
 
 	if (threads.length === 0 && saves.todos.length === 0) {
 		return (
 			<div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 p-6 text-center">
 				<p className="m-0 max-w-[380px] text-body text-(--text-3)">No threads yet. Ask the coordinator to split the goal into threads, start one yourself, or note work to start later.</p>
-				<div className="flex gap-2">
+				<div className="flex flex-wrap justify-center gap-2">
 					<Btn size="sm" variant="primary" icon={Plus} onClick={onNewThread}>
 						New thread
 					</Btn>
 					<Btn size="sm" variant="secondary" icon={ListTodo} onClick={newTodo}>
 						New to-do
+					</Btn>
+					<Btn size="sm" variant="ghost" icon={Hash} onClick={channels.manage}>
+						Manage channels
 					</Btn>
 				</div>
 				{dialog}
@@ -815,19 +841,34 @@ export const ProjectBoard = memo(function ProjectBoard({
 	}
 
 	const cards: CardProps = { spaceId: space.id, repos: space.repos, saves, handingOff, onEdit: setEditing, selecting, selected, onToggle: toggle, ...actions };
-	const nothing = filtered && shownTodos.length === 0 && shownThreads.length === 0;
+	// A channel with nothing in it yet keeps the board, so its first to-do can be written there.
+	const nothing = (needle !== '' || repo !== null) && shownTodos.length === 0 && shownThreads.length === 0;
 	// A to-do tagged with several repositories shows in each of their lanes.
-	const lanes =
-		groupBy === 'repo'
-			? groups
-					.filter((group) => repo === null || group.id === repo)
-					.map((group) => ({
-						...group,
-						todos: shownTodos.filter((todo) => itemRepoIds(todoItem(todo), space.repos).includes(group.id)),
-						columns: columns.map((column) => ({ ...column, items: column.items.filter((thread) => (thread.projectId ?? NO_REPO) === group.id) })),
-					}))
-					.filter((lane) => lane.todos.length > 0 || lane.columns.some((column) => column.items.length > 0))
-			: [];
+	const repoLanes: Lane[] = groups
+		.filter((group) => repo === null || group.id === repo)
+		.map((group) => ({
+			id: group.id,
+			label: group.label,
+			title: group.fullName,
+			icon: group.fullName ? FolderGit2 : MessageSquare,
+			todos: shownTodos.filter((todo) => itemRepoIds(todoItem(todo), space.repos).includes(group.id)),
+			columns: columns.map((column) => ({ ...column, items: column.items.filter((thread) => (thread.projectId ?? NO_REPO) === group.id) })),
+		}));
+	const channelLane = (id: string, label: string, title: string | null): Lane => ({
+		id,
+		label,
+		title,
+		icon: id === UNASSIGNED ? Inbox : Hash,
+		todos: shownTodos.filter((todo) => channels.home(todoItem(todo)) === id),
+		columns: columns.map((column) => ({ ...column, items: column.items.filter((thread) => channels.home(threadItem(thread)) === id) })),
+	});
+	// Channels in their order, archived ones after them, then work in none.
+	const channelLanes: Lane[] = [
+		...channelSections(channels.view).flatMap((section) => section.channels.map((channel) => channelLane(channel.id, channel.name, section.group ? `${section.group.name} · #${channel.name}` : `#${channel.name}`))),
+		...channels.view.channels.filter((channel) => channel.archivedAt).map((channel) => channelLane(channel.id, `${channel.name} (archived)`, `#${channel.name}, archived`)),
+		channelLane(UNASSIGNED, 'Unassigned', 'Work in no channel'),
+	];
+	const lanes = (groupBy === 'repo' ? repoLanes : groupBy === 'channel' ? channelLanes : []).filter((lane) => lane.todos.length > 0 || lane.columns.some((column) => column.items.length > 0));
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
@@ -837,8 +878,17 @@ export const ProjectBoard = memo(function ProjectBoard({
 				<div className="flex min-w-0 flex-wrap items-center gap-2">
 					<SearchField size="sm" value={query} onChange={setQuery} placeholder="Search the board" className="w-[180px] min-w-0" />
 					<RepoFilter groups={groups} items={everything} repos={space.repos} value={repo} onPick={setRepo} />
-					{groups.length > 1 || groupBy !== 'none' ? (
-						<FilterMenu icon={Rows3} label="Group" anyLabel="No grouping" value={groupBy === 'none' ? null : groupBy} valueLabel="Repository" options={[{ id: 'repo', label: 'Repository' }]} onPick={(id) => setGroupBy(id === 'repo' ? 'repo' : 'none')} />
+					<ChannelFilter view={channels.view} items={everything} home={channels.home} value={channels.channel} onPick={channels.setChannel} onManage={channels.manage} />
+					{groups.length > 1 || channels.view.channels.length > 0 || groupBy !== 'none' ? (
+						<FilterMenu
+							icon={Rows3}
+							label="Group"
+							anyLabel="No grouping"
+							value={groupBy === 'none' ? null : groupBy}
+							valueLabel={groupBy === 'channel' ? 'Channel' : 'Repository'}
+							options={[...(groups.length > 1 || groupBy === 'repo' ? [{ id: 'repo', label: 'Repository' }] : []), ...(channels.view.channels.length > 0 || groupBy === 'channel' ? [{ id: 'channel', label: 'Channel' }] : [])]}
+							onPick={(id) => setGroupBy(id === 'repo' || id === 'channel' ? id : 'none')}
+						/>
 					) : null}
 					{onAskAbout ? <FilterChip icon={ListChecks} label="Select" on={selecting} onToggle={selecting ? stopSelecting : () => setSelecting(true)} /> : null}
 				</div>
@@ -846,11 +896,11 @@ export const ProjectBoard = memo(function ProjectBoard({
 			{nothing ? (
 				<p className="m-0 px-4 py-6 text-center text-body text-(--text-3)">
 					Nothing on the board matches{needle ? ` “${query.trim()}”` : ' this filter'}.{' '}
-					<button type="button" onClick={() => { setQuery(''); setRepo(null); }} className="font-medium text-(--accent-text) outline-none hover:underline focus-visible:underline">
+					<button type="button" onClick={() => { setQuery(''); setRepo(null); channels.setChannel(null); }} className="font-medium text-(--accent-text) outline-none hover:underline focus-visible:underline">
 						Clear filters
 					</button>
 				</p>
-			) : groupBy === 'repo' ? (
+			) : groupBy !== 'none' ? (
 				<div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
 					<div className="grid min-w-[968px] grid-cols-[repeat(5,minmax(184px,1fr))] gap-x-3">
 						<div className="sticky top-0 z-10 col-span-5 grid grid-cols-subgrid bg-(--bg-app) pt-4 pb-1.5">
@@ -861,8 +911,8 @@ export const ProjectBoard = memo(function ProjectBoard({
 						</div>
 						{lanes.map((lane) => (
 							<section key={lane.id} aria-label={lane.label} className="col-span-5 grid grid-cols-subgrid gap-y-1.5 border-t border-(--line) pt-2 pb-4">
-								<header title={lane.fullName ?? undefined} className="col-span-5 flex h-7 min-w-0 items-center gap-1.5 px-1">
-									<Icon icon={lane.fullName ? FolderGit2 : MessageSquare} size={12} className="shrink-0 text-(--text-3)" />
+								<header title={lane.title ?? undefined} className="col-span-5 flex h-7 min-w-0 items-center gap-1.5 px-1">
+									<Icon icon={lane.icon} size={12} className="shrink-0 text-(--text-3)" />
 									<span className="truncate text-body font-medium text-(--text)">{lane.label}</span>
 									<span className="in-num text-small text-(--text-3)">{lane.todos.length + lane.columns.reduce((sum, column) => sum + column.items.length, 0)}</span>
 								</header>
@@ -894,7 +944,14 @@ export const ProjectBoard = memo(function ProjectBoard({
 				</div>
 			)}
 			{selecting && onAskAbout ? (
-				<SelectionBar chosen={chosen} hidden={hidden} onAskAbout={onAskAbout} onClear={stopSelecting} clearLabel="Stop selecting">
+				<SelectionBar
+					chosen={chosen}
+					hidden={hidden}
+					onAskAbout={onAskAbout}
+					onClear={stopSelecting}
+					clearLabel="Stop selecting"
+					actions={<MoveToChannel spaceId={space.id} view={channels.view} items={chosen} onManage={channels.manage} />}
+				>
 					Pick cards to ask Anton about
 				</SelectionBar>
 			) : null}
