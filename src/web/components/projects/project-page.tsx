@@ -1,6 +1,6 @@
 import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
 import { ChevronRight, FileArchive, FolderGit2, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -11,7 +11,7 @@ import { MenuButton } from '@/components/kit/nav';
 import { ProjectBoard } from '@/components/projects/project-board';
 import { ProjectList } from '@/components/projects/project-list';
 import { WorkspaceViewSwitcher } from '@/components/projects/workspace-view-switcher';
-import { readDefaultView, readOrigin, rememberOrigin, resolveView, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
+import { readDefaultView, readOrigin, rememberOrigin, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
 import { addToComposer } from '@/lib/composer-inbox';
 import { ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
 import { cacheStartedTodo, canStartTodo, todoThreadStartKey, useTodoSaves } from '@/components/projects/todo-saves';
@@ -403,9 +403,14 @@ export function ProjectPage() {
 	);
 	const openCoordinator = useCallback(() => changeDock({ open: true }), [changeDock]);
 	// Picking a view (from its menu, the command palette or a link) shows its work, not a resource tab left open before.
-	// Coming back to the view this tab last showed, as leaving a thread does, keeps the tab you had open there.
-	const [arrivedFrom] = useState(() => readOrigin(spaceId));
-	const shownView = useRef<WorkspaceViewId | null>(search.view && search.view !== arrivedFrom ? null : view);
+	// A return (a thread's back link or Escape, or Back to this page) keeps the tab you had open; a link opens the view's work.
+	const router = useRouter();
+	const [returning] = useState(() => Boolean(router.state.location.state.projectReturn));
+	const shownView = useRef<WorkspaceViewId | null>(search.view && !returning ? null : view);
+	useEffect(() => {
+		const location = router.state.location;
+		if (!location.state.projectReturn) router.history.replace(location.href, { ...location.state, ...RETURN_FROM_THREAD });
+	}, [router]);
 	useEffect(() => {
 		if (shownView.current === view) return;
 		shownView.current = view;
@@ -667,7 +672,7 @@ export function ThreadPage() {
 	useEffect(() => {
 		function onKey(event: KeyboardEvent) {
 			if (event.key !== 'Escape' || typing(event)) return;
-			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back });
+			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: RETURN_FROM_THREAD });
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
@@ -679,6 +684,7 @@ export function ThreadPage() {
 				to="/projects/$spaceId"
 				params={{ spaceId }}
 				search={back}
+				state={RETURN_FROM_THREAD}
 				title={origin === 'list' ? 'Back to the list (Esc)' : 'Back to the coordinator (Esc)'}
 				className="flex min-w-0 shrink items-center gap-1.5 rounded-control py-0.5 pr-1 text-body text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"
 			>

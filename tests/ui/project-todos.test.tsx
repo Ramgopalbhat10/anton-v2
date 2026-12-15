@@ -52,6 +52,7 @@ vi.mock('@flue/sdk', async (original) => ({ ...(await original<typeof import('@f
 
 const { ProjectBoard: Board } = await import('@/components/projects/project-board');
 const { ProjectPage } = await import('@/components/projects/project-page');
+const { RETURN_FROM_THREAD } = await import('@/components/projects/workspace-views');
 
 function ProjectBoard({ todos, ...props }: Omit<ComponentProps<typeof Board>, 'saves'> & { todos: SpaceTodo[] }) {
 	const saves = useTodoSaves(props.space.id, todos);
@@ -972,13 +973,29 @@ describe('workspace views', () => {
 		expect(within(screen.getByRole('tablist', { name: 'Project views' })).getByRole('tab', { name: 'List', selected: true })).toBeTruthy();
 	});
 
-	it('keeps the resource tab when coming back to the view this tab came from', async () => {
-		sessionStorage.setItem('anton.project-origin.space_1', 'classic');
+	it('opens a linked view on its work even when this tab showed that view before', async () => {
+		sessionStorage.setItem('anton.project-origin.space_1', 'list');
 		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: false, view: 'files' }));
 		coordinatorConversation();
-		renderWithRouter(() => <Outlet />, '/projects/space_1?view=classic');
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		expect(await screen.findByRole('table', { name: 'Work in Billing' })).toBeTruthy();
+	});
+
+	it('keeps the resource tab you left when coming back from a thread, by its back link or the browser', async () => {
+		coordinatorConversation();
+		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=classic');
 		const tabs = await screen.findByRole('tablist', { name: 'Project views' });
-		expect(within(tabs).getByRole('tab', { name: 'Files', selected: true })).toBeTruthy();
+		await userEvent.click(within(tabs).getByRole('tab', { name: 'Files' }));
+
+		await act(() => router.navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: 'space_1', threadId: 'thread_1' } }));
+		await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Project views' })).toBeNull());
+		await act(() => router.navigate({ to: '/projects/$spaceId', params: { spaceId: 'space_1' }, search: { view: 'classic' }, state: RETURN_FROM_THREAD }));
+		expect(within(await screen.findByRole('tablist', { name: 'Project views' })).getByRole('tab', { name: 'Files', selected: true })).toBeTruthy();
+
+		await act(() => router.navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: 'space_1', threadId: 'thread_1' } }));
+		await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Project views' })).toBeNull());
+		await act(async () => router.history.back());
+		expect(within(await screen.findByRole('tablist', { name: 'Project views' })).getByRole('tab', { name: 'Files', selected: true })).toBeTruthy();
 	});
 
 	it('shows the project’s slots in use, and filters the board by search and repository', async () => {
