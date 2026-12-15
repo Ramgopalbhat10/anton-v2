@@ -992,6 +992,66 @@ describe('workspace views', () => {
 		expect(screen.queryByRole('region', { name: 'Selection' })).toBeNull();
 	});
 
+	it('keeps an unsent New thread brief open while Ask Anton fills the coordinator’s composer', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const table = await screen.findByRole('table', { name: 'Work in Billing' });
+		await userEvent.click(screen.getAllByRole('button', { name: 'New thread' })[0]!);
+		const brief = await screen.findByRole('textbox', { name: /What should this thread do/ });
+		await userEvent.type(brief, 'Unsent brief');
+		await userEvent.click(within(table).getByRole('checkbox', { name: 'Select Invoice emails' }));
+		await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Ask Anton' }));
+		const composer = await screen.findByRole('textbox', { name: 'Tell the coordinator what Billing needs' });
+		await waitFor(() => expect(composer.textContent).toContain('- To-do [todo:invoice1] "Invoice emails"'));
+		expect(screen.getByRole('textbox', { name: /What should this thread do/ }).textContent).toContain('Unsent brief');
+	});
+
+	it('keeps a to-do the server refused in the List, and saves it on Retry', async () => {
+		api.createSpaceTodo.mockRejectedValueOnce(new Error('Network down'));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const table = await screen.findByRole('table', { name: 'Work in Billing' });
+		await userEvent.click(screen.getByRole('button', { name: 'New to-do' }));
+		await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'Flaky one');
+		await userEvent.click(screen.getByRole('button', { name: 'Add to-do' }));
+		expect(await within(table).findByText(/Not saved: Network down/)).toBeTruthy();
+		await userEvent.click(within(table).getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(api.createSpaceTodo).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(within(table).queryByRole('alert')).toBeNull());
+		expect(within(table).getByRole('button', { name: 'Flaky one' })).toBeTruthy();
+	});
+
+	it('tells why a List change was refused, and offers Dismiss', async () => {
+		api.deleteSpaceTodo.mockRejectedValueOnce(new Error('Locked'));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const table = await screen.findByRole('table', { name: 'Work in Billing' });
+		await userEvent.click(within(table).getByRole('button', { name: 'Actions for Invoice emails' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+		expect(await within(table).findByText(/Change not saved: Locked/)).toBeTruthy();
+		await userEvent.click(within(table).getByRole('button', { name: 'Dismiss' }));
+		expect(within(table).queryByRole('alert')).toBeNull();
+		expect(within(table).getByRole('button', { name: 'Invoice emails' })).toBeTruthy();
+	});
+
+	it('does not edit a List to-do until the server has saved it', async () => {
+		const created = later<SpaceTodo>();
+		api.createSpaceTodo.mockReturnValueOnce(created.promise);
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const table = await screen.findByRole('table', { name: 'Work in Billing' });
+		await userEvent.click(screen.getByRole('button', { name: 'New to-do' }));
+		await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'Still saving');
+		await userEvent.click(screen.getByRole('button', { name: 'Add to-do' }));
+		const title = await within(table).findByRole('button', { name: 'Still saving' });
+		expect(title.hasAttribute('disabled')).toBe(true);
+		const saved = makeTodo({ id: 'todo_saved123', title: 'Still saving' });
+		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' }), saved] });
+		await act(() => created.resolve(saved));
+		await waitFor(() => expect(within(table).getByRole('button', { name: 'Still saving' }).hasAttribute('disabled')).toBe(false));
+		expect(api.editSpaceTodo).not.toHaveBeenCalled();
+	});
+
 	it('starts a to-do from its List row with the board’s actions', async () => {
 		coordinatorConversation();
 		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');

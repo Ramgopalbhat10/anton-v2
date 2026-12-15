@@ -4,9 +4,9 @@ import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Btn, EmptyState, Icon, IconBtn, SearchField } from '@/components/kit/signal';
 import { Glyph, type GlyphKind, glyphKind, KIND_LABEL } from '@/components/marks/thread-glyph';
 import { PrStatus } from '@/components/marks/pr-status';
-import { COLUMNS, columnThreads, taggedRepos, TodoDialog, TodoMenu, type TodoActions, useStartTodo, waitingTodo } from '@/components/projects/project-board';
+import { COLUMNS, columnThreads, taggedRepos, TodoDialog, TodoMenu, TodoSaveNotice, type TodoActions, useStartTodo, waitingTodo } from '@/components/projects/project-board';
 import { useOpenThread } from '@/components/projects/thread-card';
-import type { TodoSaves } from '@/components/projects/todo-saves';
+import { todoIsUnsaved, type TodoSaves } from '@/components/projects/todo-saves';
 import { repoShort, type Session } from '@/lib/api/sessions';
 import type { Space, SpaceTodo } from '@/lib/api/spaces';
 import { age } from '@/lib/format';
@@ -84,15 +84,17 @@ const ThreadRowCells = memo(function ThreadRowCells({ thread }: { thread: Sessio
 
 function TodoRowCells({ space, todo, saves, handingOff, onEdit, onHandTodo, onHandoffFocus }: Pick<TodoActions, 'onHandTodo' | 'onHandoffFocus'> & { space: Space; todo: SpaceTodo; saves: TodoSaves; handingOff: boolean; onEdit: (todo: SpaceTodo) => void }) {
 	const start = useStartTodo(space.id, todo);
+	const save = saves.stateOf(todo);
 	const tagged = taggedRepos(space.repos, todo.repos);
 	const state = start.isPending || saves.isStartingThread(todo.id) ? 'Starting…' : handingOff ? 'Handing off…' : todo.status === 'in_progress' ? 'With the coordinator' : 'To do';
 	return (
 		<>
-			<td className={cn(CELL, 'max-w-0 w-full')}>
-				<button type="button" onClick={() => onEdit(todo)} title={todo.title} className="flex w-full min-w-0 items-center gap-2 rounded-control text-left outline-none focus-visible:shadow-(--focus)">
+			<td className={cn(CELL, 'max-w-0 w-full')} aria-busy={save?.saving || undefined}>
+				<button type="button" onClick={() => onEdit(todo)} disabled={todoIsUnsaved(save)} title={todo.title} className="flex w-full min-w-0 items-center gap-2 rounded-control text-left outline-none focus-visible:shadow-(--focus)">
 					<Icon icon={ListTodo} size={13} className="shrink-0 text-(--text-3)" />
 					<span className="min-w-0 truncate text-body font-medium text-(--text)">{todo.title}</span>
 				</button>
+				<TodoSaveNotice save={save} />
 				{start.error ? <span role="alert" className="block text-small text-(--bad)">{start.error.message}</span> : null}
 			</td>
 			<td className={cn(CELL, MUTED, 'hidden whitespace-nowrap @xl/list:table-cell')}>To-do</td>

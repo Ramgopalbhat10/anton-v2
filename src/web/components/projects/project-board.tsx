@@ -533,6 +533,26 @@ export function TodoMenu({
 	);
 }
 
+/** Why a save failed, with Retry and Discard or Dismiss; or that a new to-do is still saving. */
+export function TodoSaveNotice({ save }: { save: ReturnType<TodoSaves['stateOf']> }) {
+	if (save?.error) {
+		return (
+			<span role="alert" className="flex flex-wrap items-center gap-x-2 text-small text-(--bad)">
+				<span className="min-w-0">
+					{save.pending ? 'Not saved' : 'Change not saved'}: {save.error}
+				</span>
+				<button type="button" onClick={save.retry} className="font-medium outline-none hover:underline focus-visible:underline">
+					Retry
+				</button>
+				<button type="button" onClick={save.dismiss} className="text-(--text-3) outline-none hover:underline focus-visible:underline">
+					{save.pending ? 'Discard' : 'Dismiss'}
+				</button>
+			</span>
+		);
+	}
+	return save?.pending ? <span className="text-small text-(--text-3)">Saving…</span> : null;
+}
+
 const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHandTodo, onHandoffFocus, handingOff }: TodoActions & { spaceId: string; repos: Repos; todo: SpaceTodo; saves: TodoSaves; onEdit: (todo: SpaceTodo) => void; handingOff: boolean }) {
 	const save = saves.stateOf(todo);
 	const unsaved = todoIsUnsaved(save);
@@ -582,21 +602,7 @@ const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, o
 					{startingThread ? 'Starting…' : withCoordinator ? 'With the coordinator' : 'Handing off…'}
 				</button>
 			) : null}
-			{save?.error ? (
-				<span role="alert" className="flex flex-wrap items-center gap-x-2 text-small text-(--bad)">
-					<span className="min-w-0">
-						{save.pending ? 'Not saved' : 'Change not saved'}: {save.error}
-					</span>
-					<button type="button" onClick={save.retry} className="font-medium outline-none hover:underline focus-visible:underline">
-						Retry
-					</button>
-					<button type="button" onClick={save.dismiss} className="text-(--text-3) outline-none hover:underline focus-visible:underline">
-						{save.pending ? 'Discard' : 'Dismiss'}
-					</button>
-				</span>
-			) : save?.pending ? (
-				<span className="text-small text-(--text-3)">Saving…</span>
-			) : null}
+			<TodoSaveNotice save={save} />
 			{start.error ? <span className="text-small text-(--bad)">{start.error.message}</span> : null}
 		</article>
 	);

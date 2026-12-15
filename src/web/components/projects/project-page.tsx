@@ -462,8 +462,8 @@ export function ProjectPage() {
 
 	const askAbout = useCallback(
 		(references: string) => {
+			// An open New thread form stays: the feed shows it beside the composer, and closing it would lose its brief.
 			addToComposer(spaceId, { kind: 'text', text: references });
-			setStarting(false);
 			openCoordinator();
 		},
 		[spaceId, openCoordinator],
