@@ -6,7 +6,6 @@ import { ConflictError, InvalidInputError, NotFoundError } from '../../core/erro
 import { MAX_TODO_ATTACHMENTS, MAX_TODO_DESCRIPTION, MAX_TODO_TITLE, shortTodoId, todoBrief, todoRef, todoStartMessage, type SpaceTodo, type SpaceTodoStatus, type TodoAttachment } from '../../core/space-todos.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { getSpace, touchSpace } from '../../db/spaces.ts';
-import { writeHomes } from '../../db/space-channels.ts';
 import {
 	claimTodoHandoffGrant,
 	deleteSpaceTodoRecord,
@@ -18,7 +17,6 @@ import {
 	listSpaceTodos,
 	revokeHandoffGrantsByIds,
 	revokeSpaceClaimedHandoffGrants,
-	revokeTodoHandoffGrants,
 	updateSpaceTodo,
 	claimSpaceTodo,
 } from '../../db/space-todos.ts';
@@ -26,7 +24,7 @@ import { sendToAgent } from '../tasks/agent-runner.ts';
 import { hostRunnerAvailable } from '../tasks/runners.ts';
 import { projectAttachment, projectPictures } from '../artifacts/attachments.ts';
 import { findModel } from '../models/models.ts';
-import { inheritTodoHome, openChannel } from './channels.ts';
+import { openChannel, placeStartedThread } from './channels.ts';
 import { coordinatorModel } from './coordinator.ts';
 import { listSpaceFiles } from './space-files.ts';
 import { nudgeThread, spaceRepos, startThread, type ThreadInput } from './spaces.ts';
@@ -88,7 +86,7 @@ export async function findTodo(spaceId: string, ref: string): Promise<SpaceTodo>
 	return found;
 }
 
-type TodoFields = { title: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn };
+type TodoFields = { title: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; channelId?: string | null };
 
 const bodyHash = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -115,7 +113,7 @@ async function checkThreadModel(choice: SpaceTodo['threadModel'] | undefined): P
 }
 
 /** `channelId`: the channel it is written in, which threads started from it then live in too. */
-export async function createTodo(spaceId: string, input: TodoFields & { createdBy?: SpaceTodo['createdBy']; channelId?: string | null }): Promise<SpaceTodo> {
+export async function createTodo(spaceId: string, input: TodoFields & { createdBy?: SpaceTodo['createdBy'] }): Promise<SpaceTodo> {
 	await existingSpace(spaceId);
 	if (input.channelId) await openChannel(spaceId, input.channelId);
 	const description = (input.description ?? '').trim();
@@ -125,8 +123,7 @@ export async function createTodo(spaceId: string, input: TodoFields & { createdB
 	const createdBy = input.createdBy ?? 'user';
 	checkRunOn(input.runOn, createdBy);
 	const repos = await projectRepos(spaceId, input.repos);
-	const todo = await insertSpaceTodo({ spaceId, title: cleanTitle(input.title), description, attachments, threadModel: input.threadModel, repos, runOn: input.runOn ?? 'sandbox', createdBy });
-	if (input.channelId) await writeHomes(spaceId, input.channelId, { threads: [], todos: [todo.id] });
+	const todo = await insertSpaceTodo({ spaceId, title: cleanTitle(input.title), description, attachments, threadModel: input.threadModel, repos, runOn: input.runOn ?? 'sandbox', createdBy, channelId: input.channelId });
 	await touchSpace(spaceId);
 	return todo;
 }
@@ -138,9 +135,7 @@ export async function editTodo(spaceId: string, todoId: string, change: Partial<
 	await checkThreadModel(change.threadModel);
 	if (change.runOn !== undefined && change.runOn !== current.runOn) checkRunOn(change.runOn);
 	const repos = await projectRepos(spaceId, change.repos);
-	if (change.status === 'open' || change.status === 'done' || change.runOn === 'sandbox') {
-		await revokeTodoHandoffGrants(todoId);
-	}
+	if (change.channelId) await openChannel(spaceId, change.channelId);
 	return (await updateSpaceTodo(todoId, {
 		...(change.title !== undefined ? { title: cleanTitle(change.title) } : {}),
 		...(change.description !== undefined ? { description: change.description.trim() } : {}),
@@ -150,6 +145,9 @@ export async function editTodo(spaceId: string, todoId: string, change: Partial<
 		...(change.runOn !== undefined ? { runOn: change.runOn } : {}),
 		...(change.status === 'open' ? { status: 'open', assignee: null, completedAt: null } : {}),
 		...(change.status === 'done' ? { status: 'done', completedAt: new Date().toISOString() } : {}),
+	}, {
+		home: change.channelId === undefined ? undefined : { spaceId, channelId: change.channelId },
+		revokeGrants: change.status === 'open' || change.status === 'done' || change.runOn === 'sandbox',
 	}))!;
 }
 
@@ -213,8 +211,9 @@ async function createTodoThread(todo: SpaceTodo, input: Omit<ThreadInput, 'model
 		{ ...input, ...(tagged ? { projectId: tagged } : {}), model: todo.threadModel?.model, reasoning: todo.threadModel?.reasoning ?? undefined, runOn },
 		{ wait: false },
 	);
-	await inheritTodoHome(todo.spaceId, todo.id, thread.id);
-	return { thread, todo: await linkTodoToThread(todo.spaceId, todo.id, thread.id) };
+	const linked = await linkTodoToThread(todo.spaceId, todo.id, thread.id);
+	await placeStartedThread(todo.spaceId, thread.id, { todoId: todo.id });
+	return { thread, todo: linked };
 }
 
 /** A thread given no repository goes to the to-do's first tagged one that is still in the project. */

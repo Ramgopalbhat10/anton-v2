@@ -941,6 +941,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 					todos[index] = saved;
 					const homes = spaceChannels.get(spaceId);
 					if (channelId && homes) homes.todos[saved.id] = channelId;
+					else if (channelId === null && homes) delete homes.todos[saved.id];
 					spaceTodos.set(spaceId, todos);
 					json(res, saved);
 				});

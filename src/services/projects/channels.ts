@@ -1,4 +1,5 @@
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
+import { logProblem } from '../../core/log.ts';
 import { type Channel, type ChannelGroup, channelName, MAX_CHANNEL_DESCRIPTION, MAX_CHANNEL_NAME, MAX_CHANNELS, MAX_GROUP_NAME, MAX_GROUPS, type SpaceChannels } from '../../core/space-channels.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import {
@@ -170,11 +171,13 @@ export async function assignToChannel(spaceId: string, channelId: string | null,
 	return readSpaceChannels(spaceId);
 }
 
-/** A thread started from a to-do lives where the to-do does, unless the to-do's channel has been archived since. */
-export async function inheritTodoHome(spaceId: string, todoId: string, threadId: string): Promise<void> {
-	const home = await todoHome(todoId);
-	if (!home) return;
-	const channel = await getChannel(home);
-	if (!channel || channel.spaceId !== spaceId || channel.archivedAt) return;
-	await writeHomes(spaceId, home, { threads: [threadId], todos: [] });
+/** The thread already started. A failed placement leaves it Unassigned, never an invitation to start it again. */
+export async function placeStartedThread(spaceId: string, threadId: string, source: { todoId: string } | { channelId: string }): Promise<void> {
+	try {
+		const home = 'channelId' in source ? source.channelId : await todoHome(source.todoId);
+		if (!home) return;
+		await writeHomes(spaceId, home, { threads: [threadId], todos: [] });
+	} catch (error) {
+		logProblem('warn', 'Thread started but could not be assigned to its channel', error, threadId);
+	}
 }

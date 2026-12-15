@@ -53,7 +53,7 @@ const fakeCatalog: ModelCatalog = {
 	list: () => catalog,
 };
 
-const { useDatabase } = await import('../src/db/client.ts');
+const { appDb, useDatabase } = await import('../src/db/client.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const { diskStore } = await import('../src/providers/disk/store.ts');
 const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts');
@@ -1041,6 +1041,64 @@ test('starting a to-do as a thread exposes handingBrief with project attachments
 });
 
 const channels = await import('../src/services/projects/channels.ts');
+
+test('a failed channel placement cannot turn a started thread into a retryable start', async () => {
+	const space = await spaces.createSpace({ name: 'Started work' });
+	const { channel } = await channels.createChannel(space.id, { name: 'billing' });
+	const item = await todos.createTodo(space.id, { title: 'Ship invoices', channelId: channel.id });
+	const db = await appDb();
+	await db.execute("CREATE TRIGGER fail_placement BEFORE INSERT ON space_thread_channels BEGIN SELECT RAISE(ABORT, 'placement unavailable'); END");
+	try {
+		const { todo, thread } = await todos.startTodo(space.id, item.id, 'thread');
+		assert.equal(todo.threads, 1);
+		assert.equal(todo.status, 'in_progress');
+		await assert.rejects(todos.startTodo(space.id, item.id, 'thread'), /already started/);
+		assert.deepEqual((await sessions.listThreads(space.id)).map((t) => t.id), [thread!.id]);
+		const direct = await spaceRoutes.request(`/api/spaces/${space.id}/threads`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ brief: 'Check totals', channelId: channel.id }) });
+		assert.equal(direct.status, 200);
+		assert.equal((await sessions.listThreads(space.id)).length, 2);
+		assert.deepEqual((await channels.channelsView(space.id)).threads, {});
+	} finally {
+		await db.execute('DROP TRIGGER fail_placement');
+	}
+});
+
+test('a to-do PATCH saves its fields, attachment references and channel together', async () => {
+	const space = await spaces.createSpace({ name: 'Atomic edit' });
+	const { channel } = await channels.createChannel(space.id, { name: 'billing' });
+	const item = await todos.createTodo(space.id, { title: 'Original' });
+	const file = await attachToProject(space.id, 'edit.txt', new TextEncoder().encode('Change'), 'text/plain');
+	const patch = () => spaceRoutes.request(`/api/spaces/${space.id}/todos/${item.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Edited', attachments: [file], channelId: channel.id }) });
+	await channels.editChannel(space.id, channel.id, { archived: true });
+	assert.notEqual((await patch()).status, 200);
+	await channels.editChannel(space.id, channel.id, { archived: false });
+	const db = await appDb();
+	await db.execute("CREATE TRIGGER fail_todo_home BEFORE INSERT ON space_todo_channels BEGIN SELECT RAISE(ABORT, 'cannot place'); END");
+	try {
+		assert.notEqual((await patch()).status, 200);
+		await assert.rejects(todos.createTodo(space.id, { title: 'Do not duplicate', channelId: channel.id }));
+		const saved = await todos.listTodos(space.id);
+		assert.deepEqual(saved.map((todo) => [todo.title, todo.attachments]), [['Original', []]]);
+	} finally {
+		await db.execute('DROP TRIGGER fail_todo_home');
+	}
+	assert.equal((await patch()).status, 200);
+	assert.equal((await channels.channelsView(space.id)).todos[item.id], channel.id);
+	assert.equal((await todos.listTodos(space.id))[0].attachments[0].path, file.path);
+});
+
+test('concurrent channel creates and renames cannot claim the same normalized name', async () => {
+	const space = await spaces.createSpace({ name: 'Two tabs' });
+	async function oneConflict(writes: Promise<unknown>[]) {
+		const results = await Promise.allSettled(writes);
+		assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+		assert.equal(results.find((r) => r.status === 'rejected')?.reason.status, 409);
+	}
+	await oneConflict(['Billing', '#billing'].map((name) => channels.createChannel(space.id, { name })));
+	const { channel: a } = await channels.createChannel(space.id, { name: 'A' });
+	const { channel: b } = await channels.createChannel(space.id, { name: 'B' });
+	await oneConflict([channels.editChannel(space.id, a.id, { name: 'Équipe' }), channels.editChannel(space.id, b.id, { name: '#équipe' })]);
+});
 
 test('moving a channel down counts only active siblings', async () => {
 	const space = await spaces.createSpace({ name: 'Channel order after archiving' });

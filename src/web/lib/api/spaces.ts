@@ -66,7 +66,7 @@ export const spacesApi = {
 	nudgeThread: (id: string, threadId: string, text: string) => post<Session>(`/api/spaces/${id}/threads/${threadId}/nudge`, { text }),
 	spaceTodos: (id: string) => json<{ todos: SpaceTodo[] }>(`/api/spaces/${id}/todos`),
 	createSpaceTodo: (id: string, input: { title: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; channelId?: string | null }) => post<SpaceTodo>(`/api/spaces/${id}/todos`, input),
-	editSpaceTodo: (id: string, todoId: string, change: { title?: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; status?: 'open' | 'done' }) =>
+	editSpaceTodo: (id: string, todoId: string, change: { title?: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; status?: 'open' | 'done'; channelId?: string | null }) =>
 		json<SpaceTodo>(`/api/spaces/${id}/todos/${todoId}`, { method: 'PATCH', body: JSON.stringify(change) }),
 	deleteSpaceTodo: async (id: string, todoId: string) => void (await request(`/api/spaces/${id}/todos/${todoId}`, { method: 'DELETE' })),
 	startSpaceTodo: (id: string, todoId: string, target: 'thread' | 'coordinator') => post<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string }>(`/api/spaces/${id}/todos/${todoId}/start`, { target }),

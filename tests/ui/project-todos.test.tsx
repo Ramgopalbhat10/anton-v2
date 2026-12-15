@@ -1288,6 +1288,7 @@ describe('channels', () => {
 		await userEvent.click(await screen.findByRole('menuitem', { name: /^roadmap/ }));
 		await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 		expect(await screen.findByText(/The server is away/)).toBeTruthy();
+		expect(api.editSpaceTodo).toHaveBeenCalledWith('space_1', 'todo_invoice1x', expect.objectContaining({ channelId: 'ch_r' }));
 		await waitFor(() => expect(within(table).queryByText('#roadmap')).toBeNull());
 		expect(api.assignChannel).not.toHaveBeenCalled();
 	});

@@ -7,8 +7,7 @@ import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
 import { listThreads } from '../services/tasks/sessions.ts';
 import { createSpace, editSpace, MAX_INSTRUCTIONS, MAX_SPACE_MEMORY, nudgeThread, removeSpace, spaceUsage, spacesView, spaceView, startThread } from '../services/projects/spaces.ts';
 import { createTodo, editTodo, listTodos, removeTodo, startTodo } from '../services/projects/todos.ts';
-import { assignToChannel, channelsView, createChannel, createChannelGroup, editChannel, editChannelGroup, openChannel, removeChannel, removeChannelGroup } from '../services/projects/channels.ts';
-import { writeHomes } from '../db/space-channels.ts';
+import { assignToChannel, channelsView, createChannel, createChannelGroup, editChannel, editChannelGroup, openChannel, placeStartedThread, removeChannel, removeChannelGroup } from '../services/projects/channels.ts';
 import { MAX_ASSIGN, MAX_CHANNEL_DESCRIPTION, MAX_CHANNEL_NAME, MAX_GROUP_NAME } from '../core/space-channels.ts';
 import { threadStarted } from '../services/projects/thread-reports.ts';
 import { listSpaceFiles, readSpaceFile, readSpaceFileRange, removeSpaceFile, uploadSpaceFile } from '../services/projects/space-files.ts';
@@ -86,7 +85,7 @@ app.post('/api/spaces/:id/threads', async (c) => {
 	if (input.channelId) await openChannel(spaceId, input.channelId);
 	// Answered once the thread has its slot; its brief reaches it behind the answer.
 	const thread = await startThread(spaceId, input, { wait: false });
-	if (input.channelId) await writeHomes(spaceId, input.channelId, { threads: [thread.id], todos: [] });
+	if (input.channelId) await placeStartedThread(spaceId, thread.id, { channelId: input.channelId });
 	await threadStarted(thread.id, { by: 'you', brief: input.brief });
 	return c.json(thread);
 });

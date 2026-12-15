@@ -168,13 +168,11 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 			const repoChange = todo.repos.join() === draft.repos.join() ? {} : { repos: draft.repos };
 			const runOnChange = todo.runOn === draft.runOn ? {} : { runOn: draft.runOn };
 			const channelId = draft.channelId;
-			if (channelId !== undefined) placeTodo(todo.id, channelId);
 			run(todo, { title: draft.title.trim(), description: draft.description.trim(), attachments: shownFiles(draft), ...modelChange, ...repoChange, ...runOnChange }, async () => {
+				if (channelId !== undefined) placeTodo(todo.id, channelId);
 				try {
 					const attachments = await uploadDraft(spaceId, draft);
-					const saved = await api.editSpaceTodo(spaceId, todo.id, { title: draft.title, description: draft.description, attachments, ...modelChange, ...repoChange, ...runOnChange });
-					if (channelId !== undefined) await api.assignChannel(spaceId, channelId, { threads: [], todos: [todo.id] });
-					return saved;
+					return await api.editSpaceTodo(spaceId, todo.id, { title: draft.title, description: draft.description, attachments, ...modelChange, ...repoChange, ...runOnChange, ...(channelId !== undefined ? { channelId } : {}) });
 				} catch (error) {
 					// The card goes back where the server has it, as the rest of a failed edit does.
 					if (channelId !== undefined) void queryClient.invalidateQueries({ queryKey: ['space-channels', spaceId] });

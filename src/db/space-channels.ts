@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import type { InStatement } from '@libsql/client';
+import { ConflictError } from '../core/errors.ts';
 import { announce } from '../core/changes.ts';
 import type { Channel, ChannelGroup, SpaceChannels } from '../core/space-channels.ts';
 import { appDb } from './client.ts';
@@ -77,9 +79,9 @@ export async function insertChannel(input: { spaceId: string; groupId: string | 
 	const id = `ch_${randomUUID()}`;
 	const now = new Date().toISOString();
 	await db.execute({
-		sql: 'INSERT INTO space_channels (id, space_id, group_id, name, description, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-		args: [id, input.spaceId, input.groupId, input.name, input.description, input.position, now, now],
-	});
+		sql: 'INSERT INTO space_channels (id, space_id, group_id, name, name_key, description, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+		args: [id, input.spaceId, input.groupId, input.name, input.name.toLowerCase(), input.description, input.position, now, now],
+	}).catch((error: unknown) => channelWriteError(error, input.name));
 	changed(input.spaceId);
 	return id;
 }
@@ -90,15 +92,25 @@ export async function updateChannelGroupName(group: ChannelGroup, name: string):
 	changed(group.spaceId);
 }
 
+function channelWriteError(error: unknown, name: string): never {
+	if (error instanceof Error && error.message.includes('UNIQUE constraint failed: space_channels.space_id, space_channels.name_key')) {
+		throw new ConflictError(`There is already a #${name} in this project`);
+	}
+	throw error;
+}
+
 export async function updateChannelFields(channel: Channel, fields: { name?: string; description?: string; archivedAt?: string | null }): Promise<void> {
 	const sets: string[] = [];
 	const args: Array<string | null> = [];
-	if (fields.name !== undefined) (sets.push('name = ?'), args.push(fields.name));
+	if (fields.name !== undefined) {
+		sets.push('name = ?', 'name_key = ?');
+		args.push(fields.name, fields.name.toLowerCase());
+	}
 	if (fields.description !== undefined) (sets.push('description = ?'), args.push(fields.description));
 	if (fields.archivedAt !== undefined) (sets.push('archived_at = ?'), args.push(fields.archivedAt));
 	if (!sets.length) return;
 	const db = await appDb();
-	await db.execute({ sql: `UPDATE space_channels SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, args: [...args, new Date().toISOString(), channel.id] });
+	await db.execute({ sql: `UPDATE space_channels SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, args: [...args, new Date().toISOString(), channel.id] }).catch((error: unknown) => channelWriteError(error, fields.name ?? channel.name));
 	changed(channel.spaceId);
 }
 
@@ -146,6 +158,24 @@ export async function deleteChannelRecord(channel: Channel): Promise<void> {
 	changed(channel.spaceId);
 }
 
+export function homeStatement(kind: 'thread' | 'todo', spaceId: string, id: string, channelId: string | null, now: string): InStatement {
+	const table = kind === 'thread' ? 'space_thread_channels' : 'space_todo_channels';
+	const key = kind === 'thread' ? 'session_id' : 'todo_id';
+	if (channelId === null) return { sql: `DELETE FROM ${table} WHERE ${key} = ? AND space_id = ?`, args: [id, spaceId] };
+	// If the channel disappears or is archived after validation, NOT NULL aborts the whole write batch.
+	return {
+		sql: `INSERT OR REPLACE INTO ${table} (${key}, space_id, channel_id, assigned_at)
+			SELECT id, space_id, (SELECT id FROM space_channels WHERE id = ? AND space_id = ? AND archived_at IS NULL), ?
+			FROM ${kind === 'thread' ? 'sessions' : 'space_todos'} WHERE id = ? AND space_id = ?`,
+		args: [channelId, spaceId, now, id, spaceId],
+	};
+}
+
+export function homeWriteError(error: unknown): never {
+	if (error instanceof Error && /NOT NULL constraint failed: space_(thread|todo)_channels\.channel_id/.test(error.message)) throw new ConflictError('The channel was archived or removed');
+	throw error;
+}
+
 /** One home each: a channel replaces the one before; null clears it, to Unassigned. */
 export async function writeHomes(spaceId: string, channelId: string | null, work: { threads: string[]; todos: string[] }, { quiet = false } = {}): Promise<void> {
 	if (!work.threads.length && !work.todos.length) return;
@@ -153,19 +183,11 @@ export async function writeHomes(spaceId: string, channelId: string | null, work
 	const now = new Date().toISOString();
 	await db.batch(
 		[
-			...work.threads.map((id) =>
-				channelId
-					? { sql: 'INSERT OR REPLACE INTO space_thread_channels (session_id, space_id, channel_id, assigned_at) VALUES (?, ?, ?, ?)', args: [id, spaceId, channelId, now] }
-					: { sql: 'DELETE FROM space_thread_channels WHERE session_id = ?', args: [id] },
-			),
-			...work.todos.map((id) =>
-				channelId
-					? { sql: 'INSERT OR REPLACE INTO space_todo_channels (todo_id, space_id, channel_id, assigned_at) VALUES (?, ?, ?, ?)', args: [id, spaceId, channelId, now] }
-					: { sql: 'DELETE FROM space_todo_channels WHERE todo_id = ?', args: [id] },
-			),
+			...work.threads.map((id) => homeStatement('thread', spaceId, id, channelId, now)),
+			...work.todos.map((id) => homeStatement('todo', spaceId, id, channelId, now)),
 		],
 		'write',
-	);
+	).catch(homeWriteError);
 	if (!quiet) changed(spaceId);
 }
 
