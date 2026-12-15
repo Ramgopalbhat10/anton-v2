@@ -402,6 +402,13 @@ export function ProjectPage() {
 		[spaceId, onePane],
 	);
 	const openCoordinator = useCallback(() => changeDock({ open: true }), [changeDock]);
+	// Picking a view (from its menu, the command palette or a link) shows its work, not a resource tab left open before.
+	const shownView = useRef(view);
+	useEffect(() => {
+		if (shownView.current === view) return;
+		shownView.current = view;
+		changeDock({ view: 'board' });
+	}, [view, changeDock]);
 	const focusCoordinator = useCallback(() => heading.current?.focus({ preventScroll: true }), []);
 	const refreshCoordinator = agent.refresh;
 	const todoSavesRef = useRef(todoSaves);
@@ -519,18 +526,15 @@ export function ProjectPage() {
 							</span>
 						) : null}
 					</nav>
-					<WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact={view === 'classic'} onSelect={selectView} onSetDefault={chooseDefault} />
-					{view === 'classic' ? (
-						<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
-							{VIEWS.map((item) => (
-								<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
-									{item.label}
-								</PanelTab>
-							))}
-						</PanelTabs>
-					) : (
-						<span className="flex-1" />
-					)}
+					<WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact onSelect={selectView} onSetDefault={chooseDefault} />
+					{/* Files, Activity, pull requests and routines belong to the project, so every view keeps them; the first tab is the view's own. */}
+					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
+						{VIEWS.map((item) => (
+							<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
+								{item.id === 'board' && view === 'list' ? 'List' : item.label}
+							</PanelTab>
+						))}
+					</PanelTabs>
 					{data.repos.length > 0 ? (
 						<div className="hidden shrink-0 items-center xl:flex">
 							<ProjectReposChip repos={data.repos} />
@@ -543,10 +547,10 @@ export function ProjectPage() {
 					{!dockOpen ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
 				</header>
 				<div className="min-h-0 flex-1 overflow-y-auto">
-					{view === 'list' ? (
+					{saved.view === 'board' && view === 'list' ? (
 						<ProjectList space={data} threads={threads} saves={todoSaves} handingOff={handingOff} onNewThread={startThread} onAskAbout={askAbout} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} />
 					) : saved.view === 'board' ? (
-						<ProjectBoard space={data} threads={threads} saves={todoSaves} onNewThread={startThread} onOpenCoordinator={openCoordinator} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} handingOff={handingOff} />
+						<ProjectBoard space={data} threads={threads} saves={todoSaves} onNewThread={startThread} onOpenCoordinator={openCoordinator} onAskAbout={askAbout} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} handingOff={handingOff} />
 					) : (
 						<div className="mx-auto flex h-full w-full max-w-[960px] flex-col gap-3 px-4 py-4 md:px-6">
 							{saved.view === 'files' ? <ProjectFiles space={data} threads={threads} /> : null}

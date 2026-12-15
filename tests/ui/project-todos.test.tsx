@@ -938,6 +938,7 @@ describe('workspace views', () => {
 	];
 
 	beforeEach(() => {
+		api.space.mockResolvedValue(space);
 		api.sessions.mockResolvedValue({ sessions: listed });
 		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' })] });
 	});
@@ -950,8 +951,92 @@ describe('workspace views', () => {
 		expect(within(table).getByRole('button', { name: 'Invoice emails' })).toBeTruthy();
 		expect(within(table).getByRole('button', { name: 'Pricing page' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Workspace view: List' })).toBeTruthy();
-		// Classic's resource tabs belong to Classic.
-		expect(screen.queryByRole('tablist', { name: 'Project views' })).toBeNull();
+		// The project's resources stay a tab away; the first tab is the view's own work.
+		const tabs = screen.getByRole('tablist', { name: 'Project views' });
+		expect(within(tabs).getByRole('tab', { name: 'List', selected: true })).toBeTruthy();
+		await userEvent.click(within(tabs).getByRole('tab', { name: 'Activity' }));
+		await waitFor(() => expect(screen.queryByRole('table', { name: 'Work in Billing' })).toBeNull());
+		// Picking a view shows its work, not the resource tab left open.
+		await userEvent.click(screen.getByRole('button', { name: 'Workspace view: List' }));
+		await userEvent.click(await screen.findByRole('menuitemradio', { name: /Classic/ }));
+		expect(await screen.findByRole('region', { name: 'To do' })).toBeTruthy();
+		expect(within(tabs).getByRole('tab', { name: 'Board', selected: true })).toBeTruthy();
+	});
+
+	it('shows the project’s slots in use, and filters the board by search and repository', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1');
+		await screen.findByRole('region', { name: 'To do' });
+		expect(screen.getByText('1 of 3 slots in use')).toBeTruthy();
+
+		await userEvent.type(screen.getByPlaceholderText('Search the board'), 'pricing');
+		expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Pricing page')).toBeTruthy();
+		expect(within(screen.getByRole('region', { name: 'Working' })).queryByText('Add invoices table')).toBeNull();
+		expect(within(screen.getByRole('region', { name: 'To do' })).queryByText('Invoice emails')).toBeNull();
+		await userEvent.clear(screen.getByPlaceholderText('Search the board'));
+
+		await userEvent.click(screen.getByRole('button', { name: /^Repository/ }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /^api/ }));
+		expect(within(screen.getByRole('region', { name: 'Working' })).getByText('Add invoices table')).toBeTruthy();
+		expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Pricing page')).toBeNull();
+		// A to-do with no repository tagged is not in any one repository.
+		expect(within(screen.getByRole('region', { name: 'To do' })).queryByText('Invoice emails')).toBeNull();
+
+		await userEvent.type(screen.getByPlaceholderText('Search the board'), 'nothing like this');
+		await userEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
+		expect(within(screen.getByRole('region', { name: 'To do' })).getByText('Invoice emails')).toBeTruthy();
+		expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Pricing page')).toBeTruthy();
+	});
+
+	it('counts every working thread against the slots, even above a lowered limit', async () => {
+		api.space.mockResolvedValue({ ...space, maxParallel: 1 });
+		api.sessions.mockResolvedValue({ sessions: [...listed, session({ id: 'thread_3abcdefgh', spaceId: 'space_1', projectId: 'p2', repo: 'acme/web', title: 'Checkout', threadState: 'working', working: true, status: 'running' })] });
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1');
+		expect(await screen.findByText('2 of 1 slot in use')).toBeTruthy();
+	});
+
+	it('groups the board into a lane per repository, and keeps the grouping for the project', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1');
+		await screen.findByRole('region', { name: 'To do' });
+		await userEvent.click(screen.getByRole('button', { name: /^Group/ }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Repository' }));
+
+		const api_ = await screen.findByRole('region', { name: 'api' });
+		expect(within(within(api_).getByRole('group', { name: 'Working' })).getByText('Add invoices table')).toBeTruthy();
+		const web = screen.getByRole('region', { name: 'web' });
+		expect(within(within(web).getByRole('group', { name: 'Needs you' })).getByText('Pricing page')).toBeTruthy();
+		const none = screen.getByRole('region', { name: 'No repository' });
+		expect(within(within(none).getByRole('group', { name: 'To do' })).getByText('Invoice emails')).toBeTruthy();
+		expect(JSON.parse(localStorage.getItem('anton.project-board.space_1')!)).toEqual({ version: 1, groupBy: 'repo' });
+	});
+
+	it('selects board cards and hands the coordinator references to them without sending', async () => {
+		const { send } = coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1');
+		await screen.findByRole('region', { name: 'To do' });
+		await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+		const selection = screen.getByRole('region', { name: 'Selection' });
+		expect(within(selection).getByRole('button', { name: 'Ask Anton' }).hasAttribute('disabled')).toBe(true);
+
+		await userEvent.click(screen.getByRole('checkbox', { name: 'Select Invoice emails' }));
+		await userEvent.click(screen.getByRole('checkbox', { name: 'Select Pricing page' }));
+		expect(selection.textContent).toContain('2 selected');
+		await userEvent.type(screen.getByPlaceholderText('Search the board'), 'pricing');
+		expect(selection.textContent).toContain('1 hidden by the filter');
+
+		await userEvent.click(within(selection).getByRole('button', { name: 'Ask Anton' }));
+		const composer = await screen.findByRole('textbox', { name: 'Tell the coordinator what Billing needs' });
+		await waitFor(() => expect(composer.textContent).toContain('About these 2 items:'));
+		expect(composer.textContent).toContain('- To-do [todo:invoice1] "Invoice emails"');
+		expect(composer.textContent).toContain('- Thread [thread_2] "Pricing page"');
+		expect(send).not.toHaveBeenCalled();
+
+		await userEvent.click(within(selection).getByRole('button', { name: 'Stop selecting' }));
+		expect(screen.queryByRole('region', { name: 'Selection' })).toBeNull();
+		expect(screen.queryByRole('checkbox', { name: 'Select Pricing page' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Pricing page: Needs you' })).toBeTruthy();
 	});
 
 	it('switches views through the address and opens the bare project in the default you set', async () => {
