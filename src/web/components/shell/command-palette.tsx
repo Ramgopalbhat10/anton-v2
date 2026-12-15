@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { WORKSPACE_VIEWS } from '@/components/projects/workspace-views';
 import { CircleCheck, FolderKanban, GitPullRequest, type IconComponent, Plus, Search, Settings, Shapes, Inbox, ListTodo } from '@/lib/icons';
 import { Fragment, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { SECTION_LIST } from '@/components/settings/section-list';
@@ -49,6 +50,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 	const spaces = useSpaces();
 	const [query, setQuery] = useState('');
 	const [index, setIndex] = useState(0);
+	// Views switch the project you are in, so they are offered only on its pages.
+	const openSpaceId = useRouterState({ select: (state) => /^\/projects\/([^/]+)/.exec(state.location.pathname)?.[1] ?? null });
 	const input = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
@@ -126,6 +129,20 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 				void navigate({ to: '/settings/$section', params: { section: section.id } });
 			},
 		}));
+		const openSpace = openSpaceId ? spaces.data?.spaces.find((space) => space.id === openSpaceId) : undefined;
+		const views = openSpace && needle
+			? WORKSPACE_VIEWS.filter((view) => `${view.label} view`.toLowerCase().includes(needle)).map((view): Entry => ({
+					id: `view-${view.id}`,
+					label: `${view.label} view`,
+					meta: openSpace.name,
+					icon: view.icon,
+					href: `/projects/${openSpace.id}?view=${view.id}`,
+					onSelect: () => {
+						onClose();
+						void navigate({ to: '/projects/$spaceId', params: { spaceId: openSpace.id }, search: { view: view.id } });
+					},
+				}))
+			: [];
 		const pages = PAGES.filter((page) => needle && page.label.toLowerCase().includes(needle)).map((page): Entry => ({
 			...page,
 			id: `page-${page.to}`,
@@ -138,12 +155,13 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 		}));
 		return [
 			{ label: 'Actions', entries: actions },
+			{ label: 'Views', entries: views },
 			{ label: 'Projects', entries: projects },
 			{ label: 'Tasks', entries: tasks },
 			{ label: 'Pages', entries: pages },
 			{ label: 'Settings', entries: settings },
 		].filter((group) => group.entries.length > 0);
-	}, [sessions.data, spaces.data, deferredQuery, navigate, onClose]);
+	}, [sessions.data, spaces.data, deferredQuery, navigate, onClose, openSpaceId]);
 
 	const flat = groups.flatMap((group) => group.entries);
 	const count = flat.length + 1;

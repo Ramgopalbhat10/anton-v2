@@ -9,6 +9,10 @@ import type { Space } from '@/lib/api/spaces';
 import { Caption, PanelTab, PanelTabs, StatusDot } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
 import { ProjectBoard } from '@/components/projects/project-board';
+import { ProjectList } from '@/components/projects/project-list';
+import { WorkspaceViewSwitcher } from '@/components/projects/workspace-view-switcher';
+import { readDefaultView, readOrigin, rememberOrigin, resolveView, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
+import { addToComposer } from '@/lib/composer-inbox';
 import { ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
 import { cacheStartedTodo, canStartTodo, todoThreadStartKey, useTodoSaves } from '@/components/projects/todo-saves';
 import { ProjectActivity, ProjectFiles, ProjectPullRequests, ProjectRoutines } from '@/components/projects/project-panel';
@@ -352,6 +356,25 @@ export function ProjectPage() {
 	const coordinatorModel = space.data?.coordinatorModel ?? models.data?.default ?? '';
 	const coordinatorName = coordinatorModel ? modelName(coordinatorModel) : '';
 	const slide = usePaneSlide(dockOpen);
+	const [defaultView, setDefaultView] = useState(() => readDefaultView(spaceId));
+	const view = resolveView(search.view, spaceId);
+	// One-time actions (`ask`, `new`) leave the address; the view stays in it.
+	const keptSearch = search.view ? { view: search.view } : {};
+
+	useEffect(() => rememberOrigin(spaceId, view), [spaceId, view]);
+
+	const selectView = useCallback(
+		// A pending `ask` stays until its own effect sends it and clears it.
+		(next: WorkspaceViewId) => void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: (prev) => ({ ...prev, view: next }) }),
+		[navigate, spaceId],
+	);
+	const chooseDefault = useCallback(
+		(next: WorkspaceViewId) => {
+			saveDefaultView(spaceId, next);
+			setDefaultView(next);
+		},
+		[spaceId],
+	);
 
 	useLayoutEffect(() => {
 		if (!row) return;
@@ -421,7 +444,7 @@ export function ProjectPage() {
 		if (!search.ask || asked.current || !agent.historyReady) return;
 		asked.current = true;
 		void agent.sendMessage(search.ask);
-		void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: {}, replace: true });
+		void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: keptSearch, replace: true });
 	}, [search.ask, agent.historyReady]);
 
 	// The new thread's form opens in the coordinator's conversation, so the board or view beside it stays.
@@ -433,9 +456,18 @@ export function ProjectPage() {
 	useEffect(() => {
 		if (search.new) {
 			startThread();
-			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: {}, replace: true });
+			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: keptSearch, replace: true });
 		}
 	}, [search.new]);
+
+	const askAbout = useCallback(
+		(references: string) => {
+			addToComposer(spaceId, { kind: 'text', text: references });
+			setStarting(false);
+			openCoordinator();
+		},
+		[spaceId, openCoordinator],
+	);
 
 	if (space.isError) {
 		return <EmptyState icon={Waypoints} title="No such project" body="It may have been deleted. Projects are listed in the sidebar." className="mt-24" />;
@@ -487,13 +519,18 @@ export function ProjectPage() {
 							</span>
 						) : null}
 					</nav>
-					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
-						{VIEWS.map((view) => (
-							<PanelTab key={view.id} on={saved.view === view.id} onSelect={() => changeDock({ view: view.id })}>
-								{view.label}
-							</PanelTab>
-						))}
-					</PanelTabs>
+					<WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact={view === 'classic'} onSelect={selectView} onSetDefault={chooseDefault} />
+					{view === 'classic' ? (
+						<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
+							{VIEWS.map((item) => (
+								<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
+									{item.label}
+								</PanelTab>
+							))}
+						</PanelTabs>
+					) : (
+						<span className="flex-1" />
+					)}
 					{data.repos.length > 0 ? (
 						<div className="hidden shrink-0 items-center xl:flex">
 							<ProjectReposChip repos={data.repos} />
@@ -506,7 +543,9 @@ export function ProjectPage() {
 					{!dockOpen ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
 				</header>
 				<div className="min-h-0 flex-1 overflow-y-auto">
-					{saved.view === 'board' ? (
+					{view === 'list' ? (
+						<ProjectList space={data} threads={threads} saves={todoSaves} handingOff={handingOff} onNewThread={startThread} onAskAbout={askAbout} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} />
+					) : saved.view === 'board' ? (
 						<ProjectBoard space={data} threads={threads} saves={todoSaves} onNewThread={startThread} onOpenCoordinator={openCoordinator} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} handingOff={handingOff} />
 					) : (
 						<div className="mx-auto flex h-full w-full max-w-[960px] flex-col gap-3 px-4 py-4 md:px-6">
@@ -610,6 +649,9 @@ export function ThreadPage() {
 	const navigate = useNavigate();
 	const space = useSpace(spaceId);
 	const starting = useStarting(threadId);
+	// Back to the view this tab came from; a thread opened from a link goes to your default.
+	const [origin] = useState(() => readOrigin(spaceId));
+	const back = origin ? { view: origin } : {};
 	// Each time it opens, a thread shows the panels you pinned; whether its workspace was open is its own.
 	const [panels, setPanels] = useState<TaskPanels>(() => {
 		const start = startingPanels();
@@ -619,7 +661,7 @@ export function ThreadPage() {
 	useEffect(() => {
 		function onKey(event: KeyboardEvent) {
 			if (event.key !== 'Escape' || typing(event)) return;
-			void navigate({ to: '/projects/$spaceId', params: { spaceId } });
+			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back });
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
@@ -630,7 +672,8 @@ export function ThreadPage() {
 			<Link
 				to="/projects/$spaceId"
 				params={{ spaceId }}
-				title="Back to the coordinator (Esc)"
+				search={back}
+				title={origin === 'list' ? 'Back to the list (Esc)' : 'Back to the coordinator (Esc)'}
 				className="flex min-w-0 shrink items-center gap-1.5 rounded-control py-0.5 pr-1 text-body text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"
 			>
 				{space.data ? <SpaceMark space={space.data} size={16} /> : null}

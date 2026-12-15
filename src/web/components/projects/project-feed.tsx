@@ -920,11 +920,30 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	const attachments = useAttachments();
 	const { addImages } = attachments;
 	const inbox = useInbox(space.id);
+	const form = useRef<HTMLFormElement>(null);
 	useEffect(() => {
 		if (!inbox.length) return;
-		const drawn = takeFromInbox(space.id).flatMap((item) => (item.kind === 'image' ? [item.image] : []));
+		const items = takeFromInbox(space.id);
+		const drawn = items.flatMap((item) => (item.kind === 'image' ? [item.image] : []));
 		if (drawn.length) addImages(drawn);
-	}, [inbox, space.id, addImages]);
+		// Text from another view (the List's selection) follows what is already typed, so the question goes after it.
+		const text = items.flatMap((item) => (item.kind === 'text' ? [item.text] : []));
+		if (!text.length) return;
+		const next = [draftRef.current.trimEnd(), ...text].filter(Boolean).join('\n\n') + '\n\n';
+		draftRef.current = next;
+		onDraft(next);
+		// Not cancelled on cleanup: taking the items empties the inbox, which reruns this effect before the frame.
+		requestAnimationFrame(() => {
+			const input = form.current?.querySelector<HTMLElement>('textarea, [contenteditable="true"]');
+			input?.focus();
+			if (input instanceof HTMLTextAreaElement) input.setSelectionRange(input.value.length, input.value.length);
+			else if (input) {
+				const selection = window.getSelection();
+				selection?.selectAllChildren(input);
+				selection?.collapseToEnd();
+			}
+		});
+	}, [inbox, space.id, addImages, onDraft]);
 	const [sending, setSending] = useState(false);
 	const choice = { model: space.coordinatorModel ?? models.data?.default ?? '', reasoning: space.coordinatorReasoning ?? 'low' };
 	const model = models.data?.models.find((item) => item.id === unrouted(choice.model));
@@ -966,6 +985,7 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	const mood = useMascotMood({ busy, waiting: false, stir: draft });
 	return (
 		<form
+			ref={form}
 			className="shrink-0 px-4 pt-1 pb-4"
 			onSubmit={async (event) => {
 				event.preventDefault();

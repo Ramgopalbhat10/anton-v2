@@ -26,7 +26,7 @@ import { rememberOpeningThread } from '@/lib/starting';
 import { cacheStartedTodo, canStartTodo, todoIsUnsaved, todoThreadStartKey, type TodoDraft, type TodoSaves } from './todo-saves';
 
 /** Thread states: threads move into these on their own, so only To do creates work. */
-const COLUMNS: Array<{ id: string; label: string; glyph: GlyphKind; kinds: GlyphKind[] }> = [
+export const COLUMNS: Array<{ id: string; label: string; glyph: GlyphKind; kinds: GlyphKind[] }> = [
 	{ id: 'needs', label: 'Needs you', glyph: 'waiting', kinds: ['waiting', 'failed'] },
 	{ id: 'working', label: 'Working', glyph: 'working', kinds: ['working', 'queued'] },
 	// Idle threads finished their reply without resolving, so they wait for you to look as much as an open pull request does.
@@ -37,7 +37,7 @@ const COLUMNS: Array<{ id: string; label: string; glyph: GlyphKind; kinds: Glyph
 const KIND_ORDER = COLUMNS.flatMap((column) => column.kinds);
 const KIND_RANK = new Map(KIND_ORDER.map((kind, index) => [kind, index]));
 
-function columnThreads(threads: Session[], kinds: GlyphKind[]): Session[] {
+export function columnThreads(threads: Session[], kinds: GlyphKind[]): Session[] {
 	const kindSet = new Set(kinds);
 	return threads
 		.filter((thread) => kindSet.has(glyphKind(thread)))
@@ -80,7 +80,7 @@ const BoardCard = memo(function BoardCard({ thread }: { thread: Session }) {
 });
 
 /** Open ones, and those handed to the coordinator that it has not started a thread for; the rest show as their threads. */
-const waiting = (todo: SpaceTodo) => todo.status === 'open' || (todo.status === 'in_progress' && todo.threads === 0);
+export const waitingTodo = (todo: SpaceTodo) => todo.status === 'open' || (todo.status === 'in_progress' && todo.threads === 0);
 
 const CARD = 'rounded-card bg-(--bg-surface) shadow-[inset_0_0_0_1px_var(--line),var(--sh-1)]';
 
@@ -94,7 +94,7 @@ type Repos = Space['repos'];
 const repoName = (repo: Repos[number]) => repo.repoFullName.split('/').pop()!;
 
 /** The to-do's tagged repositories that are still in the project, in the project's order. */
-const taggedRepos = (repos: Repos, tagged: string[]) => {
+export const taggedRepos = (repos: Repos, tagged: string[]) => {
 	const taggedSet = new Set(tagged);
 	return repos.filter((repo) => taggedSet.has(repo.id));
 };
@@ -160,7 +160,7 @@ function TodoRunOnPicker({ sandbox, value, onChange }: { sandbox: string; value:
 	);
 }
 
-function TodoDialog({ spaceId, repos, todo, onSave, onClose }: { spaceId: string; repos: Repos; todo: SpaceTodo | null; onSave: (draft: TodoDraft) => void; onClose: () => void }) {
+export function TodoDialog({ spaceId, repos, todo, onSave, onClose }: { spaceId: string; repos: Repos; todo: SpaceTodo | null; onSave: (draft: TodoDraft) => void; onClose: () => void }) {
 	const [title, setTitle] = useState(todo?.title ?? '');
 	const [description, setDescription] = useState(todo?.description ?? '');
 	const [threadModel, setThreadModel] = useState<SpaceTodo['threadModel']>(todo?.threadModel ?? null);
@@ -450,32 +450,94 @@ function TodoModelPeek({ choice }: { choice: NonNullable<SpaceTodo['threadModel'
 	);
 }
 
-type TodoActions = {
+export type TodoActions = {
 	onOpenCoordinator: () => void;
 	onHandTodo: (todoId: string) => void;
 	onHandoffFocus?: () => void;
 };
 
-const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHandTodo, onHandoffFocus, handingOff }: TodoActions & { spaceId: string; repos: Repos; todo: SpaceTodo; saves: TodoSaves; onEdit: (todo: SpaceTodo) => void; handingOff: boolean }) {
+/** Starting a to-do as a thread yourself; one key per to-do, so two presses never start it twice. */
+export function useStartTodo(spaceId: string, todo: SpaceTodo) {
 	const queryClient = useQueryClient();
 	const openThread = useOpenThread();
-	const focusAfterHandoff = useRef(false);
-	const refresh = () => queryClient.invalidateQueries({ queryKey: ['space-todos', spaceId] });
-	const save = saves.stateOf(todo);
-	// Not on the server yet, or a change to it still on the way: starting or editing it now would work from the old one.
-	const unsaved = todoIsUnsaved(save);
-	const start = useMutation({
+	return useMutation({
 		mutationKey: [...todoThreadStartKey(spaceId), todo.id],
 		mutationFn: () => api.startSpaceTodo(spaceId, todo.id, 'thread'),
 		onSuccess: (result) => {
 			cacheStartedTodo(queryClient, spaceId, result.todo);
-			void refresh();
+			void queryClient.invalidateQueries({ queryKey: ['space-todos', spaceId] });
 			for (const thread of result.threads ?? (result.thread ? [result.thread] : [])) rememberOpeningThread(queryClient, thread);
 			if (result.thread) openThread(result.thread);
 		},
 	});
+}
+
+/** The same actions wherever a to-do shows: its board card and its List row. */
+export function TodoMenu({
+	todo,
+	saves,
+	start,
+	handingOff,
+	onEdit,
+	onHandTodo,
+	onHandoffFocus,
+}: Pick<TodoActions, 'onHandTodo' | 'onHandoffFocus'> & { todo: SpaceTodo; saves: TodoSaves; start: ReturnType<typeof useStartTodo>; handingOff: boolean; onEdit: (todo: SpaceTodo) => void }) {
+	const focusAfterHandoff = useRef(false);
+	const save = saves.stateOf(todo);
+	// Not on the server yet, or a change to it still on the way: starting or editing it now would work from the old one.
+	const unsaved = todoIsUnsaved(save);
 	const startingThread = start.isPending || saves.isStartingThread(todo.id);
 	const canStart = canStartTodo(todo, save) && !handingOff && !startingThread;
+	return (
+		<Menu>
+			<MenuTrigger asChild>
+				<IconBtn icon={MoreHorizontal} size="xs" label={`Actions for ${todo.title}`} disabled={handingOff || startingThread || save?.pending} />
+			</MenuTrigger>
+			<MenuContent align="end" onCloseAutoFocus={(event) => {
+				if (focusAfterHandoff.current && onHandoffFocus) {
+					// During handoff the menu's trigger is disabled, or covered by the dock.
+					event.preventDefault();
+					onHandoffFocus();
+				}
+				focusAfterHandoff.current = false;
+			}}>
+				{todo.status === 'in_progress' ? (
+					<MenuItem icon={RotateCcw} onSelect={() => saves.setStatus(todo, 'open')}>
+						Move back to To do
+					</MenuItem>
+				) : (
+					<>
+						<MenuItem icon={Play} disabled={!canStart} onSelect={() => start.mutate()}>
+							Start a thread
+						</MenuItem>
+						<MenuItem icon={Waypoints} disabled={!canStart} onSelect={() => {
+							focusAfterHandoff.current = true;
+							onHandTodo(todo.id);
+						}}>
+							Hand to the coordinator
+						</MenuItem>
+					</>
+				)}
+				<MenuItem icon={Pencil} disabled={unsaved} onSelect={() => onEdit(todo)}>
+					Edit
+				</MenuItem>
+				<MenuItem icon={CircleCheck} onSelect={() => saves.setStatus(todo, 'done')}>
+					Mark done
+				</MenuItem>
+				<MenuSeparator />
+				<MenuItem icon={Trash2} onSelect={() => saves.remove(todo)}>
+					Delete
+				</MenuItem>
+			</MenuContent>
+		</Menu>
+	);
+}
+
+const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, onOpenCoordinator, onHandTodo, onHandoffFocus, handingOff }: TodoActions & { spaceId: string; repos: Repos; todo: SpaceTodo; saves: TodoSaves; onEdit: (todo: SpaceTodo) => void; handingOff: boolean }) {
+	const save = saves.stateOf(todo);
+	const unsaved = todoIsUnsaved(save);
+	const start = useStartTodo(spaceId, todo);
+	const startingThread = start.isPending || saves.isStartingThread(todo.id);
 	const withCoordinator = todo.status === 'in_progress';
 	const tagged = taggedRepos(repos, todo.repos);
 	return (
@@ -512,47 +574,7 @@ const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, o
 						</div>
 					) : null}
 				</div>
-				<Menu>
-					<MenuTrigger asChild>
-						<IconBtn icon={MoreHorizontal} size="xs" label={`Actions for ${todo.title}`} disabled={handingOff || startingThread || save?.pending} />
-					</MenuTrigger>
-					<MenuContent align="end" onCloseAutoFocus={(event) => {
-						if (focusAfterHandoff.current && onHandoffFocus) {
-							// During handoff the menu's trigger is disabled, or covered by the dock.
-							event.preventDefault();
-							onHandoffFocus();
-						}
-						focusAfterHandoff.current = false;
-					}}>
-						{withCoordinator ? (
-							<MenuItem icon={RotateCcw} onSelect={() => saves.setStatus(todo, 'open')}>
-								Move back to To do
-							</MenuItem>
-						) : (
-							<>
-								<MenuItem icon={Play} disabled={!canStart} onSelect={() => start.mutate()}>
-									Start a thread
-								</MenuItem>
-								<MenuItem icon={Waypoints} disabled={!canStart} onSelect={() => {
-									focusAfterHandoff.current = true;
-									onHandTodo(todo.id);
-								}}>
-									Hand to the coordinator
-								</MenuItem>
-							</>
-						)}
-						<MenuItem icon={Pencil} disabled={unsaved} onSelect={() => onEdit(todo)}>
-							Edit
-						</MenuItem>
-						<MenuItem icon={CircleCheck} onSelect={() => saves.setStatus(todo, 'done')}>
-							Mark done
-						</MenuItem>
-						<MenuSeparator />
-						<MenuItem icon={Trash2} onSelect={() => saves.remove(todo)}>
-							Delete
-						</MenuItem>
-					</MenuContent>
-				</Menu>
+				<TodoMenu todo={todo} saves={saves} start={start} handingOff={handingOff} onEdit={onEdit} onHandTodo={onHandTodo} onHandoffFocus={onHandoffFocus} />
 			</div>
 			{withCoordinator || handingOff || startingThread ? (
 				<button type="button" onClick={onOpenCoordinator} className="flex items-center gap-1.5 text-small text-(--accent-text) outline-none hover:underline">
@@ -583,7 +605,7 @@ const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, o
 function TodoColumn({ spaceId, repos, saves, handingOff, ...actions }: TodoActions & { spaceId: string; repos: Repos; saves: TodoSaves; handingOff?: ReadonlySet<string> }) {
 	const todos = saves.todos;
 	const [editing, setEditing] = useState<SpaceTodo | 'new' | null>(null);
-	const shown = todos.filter(waiting);
+	const shown = todos.filter(waitingTodo);
 	const done = todos.filter((todo) => todo.status === 'done').length;
 	return (
 		<section aria-label="To do" className="flex min-h-0 min-w-0 flex-col gap-1.5">

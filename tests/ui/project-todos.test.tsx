@@ -930,3 +930,73 @@ describe('the To do column on the project board', () => {
 		});
 	});
 });
+
+describe('workspace views', () => {
+	const listed = [
+		...threads,
+		session({ id: 'thread_2abcdefgh', spaceId: 'space_1', projectId: 'p2', repo: 'acme/web', title: 'Pricing page', threadState: 'waiting', asking: 'Keep old prices?' }),
+	];
+
+	beforeEach(() => {
+		api.sessions.mockResolvedValue({ sessions: listed });
+		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' })] });
+	});
+
+	it('opens Classic by default and List from the address, showing to-dos and threads in the board’s groups', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const table = await screen.findByRole('table', { name: 'Work in Billing' });
+		for (const name of [/^To do\s*1$/, /^Needs you\s*1$/, /^Working\s*1$/]) expect(within(table).getByRole('columnheader', { name })).toBeTruthy();
+		expect(within(table).getByRole('button', { name: 'Invoice emails' })).toBeTruthy();
+		expect(within(table).getByRole('button', { name: 'Pricing page' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Workspace view: List' })).toBeTruthy();
+		// Classic's resource tabs belong to Classic.
+		expect(screen.queryByRole('tablist', { name: 'Project views' })).toBeNull();
+	});
+
+	it('switches views through the address and opens the bare project in the default you set', async () => {
+		coordinatorConversation();
+		const router = renderWithRouter(() => <Outlet />, '/projects/space_1');
+		await userEvent.click(await screen.findByRole('button', { name: 'Workspace view: Classic' }));
+		await userEvent.click(await screen.findByRole('menuitemradio', { name: /List/ }));
+		await screen.findByRole('table', { name: 'Work in Billing' });
+		expect(router.state.location.search).toEqual({ view: 'list' });
+		expect(JSON.parse(localStorage.getItem('anton.project-workspace.space_1') ?? 'null')).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Workspace view: List' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Open Billing in List by default' }));
+		expect(JSON.parse(localStorage.getItem('anton.project-workspace.space_1')!)).toEqual({ version: 1, defaultView: 'list' });
+		await act(() => router.navigate({ to: '/projects/$spaceId', params: { spaceId: 'space_1' }, search: {} }));
+		expect(await screen.findByRole('table', { name: 'Work in Billing' })).toBeTruthy();
+		await act(() => router.navigate({ to: '/projects/$spaceId', params: { spaceId: 'space_1' }, search: { view: 'classic' } as never }));
+		expect(await screen.findByRole('tablist', { name: 'Project views' })).toBeTruthy();
+		expect(screen.queryByRole('table', { name: 'Work in Billing' })).toBeNull();
+	});
+
+	it('hands the coordinator exact references to the selection without sending, and counts what the filter hides', async () => {
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: false, view: 'board' }));
+		const { send } = coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		await userEvent.click(await screen.findByRole('checkbox', { name: 'Select Invoice emails' }));
+		await userEvent.click(screen.getByRole('checkbox', { name: 'Select Pricing page' }));
+		const selection = screen.getByRole('region', { name: 'Selection' });
+		expect(selection.textContent).toContain('2 selected');
+		await userEvent.click(screen.getByRole('radio', { name: /^Working/ }));
+		expect(selection.textContent).toContain('2 hidden by the filter');
+		await userEvent.click(within(selection).getByRole('button', { name: 'Ask Anton' }));
+		const composer = await screen.findByRole('textbox', { name: 'Tell the coordinator what Billing needs' });
+		await waitFor(() => expect(composer.textContent).toContain('About these 2 items:'));
+		expect(composer.textContent).toContain('- To-do [todo:invoice1] "Invoice emails"');
+		expect(composer.textContent).toContain('- Thread [thread_2] "Pricing page"');
+		expect(send).not.toHaveBeenCalled();
+		await userEvent.click(within(selection).getByRole('button', { name: 'Clear the selection' }));
+		expect(screen.queryByRole('region', { name: 'Selection' })).toBeNull();
+	});
+
+	it('starts a to-do from its List row with the board’s actions', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		await userEvent.click(await screen.findByRole('button', { name: 'Actions for Invoice emails' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Start a thread' }));
+		expect(api.startSpaceTodo).toHaveBeenCalledExactlyOnceWith('space_1', 'todo_invoice1x', 'thread');
+	});
+});

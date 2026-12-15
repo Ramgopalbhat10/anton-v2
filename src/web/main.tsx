@@ -30,6 +30,7 @@ import { appQueryClient } from '@/lib/task-sync';
 import './styles.css';
 
 import { preloadProjectSidebar } from '@/components/projects/project-sidebar';
+import { isWorkspaceView, type WorkspaceViewId } from '@/components/projects/workspace-views';
 
 const OutputViewerHost = lazy(() => import('@/components/content/output-viewer').then((module) => ({ default: module.OutputViewerHost })));
 
@@ -127,10 +128,11 @@ const projectRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: '/projects/$spaceId',
 	remountDeps: ({ params }) => params.spaceId,
-	// `ask` is a first message for the coordinator, from the New project dialog; `new` opens the New thread form.
-	validateSearch: (search: Record<string, unknown>): { ask?: string; new?: boolean } => ({
+	// `ask` is a first message for the coordinator, from the New project dialog; `new` opens the New thread form; `view` picks the workspace view.
+	validateSearch: (search: Record<string, unknown>): { ask?: string; new?: boolean; view?: WorkspaceViewId } => ({
 		ask: typeof search.ask === 'string' && search.ask ? search.ask : undefined,
 		new: search.new === true || search.new === 'true' ? true : undefined,
+		view: isWorkspaceView(search.view) ? search.view : undefined,
 	}),
 	loader: ({ params }) => {
 		void preloadProjectSidebar();
