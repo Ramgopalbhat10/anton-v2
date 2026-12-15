@@ -152,6 +152,7 @@ function renderWithRouter(ui: () => ReactNode, path = '/', threadComponent: () =
 beforeEach(() => {
 	vi.clearAllMocks();
 	localStorage.clear();
+	sessionStorage.clear();
 	api.spaceTodos.mockResolvedValue({ todos: [] });
 	api.runners.mockResolvedValue({ sandbox: 'modal', host: true });
 });
@@ -961,6 +962,23 @@ describe('workspace views', () => {
 		await userEvent.click(await screen.findByRole('menuitemradio', { name: /Classic/ }));
 		expect(await screen.findByRole('region', { name: 'To do' })).toBeTruthy();
 		expect(within(tabs).getByRole('tab', { name: 'Board', selected: true })).toBeTruthy();
+	});
+
+	it('opens a linked view on its work, even when a resource tab was left open', async () => {
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: false, view: 'files' }));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		expect(await screen.findByRole('table', { name: 'Work in Billing' })).toBeTruthy();
+		expect(within(screen.getByRole('tablist', { name: 'Project views' })).getByRole('tab', { name: 'List', selected: true })).toBeTruthy();
+	});
+
+	it('keeps the resource tab when coming back to the view this tab came from', async () => {
+		sessionStorage.setItem('anton.project-origin.space_1', 'classic');
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: false, view: 'files' }));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=classic');
+		const tabs = await screen.findByRole('tablist', { name: 'Project views' });
+		expect(within(tabs).getByRole('tab', { name: 'Files', selected: true })).toBeTruthy();
 	});
 
 	it('shows the project’s slots in use, and filters the board by search and repository', async () => {

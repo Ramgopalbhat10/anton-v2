@@ -704,7 +704,7 @@ function Capacity({ space, threads }: { space: Space; threads: Session[] }) {
 		<p className="m-0 flex min-w-0 items-center gap-2 text-small text-(--text-3)">
 			<span aria-hidden className="flex shrink-0 gap-[3px]">
 				{Array.from({ length: slots }, (_, index) => (
-					<span key={index} className={cn('h-2.5 w-1.5 rounded-[2px]', index < used ? 'bg-(--accent-text)' : 'bg-(--line-strong)')} />
+					<span key={index} className={cn('h-2.5 w-1.5 rounded-mark', index < used ? 'bg-(--accent-text)' : 'bg-(--line-strong)')} />
 				))}
 			</span>
 			<span className="truncate">{space.state === 'paused' ? `Paused · ${text}` : text}</span>

@@ -403,7 +403,9 @@ export function ProjectPage() {
 	);
 	const openCoordinator = useCallback(() => changeDock({ open: true }), [changeDock]);
 	// Picking a view (from its menu, the command palette or a link) shows its work, not a resource tab left open before.
-	const shownView = useRef(view);
+	// Coming back to the view this tab last showed, as leaving a thread does, keeps the tab you had open there.
+	const [arrivedFrom] = useState(() => readOrigin(spaceId));
+	const shownView = useRef<WorkspaceViewId | null>(search.view && search.view !== arrivedFrom ? null : view);
 	useEffect(() => {
 		if (shownView.current === view) return;
 		shownView.current = view;
