@@ -40,7 +40,7 @@ test('a trace keeps each call, what it added to the context, its tools and its s
 	record({ ...base, type: 'tool', toolName: 'task', toolCallId: 'c2', isError: false, durationMs: 620, result: 'tests/login.test.ts', timestamp: at(1920) });
 	const second = [...first, { role: 'assistant', content: [{ type: 'text', text: 'Looking.' }] }, { role: 'toolResult', toolName: 'read', content: [{ type: 'text', text: 'export const a = 1;' }] }];
 	record({ ...base, type: 'turn_request', turnId: 't2', purpose: 'agent', request: request(second), timestamp: at(1930) });
-	record({ ...base, type: 'turn', turnId: 't2', purpose: 'agent', durationMs: 900, timestamp: at(2830), response: { usage: usage(150, 60, 1800) } });
+	record({ ...base, type: 'turn', turnId: 't2', purpose: 'agent', durationMs: 900, timestamp: at(2830), response: { usage: usage(150, 60, 3800) } });
 	// The reviewer and other tasks are not in it.
 	record({ ...base, agentName: 'Reviewer', type: 'tool_start', toolName: 'read', toolCallId: 'r1', timestamp: at(2900) });
 	record({ ...base, instanceId: 'other', type: 'tool_start', toolName: 'read', toolCallId: 'o1', timestamp: at(2900) });
@@ -121,6 +121,8 @@ test('a call that read back all the previous call sent is a hit, however much wa
 	const partial = cacheVerdict(span(12_000, 5_000), span(10_000, 0));
 	assert.equal(partial.tone, 'warning');
 	assert.match(partial.why, /Only 5,000 of the 10,000 tokens/);
+	assert.equal(cacheVerdict(span(3000, 7000), span(10_000, 0)).tone, 'warning', 'a large share is still partial when the previous call was not all read back');
+	assert.equal(cacheVerdict(span(50, 0), span(50, 0)).label, 'Miss', 'a short call that read nothing');
 });
 
 test('a reply whose start was not seen has no trace', () => {

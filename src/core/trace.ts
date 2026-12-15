@@ -99,10 +99,11 @@ export function reusable(span: Pick<ModelSpan, 'usage'>, previous: { usage?: Tra
 
 const BLOCK_SLACK = 128;
 
-/** Whether a call read back all it could. */
+/** Whether a call read back all it could. The slack never passes half, so a short call that read nothing is no hit. */
 export function readAll(span: Pick<ModelSpan, 'usage'>, previous: { usage?: TraceUsage | null } | null): boolean {
 	const most = reusable(span, previous);
-	return most > 0 && (span.usage?.cacheRead ?? 0) >= most - Math.max(BLOCK_SLACK, most * 0.02);
+	const read = span.usage?.cacheRead ?? 0;
+	return most > 0 && read > 0 && read >= most - Math.min(Math.max(BLOCK_SLACK, most * 0.02), most / 2);
 }
 
 /** A cache keys on the request's prefix (system prompt, tools, then messages), so a changed prompt or tool list undoes it. */
@@ -130,7 +131,9 @@ export function cacheVerdict(span: Pick<ModelSpan, 'usage' | 'prompt' | 'toolset
 					: 'Everything the previous call sent was read from the cache.',
 		};
 	}
-	if (hit >= 0.6) return { tone: 'success', label: `Hit · ${percent}`, why: `${percent} of the input was read from the provider's cache, at a lower price.` };
+	const most = reusable(span, previous);
+	// With the previous call's count in hand, reading back less than all of it is partial however large the share.
+	if (!most && hit >= 0.6) return { tone: 'success', label: `Hit · ${percent}`, why: `${percent} of the input was read from the provider's cache, at a lower price.` };
 	if (!previous) {
 		return write
 			? { tone: 'neutral', label: 'Written', why: "The conversation's first call: its prefix was written to the cache for the calls after it." }
@@ -138,7 +141,6 @@ export function cacheVerdict(span: Pick<ModelSpan, 'usage' | 'prompt' | 'toolset
 				? { tone: 'warning', label: `Partial · ${percent}`, why: `Part of the prefix was cached from an earlier reply; the rest was sent fresh.` }
 				: { tone: 'neutral', label: 'Cold', why: "The conversation's first call in this reply: nothing of it was cached yet, or the provider reports no cache." };
 	}
-	const most = reusable(span, previous);
 	if (read && most) {
 		return {
 			tone: 'warning',
