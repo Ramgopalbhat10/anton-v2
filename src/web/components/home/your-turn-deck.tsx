@@ -8,7 +8,7 @@ import { api } from '@/lib/api';
 import type { Session } from '@/lib/api/sessions';
 import { plainPreview, when } from '@/lib/format';
 import { setPendingPrompt } from '@/lib/pending-prompt';
-import { PLAN_APPROVED } from '@/lib/plan-approval';
+import { PLAN_APPROVED } from '../../../core/plan-approval';
 import { threadLine } from '@/lib/spaces';
 import { activeAt, planReady } from '@/lib/task-view';
 import { cn } from '@/lib/utils';

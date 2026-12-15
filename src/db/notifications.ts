@@ -80,6 +80,12 @@ export async function insertNotification(record: Omit<NotificationRecord, 'readA
 	await db.batch(statements, 'write');
 }
 
+export async function getNotificationRecord(id: string): Promise<NotificationRecord | null> {
+	const db = await appDb();
+	const row = (await db.execute({ sql: 'SELECT * FROM notifications WHERE id = ?', args: [id] })).rows[0];
+	return row ? toRecord(row) : null;
+}
+
 export async function listNotificationRecords(limit: number): Promise<NotificationRecord[]> {
 	const db = await appDb();
 	return (await db.execute({ sql: 'SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?', args: [limit] })).rows.map(toRecord);

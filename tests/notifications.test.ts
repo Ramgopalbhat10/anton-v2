@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, beforeEach, test } from 'node:test';
+import { after, beforeEach, describe, test } from 'node:test';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-notifications-'));
 process.env.ANTON_DATA_DIR = dir;
@@ -219,4 +219,136 @@ test('the recap returns every task in a busy period: one event per task and tile
 	assert.equal(done.find((event) => event.sessionId === 'noisy')?.id, 'noisy-0');
 	assert.deepEqual(events.filter((event) => event.sessionId === 'noisy' && event.kind !== 'done').map((event) => event.id), ['noisy-ask']);
 	assert.ok(events.some((event) => event.id === 'old-fail'));
+});
+
+const { answerNotification } = await import('../src/services/notify/answers.ts');
+const { setAgentDelivery } = await import('../src/services/tasks/agent-runner.ts');
+const { recordAgentEvent, isWorking } = await import('../src/services/tasks/activity.ts');
+const { recordLatestInput } = await import('../src/services/tasks/latest-input.ts');
+const { PLAN_APPROVED } = await import('../src/core/plan-approval.ts');
+
+/** Chats: no repository, so sending to them reads no skills from GitHub. */
+const chat = { projectId: null, model: 'x', reasoning: null, branch: '', baseBranch: '', baseSha: '', planMode: false };
+await insertSession({ ...chat, id: 'chat-1', title: 'Pick a database' });
+await insertSession({ ...chat, id: 'chat-2', title: 'Plan the billing table' });
+
+describe('answering from the Inbox', () => {
+
+	const sent: Array<{ id: string; text: string }> = [];
+	let hold: Promise<void> | null = null;
+	let refuse: Error | null = null;
+	/** As the coder does on delivery: the message clears what it asked, and the reply runs and settles. */
+	setAgentDelivery(async (id, text) => {
+		await hold;
+		if (refuse) throw refuse;
+		sent.push({ id, text });
+		await recordLatestInput(id, text);
+		recordAgentEvent({ type: 'submission_running', instanceId: id, submissionId: `sub-${sent.length}` });
+	});
+	const finishReply = (id: string) => recordAgentEvent({ type: 'submission_settled', instanceId: id, submissionId: `sub-${sent.length}` });
+	const rowOf = async (sessionId: string) => (await notifications.notificationsView()).notifications.find((row) => row.sessionId === sessionId && ['question', 'plan'].includes(row.kind))!;
+	const refused = (status: number, message: RegExp) => (error: unknown) => (error as { status?: number }).status === status && message.test(String((error as Error).message));
+
+	beforeEach(async () => {
+		// Settled under the last submission's id, before the count starts again.
+		for (const id of ['chat-1', 'chat-2']) finishReply(id);
+		sent.length = 0;
+		hold = null;
+		refuse = null;
+		for (const id of ['chat-1', 'chat-2']) await updateSession(id, { asking: null, plan: null, planMode: false });
+	});
+
+	test('a question is answered once: the answer reaches the agent, the row is read, and a second answer is turned away', async () => {
+		await updateSession('chat-1', { asking: 'Postgres or SQLite?' });
+		await notifications.replyNotification('chat-1', 'Which database?');
+		const row = await rowOf('chat-1');
+		await answerNotification(row.id, { text: 'SQLite' });
+		assert.deepEqual(sent, [{ id: 'chat-1', text: 'SQLite' }]);
+		assert.equal((await record('chat-1')).asking, null);
+		assert.equal((await rowOf('chat-1')).read, true);
+		await assert.rejects(answerNotification(row.id, { text: 'Postgres' }), refused(409, /already working/));
+		finishReply('chat-1');
+		await assert.rejects(answerNotification(row.id, { text: 'Postgres' }), refused(409, /already answered/));
+		assert.equal(sent.length, 1);
+	});
+
+	test('a row a newer reply replaced, or a question answered in the thread, is not answered again', async () => {
+		await updateSession('chat-1', { asking: 'Postgres or SQLite?' });
+		await notifications.replyNotification('chat-1', 'Which database?');
+		const old = await rowOf('chat-1');
+		await updateSession('chat-1', { asking: 'Which region?' });
+		await notifications.replyNotification('chat-1', 'Which region?');
+		await assert.rejects(answerNotification(old.id, { text: 'SQLite' }), refused(409, /moved on/));
+
+		await recordLatestInput('chat-1', 'eu-west, from the thread');
+		await assert.rejects(answerNotification((await rowOf('chat-1')).id, { text: 'us-east' }), refused(409, /already answered/));
+		assert.deepEqual(sent, []);
+	});
+
+	test('approving a plan turns plan mode off before the approval is sent; a question cannot be approved', async () => {
+		await updateSession('chat-2', { planMode: true, plan: '1. Add the table\n2. Wire the page' });
+		await notifications.replyNotification('chat-2', 'Here is the plan.');
+		const row = await rowOf('chat-2');
+		assert.equal(row.kind, 'plan');
+		await answerNotification(row.id, { approve: true });
+		const task = await record('chat-2');
+		assert.equal(task.planMode, false);
+		assert.equal(task.plan, null);
+		assert.deepEqual(sent, [{ id: 'chat-2', text: PLAN_APPROVED }]);
+		finishReply('chat-2');
+		await assert.rejects(answerNotification(row.id, { approve: true }), refused(409, /already approved/));
+
+		await updateSession('chat-1', { asking: 'Postgres or SQLite?' });
+		await notifications.replyNotification('chat-1', 'Which database?');
+		await assert.rejects(answerNotification((await rowOf('chat-1')).id, { approve: true }), refused(400, /Only a plan/));
+	});
+
+	test('an approval that cannot be delivered leaves the plan waiting, to approve again', async () => {
+		const plan = '1. Add the table';
+		await updateSession('chat-2', { planMode: true, plan });
+		await notifications.replyNotification('chat-2', 'Here is the plan.');
+		const row = await rowOf('chat-2');
+		refuse = new Error('runtime unreachable');
+		await assert.rejects(answerNotification(row.id, { approve: true }), /runtime unreachable/);
+		const task = await record('chat-2');
+		assert.equal(task.planMode, true);
+		assert.equal(task.plan, plan);
+		refuse = null;
+		await answerNotification(row.id, { approve: true });
+		assert.deepEqual(sent, [{ id: 'chat-2', text: PLAN_APPROVED }]);
+	});
+
+	test('changes asked of a plan keep plan mode on', async () => {
+		await updateSession('chat-2', { planMode: true, plan: '1. Add the table' });
+		await notifications.replyNotification('chat-2', 'Here is the plan.');
+		await answerNotification((await rowOf('chat-2')).id, { text: 'Use a view instead of a table' });
+		assert.equal((await record('chat-2')).planMode, true);
+		assert.deepEqual(sent, [{ id: 'chat-2', text: 'Use a view instead of a table' }]);
+	});
+
+	test('two answers sent at once deliver one; a delivery that fails leaves the row to answer again', async () => {
+		await updateSession('chat-1', { asking: 'Postgres or SQLite?' });
+		await notifications.replyNotification('chat-1', 'Which database?');
+		const row = await rowOf('chat-1');
+		let release!: () => void;
+		hold = new Promise((resolve) => (release = resolve));
+		const first = answerNotification(row.id, { text: 'SQLite' });
+		await assert.rejects(answerNotification(row.id, { text: 'Postgres' }), refused(409, /already on its way|already working/));
+		release();
+		await first;
+		assert.deepEqual(sent, [{ id: 'chat-1', text: 'SQLite' }]);
+
+		finishReply('chat-1');
+		await updateSession('chat-1', { asking: 'Which region?' });
+		await notifications.replyNotification('chat-1', 'Which region?');
+		hold = null;
+		refuse = new Error('runtime unreachable');
+		const next = await rowOf('chat-1');
+		await assert.rejects(answerNotification(next.id, { text: 'eu-west' }), /runtime unreachable/);
+		assert.equal(isWorking('chat-1'), false);
+		assert.equal((await rowOf('chat-1')).read, false);
+		refuse = null;
+		await answerNotification(next.id, { text: 'eu-west' });
+		assert.equal(sent.at(-1)?.text, 'eu-west');
+	});
 });

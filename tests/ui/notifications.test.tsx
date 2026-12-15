@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppNotification, NotificationsView } from '@/lib/api/notify';
 import { session } from './render';
 
@@ -40,6 +40,10 @@ const api = vi.hoisted(() => ({
 	notifications: vi.fn(),
 	readNotifications: vi.fn(),
 	sessions: vi.fn(),
+	session: vi.fn(),
+	answerNotification: vi.fn(),
+	toolApprovals: vi.fn(async () => ({ approvals: [] })),
+	mailApprovals: vi.fn(async () => ({ approvals: [] })),
 	spaces: vi.fn(async () => ({ spaces: [{ id: 'sp1', name: 'Billing v2', state: 'active', counts: {} }] })),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -168,5 +172,115 @@ describe('Notifications', () => {
 		await waitFor(() => expect(api.readNotifications).toHaveBeenCalledWith({ all: true }));
 		fail(new Error('network down'));
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications, 2 unread' })).toBeTruthy());
+	});
+});
+
+describe('Answering from the Inbox', () => {
+	const plan = row({ id: 'plan', kind: 'plan', category: 'needs-you', sessionId: 'planned', spaceId: 'sp1', title: 'Billing table', body: 'Plan ready. Approve it or ask for changes.', url: '/projects/sp1/threads/planned', createdAt: minutesAgo(1) });
+	const ask = row({ id: 'ask', kind: 'question', category: 'needs-you', sessionId: 'ask', title: 'Pick a database', body: 'Postgres or SQLite?', url: '/agents/ask', createdAt: minutesAgo(2) });
+	/** The task's latest turn, as Flue's history read returns it: the reply that asked with the ask tool. */
+	const history = {
+		messages: [
+			{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Set up the database' }] },
+			{
+				id: 'a1',
+				role: 'assistant',
+				parts: [
+					{ type: 'text', text: 'Which one?' },
+					{ type: 'dynamic-tool', toolName: 'ask', toolCallId: 'c1', state: 'output-available', input: { question: 'Postgres or SQLite?', options: [{ label: 'Postgres', detail: 'A server' }, { label: 'SQLite', detail: 'One file' }], recommended: 1 } },
+				],
+			},
+		],
+	};
+	let fetches: string[];
+
+	beforeEach(() => {
+		localStorage.clear();
+		fetches = [];
+		let current = [plan, ask].map((item) => ({ ...item }));
+		api.notifications.mockImplementation(async () => viewOf(current));
+		api.readNotifications.mockImplementation(async () => viewOf(current));
+		api.sessions.mockResolvedValue({ sessions: [] });
+		api.session.mockImplementation(async (id: string) =>
+			id === 'planned' ? session({ id, planMode: true, plan: '1. Add the invoices table\n2. Show it on the page' }) : session({ id, asking: 'Postgres or SQLite?' }),
+		);
+		api.answerNotification.mockImplementation(async (id: string) => {
+			current = current.map((item) => (item.id === id ? { ...item, read: true } : item));
+			return viewOf(current);
+		});
+		vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+			fetches.push(String(input));
+			return new Response(JSON.stringify(history), { status: 200, headers: { 'content-type': 'application/json' } });
+		});
+	});
+	afterEach(() => vi.restoreAllMocks());
+
+	const pick = async (name: RegExp) => {
+		const user = userEvent.setup();
+		const router = mount('/inbox');
+		await user.click(await screen.findByRole('button', { name }));
+		return { user, router };
+	};
+
+	it('answers a question with an option Anton offered, without leaving the Inbox', async () => {
+		const { user, router } = await pick(/Pick a database/);
+		const offered = await screen.findByRole('group', { name: 'Answers Anton offered' });
+		expect(within(offered).getByText('Recommended')).toBeTruthy();
+		expect(fetches).toEqual(['/api/agents/coder/ask?view=history&turns=1']);
+		await user.click(within(offered).getByRole('button', { name: /SQLite/ }));
+		expect(api.answerNotification).toHaveBeenCalledWith('ask', { text: 'SQLite' });
+		expect(await screen.findByText('Sent. Anton is working on it.')).toBeTruthy();
+		expect(router.state.location.pathname).toBe('/inbox');
+	});
+
+	it('sends an answer of your own with Ctrl+Enter', async () => {
+		const { user } = await pick(/Pick a database/);
+		await user.type(await screen.findByRole('textbox', { name: 'Or write your own answer' }), 'Neither, use DuckDB');
+		await user.keyboard('{Control>}{Enter}{/Control}');
+		expect(api.answerNotification).toHaveBeenCalledWith('ask', { text: 'Neither, use DuckDB' });
+	});
+
+	it('presses the focused answer on Enter rather than opening the thread', async () => {
+		const { user, router } = await pick(/Pick a database/);
+		within(await screen.findByRole('group', { name: 'Answers Anton offered' }))
+			.getByRole('button', { name: /Postgres/ })
+			.focus();
+		await user.keyboard('{Enter}');
+		expect(api.answerNotification).toHaveBeenCalledWith('ask', { text: 'Postgres' });
+		expect(router.state.location.pathname).toBe('/inbox');
+	});
+
+	it('approves a plan, or asks for changes to it', async () => {
+		const { user } = await pick(/Billing table/);
+		expect(await screen.findByText('Add the invoices table')).toBeTruthy();
+		await user.type(screen.getByRole('textbox', { name: 'Ask for changes' }), 'Use a view');
+		await user.click(screen.getByRole('button', { name: 'Send changes' }));
+		expect(api.answerNotification).toHaveBeenCalledWith('plan', { text: 'Use a view' });
+	});
+
+	it('approves a plan in one press', async () => {
+		const { user } = await pick(/Billing table/);
+		await user.click(await screen.findByRole('button', { name: 'Approve and build' }));
+		expect(api.answerNotification).toHaveBeenCalledWith('plan', { approve: true });
+		expect(await screen.findByText('Approved. Anton is building it.')).toBeTruthy();
+	});
+
+	it('shows why an answer was turned away, and what the task waits on now', async () => {
+		api.answerNotification.mockRejectedValueOnce(new Error('This question was already answered.'));
+		const { user } = await pick(/Pick a database/);
+		api.session.mockImplementation(async (id: string) => session({ id, asking: null }));
+		await user.click(within(await screen.findByRole('group', { name: 'Answers Anton offered' })).getByRole('button', { name: /SQLite/ }));
+		expect(await screen.findByText('This question was already answered.')).toBeTruthy();
+		expect(screen.queryByRole('textbox', { name: 'Or write your own answer' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Open thread' })).toBeTruthy();
+	});
+
+	it("opens on one project's rows from its link, then leaves the filters to you", async () => {
+		const router = mount('/inbox?from=sp1');
+		const list = await screen.findByRole('region', { name: 'Today' });
+		expect(within(list).getByText('Billing table')).toBeTruthy();
+		expect(within(list).queryByText('Pick a database')).toBeNull();
+		await waitFor(() => expect(router.state.location.search).toEqual({}));
+		expect(screen.getAllByRole('button').filter((button) => /From/.test(button.textContent ?? '') && /Billing v2/.test(button.textContent ?? ''))).toHaveLength(1);
 	});
 });

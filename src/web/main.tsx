@@ -206,6 +206,8 @@ const reviewsRoute = createRoute({
 const inboxRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: '/inbox',
+	/** `from`: a project's id, which opens the Inbox on that project's rows (the project page links here). */
+	validateSearch: (search: Record<string, unknown>): { from?: string } => ({ from: typeof search.from === 'string' && search.from ? search.from.slice(0, 100) : undefined }),
 	loader: () => {
 		void queryClient.prefetchQuery({ queryKey: ['notifications'], queryFn: api.notifications, staleTime: 15_000 });
 	},
