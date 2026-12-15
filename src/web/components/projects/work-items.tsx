@@ -106,7 +106,8 @@ export function SelectBox({ label, checked, indeterminate = false, onChange, cla
 }
 
 /** What is selected, and Ask Anton, which hands the coordinator's composer references to it without sending anything. */
-export function SelectionBar({ chosen, hidden, onAskAbout, onClear, clearLabel = 'Clear the selection', children }: { chosen: WorkItem[]; hidden: number; onAskAbout: (references: string) => void; onClear: () => void; clearLabel?: string; children?: ReactNode }) {
+/** `actions`: more for the selection, before Ask Anton. */
+export function SelectionBar({ chosen, hidden, onAskAbout, onClear, clearLabel = 'Clear the selection', actions, children }: { chosen: WorkItem[]; hidden: number; onAskAbout: (references: string) => void; onClear: () => void; clearLabel?: string; actions?: ReactNode; children?: ReactNode }) {
 	return (
 		<div
 			role="region"
@@ -121,6 +122,7 @@ export function SelectionBar({ chosen, hidden, onAskAbout, onClear, clearLabel =
 				{hidden ? <span className="font-normal text-(--text-3)">{` · ${hidden} hidden by the filter`}</span> : null}
 			</span>
 			<span className="flex-1" />
+			{chosen.length ? actions : null}
 			<Btn size="sm" variant="primary" icon={Waypoints} disabled={chosen.length === 0} onClick={() => onAskAbout(referenceBlock(chosen))}>
 				Ask Anton
 			</Btn>

@@ -1039,3 +1039,101 @@ test('starting a to-do as a thread exposes handingBrief with project attachments
 		holdDelivery = null;
 	}
 });
+
+const channels = await import('../src/services/projects/channels.ts');
+
+test('moving a channel down counts only active siblings', async () => {
+	const space = await spaces.createSpace({ name: 'Channel order after archiving' });
+	const { channel: a } = await channels.createChannel(space.id, { name: 'A' });
+	const { channel: b } = await channels.createChannel(space.id, { name: 'B' });
+	await channels.createChannel(space.id, { name: 'C' });
+	await channels.editChannel(space.id, a.id, { archived: true });
+	const view = await channels.editChannel(space.id, b.id, { index: 1 });
+	assert.deepEqual(view.channels.filter((item) => !item.archivedAt).map((item) => item.name), ['C', 'B']);
+	assert.deepEqual(view.channels.filter((item) => item.archivedAt).map((item) => item.id), [a.id]);
+});
+
+test('channels: groups and channels are named, ordered and moved; a removed group leaves its channels ungrouped', async () => {
+	const space = await spaces.createSpace({ name: 'Channel order', repoIds: [apiRepo.id] });
+	let view = await channels.createChannelGroup(space.id, { name: ' Engineering ' });
+	view = await channels.createChannelGroup(space.id, { name: 'Product' });
+	const [engineering, product] = view.groups;
+	assert.deepEqual(view.groups.map((group) => group.name), ['Engineering', 'Product']);
+	const { channel: billing } = await channels.createChannel(space.id, { name: '#billing', groupId: engineering.id });
+	const { channel: api } = await channels.createChannel(space.id, { name: 'api', groupId: engineering.id });
+	const { channel: roadmap } = await channels.createChannel(space.id, { name: 'roadmap' });
+	assert.equal(billing.name, 'billing');
+	await assert.rejects(() => channels.createChannel(space.id, { name: '#Billing' }), /already a #billing/);
+	await assert.rejects(() => channels.editChannel(space.id, api.id, { name: 'BILLING' }), /already a #billing/);
+	const other = await spaces.createSpace({ name: 'Channel elsewhere' });
+	await assert.rejects(() => channels.createChannel(other.id, { name: 'x', groupId: engineering.id }), /not in this project/);
+
+	view = await channels.editChannel(space.id, api.id, { index: 0 });
+	assert.deepEqual(view.channels.filter((channel) => channel.groupId === engineering.id).map((channel) => channel.name), ['api', 'billing']);
+	view = await channels.editChannel(space.id, roadmap.id, { groupId: product.id });
+	view = await channels.editChannel(space.id, billing.id, { groupId: product.id, index: 0 });
+	assert.deepEqual(view.channels.filter((channel) => channel.groupId === product.id).map((channel) => channel.name), ['billing', 'roadmap']);
+	view = await channels.editChannelGroup(space.id, product.id, { index: 0, name: 'Product work' });
+	assert.deepEqual(view.groups.map((group) => group.name), ['Product work', 'Engineering']);
+
+	view = await channels.removeChannelGroup(space.id, product.id);
+	assert.deepEqual(view.groups.map((group) => group.name), ['Engineering']);
+	assert.deepEqual(view.channels.filter((channel) => channel.groupId === null).map((channel) => channel.name), ['billing', 'roadmap']);
+});
+
+test('channels: work moves in and out of a channel, only within its project, and an archived channel takes no new work', async () => {
+	const space = await spaces.createSpace({ name: 'Channel work', repoIds: [apiRepo.id] });
+	const other = await spaces.createSpace({ name: 'Channel other', repoIds: [apiRepo.id] });
+	const { channel: billing } = await channels.createChannel(space.id, { name: 'billing' });
+	const { channel: theirs } = await channels.createChannel(other.id, { name: 'billing' });
+	const todo = await todos.createTodo(space.id, { title: 'Annual plans' });
+	const thread = await spaces.startThread(space.id, { title: 'Stripe webhooks', brief: 'Handle Stripe webhooks', projectId: null }, { wait: false });
+	const foreign = await spaces.startThread(other.id, { title: 'Not ours', brief: 'Elsewhere', projectId: null }, { wait: false });
+
+	let view = await channels.assignToChannel(space.id, billing.id, { threads: [thread.id], todos: [todo.id] });
+	assert.deepEqual([view.threads[thread.id], view.todos[todo.id]], [billing.id, billing.id]);
+	await assert.rejects(() => channels.assignToChannel(space.id, theirs.id, { todos: [todo.id] }), /not in this project/);
+	await assert.rejects(() => channels.assignToChannel(space.id, billing.id, { threads: [foreign.id] }), /not in this project/);
+	await assert.rejects(() => todos.createTodo(space.id, { title: 'Sneak in', channelId: theirs.id }), /not in this project/);
+
+	view = await channels.editChannel(space.id, billing.id, { archived: true });
+	assert.ok(view.channels[0].archivedAt);
+	assert.equal(view.todos[todo.id], billing.id, 'archiving keeps its work where it is');
+	await assert.rejects(() => channels.assignToChannel(space.id, billing.id, { todos: [todo.id] }), /archived/);
+	await assert.rejects(() => todos.createTodo(space.id, { title: 'Late', channelId: billing.id }), /archived/);
+	await channels.editChannel(space.id, billing.id, { archived: false });
+
+	view = await channels.assignToChannel(space.id, null, { todos: [todo.id] });
+	assert.deepEqual(view.todos, {});
+	assert.equal(view.threads[thread.id], billing.id);
+	view = await channels.removeChannel(space.id, billing.id);
+	assert.deepEqual([view.channels, view.threads], [[], {}]);
+	assert.equal((await getSessionRecord(thread.id))?.spaceId, space.id, 'removing a channel leaves its threads alone');
+});
+
+test('channels: a to-do written in a channel starts its threads there; a thread started in a channel lives there; deleted work leaves it', async () => {
+	const space = await spaces.createSpace({ name: 'Channel starts', repoIds: [apiRepo.id] });
+	const { channel: billing } = await channels.createChannel(space.id, { name: 'billing' });
+	const item = await todos.createTodo(space.id, { title: 'Prorate plan changes', channelId: billing.id });
+	const { thread } = await todos.startTodo(space.id, item.id, 'thread');
+	let view = await channels.channelsView(space.id);
+	assert.equal(view.todos[item.id], billing.id);
+	assert.equal(view.threads[thread!.id], billing.id);
+
+	const call = (body: unknown) => spaceRoutes.request(`/api/spaces/${space.id}/threads`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+	const started = await call({ title: 'Invoice emails', brief: 'Send invoice emails', projectId: null, channelId: billing.id });
+	assert.equal(started.status, 200);
+	const direct = (await started.json()) as { id: string };
+	assert.equal((await channels.channelsView(space.id)).threads[direct.id], billing.id);
+
+	await channels.editChannel(space.id, billing.id, { archived: true });
+	const before = (await sessions.listThreads(space.id)).length;
+	assert.notEqual((await call({ title: 'Refused', brief: 'Not in an archived channel', projectId: null, channelId: billing.id })).status, 200);
+	assert.equal((await sessions.listThreads(space.id)).length, before, 'a refused channel starts no thread');
+
+	await sessions.deleteSession(direct.id);
+	await todos.removeTodo(space.id, item.id);
+	view = await channels.channelsView(space.id);
+	assert.deepEqual(Object.keys(view.threads), [thread!.id]);
+	assert.deepEqual(view.todos, {});
+});

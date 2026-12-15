@@ -2,11 +2,21 @@ import { type QueryClient, useMutationState, useQueryClient } from '@tanstack/re
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import type { RunOn } from '@/lib/api/sessions';
-import type { SpaceTodo, TodoAttachment } from '@/lib/api/spaces';
+import type { SpaceChannels, SpaceTodo, TodoAttachment } from '@/lib/api/spaces';
 import { uniqueUploadNames } from '../../../core/upload-name';
 
 /** What the to-do dialog hands over: files already in the Library, and new ones still to upload. */
-export type TodoDraft = { title: string; description: string; threadModel: SpaceTodo['threadModel']; repos: string[]; runOn: RunOn; kept: TodoAttachment[]; uploads: File[] };
+export type TodoDraft = {
+	title: string;
+	description: string;
+	threadModel: SpaceTodo['threadModel'];
+	repos: string[];
+	runOn: RunOn;
+	kept: TodoAttachment[];
+	uploads: File[];
+	/** The channel it goes in (null: Unassigned); left out, an edit keeps its channel. */
+	channelId?: string | null;
+};
 
 /** How a card stands against the server: still saving, or failed with a way to try again. */
 export type TodoSave = { pending: boolean; saving: boolean; error: string | null; retry?: () => void; dismiss?: () => void };
@@ -68,6 +78,17 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 	const [failed, setFailed] = useState<Record<string, Failed>>({});
 	const seq = useRef(0);
 
+	/** A to-do's channel shows at once; the server's view, read again on its event, then agrees. */
+	const placeTodo = useCallback(
+		(todoId: string, channelId: string | null) =>
+			queryClient.setQueryData<SpaceChannels>(['space-channels', spaceId], (old) => {
+				if (!old) return old;
+				const { [todoId]: _was, ...rest } = old.todos;
+				return { ...old, todos: channelId ? { ...rest, [todoId]: channelId } : rest };
+			}),
+		[queryClient, spaceId],
+	);
+
 	const settle = useCallback(
 		(update: (todos: SpaceTodo[]) => SpaceTodo[]) =>
 			queryClient.setQueryData<{ todos: SpaceTodo[] }>(['space-todos', spaceId], (old) => (old ? { ...old, todos: update(old.todos) } : old)),
@@ -80,7 +101,8 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 			void (async () => {
 				try {
 					const attachments = await uploadDraft(spaceId, draft);
-					const todo = await api.createSpaceTodo(spaceId, { title: draft.title, description: draft.description, attachments, threadModel: draft.threadModel, repos: draft.repos, runOn: draft.runOn });
+					const todo = await api.createSpaceTodo(spaceId, { title: draft.title, description: draft.description, attachments, threadModel: draft.threadModel, repos: draft.repos, runOn: draft.runOn, ...(draft.channelId ? { channelId: draft.channelId } : {}) });
+					if (draft.channelId) placeTodo(todo.id, draft.channelId);
 					settle((todos) => (todos.some((other) => other.id === todo.id) ? todos : [...todos, todo]));
 					setCreated((list) => list.map((item) => (item.key === key ? { ...item, saved: todo } : item)));
 				} catch (error) {
@@ -88,7 +110,7 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 				}
 			})();
 		},
-		[settle, spaceId],
+		[settle, placeTodo, spaceId],
 	);
 
 	const create = useCallback(
@@ -145,12 +167,22 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 			const modelChange = before?.model === after?.model && before?.reasoning === after?.reasoning ? {} : { threadModel: after };
 			const repoChange = todo.repos.join() === draft.repos.join() ? {} : { repos: draft.repos };
 			const runOnChange = todo.runOn === draft.runOn ? {} : { runOn: draft.runOn };
+			const channelId = draft.channelId;
+			if (channelId !== undefined) placeTodo(todo.id, channelId);
 			run(todo, { title: draft.title.trim(), description: draft.description.trim(), attachments: shownFiles(draft), ...modelChange, ...repoChange, ...runOnChange }, async () => {
-				const attachments = await uploadDraft(spaceId, draft);
-				return api.editSpaceTodo(spaceId, todo.id, { title: draft.title, description: draft.description, attachments, ...modelChange, ...repoChange, ...runOnChange });
+				try {
+					const attachments = await uploadDraft(spaceId, draft);
+					const saved = await api.editSpaceTodo(spaceId, todo.id, { title: draft.title, description: draft.description, attachments, ...modelChange, ...repoChange, ...runOnChange });
+					if (channelId !== undefined) await api.assignChannel(spaceId, channelId, { threads: [], todos: [todo.id] });
+					return saved;
+				} catch (error) {
+					// The card goes back where the server has it, as the rest of a failed edit does.
+					if (channelId !== undefined) void queryClient.invalidateQueries({ queryKey: ['space-channels', spaceId] });
+					throw error;
+				}
 			});
 		},
-		[run, spaceId],
+		[run, placeTodo, queryClient, spaceId],
 	);
 
 	/** Set back to open, a to-do leaves whoever had it, as the server does. */
@@ -221,11 +253,20 @@ export function useTodoSaves(spaceId: string, serverTodos: SpaceTodo[]) {
 		[created, failed, edited, runCreate],
 	);
 
+	/** The channel a to-do written here goes in, until the server's channels list it. */
+	const homeOf = useCallback(
+		(id: string): string | null | undefined => {
+			const item = created.find((other) => other.key === id || other.saved?.id === id);
+			return item ? (item.draft.channelId ?? null) : undefined;
+		},
+		[created],
+	);
+
 	const isStartingThread = useCallback((id: string) => threadStarts.includes(id), [threadStarts]);
 
 	return useMemo(
-		() => ({ todos, create, edit, setStatus, remove, stateOf, isStartingThread }),
-		[todos, create, edit, setStatus, remove, stateOf, isStartingThread],
+		() => ({ todos, create, edit, setStatus, remove, stateOf, isStartingThread, homeOf }),
+		[todos, create, edit, setStatus, remove, stateOf, isStartingThread, homeOf],
 	);
 }
 

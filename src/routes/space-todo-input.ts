@@ -12,5 +12,6 @@ const ATTACHMENTS = v.pipe(
 const REPOS = v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(200))), v.maxLength(MAX_TODO_REPOS));
 const FIELDS = { description: v.optional(DESCRIPTION), attachments: v.optional(ATTACHMENTS), threadModel: v.optional(AGENT_MODEL), repos: v.optional(REPOS), runOn: v.optional(RUN_ON) };
 
-export const CREATE_TODO = v.object({ ...FIELDS, title: TITLE });
+/** `channelId`: the channel it is written in. */
+export const CREATE_TODO = v.object({ ...FIELDS, title: TITLE, channelId: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1), v.maxLength(200)))) });
 export const EDIT_TODO = v.object({ ...FIELDS, title: v.optional(TITLE), status: v.optional(v.picklist(['open', 'done'])) });

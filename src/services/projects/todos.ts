@@ -6,6 +6,7 @@ import { ConflictError, InvalidInputError, NotFoundError } from '../../core/erro
 import { MAX_TODO_ATTACHMENTS, MAX_TODO_DESCRIPTION, MAX_TODO_TITLE, shortTodoId, todoBrief, todoRef, todoStartMessage, type SpaceTodo, type SpaceTodoStatus, type TodoAttachment } from '../../core/space-todos.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { getSpace, touchSpace } from '../../db/spaces.ts';
+import { writeHomes } from '../../db/space-channels.ts';
 import {
 	claimTodoHandoffGrant,
 	deleteSpaceTodoRecord,
@@ -25,6 +26,7 @@ import { sendToAgent } from '../tasks/agent-runner.ts';
 import { hostRunnerAvailable } from '../tasks/runners.ts';
 import { projectAttachment, projectPictures } from '../artifacts/attachments.ts';
 import { findModel } from '../models/models.ts';
+import { inheritTodoHome, openChannel } from './channels.ts';
 import { coordinatorModel } from './coordinator.ts';
 import { listSpaceFiles } from './space-files.ts';
 import { nudgeThread, spaceRepos, startThread, type ThreadInput } from './spaces.ts';
@@ -112,8 +114,10 @@ async function checkThreadModel(choice: SpaceTodo['threadModel'] | undefined): P
 	}
 }
 
-export async function createTodo(spaceId: string, input: TodoFields & { createdBy?: SpaceTodo['createdBy'] }): Promise<SpaceTodo> {
+/** `channelId`: the channel it is written in, which threads started from it then live in too. */
+export async function createTodo(spaceId: string, input: TodoFields & { createdBy?: SpaceTodo['createdBy']; channelId?: string | null }): Promise<SpaceTodo> {
 	await existingSpace(spaceId);
+	if (input.channelId) await openChannel(spaceId, input.channelId);
 	const description = (input.description ?? '').trim();
 	if (description.length > MAX_TODO_DESCRIPTION) throw new InvalidInputError('The description is too long');
 	const attachments = await libraryFiles(spaceId, input.attachments ?? []);
@@ -122,6 +126,7 @@ export async function createTodo(spaceId: string, input: TodoFields & { createdB
 	checkRunOn(input.runOn, createdBy);
 	const repos = await projectRepos(spaceId, input.repos);
 	const todo = await insertSpaceTodo({ spaceId, title: cleanTitle(input.title), description, attachments, threadModel: input.threadModel, repos, runOn: input.runOn ?? 'sandbox', createdBy });
+	if (input.channelId) await writeHomes(spaceId, input.channelId, { threads: [], todos: [todo.id] });
 	await touchSpace(spaceId);
 	return todo;
 }
@@ -208,6 +213,7 @@ async function createTodoThread(todo: SpaceTodo, input: Omit<ThreadInput, 'model
 		{ ...input, ...(tagged ? { projectId: tagged } : {}), model: todo.threadModel?.model, reasoning: todo.threadModel?.reasoning ?? undefined, runOn },
 		{ wait: false },
 	);
+	await inheritTodoHome(todo.spaceId, todo.id, thread.id);
 	return { thread, todo: await linkTodoToThread(todo.spaceId, todo.id, thread.id) };
 }
 

@@ -7,6 +7,9 @@ import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
 import { listThreads } from '../services/tasks/sessions.ts';
 import { createSpace, editSpace, MAX_INSTRUCTIONS, MAX_SPACE_MEMORY, nudgeThread, removeSpace, spaceUsage, spacesView, spaceView, startThread } from '../services/projects/spaces.ts';
 import { createTodo, editTodo, listTodos, removeTodo, startTodo } from '../services/projects/todos.ts';
+import { assignToChannel, channelsView, createChannel, createChannelGroup, editChannel, editChannelGroup, openChannel, removeChannel, removeChannelGroup } from '../services/projects/channels.ts';
+import { writeHomes } from '../db/space-channels.ts';
+import { MAX_ASSIGN, MAX_CHANNEL_DESCRIPTION, MAX_CHANNEL_NAME, MAX_GROUP_NAME } from '../core/space-channels.ts';
 import { threadStarted } from '../services/projects/thread-reports.ts';
 import { listSpaceFiles, readSpaceFile, readSpaceFileRange, removeSpaceFile, uploadSpaceFile } from '../services/projects/space-files.ts';
 import { attachToProject } from '../services/artifacts/attachments.ts';
@@ -15,6 +18,8 @@ import { videoRangeResponse } from './video-response.ts';
 import { CREATE_TODO, EDIT_TODO } from './space-todo-input.ts';
 
 const app = new Hono();
+
+const ID = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 
 const SPACE_FIELDS = {
 	name: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(80))),
@@ -73,10 +78,15 @@ app.post('/api/spaces/:id/threads', async (c) => {
 			model: v.optional(v.string()),
 			reasoning: v.optional(REASONING),
 			planMode: v.optional(v.boolean()),
+			channelId: v.optional(v.nullable(ID)),
 		}),
 	);
+	const spaceId = c.req.param('id');
+	// Checked before the thread starts, so a channel gone meanwhile starts nothing.
+	if (input.channelId) await openChannel(spaceId, input.channelId);
 	// Answered once the thread has its slot; its brief reaches it behind the answer.
-	const thread = await startThread(c.req.param('id'), input, { wait: false });
+	const thread = await startThread(spaceId, input, { wait: false });
+	if (input.channelId) await writeHomes(spaceId, input.channelId, { threads: [thread.id], todos: [] });
 	await threadStarted(thread.id, { by: 'you', brief: input.brief });
 	return c.json(thread);
 });
@@ -133,6 +143,45 @@ app.delete('/api/spaces/:id/todos/:todoId', async (c) => {
 app.post('/api/spaces/:id/todos/:todoId/start', async (c) => {
 	const { target } = await body(c, v.object({ target: v.picklist(['thread', 'coordinator']) }));
 	return c.json(await startTodo(c.req.param('id'), c.req.param('todoId'), target));
+});
+
+app.get('/api/spaces/:id/channels', async (c) => c.json(await channelsView(c.req.param('id'))));
+const GROUP_NAME = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_GROUP_NAME));
+// Room for a leading `#` and spaces the service trims.
+const CHANNEL_NAME = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_CHANNEL_NAME + 10));
+const INDEX = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
+app.post('/api/spaces/:id/channel-groups', async (c) => {
+	const input = await body(c, v.strictObject({ name: GROUP_NAME }));
+	return c.json(await createChannelGroup(c.req.param('id'), input));
+});
+app.patch('/api/spaces/:id/channel-groups/:groupId', async (c) => {
+	const change = await body(c, v.strictObject({ name: v.optional(GROUP_NAME), index: v.optional(INDEX) }));
+	return c.json(await editChannelGroup(c.req.param('id'), c.req.param('groupId'), change));
+});
+app.delete('/api/spaces/:id/channel-groups/:groupId', async (c) => c.json(await removeChannelGroup(c.req.param('id'), c.req.param('groupId'))));
+app.post('/api/spaces/:id/channels', async (c) => {
+	const input = await body(c, v.strictObject({ name: CHANNEL_NAME, description: v.optional(v.pipe(v.string(), v.maxLength(MAX_CHANNEL_DESCRIPTION))), groupId: v.optional(v.nullable(ID)) }));
+	return c.json(await createChannel(c.req.param('id'), input));
+});
+app.patch('/api/spaces/:id/channels/:channelId', async (c) => {
+	const change = await body(
+		c,
+		v.strictObject({
+			name: v.optional(CHANNEL_NAME),
+			description: v.optional(v.pipe(v.string(), v.maxLength(MAX_CHANNEL_DESCRIPTION))),
+			archived: v.optional(v.boolean()),
+			groupId: v.optional(v.nullable(ID)),
+			index: v.optional(INDEX),
+		}),
+	);
+	return c.json(await editChannel(c.req.param('id'), c.req.param('channelId'), change));
+});
+app.delete('/api/spaces/:id/channels/:channelId', async (c) => c.json(await removeChannel(c.req.param('id'), c.req.param('channelId'))));
+/** Moves threads and to-dos into a channel, or with `channelId` null back to Unassigned. */
+app.post('/api/spaces/:id/channels/assign', async (c) => {
+	const LIST = v.optional(v.pipe(v.array(ID), v.maxLength(MAX_ASSIGN)), []);
+	const input = await body(c, v.strictObject({ channelId: v.nullable(ID), threads: LIST, todos: LIST }));
+	return c.json(await assignToChannel(c.req.param('id'), input.channelId, input));
 });
 
 export const spaceRoutes = app;

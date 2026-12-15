@@ -109,7 +109,7 @@ describe('changing pages while the event stream is up', () => {
 		{ kind: 'projects' },
 		{ kind: 'general' },
 		{ kind: 'page', id: 'p', path: 'a', version: 1, from: 'x' },
-		...(['threads', 'files', 'settings', 'todos'] as const).map((what) => ({ kind: 'space', id: 'sp', what })),
+		...(['threads', 'files', 'settings', 'todos', 'channels'] as const).map((what) => ({ kind: 'space', id: 'sp', what })),
 		...(['state', 'usage', 'files', 'browser', 'computer', 'subagents', 'todos', 'scripts', 'joins', 'mail', 'approvals', 'pr-metadata', 'settled', 'findings', 'meta'] as const).map((what) => ({ kind: 'task', id: 't', what })),
 	] as Parameters<typeof staleFor>[0][];
 
@@ -128,6 +128,7 @@ describe('changing pages while the event stream is up', () => {
 	});
 
 	it('keeps only reads that some server event marks stale', () => {
+		expect(staleFor({ kind: 'space', id: 'sp', what: 'channels' })).toEqual([['space-channels', 'sp']]);
 		const marked = new Set(kinds.flatMap((change) => staleFor(change).map((key) => String(key[0]))));
 		for (const key of LIVE_KEYS) expect(marked, key).toContain(key);
 	});

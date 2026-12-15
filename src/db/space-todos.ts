@@ -147,6 +147,7 @@ export async function deleteSpaceTodoRecord(todo: SpaceTodo): Promise<void> {
 		[
 			{ sql: 'DELETE FROM space_todo_handoffs WHERE todo_id = ?', args: [todo.id] },
 			{ sql: 'DELETE FROM space_todo_threads WHERE todo_id = ?', args: [todo.id] },
+			{ sql: 'DELETE FROM space_todo_channels WHERE todo_id = ?', args: [todo.id] },
 			{ sql: 'DELETE FROM space_todos WHERE id = ?', args: [todo.id] },
 		],
 		'write',
