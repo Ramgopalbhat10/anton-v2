@@ -42,7 +42,7 @@ export function InboxAnswer({ notification, onOpen }: { notification: AppNotific
 	const [sent, setSent] = useState<string | null>(null);
 	const queryClient = useQueryClient();
 	const answer = useMutation({
-		mutationFn: (given: { text: string } | { approve: true }) => api.answerNotification(notification.id, given),
+		mutationFn: (given: { text: string } | { approve: true; plan: string }) => api.answerNotification(notification.id, given),
 		onSuccess: (view: NotificationsView, given) => {
 			queryClient.setQueryData(['notifications'], view);
 			setSent('approve' in given ? 'Approved. Anton is building it.' : 'Sent. Anton is working on it.');
@@ -78,7 +78,7 @@ export function InboxAnswer({ notification, onOpen }: { notification: AppNotific
 					</div>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
-					<Btn variant="primary" icon={Check} disabled={answer.isPending} onClick={() => answer.mutate({ approve: true })}>
+					<Btn variant="primary" icon={Check} disabled={answer.isPending} onClick={() => answer.mutate({ approve: true, plan: task.plan ?? '' })}>
 						{answer.isPending && answer.variables && 'approve' in answer.variables ? 'Approving…' : 'Approve and build'}
 					</Btn>
 				</div>

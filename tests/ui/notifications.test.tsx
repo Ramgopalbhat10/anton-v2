@@ -261,7 +261,7 @@ describe('Answering from the Inbox', () => {
 	it('approves a plan in one press', async () => {
 		const { user } = await pick(/Billing table/);
 		await user.click(await screen.findByRole('button', { name: 'Approve and build' }));
-		expect(api.answerNotification).toHaveBeenCalledWith('plan', { approve: true });
+		expect(api.answerNotification).toHaveBeenCalledWith('plan', { approve: true, plan: '1. Add the invoices table\n2. Show it on the page' });
 		expect(await screen.findByText('Approved. Anton is building it.')).toBeTruthy();
 	});
 
@@ -273,6 +273,22 @@ describe('Answering from the Inbox', () => {
 		expect(await screen.findByText('This question was already answered.')).toBeTruthy();
 		expect(screen.queryByRole('textbox', { name: 'Or write your own answer' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Open thread' })).toBeTruthy();
+	});
+
+	it('answers on a phone too: the row opens over the list, and Back returns to it', async () => {
+		vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 699px)', addEventListener() {}, removeEventListener() {} }));
+		try {
+			const { user, router } = await pick(/Pick a database/);
+			const offered = await screen.findByRole('group', { name: 'Answers Anton offered' });
+			expect(router.state.location.pathname).toBe('/inbox');
+			expect(screen.queryByRole('region', { name: 'Today' })).toBeNull();
+			await user.click(within(offered).getByRole('button', { name: /SQLite/ }));
+			expect(api.answerNotification).toHaveBeenCalledWith('ask', { text: 'SQLite' });
+			await user.click(screen.getByRole('button', { name: 'Back to the Inbox' }));
+			expect(await screen.findByRole('region', { name: 'Today' })).toBeTruthy();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("opens on one project's rows from its link, then leaves the filters to you", async () => {

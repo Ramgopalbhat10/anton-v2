@@ -52,7 +52,7 @@ app.post('/api/notifications/:id/answer', async (c) => {
 		v.union(
 			[
 				v.strictObject({ text: v.pipe(v.string(), v.trim(), v.minLength(1, 'Write an answer first'), v.maxLength(20_000)) }),
-				v.strictObject({ approve: v.literal(true) }),
+				v.strictObject({ approve: v.literal(true), plan: v.pipe(v.string(), v.maxLength(200_000)) }),
 			],
 			'Send an answer or approve the plan',
 		),

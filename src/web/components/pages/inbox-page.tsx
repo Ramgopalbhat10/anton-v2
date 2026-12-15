@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
+	ArrowLeft,
 	ArrowUpRight,
 	BellOff,
 	Check,
@@ -116,6 +117,8 @@ export function InboxPage() {
 	const filtersRef = useRef(filters);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [cursor, setCursor] = useState(-1);
+	/** On a phone, a row that waits on an answer opens here, over the list, rather than in its thread. */
+	const [phoneOpen, setPhoneOpen] = useState<string | null>(null);
 
 	const change = useCallback((next: Partial<Filters>) => {
 		const updated = { ...filtersRef.current, ...next };
@@ -211,7 +214,9 @@ export function InboxPage() {
 		(notification: AppNotification) => {
 			setSelectedId(notification.id);
 			setCursor(shownRef.current.findIndex((row) => row.id === notification.id));
-			if (onePane) openRow(notification);
+			if (!onePane) return;
+			if (answerable(notification)) setPhoneOpen(notification.id);
+			else openRow(notification);
 		},
 		[onePane, openRow],
 	);
@@ -274,6 +279,21 @@ export function InboxPage() {
 				) : (
 					<EmptyState icon={BellOff} title="You are all caught up" body="Questions, approvals, finished work, failures and sandboxes starting or stopping show up here." />
 				)}
+			</div>
+		);
+	}
+
+	const phoneRow = onePane && phoneOpen ? all.find((notification) => notification.id === phoneOpen) : undefined;
+	if (phoneRow) {
+		return (
+			<div className="flex min-h-0 flex-1">
+				<Detail
+					notification={phoneRow}
+					where={where(phoneRow)}
+					onBack={() => setPhoneOpen(null)}
+					onOpen={() => openRow(phoneRow)}
+					onToggleRead={() => read.mutate({ ids: [phoneRow.id], read: !phoneRow.read })}
+				/>
 			</div>
 		);
 	}
@@ -463,16 +483,20 @@ function Detail({
 	where,
 	onOpen,
 	onToggleRead,
+	onBack,
 }: {
 	notification: AppNotification;
 	where: string;
 	onOpen: () => void;
 	onToggleRead: () => void;
+	/** On a phone, back to the list it covers. */
+	onBack?: () => void;
 }) {
 	const look = LOOK[notification.kind];
 	return (
 		<div data-inbox-detail className="flex min-w-0 flex-1 flex-col">
-			<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-4">
+			<header className={cn('flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3', onBack ? 'pl-2' : 'pl-4')}>
+				{onBack ? <IconBtn icon={ArrowLeft} size="sm" label="Back to the Inbox" onClick={onBack} /> : null}
 				<nav aria-label="The moment picked" className="flex min-w-0 items-center gap-1.5 text-body text-(--text-3)">
 					<span className="max-w-[160px] shrink-0 truncate">{where}</span>
 					<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-4)" />
@@ -488,7 +512,7 @@ function Detail({
 				</Btn>
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<div className="mx-auto flex max-w-[640px] flex-col gap-4 px-7 py-10">
+				<div className="mx-auto flex max-w-[640px] flex-col gap-4 px-4 py-6 md:px-7 md:py-10">
 					<div className="flex items-center gap-2 text-small text-(--text-3)">
 						<KindMark kind={notification.kind} />
 						<span className="min-w-0 truncate">

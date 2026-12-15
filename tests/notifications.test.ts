@@ -286,21 +286,41 @@ describe('answering from the Inbox', () => {
 	});
 
 	test('approving a plan turns plan mode off before the approval is sent; a question cannot be approved', async () => {
-		await updateSession('chat-2', { planMode: true, plan: '1. Add the table\n2. Wire the page' });
+		const plan = '1. Add the table\n2. Wire the page';
+		await updateSession('chat-2', { planMode: true, plan });
 		await notifications.replyNotification('chat-2', 'Here is the plan.');
 		const row = await rowOf('chat-2');
 		assert.equal(row.kind, 'plan');
-		await answerNotification(row.id, { approve: true });
+		await answerNotification(row.id, { approve: true, plan });
 		const task = await record('chat-2');
 		assert.equal(task.planMode, false);
 		assert.equal(task.plan, null);
 		assert.deepEqual(sent, [{ id: 'chat-2', text: PLAN_APPROVED }]);
 		finishReply('chat-2');
-		await assert.rejects(answerNotification(row.id, { approve: true }), refused(409, /already approved/));
+		await assert.rejects(answerNotification(row.id, { approve: true, plan }), refused(409, /already approved/));
 
 		await updateSession('chat-1', { asking: 'Postgres or SQLite?' });
 		await notifications.replyNotification('chat-1', 'Which database?');
-		await assert.rejects(answerNotification((await rowOf('chat-1')).id, { approve: true }), refused(400, /Only a plan/));
+		await assert.rejects(answerNotification((await rowOf('chat-1')).id, { approve: true, plan }), refused(400, /Only a plan/));
+	});
+
+	test('an old plan row cannot approve the plan written after it, nor a plan other than the one shown', async () => {
+		await updateSession('chat-2', { planMode: true, plan: '1. Add the table' });
+		await notifications.replyNotification('chat-2', 'Here is the plan.');
+		const old = await rowOf('chat-2');
+		// Changes asked in the thread; the new plan is saved before the reply's own row replaces the old one.
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await recordLatestInput('chat-2', 'Use a view instead');
+		await updateSession('chat-2', { planMode: true, plan: '1. Add a view' });
+		await assert.rejects(answerNotification(old.id, { approve: true, plan: '1. Add a view' }), refused(409, /moved on/));
+
+		await notifications.replyNotification('chat-2', 'Here is the new plan.');
+		const row = await rowOf('chat-2');
+		await assert.rejects(answerNotification(row.id, { approve: true, plan: '1. Add the table' }), refused(409, /plan changed/));
+		assert.deepEqual(sent, []);
+		assert.equal((await record('chat-2')).planMode, true);
+		await answerNotification(row.id, { approve: true, plan: '1. Add a view' });
+		assert.deepEqual(sent, [{ id: 'chat-2', text: PLAN_APPROVED }]);
 	});
 
 	test('an approval that cannot be delivered leaves the plan waiting, to approve again', async () => {
@@ -309,12 +329,12 @@ describe('answering from the Inbox', () => {
 		await notifications.replyNotification('chat-2', 'Here is the plan.');
 		const row = await rowOf('chat-2');
 		refuse = new Error('runtime unreachable');
-		await assert.rejects(answerNotification(row.id, { approve: true }), /runtime unreachable/);
+		await assert.rejects(answerNotification(row.id, { approve: true, plan }), /runtime unreachable/);
 		const task = await record('chat-2');
 		assert.equal(task.planMode, true);
 		assert.equal(task.plan, plan);
 		refuse = null;
-		await answerNotification(row.id, { approve: true });
+		await answerNotification(row.id, { approve: true, plan });
 		assert.deepEqual(sent, [{ id: 'chat-2', text: PLAN_APPROVED }]);
 	});
 
