@@ -1,6 +1,6 @@
 import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
 import { ChevronRight, FileArchive, FolderGit2, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -11,7 +11,7 @@ import { MenuButton } from '@/components/kit/nav';
 import { ProjectBoard } from '@/components/projects/project-board';
 import { ProjectList } from '@/components/projects/project-list';
 import { WorkspaceViewSwitcher } from '@/components/projects/workspace-view-switcher';
-import { readDefaultView, readOrigin, rememberOrigin, resolveView, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
+import { readDefaultView, readOrigin, rememberOrigin, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
 import { addToComposer } from '@/lib/composer-inbox';
 import { ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
 import { cacheStartedTodo, canStartTodo, todoThreadStartKey, useTodoSaves } from '@/components/projects/todo-saves';
@@ -402,6 +402,20 @@ export function ProjectPage() {
 		[spaceId, onePane],
 	);
 	const openCoordinator = useCallback(() => changeDock({ open: true }), [changeDock]);
+	// Picking a view (from its menu, the command palette or a link) shows its work, not a resource tab left open before.
+	// A return (a thread's back link or Escape, or Back to this page) keeps the tab you had open; a link opens the view's work.
+	const router = useRouter();
+	const [returning] = useState(() => Boolean(router.state.location.state.projectReturn));
+	const shownView = useRef<WorkspaceViewId | null>(search.view && !returning ? null : view);
+	useEffect(() => {
+		const location = router.state.location;
+		if (!location.state.projectReturn) router.history.replace(location.href, { ...location.state, ...RETURN_FROM_THREAD });
+	}, [router]);
+	useEffect(() => {
+		if (shownView.current === view) return;
+		shownView.current = view;
+		changeDock({ view: 'board' });
+	}, [view, changeDock]);
 	const focusCoordinator = useCallback(() => heading.current?.focus({ preventScroll: true }), []);
 	const refreshCoordinator = agent.refresh;
 	const todoSavesRef = useRef(todoSaves);
@@ -519,18 +533,15 @@ export function ProjectPage() {
 							</span>
 						) : null}
 					</nav>
-					<WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact={view === 'classic'} onSelect={selectView} onSetDefault={chooseDefault} />
-					{view === 'classic' ? (
-						<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
-							{VIEWS.map((item) => (
-								<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
-									{item.label}
-								</PanelTab>
-							))}
-						</PanelTabs>
-					) : (
-						<span className="flex-1" />
-					)}
+					<WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact onSelect={selectView} onSetDefault={chooseDefault} />
+					{/* Files, Activity, pull requests and routines belong to the project, so every view keeps them; the first tab is the view's own. */}
+					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
+						{VIEWS.map((item) => (
+							<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
+								{item.id === 'board' && view === 'list' ? 'List' : item.label}
+							</PanelTab>
+						))}
+					</PanelTabs>
 					{data.repos.length > 0 ? (
 						<div className="hidden shrink-0 items-center xl:flex">
 							<ProjectReposChip repos={data.repos} />
@@ -543,10 +554,10 @@ export function ProjectPage() {
 					{!dockOpen ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
 				</header>
 				<div className="min-h-0 flex-1 overflow-y-auto">
-					{view === 'list' ? (
+					{saved.view === 'board' && view === 'list' ? (
 						<ProjectList space={data} threads={threads} saves={todoSaves} handingOff={handingOff} onNewThread={startThread} onAskAbout={askAbout} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} />
 					) : saved.view === 'board' ? (
-						<ProjectBoard space={data} threads={threads} saves={todoSaves} onNewThread={startThread} onOpenCoordinator={openCoordinator} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} handingOff={handingOff} />
+						<ProjectBoard space={data} threads={threads} saves={todoSaves} onNewThread={startThread} onOpenCoordinator={openCoordinator} onAskAbout={askAbout} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} handingOff={handingOff} />
 					) : (
 						<div className="mx-auto flex h-full w-full max-w-[960px] flex-col gap-3 px-4 py-4 md:px-6">
 							{saved.view === 'files' ? <ProjectFiles space={data} threads={threads} /> : null}
@@ -661,7 +672,7 @@ export function ThreadPage() {
 	useEffect(() => {
 		function onKey(event: KeyboardEvent) {
 			if (event.key !== 'Escape' || typing(event)) return;
-			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back });
+			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: RETURN_FROM_THREAD });
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
@@ -673,6 +684,7 @@ export function ThreadPage() {
 				to="/projects/$spaceId"
 				params={{ spaceId }}
 				search={back}
+				state={RETURN_FROM_THREAD}
 				title={origin === 'list' ? 'Back to the list (Esc)' : 'Back to the coordinator (Esc)'}
 				className="flex min-w-0 shrink items-center gap-1.5 rounded-control py-0.5 pr-1 text-body text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"
 			>

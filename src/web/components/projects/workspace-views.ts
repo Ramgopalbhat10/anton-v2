@@ -58,3 +58,13 @@ export function readOrigin(spaceId: string): WorkspaceViewId | undefined {
 		return undefined;
 	}
 }
+
+declare module '@tanstack/history' {
+	interface HistoryState {
+		/** Set on a project page entry that is a return: from a thread's back link or Escape, or Back to a page already shown. */
+		projectReturn?: boolean;
+	}
+}
+
+/** History state for going back to a project: it keeps the resource tab you left open there, where a link would show the view's work. */
+export const RETURN_FROM_THREAD = { projectReturn: true } as const;
