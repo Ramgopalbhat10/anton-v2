@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
+	ArrowLeft,
 	ArrowUpRight,
 	BellOff,
 	Check,
@@ -27,6 +28,7 @@ import {
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, optimisticReadNotifications, useNotifications } from '@/components/shell/notifications';
 import { Markdown } from '@/components/content/markdown';
+import { answerable, InboxAnswer } from '@/components/pages/inbox-answer';
 import { StatusDot } from '@/components/kit/instrument';
 import { MenuButton } from '@/components/kit/nav';
 import { Badge, Btn, EmptyState, FilterChip, FilterMenu, Icon, IconBtn, Kbd, Spinner } from '@/components/kit/signal';
@@ -109,10 +111,14 @@ export function InboxPage() {
 	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: SAFETY_NET_MS });
 	const onePane = useOnePane();
 	const dragScroll = useDragScroll();
-	const [filters, setFilters] = useState(readFilters);
+	const { from } = useSearch({ from: '/inbox' });
+	// A project's link opens on its rows alone; the address is then cleared so the filters stay yours to change.
+	const [filters, setFilters] = useState(() => (from ? { ...DEFAULT_FILTERS, place: `space:${from}` as Place } : readFilters()));
 	const filtersRef = useRef(filters);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [cursor, setCursor] = useState(-1);
+	/** On a phone, a row that waits on an answer opens here, over the list, rather than in its thread. */
+	const [phoneOpen, setPhoneOpen] = useState<string | null>(null);
 
 	const change = useCallback((next: Partial<Filters>) => {
 		const updated = { ...filtersRef.current, ...next };
@@ -120,6 +126,14 @@ export function InboxPage() {
 		setFilters(updated);
 		saveFilters(updated);
 	}, []);
+
+	useEffect(() => {
+		if (!from) return;
+		change({ ...DEFAULT_FILTERS, place: `space:${from}` });
+		setSelectedId(null);
+		setCursor(-1);
+		void navigate({ to: '/inbox', search: {}, replace: true });
+	}, [from, change, navigate]);
 
 	const read = useMutation({
 		mutationFn: (which: Parameters<typeof api.readNotifications>[0]) => api.readNotifications(which),
@@ -165,7 +179,9 @@ export function InboxPage() {
 
 	const placeLabel =
 		filters.place === 'all' ? 'Everywhere' : filters.place === 'tasks' ? 'Tasks' : (spaceName.get(filters.place.slice('space:'.length)) ?? 'Project');
-	const projectsWithRows = [...new Set(all.map((notification) => notification.spaceId).filter((id): id is string => Boolean(id)))];
+	// The project picked stays listed even with no rows, as after following its link.
+	const pickedProject = filters.place.startsWith('space:') ? [filters.place.slice('space:'.length)] : [];
+	const projectsWithRows = [...new Set([...all.map((notification) => notification.spaceId).filter((id): id is string => Boolean(id)), ...pickedProject])];
 	const filtered = filters.unreadOnly || filters.categories.length > 0 || filters.place !== 'all';
 
 	// The picked row is the cursor's when the keyboard moved it, else the first the filters leave.
@@ -198,7 +214,9 @@ export function InboxPage() {
 		(notification: AppNotification) => {
 			setSelectedId(notification.id);
 			setCursor(shownRef.current.findIndex((row) => row.id === notification.id));
-			if (onePane) openRow(notification);
+			if (!onePane) return;
+			if (answerable(notification)) setPhoneOpen(notification.id);
+			else openRow(notification);
 		},
 		[onePane, openRow],
 	);
@@ -214,6 +232,8 @@ export function InboxPage() {
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
 			const target = event.target;
 			if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+			// Enter on a control in the picked row's pane (an answer, Run, Mark read) presses it rather than opening the thread.
+			if (event.key === 'Enter' && target instanceof HTMLElement && target.closest('[data-inbox-detail] :is(button, a)')) return;
 			if (event.key === 'j' || event.key === 'J' || event.key === 'ArrowDown') {
 				event.preventDefault();
 				setCursor((at) => Math.min(shownRef.current.length - 1, at + 1));
@@ -259,6 +279,21 @@ export function InboxPage() {
 				) : (
 					<EmptyState icon={BellOff} title="You are all caught up" body="Questions, approvals, finished work, failures and sandboxes starting or stopping show up here." />
 				)}
+			</div>
+		);
+	}
+
+	const phoneRow = onePane && phoneOpen ? all.find((notification) => notification.id === phoneOpen) : undefined;
+	if (phoneRow) {
+		return (
+			<div className="flex min-h-0 flex-1">
+				<Detail
+					notification={phoneRow}
+					where={where(phoneRow)}
+					onBack={() => setPhoneOpen(null)}
+					onOpen={() => openRow(phoneRow)}
+					onToggleRead={() => read.mutate({ ids: [phoneRow.id], read: !phoneRow.read })}
+				/>
 			</div>
 		);
 	}
@@ -448,16 +483,20 @@ function Detail({
 	where,
 	onOpen,
 	onToggleRead,
+	onBack,
 }: {
 	notification: AppNotification;
 	where: string;
 	onOpen: () => void;
 	onToggleRead: () => void;
+	/** On a phone, back to the list it covers. */
+	onBack?: () => void;
 }) {
 	const look = LOOK[notification.kind];
 	return (
-		<div className="flex min-w-0 flex-1 flex-col">
-			<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-4">
+		<div data-inbox-detail className="flex min-w-0 flex-1 flex-col">
+			<header className={cn('flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3', onBack ? 'pl-2' : 'pl-4')}>
+				{onBack ? <IconBtn icon={ArrowLeft} size="sm" label="Back to the Inbox" onClick={onBack} /> : null}
 				<nav aria-label="The moment picked" className="flex min-w-0 items-center gap-1.5 text-body text-(--text-3)">
 					<span className="max-w-[160px] shrink-0 truncate">{where}</span>
 					<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-4)" />
@@ -473,7 +512,7 @@ function Detail({
 				</Btn>
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<div className="mx-auto flex max-w-[640px] flex-col gap-4 px-7 py-10">
+				<div className="mx-auto flex max-w-[640px] flex-col gap-4 px-4 py-6 md:px-7 md:py-10">
 					<div className="flex items-center gap-2 text-small text-(--text-3)">
 						<KindMark kind={notification.kind} />
 						<span className="min-w-0 truncate">
@@ -486,6 +525,7 @@ function Detail({
 					</div>
 					<h2 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em] text-(--text)">{notification.title}</h2>
 					<Markdown text={notification.body} />
+					{answerable(notification) ? <InboxAnswer key={notification.id} notification={notification} onOpen={onOpen} /> : null}
 				</div>
 			</div>
 		</div>

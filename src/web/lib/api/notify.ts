@@ -73,6 +73,8 @@ export const notifyApi = {
 	recap: (since: string) => json<{ events: RecapEvent[] }>(`/api/recap?since=${encodeURIComponent(since)}`),
 	/** Marks rows read, or unread with `read: false`: the ones named, a task's, or all. */
 	readNotifications: (which: { ids?: string[]; sessionId?: string; all?: boolean; read?: boolean }) => post<NotificationsView>('/api/notifications/read', which),
+	/** Answers the question or approves the plan a row stands for; a 409 says the task no longer waits on it. */
+	answerNotification: (id: string, answer: { text: string } | { approve: true; plan: string }) => post<NotificationsView>(`/api/notifications/${encodeURIComponent(id)}/answer`, answer),
 	addPushDevice: (subscription: PushSubscriptionJson & { name: string }) => post<PushView>('/api/push/devices', subscription),
 	removePushDevice: (id: string) => json<PushView>(`/api/push/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 	testPush: (device?: string) => post<{ sent: number }>('/api/push/test', device ? { device } : {}),

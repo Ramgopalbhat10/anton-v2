@@ -28,7 +28,7 @@ const same = (a: string, b: string) =>
 
 type AskOption = { label: string; detail?: string };
 
-function askOf(input: unknown): {
+export function askOf(input: unknown): {
   question: string;
   options: AskOption[];
   recommended: number | null;

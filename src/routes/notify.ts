@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import * as v from 'valibot';
 import { markNotifications, notificationsView, taskEventsSince } from '../services/notify/notifications.ts';
 import { addDevice, notePresence, pushView, removeDevice, sendTest, setPushOptions } from '../services/notify/push.ts';
+import { answerNotification } from '../services/notify/answers.ts';
 import { InvalidInputError } from '../core/errors.ts';
 import { body } from './shared.ts';
 
@@ -42,6 +43,21 @@ app.post('/api/notifications/read', async (c) => {
 		}),
 	);
 	await markNotifications({ ids: input.ids, sessionId: input.sessionId, all: input.all }, input.read);
+	return c.json(await notificationsView());
+});
+// Answers a question or plan from the Inbox; refused with 409 once the task no longer waits on what the row shows.
+app.post('/api/notifications/:id/answer', async (c) => {
+	const input = await body(
+		c,
+		v.union(
+			[
+				v.strictObject({ text: v.pipe(v.string(), v.trim(), v.minLength(1, 'Write an answer first'), v.maxLength(20_000)) }),
+				v.strictObject({ approve: v.literal(true), plan: v.pipe(v.string(), v.maxLength(200_000)) }),
+			],
+			'Send an answer or approve the plan',
+		),
+	);
+	await answerNotification(c.req.param('id'), input);
 	return c.json(await notificationsView());
 });
 app.post('/api/push/presence', async (c) => {

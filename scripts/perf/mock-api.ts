@@ -246,16 +246,41 @@ const spaces = [
 // The server lists newest first (created_at DESC); keep this in that order.
 const notifications = [
 	{ id: 'n-ask', kind: 'question', category: 'needs-you', sessionId: 'th-invoices', spaceId: 'space-billing', title: 'Name the invoices table', body: 'The schema is in. Before I write the migration: should the table be `invoices` or `billing_documents`?', url: '/projects/space-billing/threads/th-invoices', createdAt: ago(12), read: false },
+	{ id: 'n-plan', kind: 'plan', category: 'needs-you', sessionId: 'th-proration', spaceId: 'space-billing', title: 'Prorate plan changes', body: 'Plan ready. Approve it or ask for changes.', url: '/projects/space-billing/threads/th-proration', createdAt: ago(30), read: false },
 	{ id: 'n-checks', kind: 'checks-failed', category: 'failures', sessionId: 'th-api', spaceId: 'space-billing', title: 'Expose invoices over the API', body: 'Checks failed on pull request #12: `ui-tests`.', url: '/projects/space-billing/threads/th-api', createdAt: ago(140), read: false },
 	{ id: 'n-reply', kind: 'replied', category: 'replies', sessionId: 'th-schema', spaceId: 'space-billing', title: 'Migrate the ledger schema', body: 'Reran the migration tests against the new ledger columns — all green now. The `ledger_entries` backfill takes about 40s on the fixture dataset.', url: '/projects/space-billing/threads/th-schema', createdAt: ago(300), read: false },
 	{ id: 'n-merged', kind: 'merged', category: 'done', sessionId: 'perf-task', spaceId: null, title: 'Make the app fast while agents stream', body: 'Merged: the perf branch landed on main.', url: '/agents/perf-task', createdAt: ago(60 * 26), read: true },
 	{ id: 'n-done', kind: 'done', category: 'done', sessionId: 'th-cleanup', spaceId: 'space-billing', title: 'Prune stale webhook retries', body: 'Done: retries are pruned after 7 days.', url: '/projects/space-billing/threads/th-cleanup', createdAt: ago(60 * 30), read: true },
 	{ id: 'n-sandbox', kind: 'sandbox-stopped', category: 'sandboxes', sessionId: 'th-mobile-shell', spaceId: 'space-mobile', title: 'App shell and navigation', body: 'Sandbox stopped after 5 idle minutes.', url: '/projects/space-mobile/threads/th-mobile-shell', createdAt: ago(60 * 50), read: true },
 ];
-const notificationUnread = notifications.reduce<Record<string, number>>((acc, item) => {
-	if (!item.read) acc[item.category] = (acc[item.category] ?? 0) + 1;
-	return acc;
-}, {});
+const notificationsView = () => ({
+	notifications,
+	unread: notifications.reduce<Record<string, number>>((acc, item) => {
+		if (!item.read) acc[item.category] = (acc[item.category] ?? 0) + 1;
+		return acc;
+	}, { 'needs-you': 0, replies: 0, done: 0, failures: 0, sandboxes: 0 }),
+});
+/** A plan waiting on approval, known only to the Inbox: the project board keeps its threads as they are. */
+const planThread = thread('th-proration', 'space-billing', 'Prorate plan changes', 'waiting', {
+	...onRepo('p-billing', 'acme/billing-api', 'proration'),
+	planMode: true,
+	plan: '1. Add `prorated_amount` to invoice lines\n2. Compute it from the days left in the period when a plan changes\n3. Show the credit on the next invoice, with a test for mid-month upgrades',
+	lastInputAt: ago(31),
+});
+/** The Inbox reads the options of the question the latest reply asked with the ask tool. */
+const askHistory = {
+	messages: [
+		{ id: 'inv-u', role: 'user', parts: [{ type: 'text', text: 'Add the invoices table.' }] },
+		{
+			id: 'inv-a',
+			role: 'assistant',
+			parts: [
+				{ type: 'text', text: 'The schema is in. Before I write the migration:' },
+				{ type: 'dynamic-tool', toolName: 'ask', toolCallId: 'ask-1', state: 'output-available', input: { question: 'Should the table be `invoices` or `billing_documents`?', options: [{ label: 'invoices', detail: 'Matches the API and the UI copy' }, { label: 'billing_documents', detail: 'Leaves room for credit notes and receipts' }], recommended: 0 } },
+			],
+		},
+	],
+};
 const artifact = (sessionId: string, task: { title: string; spaceId: string | null; chat: boolean }, path: string, title: string, size: number, daysAgo: number, added = false) => ({
 	sessionId,
 	path,
@@ -619,6 +644,14 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		// The Reviews page's pull request #12 is this thread's; its bugs show there whatever the conversation does.
 		if (path === '/api/sessions/th-api/findings') return json(res, { findings: findings.map((item) => ({ ...item, prUrl: item.source === 'pr' ? pull.url : null })) });
 		// Any other task (an incognito chat's, one the UI fixture opens) is answered as the scripted one.
+		if (path === '/api/sessions/th-proration') return json(res, planThread);
+		if (path === '/api/agents/coder/th-invoices' && url.searchParams.get('view') === 'history') return json(res, askHistory);
+		const answered = path.match(/^\/api\/notifications\/([^/]+)\/answer$/);
+		if (answered && req.method === 'POST') {
+			const item = notifications.find((row) => row.id === answered[1]);
+			if (item) item.read = true;
+			return json(res, notificationsView());
+		}
 		const other = path.match(/^\/api\/sessions\/([^/]+)(\/.*)?$/);
 		if (other && other[1] !== SESSION_ID && !other[2]) return json(res, spaceThreads.find((item) => item.id === other[1]) ?? { ...session, working, id: other[1] });
 		if (other && other[1] !== SESSION_ID) path = `${task}${other[2]}`;
@@ -1039,7 +1072,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		}
 		if (path === '/api/logs') return json(res, { logs: [] });
 		if (path === '/api/image-models') return json(res, { models: [], default: '', available: false });
-		if (path === '/api/notifications' || path === '/api/notifications/read') return json(res, { notifications, unread: { 'needs-you': 0, replies: 0, done: 0, failures: 0, sandboxes: 0, ...notificationUnread } });
+		if (path === '/api/notifications' || path === '/api/notifications/read') return json(res, notificationsView());
 		if (path === `${task}/waiting`) return json(res, { messages: [] });
 		if (path === `${task}/joins`) return json(res, { joins: [] });
 		if (path === `${task}/tool-approvals`) return json(res, { approvals: toolApprovals });

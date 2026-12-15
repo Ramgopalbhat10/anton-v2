@@ -22,7 +22,7 @@ const { HomeDashboard } = await import('@/components/pages/home-dashboard');
 const { activityView, level, outcomeCounts } = await import('@/components/home/activity-outcomes');
 const { periodStart, recapGroups, recapSentence } = await import('@/components/home/recap');
 const { planSteps, turnOf } = await import('@/components/home/your-turn-deck');
-const { PLAN_APPROVED } = await import('@/lib/plan-approval');
+const { PLAN_APPROVED } = await import('../../src/core/plan-approval');
 
 const asking = session({ id: 'ask', title: 'Name the invoices table', asking: 'Which name should the new table use?', createdAt: hoursAgo(3) });
 const planned = session({ id: 'plan', title: 'Split the docs by version', planMode: true, plan: '1. Move the v1 pages\n2. Add a version switcher\n3. Build both in CI\n4. Fix links', createdAt: hoursAgo(2) });

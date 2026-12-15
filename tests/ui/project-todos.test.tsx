@@ -18,6 +18,7 @@ import { useSpaceTodos } from '@/lib/spaces';
 import { useTodoSaves } from '@/components/projects/todo-saves';
 import { session } from './render';
 import { todoStartMessage } from '../../src/core/space-todos';
+import type { AppNotification } from '@/lib/api/notify';
 
 const api = vi.hoisted(() => ({
 	spaceTodos: vi.fn(async (_spaceId: string) => ({ todos: [] as SpaceTodo[] })),
@@ -40,6 +41,7 @@ const api = vi.hoisted(() => ({
 	fallbackModel: vi.fn(async () => ({ fallback: null })),
 	scripts: vi.fn(async () => ({ scripts: {} })),
 	todos: vi.fn(async () => ({ list: null })),
+	notifications: vi.fn(async () => ({ notifications: [] as AppNotification[], unread: { 'needs-you': 0, replies: 0, done: 0, failures: 0, sandboxes: 0 } })),
 	session: vi.fn(async (id: string) => session({ id, spaceId: 'space_1', working: true, threadState: 'working' })),
 	createSpaceTodo: vi.fn(async (_spaceId: string, input: Pick<SpaceTodo, 'title' | 'threadModel'>) => makeTodo({ id: 'todo_new', ...input })),
 	editSpaceTodo: vi.fn(async (_spaceId: string, todoId: string, change: Record<string, unknown>) => makeTodo({ id: todoId, ...change })),
@@ -971,6 +973,18 @@ describe('workspace views', () => {
 		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
 		expect(await screen.findByRole('table', { name: 'Work in Billing' })).toBeTruthy();
 		expect(within(screen.getByRole('tablist', { name: 'Project views' })).getByRole('tab', { name: 'List', selected: true })).toBeTruthy();
+	});
+
+	it("links to the Inbox on this project's rows, counting the unread ones that need you", async () => {
+		const ask = (id: string, spaceId: string, read = false): AppNotification => ({ id, kind: 'question', category: 'needs-you', sessionId: id, spaceId, title: id, body: 'Which?', url: '/', createdAt: '2026-12-15T00:00:00Z', read });
+		api.notifications.mockResolvedValueOnce({
+			notifications: [ask('a', 'space_1'), ask('b', 'space_1'), ask('c', 'space_1', true), ask('d', 'space_2')],
+			unread: { 'needs-you': 3, replies: 0, done: 0, failures: 0, sandboxes: 0 },
+		});
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1');
+		const link = await screen.findByRole('link', { name: 'Inbox, 2 need you' });
+		expect(link.getAttribute('href')).toBe('/inbox?from=space_1');
 	});
 
 	it('opens a linked view on its work even when this tab showed that view before', async () => {

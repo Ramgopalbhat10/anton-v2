@@ -2,7 +2,7 @@ import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
-import { ChevronRight, FileArchive, FolderGit2, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
+import { ChevronRight, FileArchive, FolderGit2, Inbox, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '@/lib/api';
 import type { Space } from '@/lib/api/spaces';
@@ -20,6 +20,7 @@ import { SpaceMark } from '@/components/projects/project-sidebar';
 import { useModelName, useModels } from '@/lib/models';
 import { startingPanels, TaskWorkspace, type TaskPanels } from '@/components/shell/task-workspace';
 import { Badge, Btn, EmptyState, Icon, IconBtn } from '@/components/kit/signal';
+import { useNotifications } from '@/components/shell/notifications';
 import { useOnePane } from '@/lib/one-pane';
 import { useOlderTurns, useWindowedClient } from '@/lib/conversation-window';
 import { readThreadPanels, saveThreadPanels, useSpace, useSpaceTodos, useThreads } from '@/lib/spaces';
@@ -543,10 +544,11 @@ export function ProjectPage() {
 						))}
 					</PanelTabs>
 					{data.repos.length > 0 ? (
-						<div className="hidden shrink-0 items-center xl:flex">
+						<div className="hidden shrink-0 items-center @4xl/header:flex">
 							<ProjectReposChip repos={data.repos} />
 						</div>
 					) : null}
+					<ProjectInboxLink spaceId={spaceId} />
 					<IconBtn icon={Settings} size="sm" label="Project settings" onClick={() => openProjectSettings(spaceId)} />
 					<Btn size="sm" variant="primary" icon={Waypoints} aria-label="New thread" onClick={startThread}>
 						<span className="hidden @md/header:inline">New thread</span>
@@ -651,6 +653,19 @@ function typing(event: KeyboardEvent): boolean {
 	if (!target || event.defaultPrevented) return true;
 	if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], .xterm')) return true;
 	return Boolean(document.querySelector('[role="dialog"], [role="menu"]'));
+}
+
+/** Opens the Inbox on this project's rows, counting the unread ones that need you. A narrow header leaves it to the sidebar's Inbox, so the name keeps its room. */
+function ProjectInboxLink({ spaceId }: { spaceId: string }) {
+	const { data } = useNotifications();
+	const waiting = data?.notifications.filter((row) => row.spaceId === spaceId && row.category === 'needs-you' && !row.read).length ?? 0;
+	const label = waiting ? `Inbox, ${waiting} ${waiting === 1 ? 'needs' : 'need'} you` : 'Inbox';
+	return (
+		<Link to="/inbox" search={{ from: spaceId }} aria-label={label} title={label} className={cn('sg-btn sg-btn--ghost sg-btn--sm hidden shrink-0 @2xl/header:inline-flex', waiting ? 'gap-1 px-1.5' : 'sg-icon-btn')}>
+			<Icon icon={Inbox} size={13} />
+			{waiting ? <span className="in-num text-small text-(--text)">{waiting}</span> : null}
+		</Link>
+	);
 }
 
 /** Its workspace panels are kept per thread, so switching back finds them as they were. Escape goes back to the coordinator. */

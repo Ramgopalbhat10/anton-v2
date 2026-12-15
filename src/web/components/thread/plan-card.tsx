@@ -9,7 +9,7 @@ import { type Session } from '@/lib/api/sessions';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { type ToolPart } from '@/components/thread/blocks';
-import { PLAN_APPROVED as APPROVED } from '@/lib/plan-approval';
+import { PLAN_APPROVED as APPROVED } from '../../../core/plan-approval';
 
 export const PlanCard = memo(function PlanCard({ part, answer }: { part: ToolPart; answer: string | null }) {
 	const plan = field(part.input, 'plan');
