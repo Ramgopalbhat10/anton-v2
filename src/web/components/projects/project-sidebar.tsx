@@ -54,10 +54,10 @@ export function SidebarHeading({ label, count, open, onToggle, children }: { lab
 }
 
 /** With `onToggle` the name folds the group away. */
-export function GroupHeading({ label, count, open = true, onToggle, children, className }: { label: string; count?: number; open?: boolean; onToggle?: () => void; children?: ReactNode; className?: string }) {
+export function GroupHeading({ label, count, open = true, onToggle, children, className, showActions }: { label: string; count?: number; open?: boolean; onToggle?: () => void; children?: ReactNode; className?: string; showActions?: boolean }) {
 	const name = (
 		<>
-			<span className="truncate">{label}</span>
+			<span className="truncate" title={label}>{label}</span>
 			{count ? <span className="in-num font-normal text-(--text-4)">{count}</span> : null}
 			{onToggle ? (
 				<Icon
@@ -69,7 +69,7 @@ export function GroupHeading({ label, count, open = true, onToggle, children, cl
 			) : null}
 		</>
 	);
-	const look = 'flex h-6 min-w-0 shrink-0 items-center gap-1.5 text-small font-medium text-(--text-3)';
+	const look = 'flex h-6 min-w-0 items-center gap-1.5 text-small font-medium text-(--text-3)';
 	return (
 		<div className={cn('group/group mt-3 flex h-6 items-center gap-1 pl-2', className)}>
 			{onToggle ? (
@@ -81,7 +81,7 @@ export function GroupHeading({ label, count, open = true, onToggle, children, cl
 			)}
 			<span className="flex-1" />
 			{children ? (
-				<span className="flex shrink-0 items-center opacity-0 transition-opacity duration-(--t-fast) group-focus-within/group:opacity-100 group-hover/group:opacity-100 has-data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100">
+				<span className={cn('flex shrink-0 items-center', !showActions && 'opacity-0 transition-opacity duration-(--t-fast) group-focus-within/group:opacity-100 group-hover/group:opacity-100 has-data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100')}>
 					{children}
 				</span>
 			) : null}

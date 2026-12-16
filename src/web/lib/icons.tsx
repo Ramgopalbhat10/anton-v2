@@ -85,6 +85,7 @@ import {
 	FolderArrowUp as KeylineFolderArrowUp,
 	FolderMinus as KeylineFolderMinus,
 	FolderOpen as KeylineFolderOpen,
+	FolderPlus as KeylineFolderPlus,
 	FolderSearch as KeylineFolderSearch,
 	Gamepad as KeylineGamepad,
 	Gauge as KeylineGauge,
@@ -338,6 +339,7 @@ export const FolderGit2 = /* @__PURE__ */ icon('folder-git2', KeylineFolder);
 export const FolderKanban = /* @__PURE__ */ icon('folder-kanban', KeylineFolder);
 export const FolderMinus = /* @__PURE__ */ icon('folder-minus', KeylineFolderMinus);
 export const FolderOpen = /* @__PURE__ */ icon('folder-open', KeylineFolderOpen);
+export const FolderPlus = /* @__PURE__ */ icon('folder-plus', KeylineFolderPlus);
 export const FolderSearch = /* @__PURE__ */ icon('folder-search', KeylineFolderSearch);
 export const FolderUp = /* @__PURE__ */ icon('folder-up', KeylineFolderArrowUp);
 export const Gamepad2 = /* @__PURE__ */ icon('gamepad2', KeylineGamepad);

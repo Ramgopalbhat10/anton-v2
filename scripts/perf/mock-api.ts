@@ -864,13 +864,18 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/profile') return json(res, { name: 'Perf' });
 		if (path === '/api/spaces') return json(res, { spaces });
 		if (/^\/api\/spaces\/[^/]+\/usage$/.test(path)) return json(res, { today: 0, month: 0, byThread: [], byModel: [], daily: [] });
-		const channelsRoute = path.match(/^\/api\/spaces\/([^/]+)\/channels(?:\/([^/]+))?$/);
+		const channelsRoute = path.match(/^\/api\/spaces\/([^/]+)\/(channels|channel-groups)(?:\/([^/]+))?$/);
 		if (channelsRoute) {
-			const [, spaceId, rest] = channelsRoute;
+			const [, spaceId, resource, rest] = channelsRoute;
 			const view = spaceChannels.get(spaceId) ?? { groups: [], channels: [], threads: {}, todos: {} };
 			spaceChannels.set(spaceId, view);
 			if (req.method === 'GET' && !rest) return json(res, view);
 			if (req.method === 'DELETE' && rest) {
+				if (resource === 'channel-groups') {
+					view.groups = view.groups.filter((item) => item.id !== rest);
+					for (const item of view.channels) if (item.groupId === rest) item.groupId = null;
+					return json(res, view);
+				}
 				view.channels = view.channels.filter((item) => item.id !== rest);
 				for (const homes of [view.threads, view.todos]) for (const [id, home] of Object.entries(homes)) if (home === rest) delete homes[id];
 				return json(res, view);
@@ -879,6 +884,15 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			req.on('data', (chunk: Buffer) => chunks.push(chunk));
 			req.on('end', () => {
 				const input = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>;
+				if (resource === 'channel-groups') {
+					if (req.method === 'POST' && !rest) {
+						view.groups.push({ id: `grp-${randomUUID()}`, spaceId, name: String(input.name).trim(), position: view.groups.length });
+					} else if (req.method === 'PATCH') {
+						const group = view.groups.find((item) => item.id === rest);
+						if (group && typeof input.name === 'string') group.name = input.name.trim();
+					}
+					return json(res, view);
+				}
 				if (rest === 'assign') {
 					for (const [list, homes] of [[input.threads, view.threads], [input.todos, view.todos]] as const) {
 						for (const id of (list as string[]) ?? []) {
