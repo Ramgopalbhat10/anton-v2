@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { useThreadOrigin } from './workspace-views';
 import { ArrowUpRight, Clock, Github, GitPullRequest, type IconComponent, MessageCircleReply, MessageSquare, Play, RotateCcw, Square, Trash2, Wrench } from '@/lib/icons';
 import { type ReactNode, useCallback, useState } from 'react';
 import { Popover } from 'radix-ui';
@@ -47,9 +48,10 @@ export function nextSteps(thread: Session): Step[] {
 
 export function useOpenThread() {
 	const navigate = useNavigate();
+	const projectOrigin = useThreadOrigin();
 	return (thread: Session, panel?: 'Changes' | 'PR') => {
 		if (!thread.spaceId) return void navigate({ to: '/agents/$sessionId', params: { sessionId: thread.id }, search: { app: 'code', panel } });
-		void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: thread.spaceId, threadId: thread.id }, search: { panel } });
+		void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: thread.spaceId, threadId: thread.id }, search: { panel }, state: { projectOrigin } });
 	};
 }
 

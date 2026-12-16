@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { useThreadOrigin } from './workspace-views';
 import { memo, useEffect, useState } from 'react';
 import { PrStatus, prTone } from '@/components/marks/pr-status';
 import { ROW, SidebarHeading } from './project-sidebar';
@@ -14,12 +15,14 @@ import { cn } from '@/lib/utils';
 
 const ThreadRow = memo(function ThreadRow({ thread, active, repos, compact, onNavigate }: { thread: Session; active: boolean; repos: number; compact: boolean; onNavigate?: () => void }) {
 	const state = thread.threadState ?? 'idle';
+	const projectOrigin = useThreadOrigin();
 	const note = taskNote(thread);
 	return (
 		<TaskPeek session={thread} disabled={false}>
 			<Link
 				to="/projects/$spaceId/threads/$threadId"
 				params={{ spaceId: thread.spaceId ?? '', threadId: thread.id }}
+				state={{ projectOrigin }}
 				onClick={onNavigate}
 				aria-current={active ? 'page' : undefined}
 				className={cn(ROW, 'cv-row', compact ? 'h-7' : 'h-10', active && 'text-(--text)', state === 'working' && 'text-(--text)')}

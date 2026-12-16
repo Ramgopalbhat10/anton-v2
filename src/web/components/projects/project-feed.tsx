@@ -1,7 +1,7 @@
 import { unrouted } from '../../../core/model-route';
 import { type FlueConversationMessage, type FlueConversationPart, type UseFlueAgentResult } from '@flue/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { ArrowUp, Bookmark, Check, ChevronRight, CircleAlert, CornerDownRight, FolderGit2, ListPlus, ListTodo, Plus, Send, Square, Waypoints } from '@/lib/icons';
 import { createContext, Fragment, memo, type ReactNode, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ComposerPlus } from '@/components/composer/composer-plus';
@@ -830,7 +830,7 @@ function Welcome({ space, channel, onPick }: { space: Space; channel: FeedChanne
 }
 
 export function NewThreadForm({ space, onDone: close, kept }: { space: Space; onDone: () => void; kept?: KeptNewThread }) {
-	const navigate = useNavigate();
+	const openThread = useOpenThread();
 	const queryClient = useQueryClient();
 	const models = useModels();
 	const [brief, setBrief] = useState(() => kept?.current?.brief ?? '');
@@ -889,7 +889,7 @@ export function NewThreadForm({ space, onDone: close, kept }: { space: Space; on
 			preview,
 		);
 		onDone();
-		void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: space.id, threadId: id } });
+		openThread(draft);
 	}
 	return (
 		<form

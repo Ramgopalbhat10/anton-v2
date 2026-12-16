@@ -1,6 +1,6 @@
 import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
 import { ChevronRight, FileArchive, FolderGit2, Hash, Inbox, Loader, MoreHorizontal, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, SlidersHorizontal, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -11,7 +11,7 @@ import { MenuButton } from '@/components/kit/nav';
 import { ProjectBoard } from '@/components/projects/project-board';
 import { ProjectList } from '@/components/projects/project-list';
 import { WorkspaceViewSwitcher } from '@/components/projects/workspace-view-switcher';
-import { readDefaultView, readOrigin, readOriginChannel, rememberOrigin, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
+import { readDefaultView, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
 import { addToComposer } from '@/lib/composer-inbox';
 import { type FeedChannel, ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
 import { useProjectDrafts } from './project-drafts';
@@ -401,12 +401,12 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 	const [defaultView, setDefaultView] = useState(() => readDefaultView(spaceId));
 	// One-time actions leave the address; the conversation stays in it.
 	const keptSearch = search.view ? { view: search.view, channel: search.channel } : {};
-	useEffect(() => rememberOrigin(spaceId, view, search.channel), [spaceId, view, search.channel]);
+	const activeChannel = shownChannel?.archivedAt ? undefined : shownChannel?.id;
 
 	const selectView = useCallback(
 		// A pending `ask` stays until its own effect sends it and clears it.
-		(next: WorkspaceViewId) => void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: (prev) => ({ ...prev, view: next, channel: next === 'channels' ? (shownChannel?.id ?? undefined) : undefined }) }),
-		[navigate, spaceId, shownChannel?.id],
+		(next: WorkspaceViewId) => void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: (prev) => ({ ...prev, view: next, channel: next === 'channels' ? activeChannel : undefined }) }),
+		[navigate, spaceId, activeChannel],
 	);
 	const chooseDefault = useCallback(
 		(next: WorkspaceViewId) => {
@@ -770,9 +770,15 @@ export function ThreadPage() {
 	const navigate = useNavigate();
 	const space = useSpace(spaceId);
 	const starting = useStarting(threadId);
-	// Back to the view this tab came from; a thread opened from a link goes to your default.
-	const [origin] = useState(() => readOrigin(spaceId));
-	const [back] = useState(() => origin === 'channels' ? { view: origin, channel: readOriginChannel(spaceId) } : origin ? { view: origin } : {});
+	const origin = useLocation({ select: (location) => location.state.projectOrigin });
+	const { view: organized, loaded } = useSpaceChannels(spaceId);
+	const back = useMemo(() => {
+		if (origin?.spaceId !== spaceId) return {};
+		const { view, channel } = origin;
+		if (channel && channel !== UNASSIGNED && loaded && !organized.channels.some((item) => item.id === channel && !item.archivedAt)) return {};
+		return { view, channel };
+	}, [spaceId, origin, loaded, organized.channels]);
+	const returnState = back.view ? RETURN_FROM_THREAD : undefined;
 	// Each time it opens, a thread shows the panels you pinned; whether its workspace was open is its own.
 	const [panels, setPanels] = useState<TaskPanels>(() => {
 		const start = startingPanels();
@@ -782,11 +788,11 @@ export function ThreadPage() {
 	useEffect(() => {
 		function onKey(event: KeyboardEvent) {
 			if (event.key !== 'Escape' || typing(event)) return;
-			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: RETURN_FROM_THREAD });
+			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: returnState });
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [spaceId, navigate, back]);
+	}, [spaceId, navigate, back, returnState]);
 
 	const leading = (
 		<>
@@ -794,8 +800,8 @@ export function ThreadPage() {
 				to="/projects/$spaceId"
 				params={{ spaceId }}
 				search={back}
-				state={RETURN_FROM_THREAD}
-				title={origin === 'list' ? 'Back to the list (Esc)' : 'Back to the coordinator (Esc)'}
+				state={returnState}
+				title={back.view === 'list' ? 'Back to the list (Esc)' : 'Back to the coordinator (Esc)'}
 				className="flex min-w-0 shrink items-center gap-1.5 rounded-control py-0.5 pr-1 text-body text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"
 			>
 				{space.data ? <SpaceMark space={space.data} size={16} /> : null}
@@ -804,7 +810,7 @@ export function ThreadPage() {
 			<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-4)" />
 		</>
 	);
-	if (starting) return <StartingTask starting={starting} workspace={panels.open} narrow={panels.active === null} leading={leading} onDiscard={() => void navigate({ to: '/projects/$spaceId', params: { spaceId } })} />;
+	if (starting) return <StartingTask starting={starting} workspace={panels.open} narrow={panels.active === null} leading={leading} onDiscard={() => void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: returnState })} />;
 	return (
 		<TaskWorkspace
 			sessionId={threadId}
@@ -812,7 +818,7 @@ export function ThreadPage() {
 			onPanelsChange={(next) => {
 				setPanels(next);
 				saveThreadPanels(threadId, next);
-				if (search.panel) void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId, threadId }, search: {}, replace: true });
+				if (search.panel) void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId, threadId }, search: {}, state: true, replace: true });
 			}}
 			panelRequest={search.panel}
 			leading={leading}

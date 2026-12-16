@@ -63,9 +63,16 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 vi.mock('@flue/sdk', async (original) => ({ ...(await original<typeof import('@flue/sdk')>()), createFlueClient: vi.fn() }));
+vi.mock('@/components/shell/task-workspace', async (original) => ({
+	...(await original<typeof import('@/components/shell/task-workspace')>()),
+	TaskWorkspace: ({ leading, onPanelsChange, panels }: ComponentProps<typeof import('@/components/shell/task-workspace').TaskWorkspace>) => (
+		<>{leading}<button onClick={() => onPanelsChange(panels)}>Open panel</button></>
+	),
+}));
 
 const { ProjectBoard: Board } = await import('@/components/projects/project-board');
-const { ProjectPage } = await import('@/components/projects/project-page');
+const { ProjectPage, ThreadPage } = await import('@/components/projects/project-page');
+const { NextSteps } = await import('@/components/projects/thread-card');
 const { RETURN_FROM_THREAD } = await import('@/components/projects/workspace-views');
 
 function ProjectBoard({ todos, ...props }: Omit<ComponentProps<typeof Board>, 'saves'> & { todos: SpaceTodo[] }) {
@@ -1008,6 +1015,28 @@ describe('workspace views', () => {
 		expect(await screen.findByRole('table', { name: 'Work in Billing' })).toBeTruthy();
 	});
 
+	it('returns to an explicit List visit on Escape even when Classic is the default', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list', ThreadPage);
+		await userEvent.click(await screen.findByRole('button', { name: 'Pricing page' }));
+		expect((await screen.findByTitle('Back to the list (Esc)')).getAttribute('href')).toBe('/projects/space_1?view=list');
+		await userEvent.keyboard('{Escape}');
+		expect(await screen.findByRole('table', { name: 'Work in Billing' })).toBeTruthy();
+	});
+
+	it('retains the workspace origin when consuming the requested review panel', async () => {
+		localStorage.setItem('anton.project-workspace.space_1', JSON.stringify({ version: 1, defaultView: 'list' }));
+		const thread = session({ id: 'thread_review', title: 'Review invoices', spaceId: 'space_1', threadState: 'review' });
+		coordinatorConversation();
+		const router = renderWithRouter(() => <><NextSteps thread={thread} /><Outlet /></>, '/projects/space_1?view=classic', ThreadPage);
+		await userEvent.click(await screen.findByRole('button', { name: 'Review' }));
+		await screen.findByRole('button', { name: 'Open panel' });
+		expect(router.state.location.search).toMatchObject({ panel: 'Changes' });
+		await userEvent.click(screen.getByRole('button', { name: 'Open panel' }));
+		await waitFor(() => expect(router.state.location.search).not.toHaveProperty('panel'));
+		expect(screen.getByTitle('Back to the coordinator (Esc)').getAttribute('href')).toBe('/projects/space_1?view=classic');
+	});
+
 	it('keeps the resource tab you left when coming back from a thread, by its back link or the browser', async () => {
 		coordinatorConversation();
 		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=classic');
@@ -1231,6 +1260,45 @@ describe('channels', () => {
 		api.sessions.mockResolvedValue({ sessions: listed });
 		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' })] });
 		api.spaceChannels.mockResolvedValue(organized());
+	});
+
+	it('opens the project coordinator when switching from an archived List filter to Channels', async () => {
+		const view = organized();
+		view.channels[0]!.archivedAt = '2026-12-12T00:00:00Z';
+		api.spaceChannels.mockResolvedValue(view);
+		coordinatorConversation();
+		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		await userEvent.click(await screen.findByRole('button', { name: 'Channel' }));
+		await userEvent.hover(await screen.findByRole('menuitem', { name: /Archived/ }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /billing/ }));
+		await userEvent.click(screen.getByRole('button', { name: 'Workspace view: List' }));
+		await userEvent.click(await screen.findByRole('menuitemradio', { name: /Channels/ }));
+		await screen.findByRole('complementary', { name: 'Work' });
+		expect(screen.getByRole('button', { name: 'Switch channel: Project coordinator' })).toBeTruthy();
+		expect(router.state.location.href).toBe('/projects/space_1?view=channels');
+	});
+
+	it('does not inherit a previously visited channel when opening a thread directly', async () => {
+		coordinatorConversation();
+		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels&channel=ch_b', ThreadPage);
+		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		await act(() => router.navigate({ to: '/' }));
+		await act(() => router.navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: 'space_1', threadId: 'thread_1' } }));
+		const back = await screen.findByTitle('Back to the coordinator (Esc)');
+		expect(back.getAttribute('href')).toBe('/projects/space_1');
+		await userEvent.keyboard('{Escape}');
+		expect(await screen.findByRole('button', { name: 'Workspace view: Classic' })).toBeTruthy();
+	});
+
+	it('returns from a Work link to its channel, but not on a later direct visit to the same thread', async () => {
+		coordinatorConversation();
+		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels&channel=ch_b', ThreadPage);
+		const work = within(await screen.findByRole('complementary', { name: 'Work' }));
+		await userEvent.click(await work.findByRole('link', { name: /Add invoices table/ }));
+		await userEvent.click(await screen.findByTitle('Back to the coordinator (Esc)'));
+		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		await act(() => router.navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: 'space_1', threadId: 'thread_1' } }));
+		expect((await screen.findByTitle('Back to the coordinator (Esc)')).getAttribute('href')).toBe('/projects/space_1');
 	});
 
 	it('opens the channel conversation and its Work pane directly, without changing the List filter', async () => {
