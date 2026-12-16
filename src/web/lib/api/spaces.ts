@@ -1,5 +1,5 @@
 import type { AttachedFile } from '../../../core/attachments';
-import type { Channel, ChannelGroup, SpaceChannels } from '../../../core/space-channels';
+import type { Channel, ChannelGroup, ChannelSettings, SpaceChannels } from '../../../core/space-channels';
 import type { SpaceTodo, TodoAttachment } from '../../../core/space-todos';
 import { json, post, request } from './http';
 import type { Reasoning } from './plans';
@@ -7,7 +7,7 @@ import type { Automation, AutomationInput } from './projects';
 import type { RunOn, Session } from './sessions';
 import type { HelperAgent } from './settings';
 
-export type { Channel, ChannelGroup, SpaceChannels, SpaceTodo, TodoAttachment };
+export type { Channel, ChannelGroup, ChannelSettings, SpaceChannels, SpaceTodo, TodoAttachment };
 
 /** In the order a project lists its threads. */
 export const THREAD_STATES = ['waiting', 'working', 'queued', 'review', 'landing', 'idle', 'resolved'] as const;
@@ -69,14 +69,14 @@ export const spacesApi = {
 	editSpaceTodo: (id: string, todoId: string, change: { title?: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; status?: 'open' | 'done'; channelId?: string | null }) =>
 		json<SpaceTodo>(`/api/spaces/${id}/todos/${todoId}`, { method: 'PATCH', body: JSON.stringify(change) }),
 	deleteSpaceTodo: async (id: string, todoId: string) => void (await request(`/api/spaces/${id}/todos/${todoId}`, { method: 'DELETE' })),
-	startSpaceTodo: (id: string, todoId: string, target: 'thread' | 'coordinator') => post<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string }>(`/api/spaces/${id}/todos/${todoId}/start`, { target }),
+	startSpaceTodo: (id: string, todoId: string, target: 'thread' | 'coordinator') => post<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string; coordinatorId?: string }>(`/api/spaces/${id}/todos/${todoId}/start`, { target }),
 	spaceChannels: (id: string) => json<SpaceChannels>(`/api/spaces/${id}/channels`),
 	createChannelGroup: (id: string, input: { name: string }) => post<SpaceChannels>(`/api/spaces/${id}/channel-groups`, input),
 	editChannelGroup: (id: string, groupId: string, change: { name?: string; index?: number }) =>
 		json<SpaceChannels>(`/api/spaces/${id}/channel-groups/${groupId}`, { method: 'PATCH', body: JSON.stringify(change) }),
 	deleteChannelGroup: (id: string, groupId: string) => json<SpaceChannels>(`/api/spaces/${id}/channel-groups/${groupId}`, { method: 'DELETE' }),
 	createChannel: (id: string, input: { name: string; description?: string; groupId?: string | null }) => post<{ channel: Channel; view: SpaceChannels }>(`/api/spaces/${id}/channels`, input),
-	editChannel: (id: string, channelId: string, change: { name?: string; description?: string; archived?: boolean; groupId?: string | null; index?: number }) =>
+	editChannel: (id: string, channelId: string, change: { name?: string; description?: string; archived?: boolean; groupId?: string | null; index?: number } & Partial<ChannelSettings>) =>
 		json<SpaceChannels>(`/api/spaces/${id}/channels/${channelId}`, { method: 'PATCH', body: JSON.stringify(change) }),
 	deleteChannel: (id: string, channelId: string) => json<SpaceChannels>(`/api/spaces/${id}/channels/${channelId}`, { method: 'DELETE' }),
 	/** `channelId` null takes them back to Unassigned. */

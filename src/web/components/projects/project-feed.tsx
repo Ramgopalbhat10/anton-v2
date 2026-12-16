@@ -2,8 +2,8 @@ import { unrouted } from '../../../core/model-route';
 import { type FlueConversationMessage, type FlueConversationPart, type UseFlueAgentResult } from '@flue/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, Bookmark, Check, ChevronRight, CircleAlert, FolderGit2, ListPlus, ListTodo, Plus, Send, Square, Waypoints } from '@/lib/icons';
-import { Fragment, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Bookmark, Check, ChevronRight, CircleAlert, CornerDownRight, FolderGit2, ListPlus, ListTodo, Plus, Send, Square, Waypoints } from '@/lib/icons';
+import { createContext, Fragment, memo, type ReactNode, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachButton, AttachmentTray, SentAttachments, useAttachments } from '@/components/composer/attachments';
 import { besidePictures, SentImages, sentPictures } from '@/components/thread/sent-images';
@@ -19,13 +19,14 @@ import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
 import { Btn, Icon, IconBtn, Kbd, Menu, MenuContent, MenuItem, MenuTrigger, PickerChip, Spinner } from '@/components/kit/signal';
 import { ProjectRoute } from '@/components/projects/project-viz';
-import { ChannelPicker, useWorkChannels } from '@/components/projects/channels';
+import { ChannelPicker, channelsKey, useSpaceChannels, useWorkChannels } from '@/components/projects/channels';
 import { GoneThreadChip, GoneThreadRow, THREAD_CARD, ThreadChip, ThreadRow, ThreadRows, useOpenThread } from '@/components/projects/thread-card';
 import { field } from '@/components/thread/tool-describe';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import type { ModelChoice } from '@/lib/api/plans';
 import type { Session } from '@/lib/api/sessions';
-import type { Space, SpaceTodo } from '@/lib/api/spaces';
+import type { Space, SpaceChannels, SpaceTodo } from '@/lib/api/spaces';
+import type { FileAttachment, ImageAttachment } from '@/lib/attachments';
 import { expandCommand } from '@/lib/completion';
 import type { WindowedAgent } from '@/lib/conversation-window';
 import { useJoinedTodoHandoffs, type HandoffsBeforeTool } from '@/lib/coordinator-handoffs';
@@ -38,6 +39,7 @@ import { useThreadFileResolver } from '@/lib/thread-outputs';
 import { openViewer, sameItem, type ViewerItem } from '@/lib/viewer';
 import { linkTargets } from '../../../core/outputs';
 import { parseReports, type Report, threadsLoaded } from '@/lib/spaces';
+import { type ChannelHandoff, parseHandoff } from '../../../core/channel-handoff';
 import { draftSession, madeAlready, newTaskId, rememberOpeningThread, startInBackground, titleFrom } from '@/lib/starting';
 import { cn } from '@/lib/utils';
 import { useFollowLatest } from '@/lib/use-follow-latest';
@@ -420,17 +422,103 @@ function NoteRow({ icon, failed, text, thread, children }: { icon: typeof Send; 
 
 type Suggestion = { title: string; brief: string; repo?: string };
 
+/** A coordinator's message not sent yet, by the coordinator's id. */
+type Unsent = { text: string; images: ImageAttachment[]; files: FileAttachment[]; notice?: string | null };
+
+type NewThreadDraft = {
+	brief: string;
+	repoId: string | null;
+	choice: Partial<ModelChoice>;
+	planMode: boolean;
+	pickedChannel: string | null | undefined;
+	images: ImageAttachment[];
+	files: FileAttachment[];
+};
+
+/**
+ * An open New thread form's state as it changes. The feed around the form remounts per coordinator and renders the next
+ * form before the last one unmounts, so it is written on every change rather than when the form goes.
+ */
+export class KeptNewThread {
+	current: NewThreadDraft | null = null;
+	private live: ((read: Pick<NewThreadDraft, 'images' | 'files'>) => void) | null = null;
+
+	/** The form showing now takes files read after their own form went; the returned function lets go. */
+	show(take: (read: Pick<NewThreadDraft, 'images' | 'files'>) => void): () => void {
+		this.live = take;
+		return () => {
+			if (this.live === take) this.live = null;
+		};
+	}
+
+	late(read: Pick<NewThreadDraft, 'images' | 'files'>): void {
+		if (this.live) this.live(read);
+		else if (this.current) this.current = { ...this.current, images: [...this.current.images, ...read.images], files: [...this.current.files, ...read.files] };
+	}
+
+	clear(): void {
+		this.current = null;
+	}
+}
+
+/**
+ * Each coordinator's unsent message and files, by the coordinator's id, kept while the pane shows another. What comes
+ * back after its composer went (a send that failed, a file read late) goes to the composer showing that coordinator now,
+ * or waits here for it.
+ */
+export class UnsentDrafts {
+	/** The open New thread form's, which no one coordinator owns. */
+	readonly newThread = new KeptNewThread();
+	private kept = new Map<string, Unsent>();
+	private shown = new Map<string, (back: Unsent) => void>();
+
+	get(key: string): Unsent | undefined {
+		return this.kept.get(key);
+	}
+
+	keep(key: string, draft: Unsent): void {
+		if (draft.text.trim() || draft.images.length || draft.files.length) this.kept.set(key, draft);
+		else this.kept.delete(key);
+	}
+
+	/** The composer now showing `key` takes what comes back to it; the returned function lets go. */
+	show(key: string, take: (back: Unsent) => void): () => void {
+		this.shown.set(key, take);
+		return () => {
+			if (this.shown.get(key) === take) this.shown.delete(key);
+		};
+	}
+
+	/** Comes back first, before anything typed since, as a failed send does in its own composer. */
+	giveBack(key: string, back: Unsent): void {
+		const take = this.shown.get(key);
+		if (take) return take(back);
+		const before = this.kept.get(key);
+		this.kept.set(key, {
+			text: [back.text, before?.text].filter(Boolean).join('\n\n'),
+			images: [...back.images, ...(before?.images ?? [])],
+			files: [...back.files, ...(before?.files ?? [])],
+			notice: back.notice ?? before?.notice ?? null,
+		});
+	}
+}
+
+/** The channel whose coordinator the feed shows, for what its replies start there. */
+const ShownChannel = createContext<FeedChannel>(null);
+
 function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: Suggestion[] }) {
 	const queryClient = useQueryClient();
 	const [started, setStarted] = useState<Record<number, string>>({});
 	const openThread = useOpenThread();
+	// A channel's coordinator suggests work for its channel, so it starts there.
+	const channel = useContext(ShownChannel);
 	const { data } = useQuery({ queryKey: ['sessions'], queryFn: api.sessions });
 	const start = useMutation({
 		mutationFn: async (indexes: number[]) => {
 			await Promise.all(
 				indexes.map(async (index) => {
 					const suggestion = suggestions[index];
-					const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo });
+					const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo, ...(channel && !channel.archived ? { channelId: channel.id } : {}) });
 					rememberOpeningThread(queryClient, thread);
 					setStarted((current) => ({ ...current, [index]: thread.id }));
 				}),
@@ -738,6 +826,8 @@ const UserEntry = memo(
 	function UserEntry({ message, threads, composer, answered }: { message: FlueConversationMessage; threads: Session[]; composer: string; answered?: boolean }) {
 		const text = textOf(message);
 		const reports = useMemo(() => parseReports(text), [text]);
+		const handoff = useMemo(() => (reports ? null : parseHandoff(splitAttachments(text).text)), [reports, text]);
+		if (handoff) return <HandoffNote handoff={handoff} />;
 		if (!reports) return <Bubble message={message} composer={composer} />;
 		const started = reports.filter((report) => report.started);
 		const changed = reports.filter((report) => !report.started);
@@ -751,18 +841,34 @@ const UserEntry = memo(
 	(prev, next) => prev.message.parts === next.message.parts && prev.threads === next.threads && prev.composer === next.composer && prev.answered === next.answered,
 );
 
+/** Work the project's coordinator passed to this channel, in the user's words. */
+function HandoffNote({ handoff }: { handoff: ChannelHandoff }) {
+	return (
+		<div className="flex flex-col gap-1.5">
+			<ActionRow icon={CornerDownRight}>Handed over from the project coordinator</ActionRow>
+			<div className="ml-1 border-l-2 border-(--line-strong) pl-3 text-body-lg leading-[21px] break-words whitespace-pre-wrap text-(--text)">{handoff.request}</div>
+			{handoff.context ? <p className="m-0 ml-1 pl-3.5 text-small break-words whitespace-pre-wrap text-(--text-3)">{handoff.context}</p> : null}
+		</div>
+	);
+}
+
+/** The channel whose coordinator a feed shows; none for the project's. */
+export type FeedChannel = { id: string; name: string; archived: boolean } | null;
+
 const STARTERS = ['What is running right now?', 'Split this into threads: ', 'Which pull requests are ready for review?'];
 
-function Welcome({ space, onPick }: { space: Space; onPick: (text: string) => void }) {
+function Welcome({ space, channel, onPick }: { space: Space; channel: FeedChannel; onPick: (text: string) => void }) {
 	return (
 		<div className="mt-[6vh] flex flex-col items-center gap-6 text-center">
 			<div className="w-full">
 				<ProjectRoute space={space} />
 			</div>
 			<div className="flex max-w-[52ch] flex-col items-center gap-1.5">
-				<h1 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em]">{space.name}</h1>
+				<h1 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em]">{channel ? `#${channel.name}` : space.name}</h1>
 				<p className="m-0 text-body leading-[19px] text-pretty text-(--text-3)">
-					{space.goal || 'Describe the work. The coordinator splits it into threads that run in parallel, each on its own branch and sandbox, and reports back here.'}
+					{channel
+						? `This channel has a coordinator of its own. It starts #${channel.name}'s threads, follows them and reports here, on this channel's settings.`
+						: space.goal || 'Describe the work. The coordinator splits it into threads that run in parallel, each on its own branch and sandbox, and reports back here.'}
 				</p>
 			</div>
 			<div className="flex flex-wrap justify-center gap-1.5">
@@ -781,21 +887,30 @@ function Welcome({ space, onPick }: { space: Space; onPick: (text: string) => vo
 	);
 }
 
-export function NewThreadForm({ space, onDone }: { space: Space; onDone: () => void }) {
+export function NewThreadForm({ space, onDone: close, kept }: { space: Space; onDone: () => void; kept?: KeptNewThread }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const models = useModels();
-	const [brief, setBrief] = useState('');
+	const [brief, setBrief] = useState(() => kept?.current?.brief ?? '');
 	// null is no repository: the thread works as a chat, as every thread does in a project without repositories.
-	const [repoId, setRepoId] = useState<string | null>(space.repos[0]?.id ?? null);
-	const [choice, setChoice] = useState<Partial<ModelChoice>>({});
-	const [planMode, setPlanMode] = useState(false);
+	const [repoId, setRepoId] = useState<string | null>(() => (kept?.current ? kept.current.repoId : (space.repos[0]?.id ?? null)));
+	const [choice, setChoice] = useState<Partial<ModelChoice>>(() => kept?.current?.choice ?? {});
+	const [planMode, setPlanMode] = useState(() => kept?.current?.planMode ?? false);
 	const channels = useWorkChannels(space.id);
 	// Starts in the channel the Board or List shows; picked, it stays as picked.
-	const [pickedChannel, setPickedChannel] = useState<string | null | undefined>(undefined);
+	const [pickedChannel, setPickedChannel] = useState<string | null | undefined>(() => kept?.current?.pickedChannel);
 	const channelId = pickedChannel === undefined ? channels.writeIn : pickedChannel;
 	// Images preview like the coordinator composer while retaining overflow images as ordinary Library files; original File objects upload directly.
-	const attachments = useAttachments({ overflowImagesAsFiles: true });
+	const attachments = useAttachments({ overflowImagesAsFiles: true, initial: kept?.current ?? undefined, onLate: (read) => kept?.late(read) });
+	const { restore } = attachments;
+	useLayoutEffect(() => {
+		if (kept) kept.current = { brief, repoId, choice, planMode, pickedChannel, images: attachments.images, files: attachments.files };
+	});
+	useLayoutEffect(() => kept?.show(restore), [kept, restore]);
+	const onDone = () => {
+		kept?.clear();
+		close();
+	};
 	const repo = repoId === null ? undefined : (space.repos.find((item) => item.id === repoId) ?? space.repos[0]);
 	const model = choice.model ?? space.threadModel ?? models.data?.default ?? '';
 	const ready = Boolean((brief.trim() || attachments.count) && !attachments.limitError && attachments.reading === 0);
@@ -905,8 +1020,13 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	onDraft,
 	onNewThread,
 	onPending,
+	channel,
+	unsent,
 }: {
 	space: Space;
+	channel: FeedChannel;
+	/** Where its unsent message and files wait while the pane shows another coordinator. */
+	unsent?: UnsentDrafts;
 	busy: boolean;
 	send: UseFlueAgentResult['sendMessage'];
 	draft: string;
@@ -918,13 +1038,42 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	const models = useModels();
 	const budget = useQuery({ queryKey: ['budget'], queryFn: () => api.budget(), refetchInterval: SAFETY_NET_MS });
 	const blocked = budget.data?.blocked ?? null;
-	const [notice, setNotice] = useState<string | null>(null);
+	const draftKey = channel?.id ?? space.id;
+	const [notice, setNotice] = useState<string | null>(() => unsent?.get(draftKey)?.notice ?? null);
 	const draftRef = useRef(draft);
 	useLayoutEffect(() => {
 		draftRef.current = draft;
 	}, [draft]);
-	const attachments = useAttachments();
-	const { addImages } = attachments;
+	const attachments = useAttachments({
+		initial: unsent?.get(draftKey),
+		onLate: (read) => unsent?.giveBack(draftKey, { text: '', ...read }),
+	});
+	const { addImages, restore } = attachments;
+	const held = useRef({ images: attachments.images, files: attachments.files, notice });
+	useLayoutEffect(() => {
+		held.current = { images: attachments.images, files: attachments.files, notice };
+	}, [attachments.images, attachments.files, notice]);
+	useLayoutEffect(
+		() => () => {
+			const { images, files, notice: shown } = held.current;
+			unsent?.keep(draftKey, { text: draftRef.current, images, files, notice: shown });
+		},
+		[unsent, draftKey],
+	);
+	/** A failed send's message and files, back before anything typed since. */
+	const takeBack = useCallback(
+		(back: Unsent) => {
+			if (back.text) {
+				const next = [back.text, draftRef.current].filter(Boolean).join('\n\n');
+				draftRef.current = next;
+				onDraft(next);
+			}
+			if (back.images.length || back.files.length) restore(back);
+			if (back.notice) setNotice(back.notice);
+		},
+		[onDraft, restore],
+	);
+	useLayoutEffect(() => unsent?.show(draftKey, takeBack), [unsent, draftKey, takeBack]);
 	const inbox = useInbox(space.id);
 	const form = useRef<HTMLFormElement>(null);
 	useEffect(() => {
@@ -951,7 +1100,13 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 		});
 	}, [inbox, space.id, addImages, onDraft]);
 	const [sending, setSending] = useState(false);
-	const choice = { model: space.coordinatorModel ?? models.data?.default ?? '', reasoning: space.coordinatorReasoning ?? 'low' };
+	const { view: channels } = useSpaceChannels(space.id);
+	const own = channel ? channels.channels.find((item) => item.id === channel.id) : undefined;
+	// A channel's coordinator runs on its own model and effort, each following the project's when unset, as the server picks them.
+	const choice = {
+		model: own?.coordinatorModel ?? space.coordinatorModel ?? models.data?.default ?? '',
+		reasoning: own?.coordinatorReasoning ?? space.coordinatorReasoning ?? 'low',
+	};
 	const model = models.data?.models.find((item) => item.id === unrouted(choice.model));
 	const blind = attachments.images.length > 0 && model !== undefined && !model.vision;
 	const ready = (draft.trim() || attachments.count > 0) && !blocked && !blind && !sending && !attachments.limitError;
@@ -987,6 +1142,26 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 			);
 		},
 	});
+	const editChannelModel = useMutation({
+		mutationFn: ({ id, change }: { id: string; change: { coordinatorModel: string; coordinatorReasoning: ModelChoice['reasoning'] } }) => api.editChannel(space.id, id, change),
+		onMutate: async ({ id, change }) => {
+			await queryClient.cancelQueries({ queryKey: channelsKey(space.id) });
+			const previous = queryClient.getQueryData<SpaceChannels>(channelsKey(space.id));
+			queryClient.setQueryData<SpaceChannels>(channelsKey(space.id), (current) =>
+				current && { ...current, channels: current.channels.map((item) => (item.id === id ? { ...item, ...change } : item)) },
+			);
+			return { previous };
+		},
+		onError: (_, __, context) => {
+			if (context?.previous !== undefined) queryClient.setQueryData(channelsKey(space.id), context.previous);
+		},
+		onSuccess: (saved) => queryClient.setQueryData(channelsKey(space.id), saved),
+	});
+	const pickModel = (change: Partial<ModelChoice>) => {
+		// Picked in a channel, the whole choice becomes that channel's own, so its effort no longer follows the project.
+		if (channel) editChannelModel.mutate({ id: channel.id, change: { coordinatorModel: change.model ?? choice.model, coordinatorReasoning: change.reasoning ?? choice.reasoning } });
+		else edit.mutate(change);
+	};
 	const paused = space.state !== 'active';
 	const mood = useMascotMood({ busy, waiting: false, stir: draft });
 	return (
@@ -1025,9 +1200,10 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 					if (preparing) onPending('sent');
 					await (images.length ? send(message, { images: deliveredImages(images) }) : send(message));
 				} catch (error) {
-					onDraft([text, draftRef.current].filter(Boolean).join('\n\n'));
-					attachments.restore(taken);
-					setNotice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
+					// To this composer, or, when the pane moved to another coordinator meanwhile, kept for this one's return.
+					const back = { text, ...taken, notice: `Not sent: ${error instanceof Error ? error.message : String(error)}` };
+					if (unsent) unsent.giveBack(draftKey, back);
+					else takeBack(back);
 				} finally {
 					if (preparing) {
 						onPending(null);
@@ -1043,7 +1219,15 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 					value={draft}
 					onChange={(text) => { draftRef.current = text; onDraft(text); }}
 					onPaste={attachments.onPaste}
-					placeholder={busy ? 'Add to what the coordinator is doing' : `Tell the coordinator what ${space.name} needs`}
+					placeholder={
+						channel?.archived
+							? `#${channel.name} is archived; restore it to message its coordinator`
+							: busy
+								? 'Add to what the coordinator is doing'
+								: channel
+									? `Tell #${channel.name}'s coordinator what it needs`
+									: `Tell the coordinator what ${space.name} needs`
+					}
 				/>
 				{blocked || notice || attachments.limitError ? (
 					<div role={notice ? 'alert' : undefined} className="text-small text-(--bad)">{[blocked ?? notice, attachments.limitError].filter(Boolean).join(' ')}</div>
@@ -1055,7 +1239,7 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 				<div className="flex flex-nowrap items-center gap-1.5">
 					<IconBtn icon={Plus} size="sm" label="Start a thread yourself" onClick={onNewThread} />
 					<AttachButton attachments={attachments} />
-					<ModelPicker value={choice} onChange={(change) => edit.mutate(change)} />
+					<ModelPicker value={choice} onChange={pickModel} />
 					<div className="flex min-w-0 flex-[1_1_8px] items-center justify-end gap-1.5 overflow-hidden text-micro whitespace-nowrap text-(--text-4) max-sm:invisible">
 						{busy ? (
 							<>
@@ -1064,7 +1248,7 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 							</>
 						) : null}
 					</div>
-					{busy ? <IconBtn icon={Square} variant="secondary" label="Stop the coordinator" onClick={() => void api.stopCoordinator(space.id)} /> : null}
+					{busy ? <IconBtn icon={Square} variant="secondary" label="Stop the coordinator" onClick={() => void api.stopCoordinator(channel?.id ?? space.id)} /> : null}
 					<IconBtn type="submit" icon={ArrowUp} variant="inverse" label="Send message" disabled={!ready} />
 				</div>
 			</div>
@@ -1097,9 +1281,14 @@ export function ProjectFeed({
 	handoffs = NO_HANDOFFS,
 	canRetryHandoff,
 	onRetryHandoff,
+	channel = null,
+	unsent,
 }: {
 	space: Space;
 	agent: WindowedAgent;
+	channel?: FeedChannel;
+	/** Each coordinator's unsent message and files, by its id, kept while the pane shows another. */
+	unsent?: UnsentDrafts;
 	threads: Session[];
 	/** The new thread's form shows at the end of the conversation, in view. */
 	starting?: boolean;
@@ -1109,7 +1298,7 @@ export function ProjectFeed({
 	onRetryHandoff?: (id: string) => void;
 }) {
 	const scroller = useRef<HTMLDivElement>(null);
-	const [draft, setDraft] = useState('');
+	const [draft, setDraft] = useState(() => unsent?.get(channel?.id ?? space.id)?.text ?? '');
 	const busy = agent.status === 'submitted' || agent.status === 'streaming' || handoffs.some((entry) => entry.state === 'accepted');
 	const messages = useMemo(() => agent.messages.filter((message) => message.settlement || (message.display === 'visible' && message.role !== 'system')), [agent.messages]);
 	const last = messages.at(-1);
@@ -1159,10 +1348,11 @@ export function ProjectFeed({
 		if (starting || sendingTodo) follow();
 	}, [starting, sendingTodo, follow]);
 	return (
+		<ShownChannel.Provider value={channel}>
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-2">
 				<div className="mx-auto flex max-w-[720px] flex-col gap-5">
-					{messages.length === 0 && !busy && !pending && handoffs.length === 0 && agent.historyReady ? <Welcome space={space} onPick={setDraft} /> : null}
+					{messages.length === 0 && !busy && !pending && handoffs.length === 0 && agent.historyReady ? <Welcome space={space} channel={channel} onPick={setDraft} /> : null}
 					<OlderTurnsRow older={agent.older} scroller={scroller} following={following} first={messages[0]?.id ?? null} />
 					{messages.map((message) => {
 						if (joined.moved.has(message.id)) return null;
@@ -1213,11 +1403,12 @@ export function ProjectFeed({
 							{agent.error?.message ? `The coordinator failed: ${agent.error.message}` : 'The coordinator failed. Send the message again.'}
 						</ActionRow>
 					) : null}
-					{starting ? <NewThreadForm space={space} onDone={() => setStarting(false)} /> : null}
+					{starting ? <NewThreadForm space={space} kept={unsent?.newThread} onDone={() => setStarting(false)} /> : null}
 				</div>
 				<JumpToLatest show={!following} live={busy || Boolean(sendingTodo) || Boolean(pending)} onJump={follow} />
 			</div>
-			<CoordinatorComposer space={space} busy={busy} send={send} draft={draft} onDraft={setDraft} onNewThread={newThread} onPending={showPending} />
+			<CoordinatorComposer space={space} channel={channel} unsent={unsent} busy={busy} send={send} draft={draft} onDraft={setDraft} onNewThread={newThread} onPending={showPending} />
 		</div>
+		</ShownChannel.Provider>
 	);
 }

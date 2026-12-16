@@ -9,8 +9,12 @@ import { logProblem } from '../../core/log.ts';
 import { finishesWork } from '../replies/reply-check.ts';
 import { drainQueue, launched } from './spaces.ts';
 import { getSession } from '../tasks/sessions.ts';
+import { readSpaceChannels } from '../../db/space-channels.ts';
+import { coordinatorFor } from './coordinator.ts';
 
-/** Notes are batched per project. A thread is reported when its state changes, or when a reply of its pushed new commits, so a round of review fixes is news. */
+/**
+ * Notes are batched per project, and each goes to the coordinator of the thread's channel as it is when the batch goes
+ * (the project's for a thread in no channel or an archived one). A thread is reported when its state changes, or when a reply of its pushed new commits, so a round of review fixes is news. */
 export const REPORT_DELAY_MS = 20_000;
 const MAX_REPLY = 4_000;
 
@@ -52,7 +56,7 @@ async function flush(spaceId: string): Promise<void> {
 	timers.delete(spaceId);
 	const ids = [...(pending.get(spaceId) ?? [])];
 	pending.delete(spaceId);
-	const lines: string[] = [];
+	const lines: Array<{ id: string; line: string }> = [];
 	for (const id of ids) {
 		const started = starts.get(id);
 		starts.delete(id);
@@ -61,7 +65,7 @@ async function flush(spaceId: string): Promise<void> {
 		const thread = await getSession(id);
 		if (started) {
 			// Its state is not kept: it has not replied yet, and its first reply is news whatever state it leaves.
-			lines.push(reportLine(thread, thread.threadState ?? 'queued', started));
+			lines.push({ id, line: reportLine(thread, thread.threadState ?? 'queued', started) });
 			continue;
 		}
 		const endedIn = ended.get(id);
@@ -74,10 +78,18 @@ async function flush(spaceId: string): Promise<void> {
 		reportedHead.set(id, head);
 		if (state === record.reportedState && !pushed) continue;
 		if (state !== record.reportedState) await updateSession(id, { reportedState: state });
-		if (!QUIET.includes(state)) lines.push(reportLine(thread, state));
+		if (!QUIET.includes(state)) lines.push({ id, line: reportLine(thread, state) });
 	}
 	if (lines.length === 0) return;
-	await sendToAgent(spaceId, reportMessage(lines), 'coordinator').catch((error: unknown) => logProblem('warn', 'Could not report threads to the coordinator', error));
+	const view = await readSpaceChannels(spaceId);
+	const byCoordinator = new Map<string, string[]>();
+	for (const { id, line } of lines) {
+		const target = coordinatorFor(spaceId, view, id);
+		byCoordinator.set(target, [...(byCoordinator.get(target) ?? []), line]);
+	}
+	for (const [target, batch] of byCoordinator) {
+		await sendToAgent(target, reportMessage(batch), 'coordinator').catch((error: unknown) => logProblem('warn', 'Could not report threads to the coordinator', error));
+	}
 }
 
 export async function threadChanged(id: string, delayMs = REPORT_DELAY_MS): Promise<void> {

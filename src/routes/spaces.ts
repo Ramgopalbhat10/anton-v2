@@ -7,8 +7,8 @@ import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
 import { listThreads } from '../services/tasks/sessions.ts';
 import { createSpace, editSpace, MAX_INSTRUCTIONS, MAX_SPACE_MEMORY, nudgeThread, removeSpace, spaceUsage, spacesView, spaceView, startThread } from '../services/projects/spaces.ts';
 import { createTodo, editTodo, listTodos, removeTodo, startTodo } from '../services/projects/todos.ts';
-import { assignToChannel, channelsView, createChannel, createChannelGroup, editChannel, editChannelGroup, openChannel, placeStartedThread, removeChannel, removeChannelGroup } from '../services/projects/channels.ts';
-import { MAX_ASSIGN, MAX_CHANNEL_DESCRIPTION, MAX_CHANNEL_NAME, MAX_GROUP_NAME } from '../core/space-channels.ts';
+import { assignToChannel, channelsView, createChannel, createChannelGroup, editChannel, editChannelGroup, openChannel, removeChannel, removeChannelGroup } from '../services/projects/channels.ts';
+import { MAX_ASSIGN, MAX_CHANNEL_DESCRIPTION, MAX_CHANNEL_INSTRUCTIONS, MAX_CHANNEL_MEMORY, MAX_CHANNEL_NAME, MAX_CHANNEL_PARALLEL, MAX_GROUP_NAME } from '../core/space-channels.ts';
 import { threadStarted } from '../services/projects/thread-reports.ts';
 import { listSpaceFiles, readSpaceFile, readSpaceFileRange, removeSpaceFile, uploadSpaceFile } from '../services/projects/space-files.ts';
 import { attachToProject } from '../services/artifacts/attachments.ts';
@@ -85,7 +85,6 @@ app.post('/api/spaces/:id/threads', async (c) => {
 	if (input.channelId) await openChannel(spaceId, input.channelId);
 	// Answered once the thread has its slot; its brief reaches it behind the answer.
 	const thread = await startThread(spaceId, input, { wait: false });
-	if (input.channelId) await placeStartedThread(spaceId, thread.id, { channelId: input.channelId });
 	await threadStarted(thread.id, { by: 'you', brief: input.brief });
 	return c.json(thread);
 });
@@ -171,6 +170,12 @@ app.patch('/api/spaces/:id/channels/:channelId', async (c) => {
 			archived: v.optional(v.boolean()),
 			groupId: v.optional(v.nullable(ID)),
 			index: v.optional(INDEX),
+			instructions: v.optional(v.pipe(v.string(), v.maxLength(MAX_CHANNEL_INSTRUCTIONS))),
+			memory: v.optional(v.pipe(v.string(), v.maxLength(MAX_CHANNEL_MEMORY))),
+			coordinatorModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1)))),
+			coordinatorReasoning: v.optional(v.nullable(REASONING)),
+			autonomy: v.optional(v.nullable(v.picklist(['start', 'propose']))),
+			maxParallel: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_CHANNEL_PARALLEL)))),
 		}),
 	);
 	return c.json(await editChannel(c.req.param('id'), c.req.param('channelId'), change));

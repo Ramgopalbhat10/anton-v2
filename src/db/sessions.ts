@@ -70,12 +70,12 @@ export async function addSessionUsage(id: string, usage: Usage, at = new Date(),
 	const result = await db.batch(
 		[
 			{
-				// A project's coordinator has no task: its turns are logged under the project's id, which is also its space.
+				// A coordinator has no task: its turns are logged under its own id, its project's or a channel's, and count toward that project.
 				sql: `INSERT INTO usage_log (session_id, at, input_tokens, output_tokens, cost_usd, project_id, model, turn_id, cached_tokens, space_id)
 					VALUES (?, ?, ?, ?, ?, (SELECT project_id FROM sessions WHERE id = ?), COALESCE(?, (SELECT model FROM sessions WHERE id = ?)), ?, ?,
-						COALESCE((SELECT space_id FROM sessions WHERE id = ?), (SELECT id FROM spaces WHERE id = ?)))
+						COALESCE((SELECT space_id FROM sessions WHERE id = ?), (SELECT id FROM spaces WHERE id = ?), (SELECT space_id FROM space_channels WHERE id = ?)))
 					ON CONFLICT (session_id, turn_id) WHERE turn_id IS NOT NULL DO NOTHING`,
-				args: [id, at.toISOString(), usage.inputTokens, usage.outputTokens, usage.cost, id, model, id, turnId, usage.cachedTokens ?? 0, id, id],
+				args: [id, at.toISOString(), usage.inputTokens, usage.outputTokens, usage.cost, id, model, id, turnId, usage.cachedTokens ?? 0, id, id, id],
 			},
 			{
 				// changes() refers to the insert immediately above, on the same transaction/connection.

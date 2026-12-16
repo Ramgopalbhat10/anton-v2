@@ -24,7 +24,8 @@ import { sendToAgent } from '../tasks/agent-runner.ts';
 import { hostRunnerAvailable } from '../tasks/runners.ts';
 import { projectAttachment, projectPictures } from '../artifacts/attachments.ts';
 import { findModel } from '../models/models.ts';
-import { openChannel, placeStartedThread } from './channels.ts';
+import { openChannel } from './channels.ts';
+import { getChannel, todoHome } from '../../db/space-channels.ts';
 import { coordinatorModel } from './coordinator.ts';
 import { listSpaceFiles } from './space-files.ts';
 import { nudgeThread, spaceRepos, startThread, type ThreadInput } from './spaces.ts';
@@ -176,9 +177,9 @@ export async function claimCoordinatorHandoff(spaceId: string, shortId: string, 
 	return { todoId: todo.id, grantId: claimed.id };
 }
 
-export async function revokeCoordinatorHandoffs(spaceId: string, grantIds?: string[]): Promise<void> {
+export async function revokeCoordinatorHandoffs(spaceId: string, grantIds?: string[], channelId: string | null = null): Promise<void> {
 	if (grantIds?.length) await revokeHandoffGrantsByIds(grantIds);
-	else await revokeSpaceClaimedHandoffGrants(spaceId);
+	else await revokeSpaceClaimedHandoffGrants(spaceId, channelId);
 }
 
 export async function coordinatorTodo(spaceId: string, { entries, latestIsHandoff }: TodoHandoffs, ref?: string): Promise<{ todo: SpaceTodo; text?: string; hostGrant?: string } | null> {
@@ -202,17 +203,23 @@ async function verifyHostAuthorization(todo: SpaceTodo, hostGrant: string | unde
 	}
 }
 
+/** The channel a to-do's work goes to: its own, unless that one is archived or gone. */
+export async function activeHome(todo: SpaceTodo): Promise<string | null> {
+	const home = await todoHome(todo.id);
+	const channel = home ? await getChannel(home) : null;
+	return channel && channel.spaceId === todo.spaceId && !channel.archivedAt ? channel.id : null;
+}
+
 async function createTodoThread(todo: SpaceTodo, input: Omit<ThreadInput, 'model' | 'reasoning' | 'runOn'>, runOn: RunOn): Promise<{ todo: SpaceTodo; thread: Session }> {
 	const unnamed = input.projectId === undefined && !input.repo?.trim();
 	const space = unnamed && todo.repos.length ? await getSpace(todo.spaceId) : null;
 	const tagged = space ? todo.repos.find((id) => space.repoIds.includes(id)) : undefined;
 	const thread = await startThread(
 		todo.spaceId,
-		{ ...input, ...(tagged ? { projectId: tagged } : {}), model: todo.threadModel?.model, reasoning: todo.threadModel?.reasoning ?? undefined, runOn },
+		{ ...input, ...(tagged ? { projectId: tagged } : {}), model: todo.threadModel?.model, reasoning: todo.threadModel?.reasoning ?? undefined, runOn, channelId: await activeHome(todo) },
 		{ wait: false },
 	);
 	const linked = await linkTodoToThread(todo.spaceId, todo.id, thread.id);
-	await placeStartedThread(todo.spaceId, thread.id, { todoId: todo.id });
 	return { thread, todo: linked };
 }
 
@@ -280,7 +287,12 @@ export async function startTodoThreadsIn(todoId: string, repos: Project[], from:
 const STARTED = 'This to-do is already started or done';
 
 /** Starts an open to-do: a thread of its own with it as the brief, or the coordinator, which may split it over several. Its files go along as a message's would, images as pictures. */
-export async function startTodo(spaceId: string, todoId: string, target: 'thread' | 'coordinator'): Promise<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string }> {
+/** `coordinatorId`: the conversation a handed-off to-do went to, its channel's coordinator or the project's. */
+export async function startTodo(
+	spaceId: string,
+	todoId: string,
+	target: 'thread' | 'coordinator',
+): Promise<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string; coordinatorId?: string }> {
 	const todo = await existingTodo(spaceId, todoId);
 	if (todo.status !== 'open') throw new ConflictError(STARTED);
 	const files = await attachedFiles(spaceId, todo);
@@ -306,7 +318,10 @@ export async function startTodo(spaceId: string, todoId: string, target: 'thread
 	const space = await existingSpace(spaceId);
 	const tagged = (await spaceRepos(space)).filter((project) => todo.repos.includes(project.id)).map((project) => project.repoFullName);
 	const message = withAttachments(todoStartMessage(todo, tagged), files, 'project');
-	const { images, note } = await projectPictures(spaceId, spaceId, message, await coordinatorModel(space));
+	const home = await activeHome(todo);
+	const channel = home ? await getChannel(home) : null;
+	const coordinatorId = channel?.id ?? spaceId;
+	const { images, note } = await projectPictures(spaceId, spaceId, message, channel?.coordinatorModel ?? (await coordinatorModel(space)));
 	const delivered = note ? `${message}\n\n${note}` : message;
 	await checkThreadModel(todo.threadModel);
 	if (!(await claimSpaceTodo(todo.id, 'coordinator'))) throw new ConflictError(STARTED);
@@ -314,11 +329,11 @@ export async function startTodo(spaceId: string, todoId: string, target: 'thread
 	if (grantId) {
 		await insertTodoHandoffGrant({ id: grantId, spaceId, todoId: todo.id, runOn: 'host', bodyHash: bodyHash(delivered) });
 	}
-	const submissionId = await sendToAgent(spaceId, delivered, 'coordinator', images).catch(async (error: unknown) => {
+	const submissionId = await sendToAgent(coordinatorId, delivered, 'coordinator', images).catch(async (error: unknown) => {
 		if (grantId) await revokeHandoffGrantsByIds([grantId]);
 		await updateSpaceTodo(todo.id, { status: 'open', assignee: null });
 		throw error;
 	});
 	await touchSpace(spaceId);
-	return { todo: (await getSpaceTodo(todo.id))!, submissionId };
+	return { todo: (await getSpaceTodo(todo.id))!, submissionId, coordinatorId };
 }

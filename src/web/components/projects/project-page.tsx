@@ -2,7 +2,7 @@ import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
-import { ChevronRight, FileArchive, FolderGit2, Inbox, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, Waypoints, Workflow } from '@/lib/icons';
+import { ChevronRight, FileArchive, FolderGit2, Hash, Inbox, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, SlidersHorizontal, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '@/lib/api';
 import type { Space } from '@/lib/api/spaces';
@@ -13,7 +13,9 @@ import { ProjectList } from '@/components/projects/project-list';
 import { WorkspaceViewSwitcher } from '@/components/projects/workspace-view-switcher';
 import { readDefaultView, readOrigin, rememberOrigin, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
 import { addToComposer } from '@/lib/composer-inbox';
-import { ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
+import { type FeedChannel, ProjectFeed, type TodoHandoff, UnsentDrafts } from '@/components/projects/project-feed';
+import { UNASSIGNED, useChannelFilter, useSpaceChannels } from '@/components/projects/channels';
+import { ChannelCoordinatorSettings } from '@/components/projects/channel-coordinator-settings';
 import { cacheStartedTodo, canStartTodo, todoThreadStartKey, useTodoSaves } from '@/components/projects/todo-saves';
 import { ProjectActivity, ProjectFiles, ProjectPullRequests, ProjectRoutines } from '@/components/projects/project-panel';
 import { SpaceMark } from '@/components/projects/project-sidebar';
@@ -312,11 +314,25 @@ export function ProjectPage() {
 	const { threads } = useThreads(spaceId);
 	const { todos } = useSpaceTodos(spaceId);
 	const todoSaves = useTodoSaves(spaceId, todos);
-	const path = `/api/agents/coordinator/${spaceId}`;
+	// The pane shows the coordinator of the channel the Board and List are on: its own conversation under the channel's id.
+	const { view: organized, loaded: organizedLoaded } = useSpaceChannels(spaceId);
+	const [channelFilter, setChannelFilter] = useChannelFilter(spaceId, organized, organizedLoaded);
+	const coordinatorId = channelFilter && channelFilter !== UNASSIGNED ? channelFilter : spaceId;
+	// The feed remounts per coordinator; what you had not sent yet waits here for you to come back to it.
+	const [unsent] = useState(() => new UnsentDrafts());
+	const shownChannel = coordinatorId === spaceId ? undefined : organized.channels.find((item) => item.id === coordinatorId);
+	const feedChannel = useMemo<FeedChannel>(
+		() => (coordinatorId === spaceId ? null : { id: coordinatorId, name: shownChannel?.name ?? '…', archived: Boolean(shownChannel?.archivedAt) }),
+		[coordinatorId, spaceId, shownChannel?.name, shownChannel?.archivedAt],
+	);
+	const [channelSettings, setChannelSettings] = useState(false);
+	const path = `/api/agents/coordinator/${coordinatorId}`;
 	const client = useWindowedClient(path);
 	const agent = useOlderTurns(path, client, useFlueAgent({ client }));
 	const queryClient = useQueryClient();
-	const [handoffs, setHandoffs] = useState<TodoHandoff[]>([]);
+	// Each handoff belongs to the conversation it went to; the pane tracks the ones in the conversation it shows.
+	const [allHandoffs, setHandoffs] = useState<Array<TodoHandoff & { coordinatorId: string }>>([]);
+	const handoffs = useMemo(() => allHandoffs.filter((entry) => entry.coordinatorId === coordinatorId), [allHandoffs, coordinatorId]);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const hasConversation = useRef(false);
 	const conversationExists = agent.messages.some((message) => !message.id.startsWith('local:') || Boolean(message.submissionId));
@@ -354,7 +370,7 @@ export function ProjectPage() {
 	const busy = agent.status === 'submitted' || agent.status === 'streaming' || handingOff.size > 0;
 	const models = useModels();
 	const modelName = useModelName();
-	const coordinatorModel = space.data?.coordinatorModel ?? models.data?.default ?? '';
+	const coordinatorModel = shownChannel?.coordinatorModel ?? space.data?.coordinatorModel ?? models.data?.default ?? '';
 	const coordinatorName = coordinatorModel ? modelName(coordinatorModel) : '';
 	const slide = usePaneSlide(dockOpen);
 	const [defaultView, setDefaultView] = useState(() => readDefaultView(spaceId));
@@ -418,15 +434,20 @@ export function ProjectPage() {
 		changeDock({ view: 'board' });
 	}, [view, changeDock]);
 	const focusCoordinator = useCallback(() => heading.current?.focus({ preventScroll: true }), []);
-	const refreshCoordinator = agent.refresh;
+	const refreshCoordinator = useRef(agent.refresh);
+	const shownCoordinator = useRef(coordinatorId);
+	const organizedRef = useRef(organized);
 	const todoSavesRef = useRef(todoSaves);
 	const handingOffRef = useRef(handingOff);
 	useLayoutEffect(() => {
+		refreshCoordinator.current = agent.refresh;
+		shownCoordinator.current = coordinatorId;
+		organizedRef.current = organized;
 		dockRef.current = saved;
 		hasConversation.current = conversationExists;
 		todoSavesRef.current = todoSaves;
 		handingOffRef.current = handingOff;
-	}, [saved, conversationExists, todoSaves, handingOff]);
+	}, [saved, conversationExists, todoSaves, handingOff, agent.refresh, coordinatorId, organized]);
 	const canRetryHandoff = useCallback((id: string) => Boolean(eligibleTodo(id, todoSaves, handingOff)), [todoSaves, handingOff]);
 	const handTodo = useCallback(
 		(id: string, focus = false) => {
@@ -435,22 +456,27 @@ export function ProjectPage() {
 			if (!todo || queryClient.isMutating({ mutationKey: [...todoThreadStartKey(spaceId), id], exact: true })) return;
 			if (focus) focusCoordinator();
 			openCoordinator();
+			// It goes to its channel's coordinator, so the pane opens that conversation to show it land.
+			const home = organizedRef.current.channels.find((item) => item.id === organizedRef.current.todos[todo.id] && !item.archivedAt);
+			let target = home?.id ?? spaceId;
+			if (target !== shownCoordinator.current) setChannelFilter(home?.id ?? null);
 			const update = (next: TodoHandoff | null) => setHandoffs((all) => {
 				const others = all.filter((entry) => entry.todo.id !== todo.id);
-				return next ? [...others, next] : others;
+				return next ? [...others, { ...next, coordinatorId: target }] : others;
 			});
 			update({ todo, state: 'sending' });
 			const key = ['space-todos', spaceId];
-			void api.startSpaceTodo(spaceId, id, 'coordinator').then(({ todo: savedTodo, submissionId }) => {
+			void api.startSpaceTodo(spaceId, id, 'coordinator').then(({ todo: savedTodo, submissionId, coordinatorId: went }) => {
 				cacheStartedTodo(queryClient, spaceId, savedTodo);
+				if (went) target = went;
 				update(submissionId ? { todo, state: 'accepted', submissionId } : null);
 				// The SDK stops observing a conversation that doesn't exist yet. Admission creates it.
-				if (!hasConversation.current) refreshCoordinator();
+				if (!hasConversation.current && target === shownCoordinator.current) refreshCoordinator.current();
 			}, (error: unknown) => {
 				update({ todo, state: 'failed', error: error instanceof Error ? error.message : String(error) });
 			}).finally(() => void queryClient.invalidateQueries({ queryKey: key }));
 		},
-		[spaceId, queryClient, focusCoordinator, openCoordinator, refreshCoordinator],
+		[spaceId, queryClient, focusCoordinator, openCoordinator, setChannelFilter],
 	);
 	const retryHandoff = useCallback((id: string) => handTodo(id, true), [handTodo]);
 
@@ -624,12 +650,18 @@ export function ProjectPage() {
 				) : null}
 				<div className="sg-project-dock-body flex min-h-0 min-w-0 flex-1 flex-col">
 				<div className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-2 pl-3.5">
-					<Icon icon={Workflow} size={14} className="shrink-0 text-(--text-3)" />
-					<h2 ref={heading} tabIndex={-1} className="m-0 min-w-0 flex-1 truncate rounded-control text-body font-medium text-(--text) outline-none focus-visible:shadow-(--focus)">Coordinator</h2>
+					<Icon icon={feedChannel ? Hash : Workflow} size={14} className="shrink-0 text-(--text-3)" />
+					<h2 ref={heading} tabIndex={-1} className="m-0 min-w-0 flex-1 truncate rounded-control text-body font-medium text-(--text) outline-none focus-visible:shadow-(--focus)">
+						{feedChannel ? feedChannel.name : 'Coordinator'}
+						{feedChannel ? <span className="sr-only"> coordinator</span> : null}
+					</h2>
 					{coordinatorName ? (
 						<span className="hidden shrink-0 sm:inline-flex">
 							<Badge>{coordinatorName}</Badge>
 						</span>
+					) : null}
+					{shownChannel && !shownChannel.archivedAt ? (
+						<IconBtn icon={SlidersHorizontal} size="sm" label={`#${shownChannel.name} coordinator settings`} onClick={() => setChannelSettings(true)} />
 					) : null}
 					<IconBtn
 						icon={expanded ? Minimize2 : Maximize2}
@@ -640,7 +672,8 @@ export function ProjectPage() {
 					/>
 					<IconBtn icon={PanelRight} size="sm" label="Hide the coordinator" onClick={() => changeDock({ open: false })} />
 				</div>
-				<ProjectFeed space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={resolvedHandoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
+				{channelSettings && shownChannel ? <ChannelCoordinatorSettings spaceId={spaceId} channelId={shownChannel.id} onClose={() => setChannelSettings(false)} /> : null}
+				<ProjectFeed key={coordinatorId} channel={feedChannel} unsent={unsent} space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={resolvedHandoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
 				</div>
 			</aside>
 			) : null}

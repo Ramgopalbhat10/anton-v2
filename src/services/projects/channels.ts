@@ -1,6 +1,19 @@
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
-import { logProblem } from '../../core/log.ts';
-import { type Channel, type ChannelGroup, channelName, MAX_CHANNEL_DESCRIPTION, MAX_CHANNEL_NAME, MAX_CHANNELS, MAX_GROUP_NAME, MAX_GROUPS, type SpaceChannels } from '../../core/space-channels.ts';
+import {
+	type Channel,
+	type ChannelGroup,
+	type ChannelSettings,
+	channelName,
+	MAX_CHANNEL_DESCRIPTION,
+	MAX_CHANNEL_INSTRUCTIONS,
+	MAX_CHANNEL_MEMORY,
+	MAX_CHANNEL_NAME,
+	MAX_CHANNEL_PARALLEL,
+	MAX_CHANNELS,
+	MAX_GROUP_NAME,
+	MAX_GROUPS,
+	type SpaceChannels,
+} from '../../core/space-channels.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import {
 	deleteChannelGroupRecord,
@@ -10,7 +23,6 @@ import {
 	insertChannel,
 	insertChannelGroup,
 	readSpaceChannels,
-	todoHome,
 	updateChannelFields,
 	updateChannelGroupName,
 	writeChannelOrder,
@@ -18,6 +30,9 @@ import {
 } from '../../db/space-channels.ts';
 import { getSpaceTodo } from '../../db/space-todos.ts';
 import { getSpace } from '../../db/spaces.ts';
+import { findModel } from '../models/models.ts';
+import { drainQueue } from './spaces.ts';
+import { sendToAgent } from '../tasks/agent-runner.ts';
 
 async function existingSpace(spaceId: string) {
 	const space = await getSpace(spaceId);
@@ -114,23 +129,50 @@ export async function createChannel(spaceId: string, input: { name: string; desc
 	return { channel: (await getChannel(id))!, view: await readSpaceChannels(spaceId) };
 }
 
+async function cleanSettings(change: Partial<ChannelSettings>): Promise<Partial<ChannelSettings>> {
+	const settings: Partial<ChannelSettings> = {};
+	if (change.instructions !== undefined) {
+		settings.instructions = change.instructions.trim();
+		if (settings.instructions.length > MAX_CHANNEL_INSTRUCTIONS) throw new InvalidInputError(`Keep the instructions under ${MAX_CHANNEL_INSTRUCTIONS.toLocaleString()} characters`);
+	}
+	if (change.memory !== undefined) {
+		settings.memory = change.memory.trim();
+		if (settings.memory.length > MAX_CHANNEL_MEMORY) throw new InvalidInputError(`Keep the memory under ${MAX_CHANNEL_MEMORY.toLocaleString()} characters`);
+	}
+	if (change.coordinatorModel !== undefined) {
+		if (change.coordinatorModel && !(await findModel(change.coordinatorModel))) throw new InvalidInputError(`Unknown model: ${change.coordinatorModel}`);
+		settings.coordinatorModel = change.coordinatorModel || null;
+	}
+	if (change.coordinatorReasoning !== undefined) settings.coordinatorReasoning = change.coordinatorReasoning;
+	if (change.autonomy !== undefined) settings.autonomy = change.autonomy;
+	if (change.maxParallel !== undefined) {
+		const cap = change.maxParallel;
+		if (cap !== null && (!Number.isInteger(cap) || cap < 1 || cap > MAX_CHANNEL_PARALLEL)) throw new InvalidInputError(`A channel runs 1 to ${MAX_CHANNEL_PARALLEL} threads at once`);
+		settings.maxParallel = cap;
+	}
+	return settings;
+}
+
 /**
  * `groupId` and `index` move it: into that group (null for ungrouped), at that place among its channels. Archiving keeps
- * its work where it is; it only stops new work going there.
+ * its work where it is; it only stops new work going there. Its coordinator's settings take null to follow the project.
  */
 export async function editChannel(
 	spaceId: string,
 	channelId: string,
-	change: { name?: string; description?: string; archived?: boolean; groupId?: string | null; index?: number },
+	change: { name?: string; description?: string; archived?: boolean; groupId?: string | null; index?: number } & Partial<ChannelSettings>,
 ): Promise<SpaceChannels> {
 	const channel = await existingChannel(spaceId, channelId);
 	const view = await readSpaceChannels(spaceId);
 	const name = change.name === undefined ? undefined : cleanChannelName(change.name);
 	if (name !== undefined) checkUnique(view, name, channelId);
 	const description = change.description === undefined ? undefined : cleanDescription(change.description);
+	const settings = await cleanSettings(change);
 	const groupId = change.groupId === undefined ? channel.groupId : change.groupId === null ? null : (await existingGroup(spaceId, change.groupId)).id;
 	const archivedAt = change.archived === undefined ? undefined : change.archived ? (channel.archivedAt ?? new Date().toISOString()) : null;
-	await updateChannelFields(channel, { name, description, archivedAt });
+	await updateChannelFields(channel, { name, description, archivedAt, ...settings });
+	// A higher cap, or none, frees slots for the channel's queued threads.
+	if (settings.maxParallel !== undefined) await drainQueue(spaceId);
 	if (change.groupId !== undefined || change.index !== undefined) {
 		const others = view.channels.filter((item) => item.id !== channelId);
 		// The dialog's index counts active siblings, not the archived entries kept in the stored order.
@@ -147,12 +189,14 @@ export async function editChannel(
 /** Its threads and to-dos go back to Unassigned, and nothing else about them changes. */
 export async function removeChannel(spaceId: string, channelId: string): Promise<SpaceChannels> {
 	await deleteChannelRecord(await existingChannel(spaceId, channelId));
+	// Its queued threads leave its limit behind.
+	await drainQueue(spaceId);
 	return readSpaceChannels(spaceId);
 }
 
 /**
  * Gives threads and to-dos a channel, or with null takes them back to Unassigned. Every one must be this project's;
- * a home only organizes: no thread starts, stops or changes.
+ * a home only organizes, except that a queued thread it frees from a full channel's limit starts.
  */
 export async function assignToChannel(spaceId: string, channelId: string | null, work: { threads?: string[]; todos?: string[] }): Promise<SpaceChannels> {
 	await existingSpace(spaceId);
@@ -168,16 +212,18 @@ export async function assignToChannel(spaceId: string, channelId: string | null,
 		if (!todo || todo.spaceId !== spaceId) throw new NotFoundError('A to-do you picked is not in this project');
 	}
 	await writeHomes(spaceId, channelId, { threads, todos });
+	// A queued thread moved out of a full channel, or into one with room, can start now.
+	if (threads.length) await drainQueue(spaceId);
 	return readSpaceChannels(spaceId);
 }
 
-/** The thread already started. A failed placement leaves it Unassigned, never an invitation to start it again. */
-export async function placeStartedThread(spaceId: string, threadId: string, source: { todoId: string } | { channelId: string }): Promise<void> {
-	try {
-		const home = 'channelId' in source ? source.channelId : await todoHome(source.todoId);
-		if (!home) return;
-		await writeHomes(spaceId, home, { threads: [threadId], todos: [] });
-	} catch (error) {
-		logProblem('warn', 'Thread started but could not be assigned to its channel', error, threadId);
-	}
+/** The project coordinator's handoff: to a channel by id or name, delivered to that channel's coordinator. */
+export async function handToChannel(spaceId: string, ref: string, message: (channel: Channel) => Promise<string>): Promise<Channel> {
+	const view = await channelsView(spaceId);
+	const wanted = ref.trim().replace(/^\[|\]$/g, '');
+	const match = view.channels.find((item) => item.id === wanted) ?? view.channels.find((item) => item.name.toLowerCase() === channelName(wanted).toLowerCase());
+	if (!match) throw new NotFoundError(`No channel ${ref} in this project`);
+	const channel = await openChannel(spaceId, match.id);
+	await sendToAgent(channel.id, await message(channel), 'coordinator');
+	return channel;
 }

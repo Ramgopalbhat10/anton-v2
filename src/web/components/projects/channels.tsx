@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog } from 'radix-ui';
-import { Archive, ArrowDown, ArrowUp, Folder, Hash, MoreHorizontal, Pencil, Plus, RotateCcw, Settings2, Trash2, X } from '@/lib/icons';
+import { Archive, ArrowDown, ArrowUp, Folder, Hash, MoreHorizontal, Pencil, Plus, RotateCcw, Settings2, SlidersHorizontal, Trash2, X } from '@/lib/icons';
 import { type FormEvent, type ReactNode, useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { Btn, FilterTrigger, FloatingLayerContainer, Icon, IconBtn, Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip } from '@/components/kit/signal';
 import { FIELD } from '@/components/settings/parts';
@@ -8,12 +8,13 @@ import { api } from '@/lib/api';
 import type { Channel, ChannelGroup, SpaceChannels } from '@/lib/api/spaces';
 import { cn } from '@/lib/utils';
 import type { WorkItem } from './work-items';
+import { ChannelCoordinatorSettings } from './channel-coordinator-settings';
 
 /** The channel filter's value for work in no channel. */
 export const UNASSIGNED = 'unassigned';
 
 const NONE: SpaceChannels = { groups: [], channels: [], threads: {}, todos: {} };
-const channelsKey = (spaceId: string) => ['space-channels', spaceId] as const;
+export const channelsKey = (spaceId: string) => ['space-channels', spaceId] as const;
 
 export function useSpaceChannels(spaceId: string): { view: SpaceChannels; loaded: boolean } {
 	const { data } = useQuery({ queryKey: channelsKey(spaceId), queryFn: () => api.spaceChannels(spaceId) });
@@ -265,6 +266,7 @@ export function ChannelsDialog({ spaceId, spaceName, view, onClose }: { spaceId:
 	const [groupName, setGroupName] = useState<string | null>(null);
 	const [renaming, setRenaming] = useState<Renaming>(null);
 	const [deleting, setDeleting] = useState<string | null>(null);
+	const [settingsFor, setSettingsFor] = useState<string | null>(null);
 	const counts = useMemo(() => {
 		const total = new Map<string, number>();
 		for (const id of [...Object.values(view.threads), ...Object.values(view.todos)]) total.set(id, (total.get(id) ?? 0) + 1);
@@ -331,6 +333,9 @@ export function ChannelsDialog({ spaceId, spaceName, view, onClose }: { spaceId:
 							</MenuItem>
 						) : (
 							<>
+								<MenuItem icon={SlidersHorizontal} onSelect={() => setSettingsFor(channel.id)}>
+									Coordinator settings…
+								</MenuItem>
 								<MenuItem icon={Pencil} onSelect={() => setRenaming({ kind: 'channel', id: channel.id, name: channel.name })}>
 									Rename
 								</MenuItem>
@@ -397,7 +402,7 @@ export function ChannelsDialog({ spaceId, spaceName, view, onClose }: { spaceId:
 					<FloatingLayerContainer.Provider value={dialog}>
 						<div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3.5">
 							<Dialog.Description className="m-0 text-small text-(--text-3)">
-								Channels sort {spaceName}'s threads and to-dos by topic. Work in none is Unassigned. Channels only organize: moving work starts or stops nothing.
+								Channels sort {spaceName}'s threads and to-dos by topic, and each has a coordinator of its own that starts and follows its threads. Work in none is Unassigned and stays with the project's coordinator. Moving work starts or stops nothing.
 							</Dialog.Description>
 							<form onSubmit={addChannel} className="flex flex-wrap items-center gap-2">
 								<input aria-label="New channel name" value={name} maxLength={70} onChange={(event) => setName(event.target.value)} placeholder="New channel, like billing" className={cn(FIELD, 'h-8 min-w-[160px] flex-1')} />
@@ -469,6 +474,7 @@ export function ChannelsDialog({ spaceId, spaceName, view, onClose }: { spaceId:
 					</FloatingLayerContainer.Provider>
 				</Dialog.Content>
 			</Dialog.Portal>
+			{settingsFor ? <ChannelCoordinatorSettings spaceId={spaceId} channelId={settingsFor} onClose={() => setSettingsFor(null)} /> : null}
 		</Dialog.Root>
 	);
 }

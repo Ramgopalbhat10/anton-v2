@@ -2,6 +2,8 @@ import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { appendProjectMemory, getProject, setProjectMemory } from '../../db/projects.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { appendSpaceMemory } from '../../db/spaces.ts';
+import { appendChannelMemory, getChannel } from '../../db/space-channels.ts';
+import { MAX_CHANNEL_MEMORY } from '../../core/space-channels.ts';
 
 /** Kept short, since each line costs tokens in every reply. */
 export const MAX_MEMORY = 8_000;
@@ -26,6 +28,18 @@ export async function remember(sessionId: string, note: string, scope: 'repo' | 
 	if (line.length > MAX_NOTE) return `Keep a note under ${MAX_NOTE} characters.`;
 	const saved = await appendProjectMemory(session.projectId, line, MAX_MEMORY);
 	return saved ? 'Saved. Later tasks on this repo will see it.' : 'The repo notes are full. Tell the user they can tidy them in the repository settings.';
+}
+
+/** A channel's coordinator keeps its own notes; it and the channel's threads read them after the project's. */
+export async function rememberForChannel(channelId: string, note: string): Promise<string> {
+	const channel = await getChannel(channelId);
+	if (!channel) throw new NotFoundError('Channel not found');
+	const line = noteLine(note);
+	if (line.length > MAX_NOTE) return `Keep a note under ${MAX_NOTE} characters.`;
+	const saved = await appendChannelMemory(channel, line, MAX_CHANNEL_MEMORY);
+	return saved
+		? `Saved to #${channel.name}'s memory. You and the channel's threads will see it.`
+		: `#${channel.name}'s memory is full. Tell the user they can tidy it in the channel's coordinator settings.`;
 }
 
 export async function rememberForSpace(spaceId: string, note: string): Promise<string> {

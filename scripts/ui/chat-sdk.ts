@@ -12,6 +12,7 @@
  */
 import { answerText } from '../perf/scenario.ts';
 import { pageFixturePath, viewerVideoPaths } from './artifact-fixture.ts';
+import { handoffMessage } from '../../src/core/channel-handoff.ts';
 
 type Part = Record<string, unknown> & { type: string };
 type Message = { id: string; role: string; purpose: string; display: string; submissionId?: string; parts: Part[]; metadata?: Record<string, unknown> };
@@ -69,6 +70,26 @@ function coordinatorTurn(): Message[] {
 				{ type: 'dynamic-tool', toolName: 'message_thread', toolCallId: 'fixture-message', state: 'output-available', input: { thread: 'th-api', message }, output: 'Sent' },
 				text('I passed it to the thread; it will pull the latest main and compare the library with the current pipeline, analysis only.'),
 			],
+		},
+	];
+}
+
+/** A channel's coordinator (`/coordinator/ch-…`) opens on work the project coordinator handed it, and its reply. */
+function channelTurn(): Message[] {
+	const handoff = handoffMessage({ request: 'Add a coupon field to checkout', context: 'Plans are v2; #pricing owns the copy.' });
+	return [
+		{ id: 'hu', role: 'user', purpose: 'user', display: 'visible', submissionId: 'sh', parts: [text(handoff)] },
+		{
+			id: 'ha',
+			role: 'assistant',
+			purpose: 'assistant',
+			display: 'visible',
+			submissionId: 'sh',
+			parts: [
+				{ type: 'dynamic-tool', toolName: 'start_thread', toolCallId: 'fixture-start', state: 'output-available', input: { title: 'Name the invoices table' }, output: 'Started [id:th-invoices]' },
+				text('Started a thread for the coupon field here in #invoices; it reports back in this channel.'),
+			],
+			metadata: finished,
 		},
 	];
 }
@@ -272,13 +293,14 @@ export function createFlueClient({ url }: { url: string }) {
 	const turns = turnsFromUrl();
 	const params = new URLSearchParams(location.search);
 	const coordinator = url.includes('/coordinator/');
+	const channel = url.includes('/coordinator/ch-');
 	const todos = coordinator && params.has('joined-todos') ? joinedTodos(params.get('joined-todos') === 'inferred') : { messages: [], settlements: [] };
 	const fixtureTurn = params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : params.has('video') ? videoTurn() : { messages: [], settlements: [] };
 	if (params.has('bugs')) void fetch('/__fixture/bugs', { method: 'POST' });
 	let conversation: Conversation = {
 		conversationId: url,
-		messages: [...startingTurns(turns), ...(coordinator ? [...coordinatorTurn(), ...(params.has('reports') ? reportTurns(params.get('reports') === 'deleted') : [])] : []), ...todos.messages, ...(params.has('approvals') ? approvalTurn() : []), ...fixtureTurn.messages],
-		settlements: [...Array.from({ length: turns }, (_, index) => ({ submissionId: `s${index}`, outcome: 'completed' })), { submissionId: 'st', outcome: 'completed' }, ...todos.settlements, ...fixtureTurn.settlements],
+		messages: [...startingTurns(turns), ...(coordinator ? [...(channel ? channelTurn() : coordinatorTurn()), ...(params.has('reports') ? reportTurns(params.get('reports') === 'deleted') : [])] : []), ...todos.messages, ...(params.has('approvals') ? approvalTurn() : []), ...fixtureTurn.messages],
+		settlements: [...Array.from({ length: turns }, (_, index) => ({ submissionId: `s${index}`, outcome: 'completed' })), { submissionId: 'st', outcome: 'completed' }, { submissionId: 'sh', outcome: 'completed' }, ...todos.settlements, ...fixtureTurn.settlements],
 	};
 	let snapshot: Snapshot = { conversation, offset: '0', phase: 'live', error: undefined };
 	const listeners = new Set<() => void>();

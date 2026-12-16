@@ -20,6 +20,7 @@ import { isRestoring } from '../git/restore.ts';
 import { type ModelChoice, primeModel } from './sessions.ts';
 import { getSpace, type Space } from '../../db/spaces.ts';
 import { primeAllCoordinators, primeCoordinator } from '../projects/coordinator.ts';
+import { threadChannel } from '../../db/space-channels.ts';
 
 /**
  * The agent renders synchronously, so it reads the set-up connectors from here; filled before every message.
@@ -65,7 +66,8 @@ export function memoryFor(id: string): string {
 	return memories.get(id) ?? '';
 }
 
-export type ThreadProject = { id: string; name: string; goal: string; instructions: string; memory: string };
+/** `channel`: the one the thread lives in, whose instructions and memory add to the project's. */
+export type ThreadProject = { id: string; name: string; goal: string; instructions: string; memory: string; channel: { id: string; name: string; instructions: string; memory: string } | null };
 const threadProjects = new Map<string, ThreadProject>();
 
 export function threadProjectFor(id: string): ThreadProject | null {
@@ -146,12 +148,12 @@ export async function primeAgent(id: string, { warm = true, session: preloaded }
 		setUpConnectors(),
 		sealedSecretBriefs().catch(() => []),
 		session?.projectId ? getProject(session.projectId) : null,
-		session?.spaceId ? getSpace(session.spaceId).then(async (found) => (found ? ([found, await helperModelsOf(found)] as const) : null)) : null,
+		session?.spaceId ? getSpace(session.spaceId).then(async (found) => (found ? ([found, await helperModelsOf(found), await threadChannel(id)] as const) : null)) : null,
 		primeModel(id, session),
 		primeAgentSettings(),
 		primeSkills(id, session),
 	]);
-	const [space, helpers] = spaceEntry ?? [null, null];
+	const [space, helpers, channel] = spaceEntry ?? [null, null, null];
 	connectors.set(id, setUp);
 	sealedSecrets.set(id, sealed);
 	// The servers that are on start listing their tools behind the message, so the agent's first look is quick; nothing waits for them.
@@ -161,7 +163,15 @@ export async function primeAgent(id: string, { warm = true, session: preloaded }
 	if (!memories.has(id)) memories.set(id, project?.memory ?? '');
 	// The project's memory is kept as first read too, for the same reason; its name, goal and instructions follow edits.
 	if (space && helpers) {
-		threadProjects.set(id, { id: space.id, name: space.name, goal: space.goal, instructions: space.instructions, memory: threadProjects.get(id)?.id === space.id ? threadProjects.get(id)!.memory : space.memory });
+		const before = threadProjects.get(id);
+		threadProjects.set(id, {
+			id: space.id,
+			name: space.name,
+			goal: space.goal,
+			instructions: space.instructions,
+			memory: before?.id === space.id ? before.memory : space.memory,
+			channel: channel ? { id: channel.id, name: channel.name, instructions: channel.instructions, memory: before?.channel?.id === channel.id ? before.channel.memory : channel.memory } : null,
+		});
 		threadHelperModels.set(id, helpers);
 	} else {
 		threadProjects.delete(id);
