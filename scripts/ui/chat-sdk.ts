@@ -75,8 +75,9 @@ function coordinatorTurn(): Message[] {
 }
 
 /** A channel's coordinator (`/coordinator/ch-…`) opens on work the project coordinator handed it, and its reply. */
-function channelTurn(): Message[] {
-	const handoff = handoffMessage({ request: 'Add a coupon field to checkout', context: 'Plans are v2; #pricing owns the copy.' });
+function channelTurn(url: string): Message[] {
+	if (!url.endsWith('/ch-invoices')) return [];
+	const handoff = handoffMessage({ request: 'Move invoices to the new ledger and send receipts after each payment.', context: 'Keep invoice numbers stable for existing customers.' });
 	return [
 		{ id: 'hu', role: 'user', purpose: 'user', display: 'visible', submissionId: 'sh', parts: [text(handoff)] },
 		{
@@ -87,7 +88,7 @@ function channelTurn(): Message[] {
 			submissionId: 'sh',
 			parts: [
 				{ type: 'dynamic-tool', toolName: 'start_thread', toolCallId: 'fixture-start', state: 'output-available', input: { title: 'Name the invoices table' }, output: 'Started [id:th-invoices]' },
-				text('Started a thread for the coupon field here in #invoices; it reports back in this channel.'),
+				text('The ledger migration is running. The invoice schema is ready, but I need a table name before I can connect the receipt emails.'),
 			],
 			metadata: finished,
 		},
@@ -299,7 +300,7 @@ export function createFlueClient({ url }: { url: string }) {
 	if (params.has('bugs')) void fetch('/__fixture/bugs', { method: 'POST' });
 	let conversation: Conversation = {
 		conversationId: url,
-		messages: [...startingTurns(turns), ...(coordinator ? [...(channel ? channelTurn() : coordinatorTurn()), ...(params.has('reports') ? reportTurns(params.get('reports') === 'deleted') : [])] : []), ...todos.messages, ...(params.has('approvals') ? approvalTurn() : []), ...fixtureTurn.messages],
+		messages: [...startingTurns(turns), ...(coordinator ? [...(channel ? channelTurn(url) : coordinatorTurn()), ...(params.has('reports') ? reportTurns(params.get('reports') === 'deleted') : [])] : []), ...todos.messages, ...(params.has('approvals') ? approvalTurn() : []), ...fixtureTurn.messages],
 		settlements: [...Array.from({ length: turns }, (_, index) => ({ submissionId: `s${index}`, outcome: 'completed' })), { submissionId: 'st', outcome: 'completed' }, { submissionId: 'sh', outcome: 'completed' }, ...todos.settlements, ...fixtureTurn.settlements],
 	};
 	let snapshot: Snapshot = { conversation, offset: '0', phase: 'live', error: undefined };

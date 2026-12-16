@@ -1,9 +1,10 @@
-import { type IconComponent, List, Workflow } from '@/lib/icons';
+import { Hash, type IconComponent, List, Workflow } from '@/lib/icons';
 
 /** Ways to work in one project. A view only changes what the page shows; it never starts, moves or copies work. */
 export const WORKSPACE_VIEWS = [
 	{ id: 'classic', label: 'Classic', description: 'Delegate through one conversation', icon: Workflow },
 	{ id: 'list', label: 'List', description: 'Filter work and act on several at once', icon: List },
+	{ id: 'channels', label: 'Channels', description: 'Talk to a coordinator beside its work', icon: Hash },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; description: string; icon: IconComponent }>;
 
 export type WorkspaceViewId = (typeof WORKSPACE_VIEWS)[number]['id'];
@@ -42,11 +43,21 @@ export function resolveView(fromUrl: unknown, spaceId: string): WorkspaceViewId 
 	return isWorkspaceView(fromUrl) ? fromUrl : readDefaultView(spaceId);
 }
 
-export function rememberOrigin(spaceId: string, view: WorkspaceViewId): void {
+export function rememberOrigin(spaceId: string, view: WorkspaceViewId, channel?: string): void {
 	try {
 		sessionStorage.setItem(originKey(spaceId), view);
+		if (view === 'channels' && channel) sessionStorage.setItem(`${originKey(spaceId)}.channel`, channel);
+		else sessionStorage.removeItem(`${originKey(spaceId)}.channel`);
 	} catch {
 		// Without storage, leaving a thread opens the default view.
+	}
+}
+
+export function readOriginChannel(spaceId: string): string | undefined {
+	try {
+		return sessionStorage.getItem(`${originKey(spaceId)}.channel`) ?? undefined;
+	} catch {
+		return undefined;
 	}
 }
 

@@ -16,9 +16,9 @@ export const UNASSIGNED = 'unassigned';
 const NONE: SpaceChannels = { groups: [], channels: [], threads: {}, todos: {} };
 export const channelsKey = (spaceId: string) => ['space-channels', spaceId] as const;
 
-export function useSpaceChannels(spaceId: string): { view: SpaceChannels; loaded: boolean } {
-	const { data } = useQuery({ queryKey: channelsKey(spaceId), queryFn: () => api.spaceChannels(spaceId) });
-	return { view: data ?? NONE, loaded: data !== undefined };
+export function useSpaceChannels(spaceId: string) {
+	const { data, error } = useQuery({ queryKey: channelsKey(spaceId), queryFn: () => api.spaceChannels(spaceId) });
+	return { view: data ?? NONE, loaded: data !== undefined, error };
 }
 
 /** Every change answers with the whole organization, which replaces the cached one. */

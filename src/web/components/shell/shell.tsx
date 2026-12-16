@@ -1,4 +1,5 @@
-import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { ProjectDrafts } from '@/components/projects/project-drafts';
+import { Outlet, useNavigate, useParams, useRouterState } from '@tanstack/react-router';
 import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { ChatSidebar } from '@/components/shell/chat-sidebar';
 import { MobileNav } from '@/components/shell/mobile-nav';
@@ -54,6 +55,7 @@ const NAV_MIN = 200;
 const NAV_MAX = 420;
 
 export function AppShell() {
+	const { spaceId } = useParams({ strict: false });
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
 	const [navOpen, setNavOpen] = useState(false);
 	const [collapsed, setCollapsed] = useState(readCollapsed);
@@ -145,7 +147,7 @@ export function AppShell() {
 					</div>
 				)}
 				<main className={cn('app-main flex min-h-0 min-w-0 flex-1 flex-col', incognito ? 'app-main--alone' : 'max-md:pb-14')}>
-					<Outlet />
+					<ProjectDrafts spaceId={spaceId}><Outlet /></ProjectDrafts>
 				</main>
 				{incognito ? null : <MobileNav onNew={openPalette} />}
 				{paletteOpen ? (

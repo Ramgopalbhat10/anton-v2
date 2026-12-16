@@ -9,7 +9,7 @@ import { coordinatorBrief, threadActivity, threadLine } from '../services/projec
 import { rememberForChannel, rememberForSpace } from '../services/projects/memory.ts';
 import { findThread, nudgeThread, startThread, editSpace, spaceView } from '../services/projects/spaces.ts';
 import { channelsView, handToChannel } from '../services/projects/channels.ts';
-import { handoffMessage } from '../core/channel-handoff.ts';
+import { handoffMessage, handoffReceipt } from '../core/channel-handoff.ts';
 import { activeHome, claimCoordinatorHandoff, coordinatorTodo, createTodo, messageTodoThread, revokeCoordinatorHandoffs, startTodoThread, type TodoHandoffs } from '../services/projects/todos.ts';
 import { editSession, stopSession } from '../services/tasks/sessions.ts';
 import { readSpaceFileForAgent } from '../services/projects/space-files.ts';
@@ -301,7 +301,7 @@ function useHandoffTool(spaceId: string, answering: string) {
 				if (said.trim() && !quotedFrom(data.request, said))
 					throw new Error("request is not the user's words: copy it exactly from their message (only the part for this channel, joining left-out parts with …), and put what you add in context.");
 				const channel = await handToChannel(spaceId, data.channel, () => withFiles(spaceId, handoffMessage({ request: data.request, context: data.context }), data.files ?? [], answering));
-				return { output: `Handed to #${channel.name}; its coordinator takes it from here and reports in its channel.` };
+				return { output: handoffReceipt(channel) };
 			},
 		}),
 	);

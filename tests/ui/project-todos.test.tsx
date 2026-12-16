@@ -16,15 +16,18 @@ import { taskQueries } from '@/lib/task-queries';
 import { taskStatus } from '@/lib/working';
 import { useSpaceTodos } from '@/lib/spaces';
 import { useTodoSaves } from '@/components/projects/todo-saves';
+import { ProjectDrafts } from '@/components/projects/project-drafts';
+import { ProjectSidebarBody } from '@/components/projects/project-sidebar-body';
 import { session } from './render';
 import { todoStartMessage } from '../../src/core/space-todos';
 import { PROJECT_DEFAULTS } from '../../src/core/space-channels';
-import { handoffMessage } from '../../src/core/channel-handoff';
+import { handoffMessage, handoffReceipt } from '../../src/core/channel-handoff';
 import type { AppNotification } from '@/lib/api/notify';
 
 const api = vi.hoisted(() => ({
 	spaceTodos: vi.fn(async (_spaceId: string) => ({ todos: [] as SpaceTodo[] })),
 	space: vi.fn(async (_spaceId: string) => space),
+	spaces: vi.fn(async () => ({ spaces: [space] })),
 	sessions: vi.fn(async () => ({ sessions: threads })),
 	models: vi.fn(async () => ({ models: [] as ModelInfo[], default: '' })),
 	runners: vi.fn(async () => ({ sandbox: 'modal', host: true })),
@@ -1228,6 +1231,118 @@ describe('channels', () => {
 		api.sessions.mockResolvedValue({ sessions: listed });
 		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' })] });
 		api.spaceChannels.mockResolvedValue(organized());
+	});
+
+	it('opens the channel conversation and its Work pane directly, without changing the List filter', async () => {
+		const saved = JSON.stringify({ version: 1, channel: 'ch_r' });
+		localStorage.setItem('anton.project-channel.space_1', saved);
+		const view = organized({ todos: { todo_invoice1x: 'ch_b' } });
+		Object.assign(view.channels[0]!, { maxParallel: 2, autonomy: 'propose', description: 'Invoices and receipts' });
+		api.spaceChannels.mockResolvedValue(view);
+		coordinatorConversation();
+		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels&channel=ch_b');
+		const work = within(await screen.findByRole('complementary', { name: 'Work' }));
+		expect(await work.findByRole('link', { name: /Add invoices table/ })).toBeTruthy();
+		expect(work.queryByText('Pricing page')).toBeNull();
+		expect(await work.findByText('Invoice emails')).toBeTruthy();
+		expect(work.getByText('1 of 2 slots in use')).toBeTruthy();
+		expect(screen.getByText('Invoices and receipts')).toBeTruthy();
+		expect(screen.getByText('Asks first')).toBeTruthy();
+		await userEvent.click(work.getByRole('button', { name: 'Add to-do' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'New to-do' }));
+		await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Add tax');
+		await userEvent.click(dialog.getByRole('button', { name: 'Add to-do' }));
+		await waitFor(() => expect(api.createSpaceTodo).toHaveBeenCalledWith('space_1', expect.objectContaining({ channelId: 'ch_b' })));
+		await userEvent.click(screen.getByRole('button', { name: 'Switch channel: billing' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Unassigned' }));
+		expect(await screen.findByRole('textbox', { name: 'Tell the coordinator what Billing needs' })).toBeTruthy();
+		const unassigned = within(screen.getByRole('complementary', { name: 'Work' }));
+		expect(unassigned.getByText('Pricing page')).toBeTruthy();
+		expect(unassigned.queryByText('Add invoices table')).toBeNull();
+		expect(router.state.location.search).toMatchObject({ view: 'channels', channel: 'unassigned' });
+		expect(localStorage.getItem('anton.project-channel.space_1')).toBe(saved);
+	});
+
+	it('opens sidebar channels with live activity, and keeps the draft through a thread visit', async () => {
+		api.notifications.mockResolvedValueOnce({
+			notifications: [{ id: 'notify', kind: 'question', category: 'needs-you', spaceId: 'space_1', sessionId: 'thread_2abcdefgh', title: 'Pricing page', body: 'Keep old prices?', url: '/projects/space_1/threads/thread_2abcdefgh', read: false, createdAt: '2026-10-02T00:00:00Z' }],
+			unread: { 'needs-you': 1, replies: 0, done: 0, failures: 0, sandboxes: 0 },
+		});
+		api.spaceChannels.mockResolvedValue(organized({ threads: { thread_2abcdefgh: 'ch_r' } }));
+		coordinatorConversation();
+		const router = renderWithRouter(() => (
+			<ProjectDrafts spaceId="space_1">
+				<ProjectSidebarBody spaceId="space_1" collapsed={false} onNavigate={() => {}} />
+				<Outlet />
+			</ProjectDrafts>
+		), '/projects/space_1?view=channels', () => <div>Opened a thread</div>);
+		const sidebar = within(await screen.findByRole('navigation', { name: 'Project channels' }));
+		expect(await sidebar.findByRole('link', { name: /roadmap.*1 waiting on you.*Unread notifications/i })).toBeTruthy();
+		await userEvent.click(await sidebar.findByRole('link', { name: /billing.*1 working/i }));
+		const composer = await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+		await userEvent.type(composer, 'Compare receipts');
+		await userEvent.click(within(screen.getByRole('complementary', { name: 'Work' })).getByRole('link', { name: /Add invoices table/ }));
+		await screen.findByText('Opened a thread');
+		await act(async () => router.history.back());
+		expect((await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" })).textContent).toBe('Compare receipts');
+	});
+
+	it('respects the saved List default when the sidebar Coordinator link opens a project from a thread', async () => {
+		localStorage.setItem('anton.project-workspace.space_1', JSON.stringify({ version: 1, defaultView: 'list' }));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1/threads/thread_1', () => <ProjectSidebarBody spaceId="space_1" threadId="thread_1" onNavigate={() => {}} />);
+		await screen.findByRole('navigation', { name: 'Project channels' });
+		await userEvent.click(screen.getByRole('link', { name: 'Coordinator' }));
+		expect(await screen.findByRole('button', { name: 'Workspace view: List' })).toBeTruthy();
+	});
+
+	it('links a completed project handoff to the receiving coordinator, even after a rename', async () => {
+		const { publish } = coordinatorConversation();
+		const view = organized();
+		view.channels.push(channel('ch_new', 'invoices', null, 2));
+		api.spaceChannels.mockResolvedValue(view);
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels');
+		await screen.findByRole('textbox', { name: 'Tell the coordinator what Billing needs' });
+		await publish([
+			{ id: 'ask', role: 'user', purpose: 'user', display: 'visible', submissionId: 'sub-h', parts: [{ type: 'text', state: 'done', text: 'Add receipts' }] },
+			{ id: 'hand', role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: 'sub-h', parts: [
+				{ type: 'dynamic-tool', toolName: 'hand_to_channel', toolCallId: 'old', state: 'output-available', input: { channel: 'invoices', request: 'Add receipts' }, output: 'Handed to #invoices; its coordinator takes it from here and reports in its channel.' },
+				{ type: 'dynamic-tool', toolName: 'hand_to_channel', toolCallId: 'give', state: 'output-available', input: { channel: 'invoices', request: 'Add receipts' }, output: handoffReceipt({ id: 'ch_b', name: 'invoices' }) },
+			] },
+		], [{ submissionId: 'sub-h', outcome: 'completed' }]);
+		expect(screen.queryByRole('link', { name: /invoices.*Add receipts/ })).toBeNull();
+		await userEvent.click(await screen.findByRole('link', { name: /billing.*Add receipts.*Handed over/ }));
+		expect(await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" })).toBeTruthy();
+	});
+
+	it('keeps the channel draft across the view switcher and project resources, and starts a thread in the displayed channel', async () => {
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		coordinatorConversation();
+		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const name = "Tell #billing's coordinator what it needs";
+		await userEvent.type(await screen.findByRole('textbox', { name }), 'Keep this draft');
+		await userEvent.click(screen.getByRole('button', { name: 'Workspace view: List' }));
+		await userEvent.click(await screen.findByRole('menuitemradio', { name: /Channels/ }));
+		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		expect(router.state.location.search).toMatchObject({ view: 'channels', channel: 'ch_b' });
+		await userEvent.click(screen.getByRole('button', { name: 'Project resources' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Files' }));
+		await userEvent.click(await screen.findByRole('tab', { name: 'Channels' }));
+		expect((await screen.findByRole('textbox', { name })).textContent).toBe('Keep this draft');
+		await userEvent.click(screen.getByRole('button', { name: 'Switch channel: billing' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /roadmap/ }));
+		await userEvent.click(screen.getByRole('button', { name: 'Start a thread yourself' }));
+		expect(await screen.findByRole('button', { name: 'Channel: #roadmap' })).toBeTruthy();
+	});
+
+	it('does not open a coordinator outside the project from a stale channel URL', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels&channel=ch_other');
+		await screen.findByText('This channel was archived or removed.');
+		expect(createFlueClient).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('link', { name: 'Open project coordinator' }));
+		expect(await screen.findByRole('textbox', { name: 'Tell the coordinator what Billing needs' })).toBeTruthy();
 	});
 
 	it('filters the List by channel or Unassigned, shows each row’s channel, and moves the selection to a channel', async () => {

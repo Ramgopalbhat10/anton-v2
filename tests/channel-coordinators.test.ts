@@ -306,8 +306,10 @@ test('the real coordinator tools: the project hands work to a channel, whose coo
 	const safari = await todos.createTodo(space.id, { title: 'Safari login', channelId: frontend.id });
 	const runtime = await start({ agents: [Coordinator], providers: [faux.provider] });
 	const errors = new Map<string, string>();
-	const onEvent = (event: { type: string; toolCallId?: string; errorText?: string }) => {
+	let handoffResult: unknown;
+	const onEvent = (event: { type: string; toolCallId?: string; errorText?: string; output?: unknown }) => {
 		if (event.type === 'tool-output-error') errors.set(event.toolCallId!, event.errorText!);
+		if (event.type === 'tool-output' && event.toolCallId === 'hand-ok') handoffResult = event.output;
 	};
 	try {
 		await primeCoordinator(space.id);
@@ -326,6 +328,7 @@ test('the real coordinator tools: the project hands work to a channel, whose coo
 		]);
 		await projectAgent.read(await projectAgent.dispatch('Add a coupon field to checkout'), { signal: AbortSignal.timeout(5000), onEvent });
 		assert.ok(!errors.has('hand-ok'), errors.get('hand-ok'));
+		assert.equal(handoffResult, `[channel:${billing.id}] Handed to #billing; its coordinator takes it from here and reports in its channel.`);
 		assert.match(errors.get('hand-unquoted') ?? '', /not the user's words/);
 		assert.match(errors.get('hand-archived') ?? '', /archived/);
 		assert.match(errors.get('message-channel-thread') ?? '', /in #frontend: pass the message on with hand_to_channel/);

@@ -129,10 +129,11 @@ const projectRoute = createRoute({
 	path: '/projects/$spaceId',
 	remountDeps: ({ params }) => params.spaceId,
 	// `ask` is a first message for the coordinator, from the New project dialog; `new` opens the New thread form; `view` picks the workspace view.
-	validateSearch: (search: Record<string, unknown>): { ask?: string; new?: boolean; view?: WorkspaceViewId } => ({
+	validateSearch: (search: Record<string, unknown>): { ask?: string; new?: boolean; view?: WorkspaceViewId; channel?: string } => ({
 		ask: typeof search.ask === 'string' && search.ask ? search.ask : undefined,
 		new: search.new === true || search.new === 'true' ? true : undefined,
 		view: isWorkspaceView(search.view) ? search.view : undefined,
+		channel: search.view === 'channels' && typeof search.channel === 'string' ? search.channel : undefined,
 	}),
 	loader: ({ params }) => {
 		void preloadProjectSidebar();
