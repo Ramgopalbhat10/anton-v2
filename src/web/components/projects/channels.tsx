@@ -22,7 +22,7 @@ export function useSpaceChannels(spaceId: string) {
 }
 
 /** Every change answers with the whole organization, which replaces the cached one. */
-function useChannelChange(spaceId: string) {
+export function useChannelChange(spaceId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: (run: () => Promise<SpaceChannels>) => run(),

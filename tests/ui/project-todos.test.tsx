@@ -55,6 +55,8 @@ const api = vi.hoisted(() => ({
 	spaceChannels: vi.fn(async (_spaceId: string): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	assignChannel: vi.fn(async (_spaceId: string, _channelId: string | null, _work: { threads: string[]; todos: string[] }): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	createChannel: vi.fn(async (_spaceId: string, _input: { name: string; groupId?: string | null }) => ({ channel: null as unknown as Channel, view: { groups: [], channels: [], threads: {}, todos: {} } as SpaceChannels })),
+	createChannelGroup: vi.fn<(_spaceId: string, input: { name: string }) => Promise<SpaceChannels>>(),
+	editChannelGroup: vi.fn<(_spaceId: string, id: string, input: { name: string }) => Promise<SpaceChannels>>(),
 	deleteChannel: vi.fn(async (_spaceId: string, _channelId: string): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	editChannel: vi.fn(async (_spaceId: string, _channelId: string, _change: Record<string, unknown>): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	editSpace: vi.fn(async (_spaceId: string, _change: Record<string, unknown>) => ({}) as never),
@@ -1353,6 +1355,44 @@ describe('channels', () => {
 		await screen.findByText('Opened a thread');
 		await act(async () => router.history.back());
 		expect((await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" })).textContent).toBe('Compare receipts');
+	});
+
+	it('adds a group and its first channel directly in the sidebar', async () => {
+		const view = organized();
+		api.spaceChannels.mockResolvedValue({ ...view, groups: [], channels: [] });
+		api.createChannelGroup.mockResolvedValueOnce({ ...view, channels: [] });
+		api.createChannel.mockResolvedValueOnce({ channel: view.channels[0]!, view });
+		renderWithRouter(() => <ProjectSidebarBody spaceId="space_1" onNavigate={() => {}} />, '/projects/space_1?view=channels');
+		const sidebar = within(await screen.findByRole('navigation', { name: 'Project channels' }));
+		await userEvent.click(sidebar.getByRole('button', { name: 'Add group' }));
+		await userEvent.keyboard('Engineering{Enter}');
+		expect(api.createChannelGroup).toHaveBeenCalledWith('space_1', { name: 'Engineering' });
+		await userEvent.click(await sidebar.findByRole('button', { name: 'Add channel to Engineering' }));
+		await userEvent.keyboard('billing{Enter}');
+		expect(api.createChannel).toHaveBeenCalledWith('space_1', { name: 'billing', groupId: 'grp_e' });
+		expect(await sidebar.findByRole('link', { name: /billing/ })).toBeTruthy();
+	});
+
+	it('renames sidebar groups and channels without folding or navigating, and keeps failed edits open', async () => {
+		const view = organized();
+		view.groups[0]!.name = 'Product';
+		api.editChannelGroup.mockResolvedValueOnce(view);
+		api.editChannel.mockRejectedValueOnce(new Error('Channel name already in use')).mockResolvedValueOnce({ ...view, channels: [channel('ch_b', 'payments', 'grp_e', 0)] });
+		const navigate = vi.fn();
+		renderWithRouter(() => <ProjectSidebarBody spaceId="space_1" onNavigate={navigate} />, '/projects/space_1?view=channels');
+		const sidebar = within(await screen.findByRole('navigation', { name: 'Project channels' }));
+		await userEvent.click(await sidebar.findByRole('button', { name: 'Rename group Engineering' }));
+		await userEvent.keyboard('Product{Enter}');
+		expect(api.editChannelGroup).toHaveBeenCalledWith('space_1', 'grp_e', { name: 'Product' });
+		expect((await sidebar.findByRole('button', { name: 'Product' })).getAttribute('aria-expanded')).toBe('true');
+		await userEvent.click(sidebar.getByRole('button', { name: 'Rename #billing' }));
+		await userEvent.keyboard('roadmap{Enter}');
+		expect((await screen.findByRole('alert')).textContent).toBe('Channel name already in use');
+		await userEvent.clear(screen.getByRole('textbox', { name: 'Rename #billing' }));
+		await userEvent.keyboard('payments{Enter}');
+		expect(api.editChannel).toHaveBeenLastCalledWith('space_1', 'ch_b', { name: 'payments' });
+		expect(await sidebar.findByRole('link', { name: /payments/ })).toBeTruthy();
+		expect(navigate).not.toHaveBeenCalled();
 	});
 
 	it('respects the saved List default when the sidebar Coordinator link opens a project from a thread', async () => {

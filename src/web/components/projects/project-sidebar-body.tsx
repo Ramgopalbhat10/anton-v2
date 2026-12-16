@@ -1,15 +1,18 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { ArrowLeft, ChevronsUpDown, Hash, Inbox, LayoutGrid, ListFilter, Plus, Search, Settings, Waypoints, X } from '@/lib/icons';
-import { channelSections, ChannelsDialog, UNASSIGNED, useSpaceChannels } from './channels';
+import { Popover } from 'radix-ui';
+import { ArrowLeft, ChevronsUpDown, FolderPlus, Hash, type IconComponent, Inbox, LayoutGrid, ListFilter, Pencil, Plus, Search, Settings, Waypoints, X } from '@/lib/icons';
+import { channelSections, ChannelsDialog, UNASSIGNED, useChannelChange, useSpaceChannels } from './channels';
 import { resolveView } from './workspace-views';
 import { Glyph } from '@/components/marks/thread-glyph';
 import { useNotifications } from '@/components/shell/notifications';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { ThreadGroup } from './thread-group';
 import { GroupHeading, ROW, SpaceMark } from '@/components/projects/project-sidebar';
-import { Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField } from '@/components/kit/signal';
+import { Btn, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField } from '@/components/kit/signal';
 import { Disclosure } from '@/components/kit/disclosure';
+import { FIELD } from '@/components/settings/parts';
 import { CompactViewItem, FacetSubmenus, FilterChips } from '@/components/shell/task-filters';
+import { api } from '@/lib/api';
 import type { Session } from '@/lib/api/sessions';
 import type { SpaceChannels } from '@/lib/api/spaces';
 import { groupByState, stateOf, useSpaces, useThreads } from '@/lib/spaces';
@@ -144,6 +147,67 @@ export function ProjectSwitcher({ spaceId, collapsed = false, onNavigate }: { sp
 	);
 }
 
+type NameAction = {
+	spaceId: string;
+	label: string;
+	initialName?: string;
+	save: (name: string) => Promise<SpaceChannels>;
+	onSaved?: () => void;
+};
+
+function ChannelNameForm({ spaceId, label, initialName = '', save, onSaved }: NameAction) {
+	const [name, setName] = useState(initialName);
+	const change = useChannelChange(spaceId);
+	const next = name.trim();
+	const valid = next.length > 0 && next !== initialName && !change.isPending;
+	return (
+		<form
+			className="flex flex-col gap-2"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (valid) change.mutate(() => save(next), { onSuccess: onSaved });
+			}}
+		>
+			<label className="flex min-w-0 flex-col gap-1.5 text-small font-medium text-(--text-2)">
+				<span className="truncate">{label}</span>
+				<input
+					className={cn(FIELD, 'h-8')}
+					value={name}
+					maxLength={70}
+					readOnly={change.isPending}
+					onChange={(event) => {
+						setName(event.target.value);
+						if (change.error) change.reset();
+					}}
+				/>
+			</label>
+			{change.error ? <p role="alert" className="m-0 text-small text-(--bad)">{change.error.message}</p> : null}
+			<div className="flex justify-end gap-1.5">
+				<Popover.Close asChild><Btn size="sm" variant="ghost">Cancel</Btn></Popover.Close>
+				<Btn type="submit" size="sm" variant="primary" disabled={!valid}>{initialName ? 'Save' : 'Add'}</Btn>
+			</div>
+		</form>
+	);
+}
+
+const CHANNEL_ACTION = 'size-6 max-md:size-9 hover:text-(--text) data-[state=open]:text-(--text) focus-visible:shadow-(--focus-inset)';
+
+function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconComponent }) {
+	const [open, setOpen] = useState(false);
+	return (
+		<Popover.Root open={open} onOpenChange={setOpen}>
+			<Popover.Trigger asChild>
+				<IconBtn size={action.initialName ? 'xs' : 'md'} className={cn(CHANNEL_ACTION, action.initialName ? 'text-(--text-3)' : 'text-(--text-2)')} icon={icon} label={action.label} />
+			</Popover.Trigger>
+			<Popover.Portal>
+				<Popover.Content aria-label={action.label} align="end" sideOffset={4} collisionPadding={8} className="in-pop z-50 w-60 max-w-(--radix-popover-content-available-width) p-3">
+					<ChannelNameForm {...action} onSaved={() => { setOpen(false); action.onSaved?.(); }} />
+				</Popover.Content>
+			</Popover.Portal>
+		</Popover.Root>
+	);
+}
+
 function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 	spaceId: string;
 	name: string;
@@ -174,14 +238,26 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 		const signal = counts.get(id);
 		const current = active === id;
 		return (
-			<Link key={id} to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels', channel: id }} activeOptions={{ exact: true }} onClick={onNavigate}
-				aria-current={current ? 'page' : undefined} className={cn(ROW, 'h-7 max-md:h-9', current && 'bg-(--bg-active) text-(--text)')}>
-				<Icon icon={id === UNASSIGNED ? Inbox : Hash} size={14} className={current ? 'text-(--accent-text)' : 'text-(--text-3)'} />
-				<span title={label} className={cn('min-w-0 flex-1 truncate', (signal?.unread || current) && 'font-medium text-(--text)')}>{label}</span>
-				{signal?.working ? <span role="img" aria-label={`${signal.working} working`}><Glyph kind="working" size={13} /></span> : null}
-				{signal?.waiting ? <span className="in-num rounded-full bg-(--warn-soft) px-1.5 text-micro text-(--warn)">{signal.waiting}<span className="sr-only"> waiting on you</span></span> : null}
-				{signal?.unread ? <span role="img" aria-label="Unread notifications" className="mr-1 size-1.5 rounded-full bg-(--accent-text)" /> : null}
-			</Link>
+			<div key={id} className={cn('flex items-center rounded-control', current && 'bg-(--bg-active)')}>
+				<Link
+					to="/projects/$spaceId"
+					params={{ spaceId }}
+					search={{ view: 'channels', channel: id }}
+					activeOptions={{ exact: true }}
+					onClick={onNavigate}
+					aria-current={current ? 'page' : undefined}
+					className={cn(ROW, 'h-7 flex-1 max-md:h-9', current && 'text-(--text)')}
+				>
+					<Icon icon={id === UNASSIGNED ? Inbox : Hash} size={14} className={current ? 'text-(--accent-text)' : 'text-(--text-3)'} />
+					<span title={label} className={cn('min-w-0 flex-1 truncate', (signal?.unread || current) && 'font-medium text-(--text)')}>{label}</span>
+					{signal?.working ? <span role="img" aria-label={`${signal.working} working`}><Glyph kind="working" size={13} /></span> : null}
+					{signal?.waiting ? <span className="in-num rounded-full bg-(--warn-soft) px-1.5 text-micro text-(--warn)">{signal.waiting}<span className="sr-only"> waiting on you</span></span> : null}
+					{signal?.unread ? <span role="img" aria-label="Unread notifications" className="mr-1 size-1.5 rounded-full bg-(--accent-text)" /> : null}
+				</Link>
+				{id !== UNASSIGNED ? (
+					<ChannelNameAction spaceId={spaceId} icon={Pencil} label={`Rename #${label}`} initialName={label} save={(name) => api.editChannel(spaceId, id, { name })} />
+				) : null}
+			</div>
 		);
 	};
 	return (
@@ -192,13 +268,34 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 				{waiting ? <span className="in-num text-small text-(--warn)">{waiting}</span> : null}
 			</Link>
 			{channelSections(view).map(({ group, channels }) => {
-				if (group && !channels.length) return null;
 				const key = group?.id ?? '';
 				const open = !folded.includes(key);
+				const expand = () => setFolded((current) => current.filter((id) => id !== key));
 				return (
 					<div key={key}>
-						<GroupHeading label={group?.name ?? 'Channels'} open={open} onToggle={channels.length ? () => setFolded(open ? [...folded, key] : folded.filter((id) => id !== key)) : undefined}>
-							{!group ? <IconBtn icon={Plus} size="xs" label="Manage channels" onClick={() => setManaging(true)} /> : null}
+						<GroupHeading
+							label={group?.name ?? 'Channels'}
+							showActions
+							className="max-md:h-9"
+							open={open}
+							onToggle={channels.length ? (open ? () => setFolded([...folded, key]) : expand) : undefined}
+						>
+							{!group ? (
+								<>
+									<IconBtn icon={Settings} className={CHANNEL_ACTION} label="Manage channels" onClick={() => setManaging(true)} />
+									<ChannelNameAction spaceId={spaceId} icon={FolderPlus} label="Add group" save={(name) => api.createChannelGroup(spaceId, { name })} />
+								</>
+							) : null}
+							<ChannelNameAction
+								spaceId={spaceId}
+								icon={Plus}
+								label={group ? `Add channel to ${group.name}` : 'Add channel'}
+								save={async (name) => (await api.createChannel(spaceId, { name, groupId: group?.id ?? null })).view}
+								onSaved={expand}
+							/>
+							{group ? (
+								<ChannelNameAction spaceId={spaceId} icon={Pencil} label={`Rename group ${group.name}`} initialName={group.name} save={(name) => api.editChannelGroup(spaceId, group.id, { name })} />
+							) : null}
 						</GroupHeading>
 						<Disclosure open={open}>
 							<div className="flex flex-col gap-px">{channels.map((item) => row(item.id, item.name))}</div>
@@ -258,7 +355,7 @@ export function ProjectSidebarBody({
 	const { view } = useSpaceChannels(spaceId);
 	const search = useSearch({ strict: false });
 	const inChannels = !threadId && resolveView(search.view, spaceId) === 'channels';
-	const enabled = inChannels || view.channels.some((item) => !item.archivedAt);
+	const enabled = inChannels || view.groups.length > 0 || view.channels.some((item) => !item.archivedAt);
 	const active = threadId ? view.threads[threadId] ?? UNASSIGNED : inChannels ? search.channel : undefined;
 	const coordinatorActive = !threadId && !active;
 	return (
