@@ -1470,7 +1470,7 @@ describe('channels', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
-	it('renames sidebar groups and channels without folding or navigating, and keeps failed edits open', async () => {
+	it('renames sidebar groups and channels in place without folding or navigating, and keeps failed edits open', async () => {
 		const view = organized();
 		view.groups[0]!.name = 'Product';
 		api.editChannelGroup.mockResolvedValueOnce(view);
@@ -1483,18 +1483,30 @@ describe('channels', () => {
 		await userEvent.keyboard('Product{Enter}');
 		expect(api.editChannelGroup).toHaveBeenCalledWith('space_1', 'grp_e', { name: 'Product' });
 		expect((await sidebar.findByRole('button', { name: 'Product' })).getAttribute('aria-expanded')).toBe('true');
+		expect(screen.queryByRole('dialog')).toBeNull();
+		await userEvent.click(sidebar.getByRole('button', { name: 'Rename #billing' }));
+		await userEvent.keyboard('{Escape}');
+		expect(sidebar.queryByRole('textbox')).toBeNull();
+		expect(document.activeElement).toBe(sidebar.getByRole('button', { name: 'Rename #billing' }));
+		await userEvent.click(sidebar.getByRole('button', { name: 'Rename #billing' }));
+		await userEvent.keyboard('draft');
+		await userEvent.click(document.body);
+		expect(sidebar.queryByRole('textbox')).toBeNull();
+		expect(sidebar.getByRole('link', { name: /billing/ })).toBeTruthy();
+		expect(api.editChannel).not.toHaveBeenCalled();
 		await userEvent.click(sidebar.getByRole('button', { name: 'Rename #billing' }));
 		await userEvent.keyboard('roadmap{Enter}');
 		await userEvent.keyboard('{Escape}');
-		expect(document.activeElement).toBe(sidebar.getByRole('button', { name: 'Rename #billing' }));
-		expect(screen.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
+		await userEvent.click(document.body);
+		expect(sidebar.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
 		pending.reject(new Error('Channel name already in use'));
-		expect((await screen.findByRole('alert')).textContent).toBe('Channel name already in use');
-		expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false);
-		await userEvent.clear(screen.getByRole('textbox', { name: 'Rename #billing' }));
-		await userEvent.keyboard('payments{Enter}');
+		expect((await sidebar.findByRole('alert')).textContent).toBe('Channel name already in use');
+		await userEvent.clear(sidebar.getByRole('textbox', { name: 'Rename #billing' }));
+		await userEvent.keyboard('payments');
+		await userEvent.click(sidebar.getByRole('button', { name: 'Save name' }));
 		expect(api.editChannel).toHaveBeenLastCalledWith('space_1', 'ch_b', { name: 'payments' });
 		expect(await sidebar.findByRole('link', { name: /payments/ })).toBeTruthy();
+		expect(sidebar.queryByRole('textbox')).toBeNull();
 		expect(navigate).not.toHaveBeenCalled();
 	});
 
