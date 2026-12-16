@@ -155,9 +155,8 @@ type NameAction = {
 	onSaved?: () => void;
 };
 
-function ChannelNameForm({ spaceId, label, initialName = '', save, onSaved }: NameAction) {
+function ChannelNameForm({ change, label, initialName = '', save, onSaved }: NameAction & { change: ReturnType<typeof useChannelChange> }) {
 	const [name, setName] = useState(initialName);
-	const change = useChannelChange(spaceId);
 	const next = name.trim();
 	const valid = next.length > 0 && next !== initialName && !change.isPending;
 	return (
@@ -183,8 +182,8 @@ function ChannelNameForm({ spaceId, label, initialName = '', save, onSaved }: Na
 			</label>
 			{change.error ? <p role="alert" className="m-0 text-small text-(--bad)">{change.error.message}</p> : null}
 			<div className="flex justify-end gap-1.5">
-				<Popover.Close asChild><Btn size="sm" variant="ghost">Cancel</Btn></Popover.Close>
-				<Btn type="submit" size="sm" variant="primary" disabled={!valid}>{initialName ? 'Save' : 'Add'}</Btn>
+				<Popover.Close asChild><Btn size="sm" variant="ghost" disabled={change.isPending}>Cancel</Btn></Popover.Close>
+				<Btn type="submit" size="sm" variant="primary" disabled={!valid} aria-live="polite">{change.isPending ? 'Saving…' : initialName ? 'Save' : 'Add'}</Btn>
 			</div>
 		</form>
 	);
@@ -194,14 +193,20 @@ const CHANNEL_ACTION = 'size-6 max-md:size-9 hover:text-(--text) data-[state=ope
 
 function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconComponent }) {
 	const [open, setOpen] = useState(false);
+	const change = useChannelChange(action.spaceId);
+	const handleOpenChange = (next: boolean) => {
+		if (change.isPending) return;
+		if (next) change.reset();
+		setOpen(next);
+	};
 	return (
-		<Popover.Root open={open} onOpenChange={setOpen}>
+		<Popover.Root open={open} onOpenChange={handleOpenChange}>
 			<Popover.Trigger asChild>
 				<IconBtn size={action.initialName ? 'xs' : 'md'} className={cn(CHANNEL_ACTION, action.initialName ? 'text-(--text-3)' : 'text-(--text-2)')} icon={icon} label={action.label} />
 			</Popover.Trigger>
 			<Popover.Portal>
 				<Popover.Content aria-label={action.label} align="end" sideOffset={4} collisionPadding={8} className="in-pop z-50 w-60 max-w-(--radix-popover-content-available-width) p-3">
-					<ChannelNameForm {...action} onSaved={() => { setOpen(false); action.onSaved?.(); }} />
+					<ChannelNameForm {...action} change={change} onSaved={() => { setOpen(false); action.onSaved?.(); }} />
 				</Popover.Content>
 			</Popover.Portal>
 		</Popover.Root>

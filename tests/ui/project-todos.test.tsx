@@ -1373,11 +1373,36 @@ describe('channels', () => {
 		expect(await sidebar.findByRole('link', { name: /billing/ })).toBeTruthy();
 	});
 
+	it('keeps a sidebar group open through Cancel, Escape and outside clicks while saving, then closes on success', async () => {
+		const pending = later<SpaceChannels>();
+		const view = organized();
+		api.spaceChannels.mockResolvedValue({ ...view, groups: [], channels: [] });
+		api.createChannelGroup.mockReturnValueOnce(pending.promise);
+		renderWithRouter(() => <ProjectSidebarBody spaceId="space_1" onNavigate={() => {}} />, '/projects/space_1?view=channels');
+		const trigger = await screen.findByRole('button', { name: 'Add group' });
+		await userEvent.click(trigger);
+		const dialog = within(screen.getByRole('dialog', { name: 'Add group' }));
+		await userEvent.keyboard('Engineering{Enter}');
+		expect(api.createChannelGroup).toHaveBeenCalledWith('space_1', { name: 'Engineering' });
+		const cancel = dialog.getByRole('button', { name: 'Cancel' });
+		await userEvent.click(cancel);
+		expect(screen.getByRole('dialog', { name: 'Add group' })).toBeTruthy();
+		expect(cancel.hasAttribute('disabled')).toBe(true);
+		await userEvent.keyboard('{Escape}');
+		await userEvent.click(document.body);
+		await userEvent.click(trigger);
+		expect(screen.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
+		pending.resolve({ ...view, channels: [] });
+		await screen.findByRole('button', { name: 'Add channel to Engineering' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
 	it('renames sidebar groups and channels without folding or navigating, and keeps failed edits open', async () => {
 		const view = organized();
 		view.groups[0]!.name = 'Product';
 		api.editChannelGroup.mockResolvedValueOnce(view);
-		api.editChannel.mockRejectedValueOnce(new Error('Channel name already in use')).mockResolvedValueOnce({ ...view, channels: [channel('ch_b', 'payments', 'grp_e', 0)] });
+		const pending = later<SpaceChannels>();
+		api.editChannel.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ ...view, channels: [channel('ch_b', 'payments', 'grp_e', 0)] });
 		const navigate = vi.fn();
 		renderWithRouter(() => <ProjectSidebarBody spaceId="space_1" onNavigate={navigate} />, '/projects/space_1?view=channels');
 		const sidebar = within(await screen.findByRole('navigation', { name: 'Project channels' }));
@@ -1387,7 +1412,11 @@ describe('channels', () => {
 		expect((await sidebar.findByRole('button', { name: 'Product' })).getAttribute('aria-expanded')).toBe('true');
 		await userEvent.click(sidebar.getByRole('button', { name: 'Rename #billing' }));
 		await userEvent.keyboard('roadmap{Enter}');
+		await userEvent.keyboard('{Escape}');
+		expect(screen.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
+		pending.reject(new Error('Channel name already in use'));
 		expect((await screen.findByRole('alert')).textContent).toBe('Channel name already in use');
+		expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false);
 		await userEvent.clear(screen.getByRole('textbox', { name: 'Rename #billing' }));
 		await userEvent.keyboard('payments{Enter}');
 		expect(api.editChannel).toHaveBeenLastCalledWith('space_1', 'ch_b', { name: 'payments' });
