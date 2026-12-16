@@ -21,6 +21,7 @@ import { ProjectSidebarBody } from '@/components/projects/project-sidebar-body';
 import { session } from './render';
 import { todoStartMessage } from '../../src/core/space-todos';
 import { PROJECT_DEFAULTS } from '../../src/core/space-channels';
+import type { DigestSettings, DigestView } from '../../src/core/project-digest';
 import { handoffMessage, handoffReceipt } from '../../src/core/channel-handoff';
 import type { AppNotification } from '@/lib/api/notify';
 
@@ -53,6 +54,9 @@ const api = vi.hoisted(() => ({
 	deleteSpaceTodo: vi.fn(async () => undefined),
 	startSpaceTodo: vi.fn(async (): Promise<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string }> => ({ todo: makeTodo({ id: 'todo_open', status: 'in_progress' }) })),
 	spaceChannels: vi.fn(async (_spaceId: string): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
+	projectDigest: vi.fn<(_spaceId: string) => Promise<DigestView>>(),
+	configureDigest: vi.fn<(_spaceId: string, settings: DigestSettings) => Promise<DigestView>>(),
+	postDigest: vi.fn<(_spaceId: string) => Promise<DigestView>>(),
 	assignChannel: vi.fn(async (_spaceId: string, _channelId: string | null, _work: { threads: string[]; todos: string[] }): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	createChannel: vi.fn(async (_spaceId: string, _input: { name: string; groupId?: string | null }) => ({ channel: null as unknown as Channel, view: { groups: [], channels: [], threads: {}, todos: {} } as SpaceChannels })),
 	createChannelGroup: vi.fn<(_spaceId: string, input: { name: string }) => Promise<SpaceChannels>>(),
@@ -1240,6 +1244,10 @@ describe('workspace views', () => {
 });
 
 describe('channels', () => {
+	const digest: DigestView = {
+		settings: { mode: 'off', timeZone: 'UTC', model: null, excluded: [] },
+		posts: [], skippedAt: null, nextAt: null, error: null, defaultModel: 'openrouter/test/cheap',
+	};
 	const channel = (id: string, name: string, groupId: string | null, position: number): Channel => ({ id, spaceId: 'space_1', groupId, name, description: '', position, archivedAt: null, ...PROJECT_DEFAULTS });
 	const organized = (homes: Partial<Pick<SpaceChannels, 'threads' | 'todos'>> = {}): SpaceChannels => ({
 		groups: [{ id: 'grp_e', spaceId: 'space_1', name: 'Engineering', position: 0 }],
@@ -1262,6 +1270,45 @@ describe('channels', () => {
 		api.sessions.mockResolvedValue({ sessions: listed });
 		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_invoice1x', title: 'Invoice emails' })] });
 		api.spaceChannels.mockResolvedValue(organized());
+		api.projectDigest.mockResolvedValue(digest);
+		api.configureDigest.mockImplementation(async (_, settings) => ({ ...digest, settings }));
+	});
+
+	it('sets the digest schedule and included channels, then skips a manual check without adding a message', async () => {
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels');
+		await userEvent.click(await screen.findByRole('button', { name: 'Digest: Off' }));
+		const form = within(await screen.findByRole('dialog', { name: 'Project digest' }));
+		await userEvent.click(form.getByRole('radio', { name: 'Daily at 9:00' }));
+		await userEvent.click(form.getByRole('button', { name: 'roadmap' }));
+		await userEvent.click(form.getByRole('button', { name: 'Save' }));
+		expect(api.configureDigest).toHaveBeenCalledWith('space_1', { mode: 'daily', timeZone: expect.any(String), model: null, excluded: ['ch_r'] });
+		await userEvent.click(await screen.findByRole('button', { name: 'Digest: Daily at 9:00' }));
+		const next = within(await screen.findByRole('dialog', { name: 'Project digest' }));
+		expect(next.getByRole('button', { name: /roadmap/ }).getAttribute('aria-pressed')).toBe('false');
+		api.postDigest.mockResolvedValueOnce({ ...digest, settings: api.configureDigest.mock.calls.at(-1)![1], skippedAt: Date.now() });
+		await userEvent.click(next.getByRole('button', { name: 'Post now' }));
+		expect(await next.findByText('Nothing changed. No model was called.')).toBeTruthy();
+		await userEvent.keyboard('{Escape}');
+		expect(screen.queryByRole('article', { name: 'Project digest' })).toBeNull();
+	});
+
+	it('posts a digest in the project feed with links to the thread and its channel, without putting it in the channel conversation', async () => {
+		const { send } = coordinatorConversation();
+		api.postDigest.mockResolvedValueOnce({ ...digest, posts: [{ at: Date.now(), model: digest.defaultModel, manual: true, changes: 1,
+			summary: 'One decision is holding up invoices.', items: [{ section: 'Needs you', channelId: 'ch_b', channel: 'old', threadId: 'thread_1', title: 'Invoice schema', detail: 'Pick a table name' }],
+		}] });
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels');
+		await userEvent.click(await screen.findByRole('button', { name: 'Digest: Off' }));
+		await userEvent.click(await screen.findByRole('button', { name: 'Post now' }));
+		const post = within(await screen.findByRole('article', { name: 'Project digest' }));
+		expect(post.getByText('One decision is holding up invoices.')).toBeTruthy();
+		expect(post.getByRole('link', { name: /Invoice schema/ }).getAttribute('href')).toBe('/projects/space_1/threads/thread_1');
+		expect(send).not.toHaveBeenCalled();
+		await userEvent.click(post.getByRole('link', { name: '#billing' }));
+		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		expect(screen.queryByRole('article', { name: 'Project digest' })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Digest:/ })).toBeNull();
 	});
 
 	it('opens the project coordinator when switching from an archived List filter to Channels', async () => {

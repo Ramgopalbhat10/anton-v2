@@ -190,6 +190,7 @@ export async function deleteSpaceRecord(id: string): Promise<void> {
 			{ sql: 'DELETE FROM space_todo_threads WHERE todo_id IN (SELECT id FROM space_todos WHERE space_id = ?)', args: [id] },
 			...['space_thread_channels', 'space_todo_channels', 'space_channels', 'space_channel_groups'].map((table) => ({ sql: `DELETE FROM ${table} WHERE space_id = ?`, args: [id] })),
 			{ sql: 'DELETE FROM space_todos WHERE space_id = ?', args: [id] },
+			{ sql: 'DELETE FROM space_digests WHERE space_id = ?', args: [id] },
 			{ sql: 'DELETE FROM space_repos WHERE space_id = ?', args: [id] },
 			{ sql: 'DELETE FROM spaces WHERE id = ?', args: [id] },
 		],

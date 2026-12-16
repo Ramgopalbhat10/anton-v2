@@ -1220,9 +1220,13 @@ export function ProjectFeed({
 	onRetryHandoff,
 	channel = null,
 	unsent,
+	digest,
+	digestAt,
 }: {
 	space: Space;
 	agent: WindowedAgent;
+	digest?: ReactNode;
+	digestAt?: number;
 	channel?: FeedChannel;
 	/** Each coordinator's unsent message and files, by its id, kept while the pane shows another. */
 	unsent?: UnsentDrafts;
@@ -1239,6 +1243,18 @@ export function ProjectFeed({
 	const busy = agent.status === 'submitted' || agent.status === 'streaming' || handoffs.some((entry) => entry.state === 'accepted');
 	const messages = useMemo(() => agent.messages.filter((message) => message.settlement || (message.display === 'visible' && message.role !== 'system')), [agent.messages]);
 	const last = messages.at(-1);
+	// Digests are feed entries, not submissions. Keep a subsequent conversation below the latest digest.
+	const timeline = useMemo(() => {
+		if (!digest) return messages;
+		const rows: (FlueConversationMessage | null)[] = [...messages];
+		let index = messages.findIndex((message) => {
+			const at = message.metadata?.startedAt;
+			return digestAt && (typeof at === 'number' ? at : Date.parse(String(at))) > digestAt;
+		});
+		if (index > 0 && messages[index].role === 'assistant' && messages[index - 1].role === 'user') index--;
+		rows.splice(index < 0 ? rows.length : index, 0, null);
+		return rows;
+	}, [messages, digest, digestAt]);
 	const lastAssistant = messages.findLast((message) => message.role === 'assistant' && !message.settlement);
 	const assistantSettled = lastAssistant?.submissionId && agent.settlements.some((item) => item.submissionId === lastAssistant.submissionId);
 	// A queued or joined user message can be after the assistant message Flue is still updating.
@@ -1289,9 +1305,10 @@ export function ProjectFeed({
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-2">
 				<div className="mx-auto flex max-w-[720px] flex-col gap-5">
-					{messages.length === 0 && !busy && !pending && handoffs.length === 0 && agent.historyReady ? <Welcome space={space} channel={channel} onPick={setDraft} /> : null}
+					{!digest && messages.length === 0 && !busy && !pending && handoffs.length === 0 && agent.historyReady ? <Welcome space={space} channel={channel} onPick={setDraft} /> : null}
 					<OlderTurnsRow older={agent.older} scroller={scroller} following={following} first={messages[0]?.id ?? null} />
-					{messages.map((message) => {
+					{timeline.map((message) => {
+						if (!message) return <Fragment key="project-digests">{digest}</Fragment>;
 						if (joined.moved.has(message.id)) return null;
 						if (message.settlement) {
 							return (

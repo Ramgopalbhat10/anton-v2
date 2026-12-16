@@ -7,7 +7,8 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from '@ear
 import { init } from '@flue/runtime';
 import { start } from '@flue/runtime/node';
 import { createClient } from '@libsql/client';
-import type { GitHost, ModelCatalog, ModelInfo } from '../src/core/ports.ts';
+import type { GitHost, ModelCatalog, ModelInfo, TextModel } from '../src/core/ports.ts';
+import type { DigestSettings, DigestView } from '../src/core/project-digest.ts';
 import { handoffMessage, parseHandoff } from '../src/core/channel-handoff.ts';
 import { quotedFrom } from '../src/core/briefs.ts';
 
@@ -53,12 +54,15 @@ const { diskStore } = await import('../src/providers/disk/store.ts');
 const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts');
 const { addProject } = await import('../src/services/projects/projects.ts');
 const { setAgentDelivery, primeAgent, threadProjectFor } = await import('../src/services/tasks/agent-runner.ts');
+const { recordAgentEvent } = await import('../src/services/tasks/activity.ts');
 const spaces = await import('../src/services/projects/spaces.ts');
 const channels = await import('../src/services/projects/channels.ts');
 const todos = await import('../src/services/projects/todos.ts');
 const reports = await import('../src/services/projects/thread-reports.ts');
 const { coordinatorBrief, primeCoordinator, stateBlock } = await import('../src/services/projects/coordinator.ts');
 const { recordUsage } = await import('../src/services/models/usage.ts');
+const { configureDigest, digestView, postDigest, runDueDigests } = await import('../src/services/projects/digests.ts');
+const { spaceRoutes } = await import('../src/routes/spaces.ts');
 const sessions = await import('../src/services/tasks/sessions.ts');
 const { updateSession } = await import('../src/db/sessions.ts');
 const { readSpaceChannels } = await import('../src/db/space-channels.ts');
@@ -81,7 +85,17 @@ useDatabase(
 		},
 	}),
 );
-setProviders({ sandbox: localSandboxProvider(path.join(dir, 'data')), store: diskStore(path.join(dir, 'data', 'objects')), git: fakeHost, models: fakeCatalog });
+const prompts: Parameters<TextModel['write']>[0][] = [];
+let beforeReply: (() => Promise<void>) | undefined;
+const text: TextModel = {
+	runs: (id) => id.startsWith('openrouter/'),
+	async write(input) {
+		prompts.push(input);
+		await beforeReply?.();
+		return { text: 'The invoice table needs a name.', inputTokens: 90, outputTokens: 12, cost: 0.01 };
+	},
+};
+setProviders({ sandbox: localSandboxProvider(path.join(dir, 'data')), store: diskStore(path.join(dir, 'data', 'objects')), git: fakeHost, models: fakeCatalog, text });
 
 const toThreads: Array<{ id: string; text: string }> = [];
 const toCoordinator: Array<{ id: string; text: string }> = [];
@@ -91,6 +105,8 @@ setAgentDelivery(async (id, text) => {
 	return `sub-${toCoordinator.length}`;
 }, 'coordinator');
 beforeEach(() => {
+	prompts.length = 0;
+	beforeReply = undefined;
 	toThreads.length = 0;
 	toCoordinator.length = 0;
 });
@@ -103,6 +119,150 @@ async function project(name: string, maxParallel = 3) {
 	const frontend = (await channels.createChannel(space.id, { name: 'frontend' })).channel;
 	return { space, billing, frontend };
 }
+
+const daily: DigestSettings = { mode: 'daily', timeZone: 'Asia/Kolkata', model: 'openrouter/test/cheap', excluded: [] };
+const day = Date.parse('2026-12-01T03:00:00Z');
+const minute = 60_000;
+
+test('digest routes: opt in, summarize only included channels, charge the project, skip repeats and remove history with the project', async () => {
+	const { space, billing, frontend } = await project('Manual digest');
+	const path = `/api/spaces/${space.id}/digest`;
+	const call = async (method: string, body?: unknown) => spaceRoutes.request(path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+	assert.equal(((await (await call('GET')).json()) as DigestView).settings.mode, 'off');
+	assert.notEqual((await call('PUT', { ...daily, mode: 'weekly' })).status, 200);
+	await assert.rejects(configureDigest(space.id, { ...daily, excluded: ['ch_other'] }), /this project/);
+	await assert.rejects(configureDigest(space.id, { ...daily, timeZone: 'somewhere' }), /time zone/);
+	await assert.rejects(configureDigest(space.id, { ...daily, model: 'other/test' }), /background model/);
+	const settings = { ...daily, mode: 'off', excluded: [frontend.id] };
+	assert.equal((await call('PUT', settings)).status, 200);
+	await todos.createTodo(space.id, { title: 'Private frontend note', channelId: frontend.id });
+	await todos.createTodo(space.id, { title: 'No channel' });
+	const archived = (await channels.createChannel(space.id, { name: 'old' })).channel;
+	await todos.createTodo(space.id, { title: 'Past decisions', channelId: archived.id });
+	await channels.editChannel(space.id, archived.id, { archived: true });
+	const thread = await spaces.startThread(space.id, { title: 'Invoices', brief: 'Create a table', channelId: billing.id });
+	await updateSession(thread.id, { asking: 'Which table name?' });
+	recordAgentEvent({ type: 'submission_settled', instanceId: thread.id, submissionId: 'question' });
+	await runDueDigests();
+	assert.equal(prompts.length, 0);
+	const posted = (await (await call('POST')).json()) as DigestView;
+	assert.equal(prompts.length, 1);
+	assert.equal(prompts[0].model, settings.model);
+	assert.match(prompts[0].prompt, /Which table name/);
+	assert.doesNotMatch(prompts[0].prompt, /Private frontend note|Past decisions|No channel/);
+	assert.equal(posted.posts[0].items[0].section, 'Needs you');
+	assert.equal(posted.posts[0].items[0].threadId, thread.id);
+	assert.equal(posted.posts[0].manual, true);
+	assert.equal((await spaces.spaceUsage(space.id)).byThread[0].cost, 0.01);
+	assert.match(await stateBlock(space.id), /The invoice table needs a name/);
+	assert.doesNotMatch(await stateBlock(space.id, billing.id), /The invoice table needs a name/);
+	assert.equal(toCoordinator.length, 0, 'the digest does not start another agent turn');
+	await todos.createTodo(space.id, { title: 'Another private note', channelId: frontend.id });
+	const skipped = (await (await call('POST')).json()) as DigestView;
+	assert.ok(skipped.skippedAt);
+	assert.deepEqual(skipped.posts, posted.posts);
+	assert.equal(prompts.length, 1);
+	await spaces.removeSpace(space.id);
+	assert.equal((await (await appDb()).execute({ sql: 'SELECT * FROM space_digests WHERE space_id = ?', args: [space.id] })).rows.length, 0);
+});
+
+test('scheduled digest uses local 09:00, respects pause, advances empty runs and includes only changed work', async () => {
+	const { space, billing } = await project('By the clock');
+	const configured = await configureDigest(space.id, daily, day);
+	const at = day + 30 * minute;
+	assert.equal(configured.nextAt, at);
+	await runDueDigests(at);
+	assert.equal(prompts.length, 0);
+	assert.equal((await digestView(space.id)).nextAt, at + 24 * 60 * minute);
+	await todos.createTodo(space.id, { title: 'Taxes', channelId: billing.id });
+	const hourly = await configureDigest(space.id, { ...daily, mode: 'hours' }, at);
+	assert.equal(hourly.nextAt, at + 60 * minute);
+	await runDueDigests(hourly.nextAt! - 1);
+	await spaces.editSpace(space.id, { state: 'paused' });
+	await runDueDigests(hourly.nextAt!);
+	await assert.rejects(postDigest(space.id), /Resume/);
+	assert.equal(prompts.length, 0);
+	await spaces.editSpace(space.id, { state: 'active' });
+	await runDueDigests(hourly.nextAt!);
+	const posted = await digestView(space.id);
+	assert.equal(posted.posts[0].manual, false);
+	assert.equal(posted.nextAt, hourly.nextAt! + 120 * minute);
+	await runDueDigests(posted.nextAt!);
+	assert.equal(prompts.length, 1);
+	await todos.createTodo(space.id, { title: 'Export', channelId: billing.id });
+	await runDueDigests(posted.nextAt! + 120 * minute);
+	assert.match(prompts[1].prompt, /Export/);
+	assert.doesNotMatch(prompts[1].prompt, /Taxes/);
+	await configureDigest(space.id, { ...daily, mode: 'off' });
+});
+
+test('when work lands waits for settled outcomes and coalesces a burst without calling the model again on idle ticks', async () => {
+	const { space, billing } = await project('On completion');
+	await configureDigest(space.id, { ...daily, mode: 'lands' }, day);
+	const thread = await spaces.startThread(space.id, { title: 'Invoices', brief: 'Create a table', channelId: billing.id });
+	await runDueDigests(day);
+	await runDueDigests(day + minute);
+	await updateSession(thread.id, { lastReply: 'Ready for review' });
+	recordAgentEvent({ type: 'submission_settled', instanceId: thread.id, submissionId: 'reply' });
+	await runDueDigests(day + 2 * minute);
+	await updateSession(thread.id, { resolvedAt: new Date().toISOString() });
+	await runDueDigests(day + 3 * minute);
+	assert.equal(prompts.length, 0);
+	await runDueDigests(day + 4 * minute);
+	assert.equal((await digestView(space.id)).posts[0].items[0].section, 'Landed');
+	await runDueDigests(day + 5 * minute);
+	await runDueDigests(day + 6 * minute);
+	assert.equal(prompts.length, 1);
+	await configureDigest(space.id, { ...daily, mode: 'off' });
+});
+
+test('an unsuccessful or superseded digest never consumes changes, and overlapping requests do not double bill', async () => {
+	const { space, billing } = await project('Safe retries');
+	await todos.createTodo(space.id, { title: 'Invoices', channelId: billing.id });
+	beforeReply = async () => { throw new Error('Provider failure'); };
+	await assert.rejects(postDigest(space.id), /Provider failure/);
+	assert.ok((await digestView(space.id)).error);
+	beforeReply = async () => {
+		await assert.rejects(postDigest(space.id), /already running/);
+		await configureDigest(space.id, { ...daily, mode: 'off' });
+	};
+	await assert.rejects(postDigest(space.id), /settings changed/);
+	assert.equal((await digestView(space.id)).posts.length, 0);
+	beforeReply = undefined;
+	const retry = await postDigest(space.id);
+	assert.equal(retry.posts.length, 1);
+	assert.equal(retry.error, null);
+	assert.equal(prompts.length, 3);
+});
+
+test('a spending cap stops the digest before inference, and a later retry includes the missed work', async () => {
+	const { setLimits, limits } = await import('../src/services/models/budget.ts');
+	const { space, billing } = await project('No spend');
+	await todos.createTodo(space.id, { title: 'Count receipts', channelId: billing.id });
+	const previous = await limits();
+	try {
+		await setLimits({ dailyUsd: 0, taskUsd: null });
+		await assert.rejects(postDigest(space.id), /spending cap/);
+		assert.equal(prompts.length, 0);
+	} finally {
+		await setLimits(previous);
+	}
+	assert.equal((await postDigest(space.id)).posts[0].items[0].title, 'Count receipts');
+});
+
+test('a change arriving mid-summary stays pending, while old digests and their costs do not trigger another call', async () => {
+	const { space, billing } = await project('Next change');
+	await todos.createTodo(space.id, { title: 'First task', channelId: billing.id });
+	beforeReply = async () => { await todos.createTodo(space.id, { title: 'Next task', channelId: billing.id }); };
+	const first = await postDigest(space.id);
+	assert.equal(first.posts[0].changes, 1);
+	beforeReply = undefined;
+	const second = await postDigest(space.id);
+	assert.equal(second.posts.length, 2);
+	assert.deepEqual(second.posts[0].items.map((item) => item.title), ['Next task']);
+	assert.equal((await postDigest(space.id)).posts.length, 2);
+	assert.equal(prompts.length, 2);
+});
 
 test("a channel's coordinator settings are checked, and null follows the project again", async () => {
 	const { space, billing } = await project('Settings');
