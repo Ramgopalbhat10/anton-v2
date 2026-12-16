@@ -5,7 +5,7 @@ import { channelSections, ChannelsDialog, UNASSIGNED, useChannelChange, useSpace
 import { resolveView } from './workspace-views';
 import { Glyph } from '@/components/marks/thread-glyph';
 import { useNotifications } from '@/components/shell/notifications';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { ThreadGroup } from './thread-group';
 import { GroupHeading, ROW, SpaceMark } from '@/components/projects/project-sidebar';
 import { Btn, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField } from '@/components/kit/signal';
@@ -193,6 +193,7 @@ const CHANNEL_ACTION = 'size-6 max-md:size-9 hover:text-(--text) data-[state=ope
 
 function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconComponent }) {
 	const [open, setOpen] = useState(false);
+	const trigger = useRef<HTMLButtonElement>(null);
 	const change = useChannelChange(action.spaceId);
 	const handleOpenChange = (next: boolean) => {
 		if (change.isPending) return;
@@ -202,10 +203,22 @@ function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconCompone
 	return (
 		<Popover.Root open={open} onOpenChange={handleOpenChange}>
 			<Popover.Trigger asChild>
-				<IconBtn size={action.initialName ? 'xs' : 'md'} className={cn(CHANNEL_ACTION, action.initialName ? 'text-(--text-3)' : 'text-(--text-2)')} icon={icon} label={action.label} />
+				<IconBtn ref={trigger} size={action.initialName ? 'xs' : 'md'} className={cn(CHANNEL_ACTION, action.initialName ? 'text-(--text-3)' : 'text-(--text-2)')} icon={icon} label={action.label} />
 			</Popover.Trigger>
 			<Popover.Portal>
-				<Popover.Content aria-label={action.label} align="end" sideOffset={4} collisionPadding={8} className="in-pop z-50 w-60 max-w-(--radix-popover-content-available-width) p-3">
+				<Popover.Content
+					aria-label={action.label}
+					align="end"
+					sideOffset={4}
+					collisionPadding={8}
+					className="in-pop z-50 w-60 max-w-(--radix-popover-content-available-width) p-3"
+					onKeyDownCapture={(event) => {
+						if (change.isPending && event.key === 'Escape') {
+							event.preventDefault();
+							trigger.current?.focus();
+						}
+					}}
+				>
 					<ChannelNameForm {...action} change={change} onSaved={() => { setOpen(false); action.onSaved?.(); }} />
 				</Popover.Content>
 			</Popover.Portal>

@@ -1384,6 +1384,12 @@ describe('channels', () => {
 		const dialog = within(screen.getByRole('dialog', { name: 'Add group' }));
 		await userEvent.keyboard('Engineering{Enter}');
 		expect(api.createChannelGroup).toHaveBeenCalledWith('space_1', { name: 'Engineering' });
+		await userEvent.tab();
+		await userEvent.tab({ shift: true });
+		await userEvent.keyboard('{Escape}');
+		expect(document.activeElement).toBe(trigger);
+		await userEvent.tab();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add channel' }));
 		const cancel = dialog.getByRole('button', { name: 'Cancel' });
 		await userEvent.click(cancel);
 		expect(screen.getByRole('dialog', { name: 'Add group' })).toBeTruthy();
@@ -1413,6 +1419,7 @@ describe('channels', () => {
 		await userEvent.click(sidebar.getByRole('button', { name: 'Rename #billing' }));
 		await userEvent.keyboard('roadmap{Enter}');
 		await userEvent.keyboard('{Escape}');
+		expect(document.activeElement).toBe(sidebar.getByRole('button', { name: 'Rename #billing' }));
 		expect(screen.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
 		pending.reject(new Error('Channel name already in use'));
 		expect((await screen.findByRole('alert')).textContent).toBe('Channel name already in use');
