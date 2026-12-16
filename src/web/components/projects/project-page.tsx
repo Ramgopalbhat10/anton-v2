@@ -606,7 +606,7 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 					</nav>
 					{switcher}
 					{/* Files, Activity, pull requests and routines belong to the project, so every view keeps them; the first tab is the view's own. */}
-					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
+					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-sm/header:min-w-14">
 						{VIEWS.map((item) => (
 							<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
 								{item.id === 'board' && channels ? 'Channels' : item.id === 'board' && view === 'list' ? 'List' : item.label}
