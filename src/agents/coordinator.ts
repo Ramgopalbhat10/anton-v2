@@ -6,8 +6,10 @@ import { STATE_SIGNAL } from '../services/context/context-prune.ts';
 import { agentCompaction } from '../services/context/context-usage.ts';
 import { fullResultTool } from '../services/context/tool-results.ts';
 import { coordinatorBrief, threadActivity, threadLine } from '../services/projects/coordinator.ts';
-import { rememberForSpace } from '../services/projects/memory.ts';
+import { rememberForChannel, rememberForSpace } from '../services/projects/memory.ts';
 import { findThread, nudgeThread, startThread, editSpace, spaceView } from '../services/projects/spaces.ts';
+import { channelsView, handToChannel } from '../services/projects/channels.ts';
+import { handoffMessage } from '../core/channel-handoff.ts';
 import { claimCoordinatorHandoff, coordinatorTodo, createTodo, messageTodoThread, revokeCoordinatorHandoffs, startTodoThread, type TodoHandoffs } from '../services/projects/todos.ts';
 import { editSession, stopSession } from '../services/tasks/sessions.ts';
 import { readSpaceFileForAgent } from '../services/projects/space-files.ts';
@@ -18,11 +20,16 @@ import { todoHandoffId, todoThreadFiles } from '../core/space-todos.ts';
 import { onPlan } from '../services/models/subscriptions.ts';
 import { toUsage } from '../services/models/usage.ts';
 import { listProjects } from '../db/projects.ts';
+import { NotFoundError } from '../core/errors.ts';
+import type { Session } from '../core/types.ts';
 // Registers the model providers before this agent resolves a model.
 import './providers.ts';
 
+const PROJECT_ROLE = "You are Anton's coordinator for one project: a long-running conversation where the user hands you work and you route it.";
+const channelRole = (name: string) =>
+	`You are Anton's coordinator for #${name}, one channel of a project: a long-running conversation where the user hands you this channel's work and you route it. The project has a coordinator of its own, and each other channel has one too.`;
+
 const PROMPT = [
-	"You are Anton's coordinator for one project: a long-running conversation where the user hands you work and you route it.",
 	'You never edit code, run commands or read the repository yourself. Real work happens in threads: each thread is a coding agent on its own branch and sandbox in one of the project\'s repositories, and it opens a pull request when the work calls for one.',
 	'A thread can also work with no repository, as every thread does in a project without one: it answers, researches on the web and in a browser, and runs code or makes files in a scratch sandbox, with no branch or pull request.',
 	'Route every message:',
@@ -46,6 +53,11 @@ const PROMPT = [
 	'Talk like a capable colleague in a group chat: lead with the answer, one or two short sentences, no headings or lists unless asked, no internal ids in your words. Name a thread by linking its title to its id from the project state, as [Fix the login page](#thread-1a2b3c4d): it shows as a chip the user can open. A thread you start shows as a row of its own, so it needs no link in the same reply. Link a file a thread saved (its reply names it as ../outputs/<path>) by the thread\'s id and that path, as [diagram.png](#thread-1a2b3c4d/outputs/diagram.png): it shows as a card that opens the file.',
 ].join(' ');
 
+const CHANNELS =
+	"When the project state lists channels, work that belongs to one goes to it with hand_to_channel, never start_thread: that channel's coordinator starts its threads and hears their reports, so a follow-up to a channel's thread goes there with hand_to_channel too. Split a message that spans channels into one hand_to_channel call each. Start threads yourself only for work that fits no channel. You can still read, stop or resolve any thread.";
+const IN_CHANNEL =
+	'The project state shows this channel\'s threads and to-dos; threads you start live in this channel. A thread outside it is not yours: tell the user which channel has it. Work can also arrive as a <handoff from="project"> message: the project coordinator passing on what the user asked there. Its request is the user\'s words, so copy a thread\'s request from it as you would from their message. remember saves to this channel\'s memory unless the note is about the whole project.';
+
 const PROPOSE = 'This project is set to propose first: for new work, call suggest_threads with the threads you would start, and let the user start them. Only call start_thread when the user asks you to start one, or starts a project to-do.';
 
 const thread = v.pipe(v.string(), v.minLength(1), v.description('The thread, by the id shown in brackets in the project state'));
@@ -66,7 +78,25 @@ async function withFiles(spaceId: string, message: string, listed: string[] = []
 }
 
 
-function useCoordinatorTools(spaceId: string, answering: string, handoffs: () => TodoHandoffs) {
+type Scope = { spaceId: string; channelId: string | null };
+
+/** In a channel, its coordinator's thread tools reach only that channel's threads; the project's reach every thread but message only its own. */
+async function scopedThread({ spaceId, channelId }: Scope, ref: string, acting: 'message' | 'other'): Promise<Session> {
+	const target = await findThread(spaceId, ref);
+	if (!channelId && acting === 'other') return target;
+	const view = await channelsView(spaceId);
+	const home = view.threads[target.id];
+	const channel = home ? view.channels.find((item) => item.id === home) : undefined;
+	if (channelId ? home === channelId : !channel || channel.archivedAt) return target;
+	throw new NotFoundError(
+		channelId
+			? `"${target.title}" is ${channel ? `in #${channel.name}` : 'in no channel'}, not this one: tell the user to ask about it there${channel ? '' : ", in the project's conversation"}.`
+			: `"${target.title}" is in #${channel!.name}: pass the message on with hand_to_channel, so that channel's coordinator follows it.`,
+	);
+}
+
+function useCoordinatorTools(scope: Scope, answering: string, handoffs: () => TodoHandoffs) {
+	const { spaceId, channelId } = scope;
 	useTool(
 		defineTool({
 			name: 'start_thread',
@@ -99,7 +129,9 @@ function useCoordinatorTools(spaceId: string, answering: string, handoffs: () =>
 				// Its card shows as soon as it has a slot; the brief reaches it behind this answer.
 				const todo = linked?.todo ?? null;
 				const input = { title: data.title, brief: await withFiles(spaceId, brief, todoThreadFiles(todo, data.files), source), repo: data.repo };
-				const started = todo ? (await startTodoThread(todo, input, { hostGrant: linked?.hostGrant })).thread : await startThread(spaceId, input, { wait: false });
+				const started = todo
+					? (await startTodoThread(todo, input, { hostGrant: linked?.hostGrant })).thread
+					: await startThread(spaceId, { ...input, channelId }, { wait: false });
 				const queued = started.threadState === 'queued';
 				return threadActionResult(
 					`${queued ? 'Queued' : 'Started'} thread "${started.title}" [id:${started.id}] ${started.repo ? `on ${started.repo}` : 'with no repository'}.${queued ? ' It starts when a working thread finishes.' : ''}`,
@@ -134,7 +166,7 @@ function useCoordinatorTools(spaceId: string, answering: string, handoffs: () =>
 			description: 'Send a thread a message, such as a follow-up, an answer to its question, or a change of plan. It reads it after the step it is on.',
 			input: v.object({ thread, message: v.pipe(v.string(), v.minLength(1)), todo_id: todoId, files }),
 			async run({ data }) {
-				const target = await findThread(spaceId, data.thread);
+				const target = await scopedThread(scope, data.thread, 'message');
 				const linked = await coordinatorTodo(spaceId, handoffs(), data.todo_id);
 				const todo = linked?.todo ?? null;
 				const message = await withFiles(spaceId, data.message, todoThreadFiles(todo, data.files), linked?.text ?? answering);
@@ -150,7 +182,7 @@ function useCoordinatorTools(spaceId: string, answering: string, handoffs: () =>
 			description: "A thread's state, pull request, what it asks, what it is doing now and for how long (with its subagents' latest steps), and the start of its last reply.",
 			input: v.object({ thread }),
 			async run({ data }) {
-				const target = await findThread(spaceId, data.thread);
+				const target = await scopedThread(scope, data.thread, 'other');
 				const activity = await threadActivity(target.id);
 				return { output: [threadLine(target), activity ? `\n${activity}` : '', target.lastReply ? `\nLast reply:\n${target.lastReply}` : ''].join('') };
 			},
@@ -162,7 +194,7 @@ function useCoordinatorTools(spaceId: string, answering: string, handoffs: () =>
 			description: 'Mark a thread done, when its work is delivered or the user dropped it. It stays viewable and can be reopened.',
 			input: v.object({ thread }),
 			async run({ data }) {
-				const target = await findThread(spaceId, data.thread);
+				const target = await scopedThread(scope, data.thread, 'other');
 				await editSession(target.id, { resolved: true });
 				return { output: `Resolved "${target.title}" [id:${target.id}].` };
 			},
@@ -174,27 +206,37 @@ function useCoordinatorTools(spaceId: string, answering: string, handoffs: () =>
 			description: "Stop a thread's agent and its sandbox, when the user asks to stop it. Its work so far is kept.",
 			input: v.object({ thread }),
 			async run({ data }) {
-				const target = await findThread(spaceId, data.thread);
+				const target = await scopedThread(scope, data.thread, 'other');
 				await stopSession(target.id);
 				return { output: `Stopped "${target.title}" [id:${target.id}].` };
 			},
 		}),
 	);
 	useTool(
-		defineTool({
-			name: 'remember',
-			description: 'Save one lasting line to the project memory, which you and every thread read: a decision, a preference, a pitfall. Nothing secret.',
-			input: v.object({ note: v.pipe(v.string(), v.minLength(1), v.description('One line')) }),
-			run: async ({ data }) => ({ output: await rememberForSpace(spaceId, data.note) }),
-		}),
+		channelId
+			? defineTool({
+					name: 'remember',
+					description: "Save one lasting line to this channel's memory, which you and the channel's threads read, or with scope project to the project memory every coordinator and thread reads: a decision, a preference, a pitfall. Nothing secret.",
+					input: v.object({
+						note: v.pipe(v.string(), v.minLength(1), v.description('One line')),
+						scope: v.optional(v.pipe(v.picklist(['channel', 'project']), v.description('project only for a note about the whole project; defaults to channel'))),
+					}),
+					run: async ({ data }) => ({ output: data.scope === 'project' ? await rememberForSpace(spaceId, data.note) : await rememberForChannel(channelId, data.note) }),
+				})
+			: defineTool({
+					name: 'remember',
+					description: 'Save one lasting line to the project memory, which you and every thread read: a decision, a preference, a pitfall. Nothing secret.',
+					input: v.object({ note: v.pipe(v.string(), v.minLength(1), v.description('One line')) }),
+					run: async ({ data }) => ({ output: await rememberForSpace(spaceId, data.note) }),
+				}),
 	);
 	useTool(
 		defineTool({
 			name: 'create_todo',
-			description: 'Add a to-do to the project board for later, without starting it.',
+			description: `Add a to-do to the project board${channelId ? ', in this channel,' : ''} for later, without starting it.`,
 			input: v.object({ title: v.pipe(v.string(), v.minLength(1), v.maxLength(200)), description: v.optional(v.pipe(v.string(), v.description('What done looks like, in the user’s words where you have them'))) }),
 			async run({ data }) {
-				const todo = await createTodo(spaceId, { ...data, createdBy: 'coordinator' });
+				const todo = await createTodo(spaceId, { ...data, createdBy: 'coordinator', ...(channelId ? { channelId } : {}) });
 				return { output: `Added to-do "${todo.title}".` };
 			},
 		}),
@@ -211,6 +253,7 @@ function useCoordinatorTools(spaceId: string, answering: string, handoffs: () =>
 			run: async ({ data }) => ({ output: await readSpaceFileForAgent(spaceId, data.path, data.offset) }),
 		}),
 	);
+	if (!channelId) useHandoffTool(spaceId, answering);
 	useTool(
 		defineTool({
 			name: 'add_repo',
@@ -229,14 +272,41 @@ function useCoordinatorTools(spaceId: string, answering: string, handoffs: () =>
 	);
 }
 
-/** One conversation per project (the instance id is the project's id). Its picture of the project is the latest state block, not its history. */
+function useHandoffTool(spaceId: string, answering: string) {
+	useTool(
+		defineTool({
+			name: 'hand_to_channel',
+			description:
+				"Hand work to a channel's coordinator, which starts and follows that channel's threads: new work that belongs to the channel, or a follow-up to one of its threads. It arrives there as the user's words with your context; the channel takes it from there.",
+			input: v.object({
+				channel: v.pipe(v.string(), v.minLength(1), v.description('The channel, by the id shown in brackets in the project state, or its #name')),
+				request: v.pipe(v.string(), v.minLength(1), v.description("The user's words for this channel's part, copied exactly from their message; join parts you leave out with …")),
+				context: v.optional(v.pipe(v.string(), v.description('Only what the channel cannot see: decisions made here, what another channel or thread found'))),
+				files,
+			}),
+			async run({ data }) {
+				const said = splitAttachments(answering).text;
+				if (said.trim() && !quotedFrom(data.request, said))
+					throw new Error("request is not the user's words: copy it exactly from their message (only the part for this channel, joining left-out parts with …), and put what you add in context.");
+				const channel = await handToChannel(spaceId, data.channel, () => withFiles(spaceId, handoffMessage({ request: data.request, context: data.context }), data.files ?? [], answering));
+				return { output: `Handed to #${channel.name}; its coordinator takes it from here and reports in its channel.` };
+			},
+		}),
+	);
+}
+
+/**
+ * One conversation per project, under the project's id, and one per channel, under the channel's id. Its picture of
+ * its scope is the latest state block, not its history.
+ */
 export function Coordinator({ id }: AgentProps) {
 	const brief = coordinatorBrief(id);
+	const scope: Scope = { spaceId: brief.spaceId, channelId: brief.channelId };
 	const delivery = useDelivery();
 	const answering = delivery.kind === 'user' ? delivery.body : '';
-	const handoffs = useProjectState(id, delivery);
+	const handoffs = useProjectState(id, scope, delivery);
 	useModel(brief.model, { thinkingLevel: brief.reasoning, compaction: agentCompaction(brief.model) });
-	useCoordinatorTools(id, answering, handoffs);
+	useCoordinatorTools(scope, answering, handoffs);
 	useTool(fullResultTool(id));
 	useResponseStart(() => ({ startedAt: Date.now() }));
 	useResponseFinish(({ response, metadata }) => {
@@ -248,7 +318,8 @@ export function Coordinator({ id }: AgentProps) {
 			...(typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt <= completedAt ? { completedAt, durationMs: completedAt - startedAt } : {}),
 		};
 	});
-	return `${PROMPT}${brief.propose ? ` ${PROPOSE}` : ''} ${STATE_NOTE}`;
+	const role = brief.channelName ? `${channelRole(brief.channelName)} ${PROMPT} ${IN_CHANNEL}` : `${PROJECT_ROLE} ${PROMPT} ${CHANNELS}`;
+	return `${role}${brief.propose ? ` ${PROPOSE}` : ''} ${STATE_NOTE}`;
 }
 
 const STATE_NOTE =
@@ -257,7 +328,7 @@ const STATE_NOTE =
 const STATE_EVERY = 10;
 
 /** In the conversation, not the instructions: instructions that changed with every thread's state missed the prompt cache. */
-function useProjectState(id: string, delivery: ReturnType<typeof useDelivery>): () => TodoHandoffs {
+function useProjectState(id: string, { spaceId, channelId }: Scope, delivery: ReturnType<typeof useDelivery>): () => TodoHandoffs {
 	const [, setShown] = usePersistentState<{ body: string; since: number } | null>('project-state', null);
 	const [handoffs, setHandoffs] = usePersistentState<TodoHandoffs>('todo-handoffs', { entries: [], latestIsHandoff: false });
 	const handoffId = delivery.kind === 'user' ? todoHandoffId(delivery.body) : null;
@@ -269,11 +340,11 @@ function useProjectState(id: string, delivery: ReturnType<typeof useDelivery>): 
 	useAgentStart(async ({ append }) => {
 		if (startsResponse) {
 			const previous = activeHandoffs.entries.flatMap((entry) => (entry.hostGrant ? [entry.hostGrant] : []));
-			await revokeCoordinatorHandoffs(id, previous.length ? previous : undefined);
+			await revokeCoordinatorHandoffs(spaceId, previous.length ? previous : undefined, channelId);
 		}
 		// Reset on the first delivery, not a join or a replay whose delivery hook was already committed.
 		const text = handoffId && delivery.kind === 'user' ? splitAttachments(delivery.body).text : '';
-		const claimed = handoffId && delivery.kind === 'user' ? await claimCoordinatorHandoff(id, handoffId, delivery.body) : null;
+		const claimed = handoffId && delivery.kind === 'user' ? await claimCoordinatorHandoff(spaceId, handoffId, delivery.body) : null;
 		setHandoffs((current) => {
 			const entries = startsResponse ? [] : current.entries;
 			// Flue can call the tools from this render before rendering again with the saved state.
@@ -295,7 +366,7 @@ function useProjectState(id: string, delivery: ReturnType<typeof useDelivery>): 
 	});
 	useAgentFinish(async () => {
 		const grants = activeHandoffs.entries.flatMap((entry) => (entry.hostGrant ? [entry.hostGrant] : []));
-		if (grants.length) await revokeCoordinatorHandoffs(id, grants);
+		if (grants.length) await revokeCoordinatorHandoffs(spaceId, grants, channelId);
 	});
 	return () => activeHandoffs;
 }

@@ -12,7 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 import * as v from 'valibot';
-import type { SpaceChannels } from '../../src/core/space-channels.ts';
+import { type Channel, PROJECT_DEFAULTS, type SpaceChannels } from '../../src/core/space-channels.ts';
 import type { SpaceTodo } from '../../src/core/space-todos.ts';
 import { hunkId, isTestPath, splitPatch } from '../../src/core/patch-hunks.ts';
 import { videoContentType } from '../../src/core/outputs.ts';
@@ -374,7 +374,7 @@ const models = [...antigravityModels, ...openRouterModels];
 export function mockApi({ working = true }: { working?: boolean } = {}): Plugin {
 	const skills = skillFixture();
 	const spaceTodos = new Map<string, SpaceTodo[]>([['space-billing', billingTodos.map((item) => ({ ...item }))]]);
-	const channel = (id: string, name: string, groupId: string | null, position: number, archivedAt: string | null = null) => ({ id, spaceId: 'space-billing', groupId, name, description: '', position, archivedAt });
+	const channel = (id: string, name: string, groupId: string | null, position: number, archivedAt: string | null = null): Channel => ({ id, spaceId: 'space-billing', groupId, name, description: '', position, archivedAt, ...PROJECT_DEFAULTS });
 	const spaceChannels = new Map<string, SpaceChannels>([
 		[
 			'space-billing',
@@ -894,6 +894,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 					if (typeof input.name === 'string') found.name = input.name.replace(/^#+/, '').trim();
 					if (typeof input.archived === 'boolean') found.archivedAt = input.archived ? new Date().toISOString() : null;
 					if (input.groupId !== undefined) found.groupId = (input.groupId as string | null) ?? null;
+					for (const key of Object.keys(PROJECT_DEFAULTS) as Array<keyof typeof PROJECT_DEFAULTS>) if (input[key] !== undefined) Object.assign(found, { [key]: input[key] });
 					return json(res, view);
 				}
 				res.statusCode = 404;

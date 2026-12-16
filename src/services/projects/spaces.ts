@@ -16,6 +16,8 @@ import { readOutputFile, storedOutputs } from '../artifacts/files.ts';
 import { createSession, deleteSession, getSession, listThreads, present as presentSession, runningKeys, stopSession } from '../tasks/sessions.ts';
 import { keepThreadFiles } from './space-files.ts';
 import { deletedThreads, noteDeleted } from './deleted-threads.ts';
+import { readSpaceChannels, writeHomes } from '../../db/space-channels.ts';
+import { isChannelId } from '../../core/space-channels.ts';
 
 export const MAX_INSTRUCTIONS = 16_000;
 export const MAX_SPACE_MEMORY = 8_000;
@@ -178,6 +180,8 @@ export type ThreadInput = {
 	planMode?: boolean;
 	automationId?: string;
 	runOn?: RunOn;
+	/** Its channel, set before it claims a slot so the channel's limit counts it; checked by the caller. */
+	channelId?: string | null;
 };
 
 const NO_REPO = new Set(['none', 'no repository', 'chat']);
@@ -217,18 +221,28 @@ export async function startThread(spaceId: string, input: ThreadInput, { wait = 
 	if (!brief) throw new InvalidInputError('Say what the thread should do');
 	const projectId = await repoFor(space, input);
 	const title = input.title.trim();
-	const thread = await createSession({
-		id: input.id,
-		projectId,
-		title,
-		...(title ? {} : { titleFrom: brief }),
-		automationId: input.automationId,
-		spaceId,
-		brief,
-		model: input.model ?? space.threadModel ?? undefined,
-		reasoning: input.reasoning ?? (input.model ? undefined : (space.threadReasoning ?? undefined)),
-		planMode: input.planMode,
-		runOn: input.runOn,
+	// Made and placed between claims, so no claim sees it queued before it is in its channel.
+	const thread = await inClaimOrder(spaceId, async () => {
+		const made = await createSession({
+			id: input.id,
+			projectId,
+			title,
+			...(title ? {} : { titleFrom: brief }),
+			automationId: input.automationId,
+			spaceId,
+			brief,
+			model: input.model ?? space.threadModel ?? undefined,
+			reasoning: input.reasoning ?? (input.model ? undefined : (space.threadReasoning ?? undefined)),
+			planMode: input.planMode,
+			runOn: input.runOn,
+		});
+		if (input.channelId) {
+			// The thread exists either way: a failed placement leaves it Unassigned, never an invitation to start it again.
+			await writeHomes(spaceId, input.channelId, { threads: [made.id], todos: [] }).catch((error: unknown) =>
+				logProblem('warn', 'Thread started but could not be assigned to its channel', error, made.id),
+			);
+		}
+		return made;
 	});
 	await touchSpace(spaceId);
 	// Shown at once, even when it waits for a slot or cannot start yet.
@@ -258,6 +272,13 @@ const handing = new Map<string, Promise<void>>();
 
 type Claimed = { thread: Session; brief: string; turnedAway: () => void; handed: () => void };
 
+/** Runs `work` between a project's claims, in the order they were asked for. */
+function inClaimOrder<T>(spaceId: string, work: () => Promise<T>): Promise<T> {
+	const done = (draining.get(spaceId) ?? Promise.resolve()).then(work);
+	draining.set(spaceId, done.catch(() => undefined));
+	return done;
+}
+
 /** Passes claim one at a time per project, so two never fill the same slot; handing briefs over runs behind. */
 function drainPass(spaceId: string, finishing?: string): { claimed: Promise<void>; started: Promise<void> } {
 	const previous = draining.get(spaceId) ?? Promise.resolve();
@@ -275,22 +296,35 @@ export function drainQueue(spaceId: string, finishing?: string): Promise<void> {
 async function claim(spaceId: string, finishing?: string): Promise<Claimed[]> {
 	const space = await getSpace(spaceId);
 	if (!space || space.state !== 'active') return [];
-	const threads = await listThreads(spaceId);
+	const [threads, channels] = await Promise.all([listThreads(spaceId), readSpaceChannels(spaceId)]);
 	const now = Date.now();
-	const busy = threads.filter((thread) => {
+	const busyThreads = threads.filter((thread) => {
 		if (thread.id === finishing) return false;
 		if (thread.threadState === 'working') return true;
 		const at = launching.get(thread.id);
 		return at !== undefined && now - at < LAUNCH_MS;
-	}).length;
+	});
+	const busy = busyThreads.length;
+	// A channel's limit sits inside the project's: a queued thread whose channel is full waits, and the next one that fits starts.
+	const caps = new Map(channels.channels.flatMap((channel) => (channel.maxParallel ? [[channel.id, channel.maxParallel] as const] : [])));
+	const inChannel = new Map<string, number>();
+	const count = (threadId: string) => {
+		const home = channels.threads[threadId];
+		if (home) inChannel.set(home, (inChannel.get(home) ?? 0) + 1);
+	};
+	busyThreads.forEach((thread) => count(thread.id));
 	const queued = threads.filter((thread) => thread.brief && !thread.resolvedAt && !handing.has(thread.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	const claimed: Claimed[] = [];
 	for (const thread of queued) {
 		if (claimed.length >= space.maxParallel - busy) break;
+		const home = channels.threads[thread.id];
+		const cap = home ? caps.get(home) : undefined;
+		if (cap !== undefined && (inChannel.get(home!) ?? 0) >= cap) continue;
 		// The brief as it stands now, with any note that joined it since the list was read; gone if it was started meanwhile.
 		const brief = await takeBrief(thread.id);
 		if (brief === null) continue;
 		launching.set(thread.id, now);
+		count(thread.id);
 		// A launch that never reports back frees its slot when the window ends; nothing else would wake the queue then.
 		setTimeout(() => {
 			if (launching.get(thread.id) !== now) return;
@@ -453,13 +487,13 @@ export async function spaceUsage(id: string, now = new Date()): Promise<SpaceUsa
 	const fortnight = new Date(now);
 	fortnight.setUTCHours(0, 0, 0, 0);
 	fortnight.setUTCDate(fortnight.getUTCDate() - 13);
-	const [spend, threads] = await Promise.all([spaceSpend(id, month, fortnight < month ? fortnight : month), listThreads(id)]);
-	const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
+	const [spend, threads, channels] = await Promise.all([spaceSpend(id, month, fortnight < month ? fortnight : month), listThreads(id), readSpaceChannels(id)]);
+	const titles = new Map([...threads.map((thread) => [thread.id, thread.title] as const), ...channels.channels.map((channel) => [channel.id, `#${channel.name} coordinator`] as const)]);
 	const todayKey = startOfToday(now).toISOString().slice(0, 10);
 	return {
 		today: spend.daily.filter((day) => day.day >= todayKey).reduce((sum, day) => sum + day.cost, 0),
 		month: spend.byThread.reduce((sum, row) => sum + row.cost, 0),
-		byThread: spend.byThread.map((row) => ({ id: row.key, title: row.key === id ? 'Coordinator' : (titles.get(row.key) ?? 'Removed thread'), tokens: row.tokens, cost: row.cost })),
+		byThread: spend.byThread.map((row) => ({ id: row.key, title: row.key === id ? 'Coordinator' : (titles.get(row.key) ?? (isChannelId(row.key) ? 'Removed channel coordinator' : 'Removed thread')), tokens: row.tokens, cost: row.cost })),
 		byModel: spend.byModel,
 		daily: spend.daily,
 	};

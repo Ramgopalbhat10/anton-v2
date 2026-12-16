@@ -55,6 +55,9 @@ export function projectPrompt(project: ThreadProject | null, workspace: boolean,
 			: 'Read shared project files with read_project_file.',
 		project.instructions ? `\nProject instructions:\n${project.instructions}` : '',
 		project.memory ? `\nProject memory (verify against current state):\n${project.memory}` : '',
+		project.channel ? `\nThis thread is in the project's #${project.channel.name} channel.` : '',
+		project.channel?.instructions ? `\n#${project.channel.name} instructions:\n${project.channel.instructions}` : '',
+		project.channel?.memory ? `\n#${project.channel.name} memory (verify against current state):\n${project.channel.memory}` : '',
 	]
 		.filter(Boolean)
 		.join(' ');

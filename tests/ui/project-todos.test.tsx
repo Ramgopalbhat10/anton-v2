@@ -18,6 +18,8 @@ import { useSpaceTodos } from '@/lib/spaces';
 import { useTodoSaves } from '@/components/projects/todo-saves';
 import { session } from './render';
 import { todoStartMessage } from '../../src/core/space-todos';
+import { PROJECT_DEFAULTS } from '../../src/core/space-channels';
+import { handoffMessage } from '../../src/core/channel-handoff';
 import type { AppNotification } from '@/lib/api/notify';
 
 const api = vi.hoisted(() => ({
@@ -51,6 +53,8 @@ const api = vi.hoisted(() => ({
 	assignChannel: vi.fn(async (_spaceId: string, _channelId: string | null, _work: { threads: string[]; todos: string[] }): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	createChannel: vi.fn(async (_spaceId: string, _input: { name: string; groupId?: string | null }) => ({ channel: null as unknown as Channel, view: { groups: [], channels: [], threads: {}, todos: {} } as SpaceChannels })),
 	deleteChannel: vi.fn(async (_spaceId: string, _channelId: string): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
+	editChannel: vi.fn(async (_spaceId: string, _channelId: string, _change: Record<string, unknown>): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
+	startThread: vi.fn(async (_spaceId: string, input: { title?: string; brief: string; channelId?: string | null }) => session({ id: 'thread_suggested', spaceId: 'space_1', title: input.title ?? 'Suggested', threadState: 'working', working: true })),
 	attachToProject: vi.fn(async (_spaceId: string, file: File) => ({ name: file.name, path: file.name, kind: 'Text', size: file.size, text: 'hello', cut: null })),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -1201,7 +1205,7 @@ describe('workspace views', () => {
 });
 
 describe('channels', () => {
-	const channel = (id: string, name: string, groupId: string | null, position: number): Channel => ({ id, spaceId: 'space_1', groupId, name, description: '', position, archivedAt: null });
+	const channel = (id: string, name: string, groupId: string | null, position: number): Channel => ({ id, spaceId: 'space_1', groupId, name, description: '', position, archivedAt: null, ...PROJECT_DEFAULTS });
 	const organized = (homes: Partial<Pick<SpaceChannels, 'threads' | 'todos'>> = {}): SpaceChannels => ({
 		groups: [{ id: 'grp_e', spaceId: 'space_1', name: 'Engineering', position: 0 }],
 		channels: [channel('ch_b', 'billing', 'grp_e', 0), channel('ch_r', 'roadmap', null, 1)],
@@ -1291,6 +1295,78 @@ describe('channels', () => {
 		expect(api.editSpaceTodo).toHaveBeenCalledWith('space_1', 'todo_invoice1x', expect.objectContaining({ channelId: 'ch_r' }));
 		await waitFor(() => expect(within(table).queryByText('#roadmap')).toBeNull());
 		expect(api.assignChannel).not.toHaveBeenCalled();
+	});
+
+	it("shows the coordinator of the channel the Board is on, the project coordinator's handoffs in it, and its settings", async () => {
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		const { publish } = coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		expect(await screen.findByRole('heading', { name: 'billing coordinator' })).toBeTruthy();
+		expect(vi.mocked(createFlueClient).mock.calls.map(([options]) => (options as { url: string }).url)).toContain('/api/agents/coordinator/ch_b');
+		expect(vi.mocked(createFlueClient).mock.calls.map(([options]) => (options as { url: string }).url)).not.toContain('/api/agents/coordinator/space_1');
+		const handoff: FlueConversationMessage = {
+			id: 'handed',
+			role: 'user',
+			purpose: 'user',
+			display: 'visible',
+			submissionId: 'sub-1',
+			parts: [{ type: 'text', state: 'done', text: handoffMessage({ request: 'Add a coupon field to checkout', context: 'Plans are v2.' }) }],
+		};
+		await publish([handoff], [{ submissionId: 'sub-1', outcome: 'completed' }]);
+		expect(screen.getByText('Handed over from the project coordinator')).toBeTruthy();
+		expect(screen.getByText('Add a coupon field to checkout')).toBeTruthy();
+		expect(screen.getByText('Plans are v2.')).toBeTruthy();
+		expect(screen.queryByText(/<handoff/)).toBeNull();
+		expect(screen.getByRole('textbox', { name: "Tell #billing's coordinator what it needs" })).toBeTruthy();
+
+		api.editChannel.mockResolvedValueOnce(organized());
+		await userEvent.click(screen.getByRole('button', { name: '#billing coordinator settings' }));
+		const dialog = await screen.findByRole('dialog', { name: 'billing coordinator' });
+		await userEvent.type(within(dialog).getByRole('textbox', { name: /^Instructions/ }), 'Use Stripe test mode.');
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+		expect(api.editChannel).toHaveBeenCalledWith('space_1', 'ch_b', { instructions: 'Use Stripe test mode.', memory: '', coordinatorModel: null, coordinatorReasoning: null, autonomy: null, maxParallel: null });
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'billing coordinator' })).toBeNull());
+
+		// Any channel shows the project's coordinator again.
+		await pickChannel(/^Any channel/);
+		expect(await screen.findByRole('heading', { name: 'Coordinator' })).toBeTruthy();
+		expect(vi.mocked(createFlueClient).mock.calls.map(([options]) => (options as { url: string }).url)).toContain('/api/agents/coordinator/space_1');
+	});
+
+	it("starts a thread a channel's coordinator suggested in that channel", async () => {
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		const { publish } = coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		expect(await screen.findByRole('heading', { name: 'billing coordinator' })).toBeTruthy();
+		const ask: FlueConversationMessage = { id: 'ask', role: 'user', purpose: 'user', display: 'visible', submissionId: 'sub-s', parts: [{ type: 'text', state: 'done', text: 'Add a coupon field' }] };
+		const reply: FlueConversationMessage = {
+			id: 'suggest',
+			role: 'assistant',
+			purpose: 'assistant',
+			display: 'visible',
+			submissionId: 'sub-s',
+			parts: [{ type: 'dynamic-tool', toolName: 'suggest_threads', toolCallId: 'suggest', state: 'output-available', input: { threads: [{ title: 'Coupon field', brief: 'Add a coupon field' }] }, output: 'Shown' }],
+		};
+		await publish([ask, reply], [{ submissionId: 'sub-s', outcome: 'completed' }]);
+		const suggested = within(await screen.findByRole('region', { name: 'Suggested threads' }));
+		await userEvent.click(suggested.getAllByRole('button', { name: /^Start/ })[0]!);
+		await waitFor(() => expect(api.startThread).toHaveBeenCalledWith('space_1', expect.objectContaining({ title: 'Coupon field', channelId: 'ch_b' })));
+	});
+
+	it("hands a to-do to its channel's coordinator and opens that channel to show it land", async () => {
+		api.spaceTodos.mockResolvedValue({ todos: [makeTodo({ id: 'todo_plan', title: 'Draft the Q3 plan', description: '' })] });
+		api.spaceChannels.mockResolvedValue(organized({ todos: { todo_plan: 'ch_r' } }));
+		api.startSpaceTodo.mockResolvedValueOnce({ todo: makeTodo({ id: 'todo_plan', title: 'Draft the Q3 plan', status: 'in_progress', assignee: 'coordinator' }), submissionId: 'sub-r', coordinatorId: 'ch_r' } as never);
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1');
+		expect(await screen.findByRole('heading', { name: 'Coordinator' })).toBeTruthy();
+		await userEvent.click(await screen.findByRole('button', { name: 'Actions for Draft the Q3 plan' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Hand to the coordinator' }));
+		expect(api.startSpaceTodo).toHaveBeenCalledWith('space_1', 'todo_plan', 'coordinator');
+		expect(await screen.findByRole('heading', { name: 'roadmap coordinator' })).toBeTruthy();
+		expect(JSON.parse(localStorage.getItem('anton.project-channel.space_1')!)).toEqual({ version: 1, channel: 'ch_r' });
 	});
 
 	it('offers channels on an empty project too', async () => {

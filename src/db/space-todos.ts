@@ -227,10 +227,21 @@ export async function revokeHandoffGrantsByIds(grantIds: string[]): Promise<void
 }
 
 /** Revokes grants already claimed by earlier replies in this project without touching pending handoffs not yet delivered. */
-export async function revokeSpaceClaimedHandoffGrants(spaceId: string): Promise<void> {
+/**
+ * Only the grants one coordinator could hold: a channel's, for its channel's to-dos; the project's, for the rest (a to-do
+ * in no channel, or in an archived one). Coordinators of one project run at once, so one never revokes another's.
+ */
+export async function revokeSpaceClaimedHandoffGrants(spaceId: string, channelId: string | null = null): Promise<void> {
 	const db = await appDb();
+	const scope = channelId
+		? { sql: 'todo_id IN (SELECT todo_id FROM space_todo_channels WHERE channel_id = ? AND space_id = ?)', args: [channelId, spaceId] }
+		: {
+				sql: `todo_id NOT IN (SELECT h.todo_id FROM space_todo_channels h INNER JOIN space_channels c ON c.id = h.channel_id AND c.space_id = h.space_id
+					WHERE h.space_id = ? AND c.archived_at IS NULL)`,
+				args: [spaceId],
+			};
 	await db.execute({
-		sql: 'UPDATE space_todo_handoffs SET revoked_at = ? WHERE space_id = ? AND claimed_at IS NOT NULL AND revoked_at IS NULL',
-		args: [new Date().toISOString(), spaceId],
+		sql: `UPDATE space_todo_handoffs SET revoked_at = ? WHERE space_id = ? AND claimed_at IS NOT NULL AND revoked_at IS NULL AND ${scope.sql}`,
+		args: [new Date().toISOString(), spaceId, ...scope.args],
 	});
 }

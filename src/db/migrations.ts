@@ -287,6 +287,15 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS space_todo_channels_channel ON space_todo_channels (channel_id)`,
 		`CREATE INDEX IF NOT EXISTS space_todo_channels_space ON space_todo_channels (space_id)`,
 	],
+	// 66: each channel's own coordinator settings; null follows the project.
+	[
+		`ALTER TABLE space_channels ADD COLUMN instructions TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE space_channels ADD COLUMN memory TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE space_channels ADD COLUMN coordinator_model TEXT`,
+		`ALTER TABLE space_channels ADD COLUMN coordinator_reasoning TEXT`,
+		`ALTER TABLE space_channels ADD COLUMN autonomy TEXT`,
+		`ALTER TABLE space_channels ADD COLUMN max_parallel INTEGER`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

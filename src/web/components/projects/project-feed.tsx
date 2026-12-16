@@ -2,8 +2,8 @@ import { unrouted } from '../../../core/model-route';
 import { type FlueConversationMessage, type FlueConversationPart, type UseFlueAgentResult } from '@flue/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, Bookmark, Check, ChevronRight, CircleAlert, FolderGit2, ListPlus, ListTodo, Plus, Send, Square, Waypoints } from '@/lib/icons';
-import { Fragment, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Bookmark, Check, ChevronRight, CircleAlert, CornerDownRight, FolderGit2, ListPlus, ListTodo, Plus, Send, Square, Waypoints } from '@/lib/icons';
+import { createContext, Fragment, memo, type ReactNode, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachButton, AttachmentTray, SentAttachments, useAttachments } from '@/components/composer/attachments';
 import { besidePictures, SentImages, sentPictures } from '@/components/thread/sent-images';
@@ -38,6 +38,7 @@ import { useThreadFileResolver } from '@/lib/thread-outputs';
 import { openViewer, sameItem, type ViewerItem } from '@/lib/viewer';
 import { linkTargets } from '../../../core/outputs';
 import { parseReports, type Report, threadsLoaded } from '@/lib/spaces';
+import { type ChannelHandoff, parseHandoff } from '../../../core/channel-handoff';
 import { draftSession, madeAlready, newTaskId, rememberOpeningThread, startInBackground, titleFrom } from '@/lib/starting';
 import { cn } from '@/lib/utils';
 import { useFollowLatest } from '@/lib/use-follow-latest';
@@ -420,17 +421,22 @@ function NoteRow({ icon, failed, text, thread, children }: { icon: typeof Send; 
 
 type Suggestion = { title: string; brief: string; repo?: string };
 
+/** The channel whose coordinator the feed shows, for what its replies start there. */
+const ShownChannel = createContext<FeedChannel>(null);
+
 function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: Suggestion[] }) {
 	const queryClient = useQueryClient();
 	const [started, setStarted] = useState<Record<number, string>>({});
 	const openThread = useOpenThread();
+	// A channel's coordinator suggests work for its channel, so it starts there.
+	const channel = useContext(ShownChannel);
 	const { data } = useQuery({ queryKey: ['sessions'], queryFn: api.sessions });
 	const start = useMutation({
 		mutationFn: async (indexes: number[]) => {
 			await Promise.all(
 				indexes.map(async (index) => {
 					const suggestion = suggestions[index];
-					const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo });
+					const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo, ...(channel && !channel.archived ? { channelId: channel.id } : {}) });
 					rememberOpeningThread(queryClient, thread);
 					setStarted((current) => ({ ...current, [index]: thread.id }));
 				}),
@@ -738,6 +744,8 @@ const UserEntry = memo(
 	function UserEntry({ message, threads, composer, answered }: { message: FlueConversationMessage; threads: Session[]; composer: string; answered?: boolean }) {
 		const text = textOf(message);
 		const reports = useMemo(() => parseReports(text), [text]);
+		const handoff = useMemo(() => (reports ? null : parseHandoff(splitAttachments(text).text)), [reports, text]);
+		if (handoff) return <HandoffNote handoff={handoff} />;
 		if (!reports) return <Bubble message={message} composer={composer} />;
 		const started = reports.filter((report) => report.started);
 		const changed = reports.filter((report) => !report.started);
@@ -751,18 +759,34 @@ const UserEntry = memo(
 	(prev, next) => prev.message.parts === next.message.parts && prev.threads === next.threads && prev.composer === next.composer && prev.answered === next.answered,
 );
 
+/** Work the project's coordinator passed to this channel, in the user's words. */
+function HandoffNote({ handoff }: { handoff: ChannelHandoff }) {
+	return (
+		<div className="flex flex-col gap-1.5">
+			<ActionRow icon={CornerDownRight}>Handed over from the project coordinator</ActionRow>
+			<div className="ml-1 border-l-2 border-(--line-strong) pl-3 text-body-lg leading-[21px] break-words whitespace-pre-wrap text-(--text)">{handoff.request}</div>
+			{handoff.context ? <p className="m-0 ml-1 pl-3.5 text-small break-words whitespace-pre-wrap text-(--text-3)">{handoff.context}</p> : null}
+		</div>
+	);
+}
+
+/** The channel whose coordinator a feed shows; none for the project's. */
+export type FeedChannel = { id: string; name: string; archived: boolean } | null;
+
 const STARTERS = ['What is running right now?', 'Split this into threads: ', 'Which pull requests are ready for review?'];
 
-function Welcome({ space, onPick }: { space: Space; onPick: (text: string) => void }) {
+function Welcome({ space, channel, onPick }: { space: Space; channel: FeedChannel; onPick: (text: string) => void }) {
 	return (
 		<div className="mt-[6vh] flex flex-col items-center gap-6 text-center">
 			<div className="w-full">
 				<ProjectRoute space={space} />
 			</div>
 			<div className="flex max-w-[52ch] flex-col items-center gap-1.5">
-				<h1 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em]">{space.name}</h1>
+				<h1 className="m-0 text-h2 leading-[26px] font-semibold tracking-[-0.015em]">{channel ? `#${channel.name}` : space.name}</h1>
 				<p className="m-0 text-body leading-[19px] text-pretty text-(--text-3)">
-					{space.goal || 'Describe the work. The coordinator splits it into threads that run in parallel, each on its own branch and sandbox, and reports back here.'}
+					{channel
+						? `This channel has a coordinator of its own. It starts #${channel.name}'s threads, follows them and reports here, on this channel's settings.`
+						: space.goal || 'Describe the work. The coordinator splits it into threads that run in parallel, each on its own branch and sandbox, and reports back here.'}
 				</p>
 			</div>
 			<div className="flex flex-wrap justify-center gap-1.5">
@@ -905,8 +929,10 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	onDraft,
 	onNewThread,
 	onPending,
+	channel,
 }: {
 	space: Space;
+	channel: FeedChannel;
 	busy: boolean;
 	send: UseFlueAgentResult['sendMessage'];
 	draft: string;
@@ -1043,7 +1069,15 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 					value={draft}
 					onChange={(text) => { draftRef.current = text; onDraft(text); }}
 					onPaste={attachments.onPaste}
-					placeholder={busy ? 'Add to what the coordinator is doing' : `Tell the coordinator what ${space.name} needs`}
+					placeholder={
+						channel?.archived
+							? `#${channel.name} is archived; restore it to message its coordinator`
+							: busy
+								? 'Add to what the coordinator is doing'
+								: channel
+									? `Tell #${channel.name}'s coordinator what it needs`
+									: `Tell the coordinator what ${space.name} needs`
+					}
 				/>
 				{blocked || notice || attachments.limitError ? (
 					<div role={notice ? 'alert' : undefined} className="text-small text-(--bad)">{[blocked ?? notice, attachments.limitError].filter(Boolean).join(' ')}</div>
@@ -1064,7 +1098,7 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 							</>
 						) : null}
 					</div>
-					{busy ? <IconBtn icon={Square} variant="secondary" label="Stop the coordinator" onClick={() => void api.stopCoordinator(space.id)} /> : null}
+					{busy ? <IconBtn icon={Square} variant="secondary" label="Stop the coordinator" onClick={() => void api.stopCoordinator(channel?.id ?? space.id)} /> : null}
 					<IconBtn type="submit" icon={ArrowUp} variant="inverse" label="Send message" disabled={!ready} />
 				</div>
 			</div>
@@ -1097,9 +1131,11 @@ export function ProjectFeed({
 	handoffs = NO_HANDOFFS,
 	canRetryHandoff,
 	onRetryHandoff,
+	channel = null,
 }: {
 	space: Space;
 	agent: WindowedAgent;
+	channel?: FeedChannel;
 	threads: Session[];
 	/** The new thread's form shows at the end of the conversation, in view. */
 	starting?: boolean;
@@ -1159,10 +1195,11 @@ export function ProjectFeed({
 		if (starting || sendingTodo) follow();
 	}, [starting, sendingTodo, follow]);
 	return (
+		<ShownChannel.Provider value={channel}>
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-2">
 				<div className="mx-auto flex max-w-[720px] flex-col gap-5">
-					{messages.length === 0 && !busy && !pending && handoffs.length === 0 && agent.historyReady ? <Welcome space={space} onPick={setDraft} /> : null}
+					{messages.length === 0 && !busy && !pending && handoffs.length === 0 && agent.historyReady ? <Welcome space={space} channel={channel} onPick={setDraft} /> : null}
 					<OlderTurnsRow older={agent.older} scroller={scroller} following={following} first={messages[0]?.id ?? null} />
 					{messages.map((message) => {
 						if (joined.moved.has(message.id)) return null;
@@ -1217,7 +1254,8 @@ export function ProjectFeed({
 				</div>
 				<JumpToLatest show={!following} live={busy || Boolean(sendingTodo) || Boolean(pending)} onJump={follow} />
 			</div>
-			<CoordinatorComposer space={space} busy={busy} send={send} draft={draft} onDraft={setDraft} onNewThread={newThread} onPending={showPending} />
+			<CoordinatorComposer space={space} channel={channel} busy={busy} send={send} draft={draft} onDraft={setDraft} onNewThread={newThread} onPending={showPending} />
 		</div>
+		</ShownChannel.Provider>
 	);
 }

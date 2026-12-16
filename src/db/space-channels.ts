@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { InStatement } from '@libsql/client';
 import { ConflictError } from '../core/errors.ts';
 import { announce } from '../core/changes.ts';
-import type { Channel, ChannelGroup, SpaceChannels } from '../core/space-channels.ts';
+import type { Reasoning } from '../core/ports.ts';
+import type { Channel, ChannelGroup, ChannelSettings, SpaceChannels } from '../core/space-channels.ts';
 import { appDb } from './client.ts';
 
 type Row = Record<string, unknown>;
@@ -17,7 +18,22 @@ const toChannel = (row: Row): Channel => ({
 	description: String(row.description ?? ''),
 	position: Number(row.position),
 	archivedAt: row.archived_at == null ? null : String(row.archived_at),
+	instructions: String(row.instructions ?? ''),
+	memory: String(row.memory ?? ''),
+	coordinatorModel: row.coordinator_model == null ? null : String(row.coordinator_model),
+	coordinatorReasoning: row.coordinator_reasoning == null ? null : (String(row.coordinator_reasoning) as Reasoning),
+	autonomy: row.autonomy === 'start' || row.autonomy === 'propose' ? row.autonomy : null,
+	maxParallel: row.max_parallel == null ? null : Number(row.max_parallel),
 });
+
+const SETTING_COLUMNS = {
+	instructions: 'instructions',
+	memory: 'memory',
+	coordinatorModel: 'coordinator_model',
+	coordinatorReasoning: 'coordinator_reasoning',
+	autonomy: 'autonomy',
+	maxParallel: 'max_parallel',
+} as const satisfies Record<keyof ChannelSettings, string>;
 
 const changed = (spaceId: string) => announce({ kind: 'space', id: spaceId, what: 'channels' });
 
@@ -99,9 +115,13 @@ function channelWriteError(error: unknown, name: string): never {
 	throw error;
 }
 
-export async function updateChannelFields(channel: Channel, fields: { name?: string; description?: string; archivedAt?: string | null }): Promise<void> {
+export async function updateChannelFields(channel: Channel, fields: { name?: string; description?: string; archivedAt?: string | null } & Partial<ChannelSettings>): Promise<void> {
 	const sets: string[] = [];
-	const args: Array<string | null> = [];
+	const args: Array<string | number | null> = [];
+	for (const [key, column] of Object.entries(SETTING_COLUMNS)) {
+		const value = fields[key as keyof ChannelSettings];
+		if (value !== undefined) (sets.push(`${column} = ?`), args.push(value));
+	}
 	if (fields.name !== undefined) {
 		sets.push('name = ?', 'name_key = ?');
 		args.push(fields.name, fields.name.toLowerCase());
@@ -189,6 +209,37 @@ export async function writeHomes(spaceId: string, channelId: string | null, work
 		'write',
 	).catch(homeWriteError);
 	if (!quiet) changed(spaceId);
+}
+
+export async function appendChannelMemory(channel: Channel, line: string, maxLength: number): Promise<boolean> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `UPDATE space_channels SET memory = CASE WHEN memory = '' THEN ? ELSE memory || char(10) || ? END
+			WHERE id = ? AND length(memory) + length(?) + 1 <= ?`,
+		args: [line, line, channel.id, line, maxLength],
+	});
+	if (result.rowsAffected === 1) changed(channel.spaceId);
+	return result.rowsAffected === 1;
+}
+
+/** The channel a thread lives in, while both are still in the same project. */
+export async function threadChannel(sessionId: string): Promise<Channel | null> {
+	const db = await appDb();
+	const row = (
+		await db.execute({
+			sql: `SELECT c.* FROM space_thread_channels h
+				INNER JOIN sessions s ON s.id = h.session_id AND s.space_id = h.space_id
+				INNER JOIN space_channels c ON c.id = h.channel_id AND c.space_id = h.space_id
+				WHERE h.session_id = ?`,
+			args: [sessionId],
+		})
+	).rows[0] as Row | undefined;
+	return row ? toChannel(row) : null;
+}
+
+export async function listAllChannels(): Promise<Channel[]> {
+	const db = await appDb();
+	return ((await db.execute('SELECT * FROM space_channels')).rows as Row[]).map(toChannel);
 }
 
 export async function todoHome(todoId: string): Promise<string | null> {

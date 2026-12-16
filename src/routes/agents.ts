@@ -7,7 +7,6 @@ import { Coordinator } from '../agents/coordinator.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../core/errors.ts';
 import { purgeIncognito } from '../db/adapter.ts';
 import { getSessionRecord } from '../db/sessions.ts';
-import { getSpace } from '../db/spaces.ts';
 import { isIncognitoId } from '../core/incognito.ts';
 import { mobileApi } from './mobile.ts';
 import { noteSending, noteStopped, setAgentAbort, untilIdle } from '../services/tasks/activity.ts';
@@ -16,7 +15,8 @@ import { primeIncognitoModel, forgetModelChoice } from '../services/tasks/sessio
 import { isRestoring } from '../services/git/restore.ts';
 import { primeAgent, primeIncognito, releaseIncognito } from '../services/tasks/agent-runner.ts';
 import { resetFollowUps } from '../services/git/follow-ups.ts';
-import { primeCoordinator } from '../services/projects/coordinator.ts';
+import { coordinatorScope, primeCoordinator } from '../services/projects/coordinator.ts';
+import { isChannelId } from '../core/space-channels.ts';
 import { incognitoAttachment } from '../services/artifacts/attachments.ts';
 import { assertWithinBudget } from '../services/models/budget.ts';
 import { REASONING, ROUTE, body } from './shared.ts';
@@ -117,9 +117,12 @@ app.post('/api/agents/incognito/:id/abort', async (c, next) => {
 app.route('/api/agents/incognito', agents as never);
 const coordinators = createAgentRouter(Coordinator);
 app.route('/api/mobile', mobileApi(agents as never, coordinators as never));
+// A project's id is its coordinator; a channel's id is that channel's, which takes no messages once the channel is archived.
 app.post('/api/agents/coordinator/:id', async (c, next) => {
 	const id = c.req.param('id');
-	if (!(await getSpace(id))) throw new NotFoundError('Project not found');
+	const scope = await coordinatorScope(id);
+	if (!scope) throw new NotFoundError(isChannelId(id) ? 'Channel not found' : 'Project not found');
+	if (scope.channel?.archivedAt) throw new ConflictError(`#${scope.channel.name} is archived; restore it to message its coordinator`);
 	await assertWithinBudget(id);
 	await primeCoordinator(id);
 	await next();
@@ -127,7 +130,7 @@ app.post('/api/agents/coordinator/:id', async (c, next) => {
 app.route('/api/agents/coordinator', coordinators as never);
 setAgentAbort(async (id) => {
 	const path = `/${encodeURIComponent(id)}/abort`;
-	const routers = id.startsWith('space_') ? [coordinators] : [agents, reviewers];
+	const routers = id.startsWith('space_') || isChannelId(id) ? [coordinators] : [agents, reviewers];
 	await Promise.all(routers.map((router) => router.request(path, { method: 'POST' })));
 });
 

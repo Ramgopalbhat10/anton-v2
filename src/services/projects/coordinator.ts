@@ -3,7 +3,9 @@ import { config } from '../../config.ts';
 import type { Session } from '../../core/types.ts';
 import { THREAD_STATE_LABELS } from '../../core/thread-state.ts';
 import { getProject } from '../../db/projects.ts';
-import { getSpace, listSpaces } from '../../db/spaces.ts';
+import { getSpace, listSpaces, type Space } from '../../db/spaces.ts';
+import { getChannel, listAllChannels, readSpaceChannels } from '../../db/space-channels.ts';
+import { type Channel, isChannelId, type SpaceChannels } from '../../core/space-channels.ts';
 import { listSpaceTodos } from '../../db/space-todos.ts';
 import { shortTodoId, type SpaceTodo } from '../../core/space-todos.ts';
 import { generalSettings } from '../models/general.ts';
@@ -13,14 +15,32 @@ import { agentNow } from '../tasks/agent-now.ts';
 import { deletedThreads } from './deleted-threads.ts';
 import { minutes, runReport, subagentRuns } from '../tasks/subagent-runs.ts';
 
-/** The coordinator never reads a thread's transcript: a fresh state block each message lets its own conversation compact freely. */
-export type CoordinatorBrief = ModelChoice & { name: string; state: string; propose: boolean };
+/**
+ * The coordinator never reads a thread's transcript: a fresh state block each message lets its own conversation compact freely.
+ * `spaceId` is the project its tools act on; `channelId` is set for a channel's coordinator, whose instance id is the channel's.
+ */
+export type CoordinatorBrief = ModelChoice & { name: string; state: string; propose: boolean; spaceId: string; channelId: string | null; channelName: string | null };
 
 const briefs = new Map<string, CoordinatorBrief>();
 
 /** The coordinator renders synchronously, so it reads its project from here; filled before every message. */
-export function coordinatorBrief(spaceId: string): CoordinatorBrief {
-	return briefs.get(spaceId) ?? { model: config.model, reasoning: 'low', name: 'this project', state: '', propose: false };
+export function coordinatorBrief(id: string): CoordinatorBrief {
+	return briefs.get(id) ?? { model: config.model, reasoning: 'low', name: 'this project', state: '', propose: false, spaceId: id, channelId: null, channelName: null };
+}
+
+/** What a coordinator's instance id names: its project, and the channel when it is a channel's. */
+export async function coordinatorScope(id: string): Promise<{ space: Space; channel: Channel | null } | null> {
+	const channel = isChannelId(id) ? await getChannel(id) : null;
+	if (isChannelId(id) && !channel) return null;
+	const space = await getSpace(channel ? channel.spaceId : id);
+	return space ? { space, channel } : null;
+}
+
+/** Who answers for a thread: its channel's coordinator, or the project's when it has none or that channel is archived. */
+export function coordinatorFor(spaceId: string, view: SpaceChannels, threadId: string): string {
+	const home = view.threads[threadId];
+	const channel = home ? view.channels.find((item) => item.id === home) : undefined;
+	return channel && !channel.archivedAt ? channel.id : spaceId;
 }
 
 const clip = (text: string, length: number) => {
@@ -30,8 +50,8 @@ const clip = (text: string, length: number) => {
 
 const prNumber = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
 
-export function threadLine(thread: Session): string {
-	const parts = [`[${thread.id.slice(0, 8)}] "${thread.title}"`, thread.repo || 'no repository', ...(thread.runOn === 'host' ? ['This server'] : []), THREAD_STATE_LABELS[thread.threadState ?? 'idle']];
+export function threadLine(thread: Session, channel?: string): string {
+	const parts = [`[${thread.id.slice(0, 8)}] "${thread.title}"`, ...(channel ? [`#${channel}`] : []), thread.repo || 'no repository', ...(thread.runOn === 'host' ? ['This server'] : []), THREAD_STATE_LABELS[thread.threadState ?? 'idle']];
 	if (thread.prUrl) {
 		const pr = thread.pullRequest;
 		parts.push(`PR #${prNumber(thread.prUrl) ?? '?'}${pr ? ` ${pr.state}${pr.checks ? `, checks ${pr.checks}` : ''}${pr.approved ? ', approved' : ''}` : ''}`);
@@ -70,36 +90,67 @@ const taggedLine = (todo: SpaceTodo, repoNames: Map<string, string>) => {
 	return names.length ? ` · repositories: ${names.join(', ')}` : '';
 };
 
-export async function stateBlock(spaceId: string): Promise<string> {
+const counts = (threads: Session[]) => {
+	const open = threads.filter((thread) => thread.threadState !== 'resolved');
+	return { open, working: open.filter((thread) => thread.threadState === 'working').length, queued: open.filter((thread) => thread.threadState === 'queued').length };
+};
+
+/** The project as its coordinator sees it, or with `channelId` as that channel's coordinator does: its own work, and the rest in a line each. */
+export async function stateBlock(spaceId: string, channelId: string | null = null): Promise<string> {
 	const space = await getSpace(spaceId);
 	if (!space) return '';
-	const [threads, repos, deleted, todos] = await Promise.all([
+	const [allThreads, repos, deleted, allTodos, view] = await Promise.all([
 		listThreads(spaceId),
 		Promise.all(space.repoIds.map((id) => getProject(id))),
-		deletedThreads(spaceId),
+		channelId ? Promise.resolve([]) : deletedThreads(spaceId),
 		listSpaceTodos(spaceId),
+		readSpaceChannels(spaceId),
 	]);
+	const channel = channelId ? view.channels.find((item) => item.id === channelId) : undefined;
+	if (channelId && !channel) return '';
+	const names = new Map(view.channels.map((item) => [item.id, item.name]));
+	const inScope = (home: string | undefined) => !channel || home === channel.id;
+	const threads = allThreads.filter((thread) => inScope(view.threads[thread.id]));
+	const todos = allTodos.filter((todo) => inScope(view.todos[todo.id]));
 	const pending = todos.filter((todo) => todo.status !== 'done');
 	const repoNames = new Map(repos.flatMap((repo) => (repo ? [[repo.id, repo.repoFullName] as const] : [])));
-	const open = threads.filter((thread) => thread.threadState !== 'resolved');
+	const project = counts(allThreads);
+	const { open } = counts(threads);
 	const resolved = threads.filter((thread) => thread.threadState === 'resolved').slice(0, RESOLVED_SHOWN);
-	const working = open.filter((thread) => thread.threadState === 'working').length;
-	const queued = open.filter((thread) => thread.threadState === 'queued').length;
+	const line = (thread: Session) => threadLine(thread, channel ? undefined : names.get(view.threads[thread.id] ?? ''));
+	const here = channel ? counts(threads) : null;
+	const others = view.channels.filter((item) => item.id !== channel?.id);
+	const channelLines = others.map((item) => {
+		const working = counts(allThreads.filter((thread) => view.threads[thread.id] === item.id)).open.length;
+		return `- ${channel ? '' : `[${item.id}] `}#${item.name}${item.archivedAt ? ' (archived: takes no new work)' : ''}${item.description ? ` · ${clip(item.description, 160)}` : ''} · ${working} open thread${working === 1 ? '' : 's'}`;
+	});
 	const lines = [
 		`Project: ${space.name}${space.state !== 'active' ? ` (${space.state}: no thread starts until it is active again)` : ''}`,
+		channel ? `Channel: #${channel.name}, whose coordinator you are${channel.description ? `. ${channel.description}` : ''}` : '',
 		space.goal ? `Goal: ${space.goal}` : '',
 		`Repositories: ${repos.flatMap((repo) => (repo ? [repo.repoFullName] : [])).join(', ') || 'none, so threads start as chats with no repository (add_repo adds one Anton knows)'}`,
-		`Parallel limit: ${space.maxParallel} threads working at once; now ${working} working, ${queued} queued.`,
+		`Parallel limit: ${space.maxParallel} threads working at once across the project; now ${project.working} working, ${project.queued} queued.`,
+		channel && here ? `This channel: ${channel.maxParallel ? `at most ${channel.maxParallel} working at once` : 'no limit of its own'}; now ${here.working} working, ${here.queued} queued.` : '',
 		space.instructions ? `\nProject instructions from the user:\n${space.instructions}` : '',
+		channel?.instructions ? `\nChannel instructions from the user (they add to the project's):\n${channel.instructions}` : '',
 		space.memory ? `\nProject memory (notes saved earlier; they may be out of date):\n${space.memory}` : '',
+		channel?.memory ? `\nChannel memory (notes saved earlier; they may be out of date):\n${channel.memory}` : '',
 		...(pending.length ? [`\nTo-dos not done (${pending.length}):`, ...pending.map((todo) => todoLine(todo, repoNames))] : []),
-		`\nThreads, newest first (${open.length} open):`,
-		...(open.length ? open.map(threadLine) : ['- none yet']),
-		...(resolved.length ? [`Recently resolved:`, ...resolved.map(threadLine)] : []),
+		`\nThreads${channel ? ' in this channel' : ''}, newest first (${open.length} open):`,
+		...(open.length ? open.map(line) : ['- none yet']),
+		...(resolved.length ? [`Recently resolved:`, ...resolved.map(line)] : []),
 		...(deleted.length
 			? [
 					`Deleted by the user (gone: they take no messages; a follow-up to one goes to a new thread whose brief carries what it found, and its saved files are in the Library under From threads/<its title>/):`,
 					...deleted.map((thread) => `- [${thread.id.slice(0, 8)}] "${thread.title}" · deleted ${thread.at.slice(0, 10)}${thread.lastReply ? ` · last said: "${clip(thread.lastReply, 200)}"` : ''}`),
+				]
+			: []),
+		...(channelLines.length
+			? [
+					channel
+						? `\nThe project's other channels (each has its own coordinator; work for one belongs there, and the user can ask in it):`
+						: `\nChannels (each has its own coordinator, which hears from its threads; hand work to one with hand_to_channel):`,
+					...channelLines,
 				]
 			: []),
 	];
@@ -110,17 +161,29 @@ export async function coordinatorModel(space: { coordinatorModel: string | null 
 	return space.coordinatorModel ?? (await generalSettings()).model ?? config.model;
 }
 
-export async function primeCoordinator(spaceId: string): Promise<void> {
-	const space = await getSpace(spaceId);
-	if (!space) return;
-	const model = await coordinatorModel(space);
+/** `id` is a project's id, or a channel's for that channel's coordinator, whose unset settings follow the project. */
+export async function primeCoordinator(id: string): Promise<void> {
+	const scope = await coordinatorScope(id);
+	if (!scope) return;
+	const { space, channel } = scope;
+	const model = channel?.coordinatorModel ?? (await coordinatorModel(space));
 	const info = await findModel(model).catch(() => undefined);
-	// A coordinator only routes and answers, so it runs at low reasoning unless the project says otherwise.
-	const reasoning = reasoningFor(info, space.coordinatorReasoning ?? (info?.reasoning.includes('low') ? 'low' : null));
-	registerRoutedModels(`coordinator:${spaceId}`, [model]);
-	briefs.set(spaceId, { model, reasoning, name: space.name, state: await stateBlock(spaceId), propose: space.autonomy === 'propose' });
+	// A coordinator only routes and answers, so it runs at low reasoning unless the project or channel says otherwise.
+	const reasoning = reasoningFor(info, channel?.coordinatorReasoning ?? space.coordinatorReasoning ?? (info?.reasoning.includes('low') ? 'low' : null));
+	registerRoutedModels(`coordinator:${id}`, [model]);
+	briefs.set(id, {
+		model,
+		reasoning,
+		name: space.name,
+		state: await stateBlock(space.id, channel?.id ?? null),
+		propose: (channel?.autonomy ?? space.autonomy) === 'propose',
+		spaceId: space.id,
+		channelId: channel?.id ?? null,
+		channelName: channel?.name ?? null,
+	});
 }
 
 export async function primeAllCoordinators(): Promise<void> {
 	for (const space of await listSpaces()) await primeCoordinator(space.id).catch(() => undefined);
+	for (const channel of await listAllChannels()) await primeCoordinator(channel.id).catch(() => undefined);
 }
