@@ -1357,6 +1357,26 @@ describe('channels', () => {
 		expect((await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" })).textContent).toBe('Compare receipts');
 	});
 
+	it('offers group and channel management from the visible sidebar plus without hover', async () => {
+		const matchMedia = window.matchMedia.bind(window);
+		const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => matchMedia(query === '(hover: none)' ? 'all' : query));
+		try {
+			renderWithRouter(() => <ProjectSidebarBody spaceId="space_1" onNavigate={() => {}} />, '/projects/space_1?view=channels');
+			const sidebar = within(await screen.findByRole('navigation', { name: 'Project channels' }));
+			await sidebar.findByRole('link', { name: /billing/ });
+			expect(sidebar.queryByRole('button', { name: /Rename|Add group/ })).toBeNull();
+			await userEvent.click(sidebar.getByRole('button', { name: 'Manage channels' }));
+			const dialog = within(await screen.findByRole('dialog', { name: 'Channels' }));
+			expect(dialog.getByRole('button', { name: 'Add group' })).toBeTruthy();
+			expect(dialog.getByRole('button', { name: 'Rename Engineering' })).toBeTruthy();
+			await userEvent.click(dialog.getByRole('button', { name: 'Actions for #billing' }));
+			await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+			expect(dialog.getByRole('textbox', { name: 'Rename #billing' })).toBeTruthy();
+		} finally {
+			media.mockRestore();
+		}
+	});
+
 	it('adds a group and its first channel directly in the sidebar', async () => {
 		const view = organized();
 		api.spaceChannels.mockResolvedValue({ ...view, groups: [], channels: [] });

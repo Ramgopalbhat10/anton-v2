@@ -190,7 +190,7 @@ function ChannelNameForm({ change, label, initialName = '', save, onSaved }: Nam
 }
 
 const CHANNEL_ACTION = 'size-6 max-md:size-9 hover:text-(--text) data-[state=open]:text-(--text) focus-visible:shadow-(--focus-inset)';
-const REVEAL_ACTION = 'opacity-0 transition-opacity duration-(--t-fast) group-hover/channel:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100';
+const REVEAL_ACTION = 'pointer-events-none opacity-0 transition-opacity duration-(--t-fast) group-hover/channel:pointer-events-auto group-hover/channel:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100';
 
 function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconComponent }) {
 	const [open, setOpen] = useState(false);
@@ -242,6 +242,7 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 	onNavigate: () => void;
 }) {
 	const { data } = useNotifications();
+	const noHover = window.matchMedia?.('(hover: none)').matches;
 	const [managing, setManaging] = useState(false);
 	const [folded, setFolded] = useState<string[]>([]);
 	const unread = new Set(data?.notifications.filter((row) => row.spaceId === spaceId && !row.read).map((row) => row.sessionId));
@@ -279,7 +280,7 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 					{signal?.waiting ? <span className="in-num rounded-full bg-(--warn-soft) px-1.5 text-micro text-(--warn)">{signal.waiting}<span className="sr-only"> waiting on you</span></span> : null}
 					{signal?.unread ? <span role="img" aria-label="Unread notifications" className="mr-1 size-1.5 rounded-full bg-(--accent-text)" /> : null}
 				</Link>
-				{id !== UNASSIGNED ? (
+				{!noHover && id !== UNASSIGNED ? (
 					<ChannelNameAction spaceId={spaceId} icon={Pencil} label={`Rename #${label}`} initialName={label} save={(name) => api.editChannel(spaceId, id, { name })} />
 				) : null}
 			</div>
@@ -305,7 +306,7 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 							open={open}
 							onToggle={channels.length ? (open ? () => setFolded([...folded, key]) : expand) : undefined}
 						>
-							{group ? (
+							{noHover ? null : group ? (
 								<ChannelNameAction spaceId={spaceId} icon={Pencil} label={`Rename group ${group.name}`} initialName={group.name} save={(name) => api.editChannelGroup(spaceId, group.id, { name })} />
 							) : (
 								<>
@@ -313,13 +314,17 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 									<ChannelNameAction spaceId={spaceId} icon={FolderPlus} label="Add group" save={(name) => api.createChannelGroup(spaceId, { name })} />
 								</>
 							)}
-							<ChannelNameAction
-								spaceId={spaceId}
-								icon={Plus}
-								label={group ? `Add channel to ${group.name}` : 'Add channel'}
-								save={async (name) => (await api.createChannel(spaceId, { name, groupId: group?.id ?? null })).view}
-								onSaved={expand}
-							/>
+							{noHover && !group ? (
+								<IconBtn icon={Plus} className={CHANNEL_ACTION} label="Manage channels" onClick={() => setManaging(true)} />
+							) : (
+								<ChannelNameAction
+									spaceId={spaceId}
+									icon={Plus}
+									label={group ? `Add channel to ${group.name}` : 'Add channel'}
+									save={async (name) => (await api.createChannel(spaceId, { name, groupId: group?.id ?? null })).view}
+									onSaved={expand}
+								/>
+							)}
 						</GroupHeading>
 						<Disclosure open={open}>
 							<div className="flex flex-col gap-px">{channels.map((item) => row(item.id, item.name))}</div>
