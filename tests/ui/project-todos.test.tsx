@@ -1218,7 +1218,8 @@ describe('channels', () => {
 		session({ id: 'thread_2abcdefgh', spaceId: 'space_1', projectId: 'p2', repo: 'acme/web', title: 'Pricing page', threadState: 'waiting', asking: 'Keep old prices?' }),
 	];
 	const pickChannel = async (name: RegExp) => {
-		await userEvent.click(screen.getByRole('button', { name: /^Channel/ }));
+		// The board's filter comes first; a New thread form has a channel picker of its own.
+		await userEvent.click(screen.getAllByRole('button', { name: /^Channel/ })[0]!);
 		await userEvent.click(await screen.findByRole('menuitem', { name }));
 	};
 
@@ -1415,6 +1416,34 @@ describe('channels', () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it('keeps an open New thread form, its brief and files, across channel switches', async () => {
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		await screen.findByRole('heading', { name: 'billing coordinator' });
+		await userEvent.click(screen.getByRole('button', { name: 'Start a thread yourself' }));
+		const brief = await screen.findByRole('textbox', { name: /What should this thread do/ });
+		await userEvent.type(brief, 'Draft the dunning emails');
+		fireEvent.paste(brief, { clipboardData: { files: [new File(['notes'], 'dunning.pdf', { type: 'application/pdf' })], getData: () => '' } });
+		await screen.findByRole('button', { name: 'Remove dunning.pdf' });
+
+		await pickChannel(/roadmap/);
+		await screen.findByRole('heading', { name: 'roadmap coordinator' });
+		expect(screen.getByRole('textbox', { name: /What should this thread do/ }).textContent).toContain('Draft the dunning emails');
+		expect(screen.getByRole('button', { name: 'Remove dunning.pdf' })).toBeTruthy();
+
+		await pickChannel(/billing/);
+		await screen.findByRole('heading', { name: 'billing coordinator' });
+		expect(screen.getByRole('textbox', { name: /What should this thread do/ }).textContent).toContain('Draft the dunning emails');
+		expect(screen.getByRole('button', { name: 'Remove dunning.pdf' })).toBeTruthy();
+		// Cancelled, it is gone: the next New thread starts empty.
+		await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Start a thread yourself' }));
+		expect((await screen.findByRole('textbox', { name: /What should this thread do/ })).textContent).toBe('');
+		expect(screen.queryByRole('button', { name: 'Remove dunning.pdf' })).toBeNull();
 	});
 
 	it("sets a channel's own coordinator model from its composer, not the project's", async () => {

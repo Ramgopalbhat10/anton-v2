@@ -425,12 +425,50 @@ type Suggestion = { title: string; brief: string; repo?: string };
 /** A coordinator's message not sent yet, by the coordinator's id. */
 type Unsent = { text: string; images: ImageAttachment[]; files: FileAttachment[]; notice?: string | null };
 
+type NewThreadDraft = {
+	brief: string;
+	repoId: string | null;
+	choice: Partial<ModelChoice>;
+	planMode: boolean;
+	pickedChannel: string | null | undefined;
+	images: ImageAttachment[];
+	files: FileAttachment[];
+};
+
+/**
+ * An open New thread form's state as it changes. The feed around the form remounts per coordinator and renders the next
+ * form before the last one unmounts, so it is written on every change rather than when the form goes.
+ */
+export class KeptNewThread {
+	current: NewThreadDraft | null = null;
+	private live: ((read: Pick<NewThreadDraft, 'images' | 'files'>) => void) | null = null;
+
+	/** The form showing now takes files read after their own form went; the returned function lets go. */
+	show(take: (read: Pick<NewThreadDraft, 'images' | 'files'>) => void): () => void {
+		this.live = take;
+		return () => {
+			if (this.live === take) this.live = null;
+		};
+	}
+
+	late(read: Pick<NewThreadDraft, 'images' | 'files'>): void {
+		if (this.live) this.live(read);
+		else if (this.current) this.current = { ...this.current, images: [...this.current.images, ...read.images], files: [...this.current.files, ...read.files] };
+	}
+
+	clear(): void {
+		this.current = null;
+	}
+}
+
 /**
  * Each coordinator's unsent message and files, by the coordinator's id, kept while the pane shows another. What comes
  * back after its composer went (a send that failed, a file read late) goes to the composer showing that coordinator now,
  * or waits here for it.
  */
 export class UnsentDrafts {
+	/** The open New thread form's, which no one coordinator owns. */
+	readonly newThread = new KeptNewThread();
 	private kept = new Map<string, Unsent>();
 	private shown = new Map<string, (back: Unsent) => void>();
 
@@ -849,21 +887,30 @@ function Welcome({ space, channel, onPick }: { space: Space; channel: FeedChanne
 	);
 }
 
-export function NewThreadForm({ space, onDone }: { space: Space; onDone: () => void }) {
+export function NewThreadForm({ space, onDone: close, kept }: { space: Space; onDone: () => void; kept?: KeptNewThread }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const models = useModels();
-	const [brief, setBrief] = useState('');
+	const [brief, setBrief] = useState(() => kept?.current?.brief ?? '');
 	// null is no repository: the thread works as a chat, as every thread does in a project without repositories.
-	const [repoId, setRepoId] = useState<string | null>(space.repos[0]?.id ?? null);
-	const [choice, setChoice] = useState<Partial<ModelChoice>>({});
-	const [planMode, setPlanMode] = useState(false);
+	const [repoId, setRepoId] = useState<string | null>(() => (kept?.current ? kept.current.repoId : (space.repos[0]?.id ?? null)));
+	const [choice, setChoice] = useState<Partial<ModelChoice>>(() => kept?.current?.choice ?? {});
+	const [planMode, setPlanMode] = useState(() => kept?.current?.planMode ?? false);
 	const channels = useWorkChannels(space.id);
 	// Starts in the channel the Board or List shows; picked, it stays as picked.
-	const [pickedChannel, setPickedChannel] = useState<string | null | undefined>(undefined);
+	const [pickedChannel, setPickedChannel] = useState<string | null | undefined>(() => kept?.current?.pickedChannel);
 	const channelId = pickedChannel === undefined ? channels.writeIn : pickedChannel;
 	// Images preview like the coordinator composer while retaining overflow images as ordinary Library files; original File objects upload directly.
-	const attachments = useAttachments({ overflowImagesAsFiles: true });
+	const attachments = useAttachments({ overflowImagesAsFiles: true, initial: kept?.current ?? undefined, onLate: (read) => kept?.late(read) });
+	const { restore } = attachments;
+	useLayoutEffect(() => {
+		if (kept) kept.current = { brief, repoId, choice, planMode, pickedChannel, images: attachments.images, files: attachments.files };
+	});
+	useLayoutEffect(() => kept?.show(restore), [kept, restore]);
+	const onDone = () => {
+		kept?.clear();
+		close();
+	};
 	const repo = repoId === null ? undefined : (space.repos.find((item) => item.id === repoId) ?? space.repos[0]);
 	const model = choice.model ?? space.threadModel ?? models.data?.default ?? '';
 	const ready = Boolean((brief.trim() || attachments.count) && !attachments.limitError && attachments.reading === 0);
@@ -1356,7 +1403,7 @@ export function ProjectFeed({
 							{agent.error?.message ? `The coordinator failed: ${agent.error.message}` : 'The coordinator failed. Send the message again.'}
 						</ActionRow>
 					) : null}
-					{starting ? <NewThreadForm space={space} onDone={() => setStarting(false)} /> : null}
+					{starting ? <NewThreadForm space={space} kept={unsent?.newThread} onDone={() => setStarting(false)} /> : null}
 				</div>
 				<JumpToLatest show={!following} live={busy || Boolean(sendingTodo) || Boolean(pending)} onJump={follow} />
 			</div>
