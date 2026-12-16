@@ -1,11 +1,12 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
-import { ArrowLeft, ChevronsUpDown, FolderPlus, Hash, type IconComponent, Inbox, LayoutGrid, ListFilter, Pencil, Plus, Search, Settings, Waypoints, X } from '@/lib/icons';
+import { ArrowLeft, Check, ChevronRight, ChevronsUpDown, FolderPlus, Hash, type IconComponent, Inbox, LayoutGrid, ListFilter, Pencil, Plus, Search, Settings, Waypoints, X } from '@/lib/icons';
 import { channelSections, ChannelsDialog, UNASSIGNED, useChannelChange, useSpaceChannels } from './channels';
 import { resolveView } from './workspace-views';
 import { Glyph } from '@/components/marks/thread-glyph';
 import { useNotifications } from '@/components/shell/notifications';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ThreadGroup } from './thread-group';
 import { GroupHeading, ROW, SpaceMark } from '@/components/projects/project-sidebar';
 import { Btn, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField } from '@/components/kit/signal';
@@ -192,7 +193,60 @@ function ChannelNameForm({ change, label, initialName = '', save, onSaved }: Nam
 const CHANNEL_ACTION = 'size-6 max-md:size-9 hover:text-(--text) data-[state=open]:text-(--text) focus-visible:shadow-(--focus-inset)';
 const REVEAL_ACTION = 'pointer-events-none opacity-0 transition-opacity duration-(--t-fast) group-hover/channel:pointer-events-auto group-hover/channel:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100';
 
-function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconComponent }) {
+/** Clicking away cancels; Escape and a save hand focus back with `refocus`. */
+function InlineRename({ spaceId, label, initialName, icon, save, onDone }: {
+	spaceId: string;
+	label: string;
+	initialName: string;
+	icon?: IconComponent;
+	save: (name: string) => Promise<SpaceChannels>;
+	onDone: (refocus: boolean) => void;
+}) {
+	const change = useChannelChange(spaceId);
+	const [name, setName] = useState(initialName);
+	const next = name.trim();
+	return (
+		<form
+			className="flex min-w-0 flex-col gap-1"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (change.isPending) return;
+				if (!next || next === initialName) onDone(true);
+				else change.mutate(() => save(next), { onSuccess: () => onDone(true) });
+			}}
+			onBlur={(event) => {
+				if (!change.isPending && !event.currentTarget.contains(event.relatedTarget)) onDone(false);
+			}}
+			onKeyDown={(event) => {
+				if (event.key !== 'Escape') return;
+				event.preventDefault();
+				event.stopPropagation();
+				if (!change.isPending) onDone(true);
+			}}
+		>
+			<div className="flex h-7 min-w-0 items-center gap-2 rounded-control bg-(--bg-hover) pr-0.5 pl-2 text-(--text) shadow-(--focus-inset) max-md:h-9">
+				{icon ? <Icon icon={icon} size={14} className="text-(--text-3)" /> : null}
+				<input
+					autoFocus
+					aria-label={label}
+					className="h-full min-w-0 flex-1 bg-transparent outline-none"
+					value={name}
+					maxLength={70}
+					readOnly={change.isPending}
+					onFocus={(event) => event.currentTarget.select()}
+					onChange={(event) => {
+						setName(event.target.value);
+						if (change.error) change.reset();
+					}}
+				/>
+				<IconBtn type="submit" size="xs" icon={Check} label={change.isPending ? 'Saving…' : 'Save name'} disabled={change.isPending} className={cn(CHANNEL_ACTION, 'text-(--text-2)')} />
+			</div>
+			{change.error ? <p role="alert" className="m-0 px-2 text-small text-(--bad)">{change.error.message}</p> : null}
+		</form>
+	);
+}
+
+function ChannelNameAction({ icon, reveal, ...action }: NameAction & { icon: IconComponent; reveal?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const change = useChannelChange(action.spaceId);
@@ -207,7 +261,7 @@ function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconCompone
 				<IconBtn
 					ref={trigger}
 					size={action.initialName ? 'xs' : 'md'}
-					className={cn(CHANNEL_ACTION, icon !== Plus && REVEAL_ACTION, action.initialName ? 'text-(--text-3)' : 'text-(--text-2)')}
+					className={cn(CHANNEL_ACTION, (icon !== Plus || reveal) && REVEAL_ACTION, action.initialName ? 'text-(--text-3)' : 'text-(--text-2)')}
 					icon={icon}
 					label={action.label}
 				/>
@@ -245,6 +299,28 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 	const noHover = window.matchMedia?.('(hover: none)').matches;
 	const [managing, setManaging] = useState(false);
 	const [folded, setFolded] = useState<string[]>([]);
+	const [renaming, setRenaming] = useState<string | null>(null);
+	const pencils = useRef(new Map<string, HTMLButtonElement>());
+	const renamed = (id: string) => (refocus: boolean) => {
+		flushSync(() => setRenaming(null));
+		if (refocus) pencils.current.get(id)?.focus();
+	};
+	const pencil = (id: string, label: string) =>
+		noHover ? null : (
+			<IconBtn
+				ref={(node) => {
+					if (node) pencils.current.set(id, node);
+					else pencils.current.delete(id);
+				}}
+				data-rename
+				size="xs"
+				icon={Pencil}
+				label={label}
+				className={cn(CHANNEL_ACTION, REVEAL_ACTION, 'text-(--text-3)')}
+				onClick={() => setRenaming(id)}
+			/>
+		);
+	const expand = (...keys: string[]) => setFolded((current) => current.filter((id) => !keys.includes(id)));
 	const unread = new Set(data?.notifications.filter((row) => row.spaceId === spaceId && !row.read).map((row) => row.sessionId));
 	const counts = new Map<string, { waiting: number; working: number; unread: boolean }>();
 	let waiting = 0;
@@ -260,11 +336,17 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 		if (unread.has(thread.id)) signal.unread = true;
 		counts.set(id, signal);
 	}
+	const [loose, ...grouped] = channelSections(view);
+	const allOpen = !folded.includes('');
 	const row = (id: string, label: string) => {
 		const signal = counts.get(id);
 		const current = active === id;
+		const editable = !noHover && id !== UNASSIGNED;
+		if (editable && renaming === id) {
+			return <InlineRename key={id} spaceId={spaceId} icon={Hash} label={`Rename #${label}`} initialName={label} save={(name) => api.editChannel(spaceId, id, { name })} onDone={renamed(id)} />;
+		}
 		return (
-			<div key={id} className={cn('group/channel flex items-center rounded-control', current && 'bg-(--bg-active)')}>
+			<div key={id} className={cn('group/channel relative flex items-center rounded-control', current && 'bg-(--bg-active)')}>
 				<Link
 					to="/projects/$spaceId"
 					params={{ spaceId }}
@@ -276,13 +358,16 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 				>
 					<Icon icon={id === UNASSIGNED ? Inbox : Hash} size={14} className={current ? 'text-(--accent-text)' : 'text-(--text-3)'} />
 					<span title={label} className={cn('min-w-0 flex-1 truncate', (signal?.unread || current) && 'font-medium text-(--text)')}>{label}</span>
-					{signal?.working ? <span role="img" aria-label={`${signal.working} working`}><Glyph kind="working" size={13} /></span> : null}
-					{signal?.waiting ? <span className="in-num rounded-full bg-(--warn-soft) px-1.5 text-micro text-(--warn)">{signal.waiting}<span className="sr-only"> waiting on you</span></span> : null}
-					{signal?.unread ? <span role="img" aria-label="Unread notifications" className="mr-1 size-1.5 rounded-full bg-(--accent-text)" /> : null}
+					{signal && (signal.working || signal.waiting || signal.unread) ? (
+						// The rename button overlays the row's end, so the signals give way to it.
+						<span className={cn('flex shrink-0 items-center gap-2', editable && 'transition-opacity duration-(--t-fast) group-hover/channel:opacity-0 group-has-[[data-rename]:focus-visible]/channel:opacity-0')}>
+							{signal.working ? <span role="img" aria-label={`${signal.working} working`}><Glyph kind="working" size={13} /></span> : null}
+							{signal.waiting ? <span className="in-num rounded-full bg-(--warn-soft) px-1.5 text-micro text-(--warn)">{signal.waiting}<span className="sr-only"> waiting on you</span></span> : null}
+							{signal.unread ? <span role="img" aria-label="Unread notifications" className="mr-1 size-1.5 rounded-full bg-(--accent-text)" /> : null}
+						</span>
+					) : null}
 				</Link>
-				{!noHover && id !== UNASSIGNED ? (
-					<ChannelNameAction spaceId={spaceId} icon={Pencil} label={`Rename #${label}`} initialName={label} save={(name) => api.editChannel(spaceId, id, { name })} />
-				) : null}
+				{editable ? <span className="absolute inset-y-0 right-0.5 flex items-center">{pencil(id, `Rename #${label}`)}</span> : null}
 			</div>
 		);
 	};
@@ -293,45 +378,68 @@ function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
 				<span className="flex-1">Needs you</span>
 				{waiting ? <span className="in-num text-small text-(--warn)">{waiting}</span> : null}
 			</Link>
-			{channelSections(view).map(({ group, channels }) => {
-				const key = group?.id ?? '';
-				const open = !folded.includes(key);
-				const expand = () => setFolded((current) => current.filter((id) => id !== key));
-				return (
-					<div key={key}>
-						<GroupHeading
-							label={group?.name ?? 'Channels'}
-							showActions
-							className="group/channel max-md:h-9"
-							open={open}
-							onToggle={channels.length ? (open ? () => setFolded([...folded, key]) : expand) : undefined}
-						>
-							{noHover ? null : group ? (
-								<ChannelNameAction spaceId={spaceId} icon={Pencil} label={`Rename group ${group.name}`} initialName={group.name} save={(name) => api.editChannelGroup(spaceId, group.id, { name })} />
-							) : (
-								<>
-									<IconBtn icon={Settings} className={cn(CHANNEL_ACTION, REVEAL_ACTION)} label="Manage channels" onClick={() => setManaging(true)} />
-									<ChannelNameAction spaceId={spaceId} icon={FolderPlus} label="Add group" save={(name) => api.createChannelGroup(spaceId, { name })} />
-								</>
-							)}
-							{noHover && !group ? (
-								<IconBtn icon={Plus} className={CHANNEL_ACTION} label="Manage channels" onClick={() => setManaging(true)} />
-							) : (
-								<ChannelNameAction
-									spaceId={spaceId}
-									icon={Plus}
-									label={group ? `Add channel to ${group.name}` : 'Add channel'}
-									save={async (name) => (await api.createChannel(spaceId, { name, groupId: group?.id ?? null })).view}
-									onSaved={expand}
-								/>
-							)}
-						</GroupHeading>
-						<Disclosure open={open}>
-							<div className="flex flex-col gap-px">{channels.map((item) => row(item.id, item.name))}</div>
-						</Disclosure>
-					</div>
-				);
-			})}
+			<GroupHeading
+				label="Channels"
+				showActions
+				className="group/channel max-md:h-9"
+				open={allOpen}
+				onToggle={loose.channels.length || grouped.length ? (allOpen ? () => setFolded([...folded, '']) : () => expand('')) : undefined}
+			>
+				{noHover ? (
+					<IconBtn icon={Plus} className={CHANNEL_ACTION} label="Manage channels" onClick={() => setManaging(true)} />
+				) : (
+					<>
+						<IconBtn icon={Settings} className={cn(CHANNEL_ACTION, REVEAL_ACTION)} label="Manage channels" onClick={() => setManaging(true)} />
+						<ChannelNameAction spaceId={spaceId} icon={FolderPlus} label="Add group" save={(name) => api.createChannelGroup(spaceId, { name })} onSaved={() => expand('')} />
+						<ChannelNameAction spaceId={spaceId} icon={Plus} label="Add channel" save={async (name) => (await api.createChannel(spaceId, { name, groupId: null })).view} onSaved={() => expand('')} />
+					</>
+				)}
+			</GroupHeading>
+			<Disclosure open={allOpen}>
+				<div className="flex flex-col gap-px">
+					{loose.channels.map((item) => row(item.id, item.name))}
+					{grouped.map(({ group, channels }) => {
+						if (!group) return null;
+						const key = group.id;
+						const open = !folded.includes(key);
+						return (
+							<div key={key} className="mt-0.5 flex flex-col gap-px">
+								{!noHover && renaming === key ? (
+									<InlineRename spaceId={spaceId} label={`Rename group ${group.name}`} initialName={group.name} save={(name) => api.editChannelGroup(spaceId, group.id, { name })} onDone={renamed(key)} />
+								) : (
+									<div className="group/channel flex h-7 min-w-0 items-center gap-1 pl-2 max-md:h-9">
+										<button
+											type="button"
+											aria-expanded={open}
+											onClick={() => (open ? setFolded([...folded, key]) : expand(key))}
+											className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-control text-small font-medium text-(--text-2) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"
+										>
+											<Icon icon={ChevronRight} size={12} className="text-(--text-4) transition-transform duration-(--t) ease-(--ease)" style={{ transform: open ? 'rotate(90deg)' : undefined }} />
+											<span className="truncate" title={group.name}>{group.name}</span>
+										</button>
+										<span className="flex shrink-0 items-center">
+											{pencil(key, `Rename group ${group.name}`)}
+											{noHover ? null : (
+												<ChannelNameAction
+													spaceId={spaceId}
+													icon={Plus}
+													reveal
+													label={`Add channel to ${group.name}`}
+													save={async (name) => (await api.createChannel(spaceId, { name, groupId: group.id })).view}
+													onSaved={() => expand(key)}
+												/>
+											)}
+										</span>
+									</div>
+								)}
+								<Disclosure open={open}>
+									<div className="ml-3.5 flex flex-col gap-px border-l border-(--line) pl-1">{channels.map((item) => row(item.id, item.name))}</div>
+								</Disclosure>
+							</div>
+						);
+					})}
+				</div>
+			</Disclosure>
 			<div className="mt-2 border-t border-(--line) pt-2">{row(UNASSIGNED, 'Unassigned')}</div>
 			{managing ? <ChannelsDialog spaceId={spaceId} spaceName={name} view={view} onClose={() => setManaging(false)} /> : null}
 		</nav>
