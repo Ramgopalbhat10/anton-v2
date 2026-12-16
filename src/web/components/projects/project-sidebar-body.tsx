@@ -190,7 +190,7 @@ function ChannelNameForm({ change, label, initialName = '', save, onSaved }: Nam
 }
 
 const CHANNEL_ACTION = 'size-6 max-md:size-9 hover:text-(--text) data-[state=open]:text-(--text) focus-visible:shadow-(--focus-inset)';
-const REVEAL_ACTION = 'opacity-0 transition-opacity duration-(--t-fast) group-hover/channel:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100';
+const REVEAL_ACTION = 'opacity-0 transition-opacity duration-(--t-fast) group-hover/channel:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100';
 
 function ChannelNameAction({ icon, ...action }: NameAction & { icon: IconComponent }) {
 	const [open, setOpen] = useState(false);
