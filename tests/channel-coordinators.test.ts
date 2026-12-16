@@ -303,6 +303,7 @@ test('the real coordinator tools: the project hands work to a channel, whose coo
 	await channels.editChannel(space.id, old.id, { archived: true });
 	await spaces.editSpace(space.id, { coordinatorModel: fauxModel, state: 'paused' });
 	const login = await spaces.startThread(space.id, { title: 'Login test', brief: 'Fix it', channelId: frontend.id });
+	const safari = await todos.createTodo(space.id, { title: 'Safari login', channelId: frontend.id });
 	const runtime = await start({ agents: [Coordinator], providers: [faux.provider] });
 	const errors = new Map<string, string>();
 	const onEvent = (event: { type: string; toolCallId?: string; errorText?: string }) => {
@@ -342,6 +343,7 @@ test('the real coordinator tools: the project hands work to a channel, whose coo
 					fauxToolCall('read_thread', { thread: login.id }, { id: 'read-other' }),
 					fauxToolCall('remember', { note: 'Coupons apply before tax' }, { id: 'remember' }),
 					fauxToolCall('hand_to_channel', { channel: 'frontend', request: 'Add a coupon field to checkout' }, { id: 'no-handoffs-here' }),
+					fauxToolCall('start_thread', { title: 'Safari', request: 'Add a coupon field to checkout', todo_id: safari.id }, { id: 'other-todo' }),
 				],
 				{ stopReason: 'toolUse' },
 			),
@@ -351,6 +353,8 @@ test('the real coordinator tools: the project hands work to a channel, whose coo
 		assert.ok(!errors.has('start'), errors.get('start'));
 		assert.match(errors.get('read-other') ?? '', /in #frontend, not this one/);
 		assert.ok(errors.has('no-handoffs-here'), 'only the project coordinator hands work over');
+		assert.match(errors.get('other-todo') ?? '', /in #frontend, not this one/);
+		assert.ok(!(await sessions.listThreads(space.id)).some((thread) => thread.title === 'Safari'), "#frontend's to-do is not started from #billing");
 		const coupon = (await sessions.listThreads(space.id)).find((thread) => thread.title === 'Coupon field');
 		assert.ok(coupon);
 		const view = await readSpaceChannels(space.id);

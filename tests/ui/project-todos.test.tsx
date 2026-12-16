@@ -54,6 +54,7 @@ const api = vi.hoisted(() => ({
 	createChannel: vi.fn(async (_spaceId: string, _input: { name: string; groupId?: string | null }) => ({ channel: null as unknown as Channel, view: { groups: [], channels: [], threads: {}, todos: {} } as SpaceChannels })),
 	deleteChannel: vi.fn(async (_spaceId: string, _channelId: string): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
 	editChannel: vi.fn(async (_spaceId: string, _channelId: string, _change: Record<string, unknown>): Promise<SpaceChannels> => ({ groups: [], channels: [], threads: {}, todos: {} })),
+	editSpace: vi.fn(async (_spaceId: string, _change: Record<string, unknown>) => ({}) as never),
 	startThread: vi.fn(async (_spaceId: string, input: { title?: string; brief: string; channelId?: string | null }) => session({ id: 'thread_suggested', spaceId: 'space_1', title: input.title ?? 'Suggested', threadState: 'working', working: true })),
 	attachToProject: vi.fn(async (_spaceId: string, file: File) => ({ name: file.name, path: file.name, kind: 'Text', size: file.size, text: 'hello', cut: null })),
 }));
@@ -1332,6 +1333,48 @@ describe('channels', () => {
 		await pickChannel(/^Any channel/);
 		expect(await screen.findByRole('heading', { name: 'Coordinator' })).toBeTruthy();
 		expect(vi.mocked(createFlueClient).mock.calls.map(([options]) => (options as { url: string }).url)).toContain('/api/agents/coordinator/space_1');
+	});
+
+	it('keeps each channel’s unsent message and files while the pane shows another channel', async () => {
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const billing = await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+		await userEvent.type(billing, 'Half-written for billing');
+		fireEvent.paste(billing, { clipboardData: { files: [new File(['%PDF'], 'invoice.pdf', { type: 'application/pdf' })], getData: () => '' } });
+		expect(await screen.findByRole('button', { name: 'Remove invoice.pdf' })).toBeTruthy();
+
+		await pickChannel(/roadmap/);
+		const roadmap = await screen.findByRole('textbox', { name: "Tell #roadmap's coordinator what it needs" });
+		expect(roadmap.textContent ?? (roadmap as HTMLTextAreaElement).value).toBe('');
+		expect(screen.queryByRole('button', { name: 'Remove invoice.pdf' })).toBeNull();
+
+		await pickChannel(/billing/);
+		const back = await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+		expect((back as HTMLTextAreaElement).value ?? back.textContent).toBe('Half-written for billing');
+		expect(screen.getByRole('button', { name: 'Remove invoice.pdf' })).toBeTruthy();
+	});
+
+	it("sets a channel's own coordinator model from its composer, not the project's", async () => {
+		const pick = (id: string, name: string): ModelInfo => ({ id, name, vendor: 'Test', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'low' });
+		api.models.mockResolvedValue({ models: [pick('openrouter/test/project', 'Project model'), pick('openrouter/test/billing', 'Billing model')], default: 'openrouter/test/project' });
+		const view = organized();
+		view.channels[0] = { ...view.channels[0]!, coordinatorModel: 'openrouter/test/billing', coordinatorReasoning: 'high' };
+		api.spaceChannels.mockResolvedValue(view);
+		api.editChannel.mockResolvedValueOnce(view);
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		coordinatorConversation();
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+		const trigger = await screen.findByRole('button', { name: /^Model and reasoning/ });
+		await waitFor(() => expect(trigger.textContent).toContain('Billing model'));
+		await userEvent.click(trigger);
+		await userEvent.click(await screen.findByRole('option', { name: /Project model/ }));
+		await waitFor(() => expect(api.editChannel).toHaveBeenCalledWith('space_1', 'ch_b', expect.objectContaining({ coordinatorModel: 'openrouter/test/project' })));
+		expect(api.editSpace).not.toHaveBeenCalled();
+		api.models.mockResolvedValue({ models: [], default: '' });
 	});
 
 	it("starts a thread a channel's coordinator suggested in that channel", async () => {

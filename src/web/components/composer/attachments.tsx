@@ -68,13 +68,17 @@ function uniqueFiles(files: FileAttachment[]): FileAttachment[] {
 }
 
 /** `imagesAsFiles` sends all images as files; `overflowImagesAsFiles` previews supported images up to MAX_IMAGES and retains any beyond that as ordinary file attachments. */
-export function useAttachments({ imagesAsFiles = false, overflowImagesAsFiles = false }: { imagesAsFiles?: boolean; overflowImagesAsFiles?: boolean } = {}) {
-	const [state, setState] = useState<{ images: ImageAttachment[]; files: FileAttachment[]; notice: string | null; noticeWave: number }>({
-		images: [],
-		files: [],
+export function useAttachments({
+	imagesAsFiles = false,
+	overflowImagesAsFiles = false,
+	initial,
+}: { imagesAsFiles?: boolean; overflowImagesAsFiles?: boolean; initial?: { images: ImageAttachment[]; files: FileAttachment[] } } = {}) {
+	const [state, setState] = useState<{ images: ImageAttachment[]; files: FileAttachment[]; notice: string | null; noticeWave: number }>(() => ({
+		images: initial?.images ?? [],
+		files: initial?.files ?? [],
 		notice: null,
 		noticeWave: 0,
-	});
+	}));
 	const { images, files, notice } = state;
 	/** Pictures still being read, which the tray holds a place for. */
 	const [reading, setReading] = useState(0);

@@ -19,13 +19,14 @@ import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
 import { Btn, Icon, IconBtn, Kbd, Menu, MenuContent, MenuItem, MenuTrigger, PickerChip, Spinner } from '@/components/kit/signal';
 import { ProjectRoute } from '@/components/projects/project-viz';
-import { ChannelPicker, useWorkChannels } from '@/components/projects/channels';
+import { ChannelPicker, channelsKey, useSpaceChannels, useWorkChannels } from '@/components/projects/channels';
 import { GoneThreadChip, GoneThreadRow, THREAD_CARD, ThreadChip, ThreadRow, ThreadRows, useOpenThread } from '@/components/projects/thread-card';
 import { field } from '@/components/thread/tool-describe';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import type { ModelChoice } from '@/lib/api/plans';
 import type { Session } from '@/lib/api/sessions';
-import type { Space, SpaceTodo } from '@/lib/api/spaces';
+import type { Space, SpaceChannels, SpaceTodo } from '@/lib/api/spaces';
+import type { FileAttachment, ImageAttachment } from '@/lib/attachments';
 import { expandCommand } from '@/lib/completion';
 import type { WindowedAgent } from '@/lib/conversation-window';
 import { useJoinedTodoHandoffs, type HandoffsBeforeTool } from '@/lib/coordinator-handoffs';
@@ -420,6 +421,9 @@ function NoteRow({ icon, failed, text, thread, children }: { icon: typeof Send; 
 }
 
 type Suggestion = { title: string; brief: string; repo?: string };
+
+/** A coordinator's message not sent yet, by the coordinator's id. */
+export type UnsentDrafts = Map<string, { text: string; images: ImageAttachment[]; files: FileAttachment[] }>;
 
 /** The channel whose coordinator the feed shows, for what its replies start there. */
 const ShownChannel = createContext<FeedChannel>(null);
@@ -930,9 +934,12 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	onNewThread,
 	onPending,
 	channel,
+	unsent,
 }: {
 	space: Space;
 	channel: FeedChannel;
+	/** Where its unsent message and files wait while the pane shows another coordinator. */
+	unsent?: UnsentDrafts;
 	busy: boolean;
 	send: UseFlueAgentResult['sendMessage'];
 	draft: string;
@@ -949,8 +956,22 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	useLayoutEffect(() => {
 		draftRef.current = draft;
 	}, [draft]);
-	const attachments = useAttachments();
+	const draftKey = channel?.id ?? space.id;
+	const attachments = useAttachments({ initial: unsent?.get(draftKey) });
 	const { addImages } = attachments;
+	const held = useRef({ images: attachments.images, files: attachments.files });
+	useLayoutEffect(() => {
+		held.current = { images: attachments.images, files: attachments.files };
+	}, [attachments.images, attachments.files]);
+	useLayoutEffect(
+		() => () => {
+			const { images, files } = held.current;
+			const text = draftRef.current;
+			if (text.trim() || images.length || files.length) unsent?.set(draftKey, { text, images, files });
+			else unsent?.delete(draftKey);
+		},
+		[unsent, draftKey],
+	);
 	const inbox = useInbox(space.id);
 	const form = useRef<HTMLFormElement>(null);
 	useEffect(() => {
@@ -977,7 +998,13 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 		});
 	}, [inbox, space.id, addImages, onDraft]);
 	const [sending, setSending] = useState(false);
-	const choice = { model: space.coordinatorModel ?? models.data?.default ?? '', reasoning: space.coordinatorReasoning ?? 'low' };
+	const { view: channels } = useSpaceChannels(space.id);
+	const own = channel ? channels.channels.find((item) => item.id === channel.id) : undefined;
+	// A channel's coordinator runs on its own model and effort, each following the project's when unset, as the server picks them.
+	const choice = {
+		model: own?.coordinatorModel ?? space.coordinatorModel ?? models.data?.default ?? '',
+		reasoning: own?.coordinatorReasoning ?? space.coordinatorReasoning ?? 'low',
+	};
 	const model = models.data?.models.find((item) => item.id === unrouted(choice.model));
 	const blind = attachments.images.length > 0 && model !== undefined && !model.vision;
 	const ready = (draft.trim() || attachments.count > 0) && !blocked && !blind && !sending && !attachments.limitError;
@@ -1013,6 +1040,26 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 			);
 		},
 	});
+	const editChannelModel = useMutation({
+		mutationFn: ({ id, change }: { id: string; change: { coordinatorModel: string; coordinatorReasoning: ModelChoice['reasoning'] } }) => api.editChannel(space.id, id, change),
+		onMutate: async ({ id, change }) => {
+			await queryClient.cancelQueries({ queryKey: channelsKey(space.id) });
+			const previous = queryClient.getQueryData<SpaceChannels>(channelsKey(space.id));
+			queryClient.setQueryData<SpaceChannels>(channelsKey(space.id), (current) =>
+				current && { ...current, channels: current.channels.map((item) => (item.id === id ? { ...item, ...change } : item)) },
+			);
+			return { previous };
+		},
+		onError: (_, __, context) => {
+			if (context?.previous !== undefined) queryClient.setQueryData(channelsKey(space.id), context.previous);
+		},
+		onSuccess: (saved) => queryClient.setQueryData(channelsKey(space.id), saved),
+	});
+	const pickModel = (change: Partial<ModelChoice>) => {
+		// Picked in a channel, the whole choice becomes that channel's own, so its effort no longer follows the project.
+		if (channel) editChannelModel.mutate({ id: channel.id, change: { coordinatorModel: change.model ?? choice.model, coordinatorReasoning: change.reasoning ?? choice.reasoning } });
+		else edit.mutate(change);
+	};
 	const paused = space.state !== 'active';
 	const mood = useMascotMood({ busy, waiting: false, stir: draft });
 	return (
@@ -1089,7 +1136,7 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 				<div className="flex flex-nowrap items-center gap-1.5">
 					<IconBtn icon={Plus} size="sm" label="Start a thread yourself" onClick={onNewThread} />
 					<AttachButton attachments={attachments} />
-					<ModelPicker value={choice} onChange={(change) => edit.mutate(change)} />
+					<ModelPicker value={choice} onChange={pickModel} />
 					<div className="flex min-w-0 flex-[1_1_8px] items-center justify-end gap-1.5 overflow-hidden text-micro whitespace-nowrap text-(--text-4) max-sm:invisible">
 						{busy ? (
 							<>
@@ -1132,10 +1179,13 @@ export function ProjectFeed({
 	canRetryHandoff,
 	onRetryHandoff,
 	channel = null,
+	unsent,
 }: {
 	space: Space;
 	agent: WindowedAgent;
 	channel?: FeedChannel;
+	/** Each coordinator's unsent message and files, by its id, kept while the pane shows another. */
+	unsent?: UnsentDrafts;
 	threads: Session[];
 	/** The new thread's form shows at the end of the conversation, in view. */
 	starting?: boolean;
@@ -1145,7 +1195,7 @@ export function ProjectFeed({
 	onRetryHandoff?: (id: string) => void;
 }) {
 	const scroller = useRef<HTMLDivElement>(null);
-	const [draft, setDraft] = useState('');
+	const [draft, setDraft] = useState(() => unsent?.get(channel?.id ?? space.id)?.text ?? '');
 	const busy = agent.status === 'submitted' || agent.status === 'streaming' || handoffs.some((entry) => entry.state === 'accepted');
 	const messages = useMemo(() => agent.messages.filter((message) => message.settlement || (message.display === 'visible' && message.role !== 'system')), [agent.messages]);
 	const last = messages.at(-1);
@@ -1254,7 +1304,7 @@ export function ProjectFeed({
 				</div>
 				<JumpToLatest show={!following} live={busy || Boolean(sendingTodo) || Boolean(pending)} onJump={follow} />
 			</div>
-			<CoordinatorComposer space={space} channel={channel} busy={busy} send={send} draft={draft} onDraft={setDraft} onNewThread={newThread} onPending={showPending} />
+			<CoordinatorComposer space={space} channel={channel} unsent={unsent} busy={busy} send={send} draft={draft} onDraft={setDraft} onNewThread={newThread} onPending={showPending} />
 		</div>
 		</ShownChannel.Provider>
 	);

@@ -14,7 +14,7 @@ import { ChannelCoordinatorSettings } from './channel-coordinator-settings';
 export const UNASSIGNED = 'unassigned';
 
 const NONE: SpaceChannels = { groups: [], channels: [], threads: {}, todos: {} };
-const channelsKey = (spaceId: string) => ['space-channels', spaceId] as const;
+export const channelsKey = (spaceId: string) => ['space-channels', spaceId] as const;
 
 export function useSpaceChannels(spaceId: string): { view: SpaceChannels; loaded: boolean } {
 	const { data } = useQuery({ queryKey: channelsKey(spaceId), queryFn: () => api.spaceChannels(spaceId) });

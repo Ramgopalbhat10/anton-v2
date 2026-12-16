@@ -204,7 +204,7 @@ async function verifyHostAuthorization(todo: SpaceTodo, hostGrant: string | unde
 }
 
 /** The channel a to-do's work goes to: its own, unless that one is archived or gone. */
-async function activeHome(todo: SpaceTodo): Promise<string | null> {
+export async function activeHome(todo: SpaceTodo): Promise<string | null> {
 	const home = await todoHome(todo.id);
 	const channel = home ? await getChannel(home) : null;
 	return channel && channel.spaceId === todo.spaceId && !channel.archivedAt ? channel.id : null;

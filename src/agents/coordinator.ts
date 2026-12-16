@@ -10,7 +10,7 @@ import { rememberForChannel, rememberForSpace } from '../services/projects/memor
 import { findThread, nudgeThread, startThread, editSpace, spaceView } from '../services/projects/spaces.ts';
 import { channelsView, handToChannel } from '../services/projects/channels.ts';
 import { handoffMessage } from '../core/channel-handoff.ts';
-import { claimCoordinatorHandoff, coordinatorTodo, createTodo, messageTodoThread, revokeCoordinatorHandoffs, startTodoThread, type TodoHandoffs } from '../services/projects/todos.ts';
+import { activeHome, claimCoordinatorHandoff, coordinatorTodo, createTodo, messageTodoThread, revokeCoordinatorHandoffs, startTodoThread, type TodoHandoffs } from '../services/projects/todos.ts';
 import { editSession, stopSession } from '../services/tasks/sessions.ts';
 import { readSpaceFileForAgent } from '../services/projects/space-files.ts';
 import { filesForThread, projectAttachment } from '../services/artifacts/attachments.ts';
@@ -95,6 +95,18 @@ async function scopedThread({ spaceId, channelId }: Scope, ref: string, acting: 
 	);
 }
 
+/** The to-do a call works on; a channel's coordinator reaches only its own channel's to-dos. */
+async function scopedTodo({ spaceId, channelId }: Scope, handoffs: TodoHandoffs, ref: string | undefined): ReturnType<typeof coordinatorTodo> {
+	const linked = await coordinatorTodo(spaceId, handoffs, ref);
+	if (!linked || !channelId) return linked;
+	const home = await activeHome(linked.todo);
+	if (home === channelId) return linked;
+	const channel = home ? (await channelsView(spaceId)).channels.find((item) => item.id === home) : undefined;
+	throw new NotFoundError(
+		`The to-do "${linked.todo.title}" is ${channel ? `in #${channel.name}` : 'in no channel'}, not this one: tell the user to start it there${channel ? '' : ", in the project's conversation"}.`,
+	);
+}
+
 function useCoordinatorTools(scope: Scope, answering: string, handoffs: () => TodoHandoffs) {
 	const { spaceId, channelId } = scope;
 	useTool(
@@ -115,7 +127,7 @@ function useCoordinatorTools(scope: Scope, answering: string, handoffs: () => To
 				files,
 			}),
 			async run({ data }) {
-				const linked = await coordinatorTodo(spaceId, handoffs(), data.todo_id);
+				const linked = await scopedTodo(scope, handoffs(), data.todo_id);
 				const source = linked?.text ?? answering;
 				const said = splitAttachments(source).text;
 				const isHandoff = linked?.text !== undefined;
@@ -167,7 +179,7 @@ function useCoordinatorTools(scope: Scope, answering: string, handoffs: () => To
 			input: v.object({ thread, message: v.pipe(v.string(), v.minLength(1)), todo_id: todoId, files }),
 			async run({ data }) {
 				const target = await scopedThread(scope, data.thread, 'message');
-				const linked = await coordinatorTodo(spaceId, handoffs(), data.todo_id);
+				const linked = await scopedTodo(scope, handoffs(), data.todo_id);
 				const todo = linked?.todo ?? null;
 				const message = await withFiles(spaceId, data.message, todoThreadFiles(todo, data.files), linked?.text ?? answering);
 				if (todo) await messageTodoThread(todo, target.id, message, { hostGrant: linked?.hostGrant });
