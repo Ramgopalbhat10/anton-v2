@@ -13,7 +13,7 @@ import { ProjectList } from '@/components/projects/project-list';
 import { WorkspaceViewSwitcher } from '@/components/projects/workspace-view-switcher';
 import { readDefaultView, readOrigin, rememberOrigin, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
 import { addToComposer } from '@/lib/composer-inbox';
-import { type FeedChannel, ProjectFeed, type TodoHandoff, type UnsentDrafts } from '@/components/projects/project-feed';
+import { type FeedChannel, ProjectFeed, type TodoHandoff, UnsentDrafts } from '@/components/projects/project-feed';
 import { UNASSIGNED, useChannelFilter, useSpaceChannels } from '@/components/projects/channels';
 import { ChannelCoordinatorSettings } from '@/components/projects/channel-coordinator-settings';
 import { cacheStartedTodo, canStartTodo, todoThreadStartKey, useTodoSaves } from '@/components/projects/todo-saves';
@@ -319,7 +319,7 @@ export function ProjectPage() {
 	const [channelFilter, setChannelFilter] = useChannelFilter(spaceId, organized, organizedLoaded);
 	const coordinatorId = channelFilter && channelFilter !== UNASSIGNED ? channelFilter : spaceId;
 	// The feed remounts per coordinator; what you had not sent yet waits here for you to come back to it.
-	const [unsent] = useState<UnsentDrafts>(() => new Map());
+	const [unsent] = useState(() => new UnsentDrafts());
 	const shownChannel = coordinatorId === spaceId ? undefined : organized.channels.find((item) => item.id === coordinatorId);
 	const feedChannel = useMemo<FeedChannel>(
 		() => (coordinatorId === spaceId ? null : { id: coordinatorId, name: shownChannel?.name ?? '…', archived: Boolean(shownChannel?.archivedAt) }),

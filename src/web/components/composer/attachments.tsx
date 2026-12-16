@@ -72,10 +72,17 @@ export function useAttachments({
 	imagesAsFiles = false,
 	overflowImagesAsFiles = false,
 	initial,
-}: { imagesAsFiles?: boolean; overflowImagesAsFiles?: boolean; initial?: { images: ImageAttachment[]; files: FileAttachment[] } } = {}) {
+	onLate,
+}: {
+	imagesAsFiles?: boolean;
+	overflowImagesAsFiles?: boolean;
+	initial?: { images: ImageAttachment[]; files: FileAttachment[] };
+	/** Gets what finished reading after the composer unmounted, which would otherwise be lost. */
+	onLate?: (read: { images: ImageAttachment[]; files: FileAttachment[] }) => void;
+} = {}) {
 	const [state, setState] = useState<{ images: ImageAttachment[]; files: FileAttachment[]; notice: string | null; noticeWave: number }>(() => ({
 		images: initial?.images ?? [],
-		files: initial?.files ?? [],
+		files: uniqueFiles(initial?.files ?? []),
 		notice: null,
 		noticeWave: 0,
 	}));
@@ -88,6 +95,17 @@ export function useAttachments({
 	}, [images, files]);
 	const inFlight = useRef(0);
 	const waveRef = useRef(0);
+	const late = useRef(onLate);
+	useLayoutEffect(() => {
+		late.current = onLate;
+	});
+	const mounted = useRef(false);
+	useLayoutEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	const setNotice = useCallback((next: string | null) => {
 		setState((current) => (current.notice === next && next !== null ? current : { ...current, notice: next, noticeWave: next ? current.noticeWave : 0 }));
 	}, []);
@@ -121,6 +139,10 @@ export function useAttachments({
 			} finally {
 				inFlight.current = Math.max(0, inFlight.current - 1);
 				setReading((count) => count - pictures);
+			}
+			if (!mounted.current) {
+				if (read.images.length || read.files.length) late.current?.({ images: read.images, files: read.files });
+				return;
 			}
 			// Allocate preview and file slots together against the latest queued state so overlapping reads never drop overflow silently.
 			setState((before) => {

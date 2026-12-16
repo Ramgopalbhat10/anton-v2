@@ -1356,6 +1356,67 @@ describe('channels', () => {
 		expect(screen.getByRole('button', { name: 'Remove invoice.pdf' })).toBeTruthy();
 	});
 
+	it('gives a send that fails after you switched channels back to its own channel, with its files', async () => {
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		coordinatorConversation();
+		const upload = later<Awaited<ReturnType<typeof api.attachToProject>>>();
+		api.attachToProject.mockReturnValueOnce(upload.promise);
+		renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+		const billing = await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+		await userEvent.type(billing, 'Coupon copy');
+		fireEvent.paste(billing, { clipboardData: { files: [new File(['%PDF'], 'invoice.pdf', { type: 'application/pdf' })], getData: () => '' } });
+		await screen.findByRole('button', { name: 'Remove invoice.pdf' });
+		await userEvent.click(screen.getByRole('button', { name: 'Send message' }));
+		await waitFor(() => expect(api.attachToProject).toHaveBeenCalled());
+
+		await pickChannel(/roadmap/);
+		await screen.findByRole('textbox', { name: "Tell #roadmap's coordinator what it needs" });
+		await act(async () => upload.reject(new Error('The upload failed')));
+
+		await pickChannel(/billing/);
+		const back = await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+		expect((back as HTMLTextAreaElement).value ?? back.textContent).toBe('Coupon copy');
+		expect(screen.getByRole('button', { name: 'Remove invoice.pdf' })).toBeTruthy();
+		expect(screen.getByRole('alert').textContent).toContain('Not sent: The upload failed');
+	});
+
+	it('keeps a picture still being read when you switch channels, for when you come back', async () => {
+		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
+		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
+		coordinatorConversation();
+		const readers: Array<() => void> = [];
+		class HeldReader {
+			result: string | null = null;
+			error: Error | null = null;
+			onload: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			readAsDataURL() {
+				readers.push(() => {
+					this.result = 'data:image/png;base64,AAAA';
+					this.onload?.();
+				});
+			}
+		}
+		vi.stubGlobal('FileReader', HeldReader);
+		try {
+			renderWithRouter(() => <Outlet />, '/projects/space_1?view=list');
+			const billing = await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+			fireEvent.paste(billing, { clipboardData: { files: [new File(['png'], 'chart.png', { type: 'image/png' })], getData: () => '' } });
+			await waitFor(() => expect(readers.length).toBe(1));
+
+			await pickChannel(/roadmap/);
+			await screen.findByRole('textbox', { name: "Tell #roadmap's coordinator what it needs" });
+			await act(async () => readers[0]!());
+
+			await pickChannel(/billing/);
+			await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" });
+			expect(await screen.findByRole('button', { name: /^Remove chart\.png/ })).toBeTruthy();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("sets a channel's own coordinator model from its composer, not the project's", async () => {
 		const pick = (id: string, name: string): ModelInfo => ({ id, name, vendor: 'Test', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'low' });
 		api.models.mockResolvedValue({ models: [pick('openrouter/test/project', 'Project model'), pick('openrouter/test/billing', 'Billing model')], default: 'openrouter/test/project' });

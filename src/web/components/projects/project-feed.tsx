@@ -423,7 +423,47 @@ function NoteRow({ icon, failed, text, thread, children }: { icon: typeof Send; 
 type Suggestion = { title: string; brief: string; repo?: string };
 
 /** A coordinator's message not sent yet, by the coordinator's id. */
-export type UnsentDrafts = Map<string, { text: string; images: ImageAttachment[]; files: FileAttachment[] }>;
+type Unsent = { text: string; images: ImageAttachment[]; files: FileAttachment[]; notice?: string | null };
+
+/**
+ * Each coordinator's unsent message and files, by the coordinator's id, kept while the pane shows another. What comes
+ * back after its composer went (a send that failed, a file read late) goes to the composer showing that coordinator now,
+ * or waits here for it.
+ */
+export class UnsentDrafts {
+	private kept = new Map<string, Unsent>();
+	private shown = new Map<string, (back: Unsent) => void>();
+
+	get(key: string): Unsent | undefined {
+		return this.kept.get(key);
+	}
+
+	keep(key: string, draft: Unsent): void {
+		if (draft.text.trim() || draft.images.length || draft.files.length) this.kept.set(key, draft);
+		else this.kept.delete(key);
+	}
+
+	/** The composer now showing `key` takes what comes back to it; the returned function lets go. */
+	show(key: string, take: (back: Unsent) => void): () => void {
+		this.shown.set(key, take);
+		return () => {
+			if (this.shown.get(key) === take) this.shown.delete(key);
+		};
+	}
+
+	/** Comes back first, before anything typed since, as a failed send does in its own composer. */
+	giveBack(key: string, back: Unsent): void {
+		const take = this.shown.get(key);
+		if (take) return take(back);
+		const before = this.kept.get(key);
+		this.kept.set(key, {
+			text: [back.text, before?.text].filter(Boolean).join('\n\n'),
+			images: [...back.images, ...(before?.images ?? [])],
+			files: [...back.files, ...(before?.files ?? [])],
+			notice: back.notice ?? before?.notice ?? null,
+		});
+	}
+}
 
 /** The channel whose coordinator the feed shows, for what its replies start there. */
 const ShownChannel = createContext<FeedChannel>(null);
@@ -951,27 +991,42 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 	const models = useModels();
 	const budget = useQuery({ queryKey: ['budget'], queryFn: () => api.budget(), refetchInterval: SAFETY_NET_MS });
 	const blocked = budget.data?.blocked ?? null;
-	const [notice, setNotice] = useState<string | null>(null);
+	const draftKey = channel?.id ?? space.id;
+	const [notice, setNotice] = useState<string | null>(() => unsent?.get(draftKey)?.notice ?? null);
 	const draftRef = useRef(draft);
 	useLayoutEffect(() => {
 		draftRef.current = draft;
 	}, [draft]);
-	const draftKey = channel?.id ?? space.id;
-	const attachments = useAttachments({ initial: unsent?.get(draftKey) });
-	const { addImages } = attachments;
-	const held = useRef({ images: attachments.images, files: attachments.files });
+	const attachments = useAttachments({
+		initial: unsent?.get(draftKey),
+		onLate: (read) => unsent?.giveBack(draftKey, { text: '', ...read }),
+	});
+	const { addImages, restore } = attachments;
+	const held = useRef({ images: attachments.images, files: attachments.files, notice });
 	useLayoutEffect(() => {
-		held.current = { images: attachments.images, files: attachments.files };
-	}, [attachments.images, attachments.files]);
+		held.current = { images: attachments.images, files: attachments.files, notice };
+	}, [attachments.images, attachments.files, notice]);
 	useLayoutEffect(
 		() => () => {
-			const { images, files } = held.current;
-			const text = draftRef.current;
-			if (text.trim() || images.length || files.length) unsent?.set(draftKey, { text, images, files });
-			else unsent?.delete(draftKey);
+			const { images, files, notice: shown } = held.current;
+			unsent?.keep(draftKey, { text: draftRef.current, images, files, notice: shown });
 		},
 		[unsent, draftKey],
 	);
+	/** A failed send's message and files, back before anything typed since. */
+	const takeBack = useCallback(
+		(back: Unsent) => {
+			if (back.text) {
+				const next = [back.text, draftRef.current].filter(Boolean).join('\n\n');
+				draftRef.current = next;
+				onDraft(next);
+			}
+			if (back.images.length || back.files.length) restore(back);
+			if (back.notice) setNotice(back.notice);
+		},
+		[onDraft, restore],
+	);
+	useLayoutEffect(() => unsent?.show(draftKey, takeBack), [unsent, draftKey, takeBack]);
 	const inbox = useInbox(space.id);
 	const form = useRef<HTMLFormElement>(null);
 	useEffect(() => {
@@ -1098,9 +1153,10 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 					if (preparing) onPending('sent');
 					await (images.length ? send(message, { images: deliveredImages(images) }) : send(message));
 				} catch (error) {
-					onDraft([text, draftRef.current].filter(Boolean).join('\n\n'));
-					attachments.restore(taken);
-					setNotice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
+					// To this composer, or, when the pane moved to another coordinator meanwhile, kept for this one's return.
+					const back = { text, ...taken, notice: `Not sent: ${error instanceof Error ? error.message : String(error)}` };
+					if (unsent) unsent.giveBack(draftKey, back);
+					else takeBack(back);
 				} finally {
 					if (preparing) {
 						onPending(null);
