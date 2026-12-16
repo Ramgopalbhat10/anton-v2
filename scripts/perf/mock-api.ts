@@ -380,9 +380,13 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			'space-billing',
 			{
 				groups: [{ id: 'grp-eng', spaceId: 'space-billing', name: 'Engineering', position: 0 }, { id: 'grp-product', spaceId: 'space-billing', name: 'Product', position: 1 }],
-				channels: [channel('ch-invoices', 'invoices', 'grp-eng', 0), channel('ch-api', 'api', 'grp-eng', 1), channel('ch-pricing', 'pricing', 'grp-product', 2), channel('ch-launch', 'launch', null, 3), channel('ch-legacy', 'legacy-exporter', null, 4, ago(60 * 24))],
+				channels: [
+					{ ...channel('ch-invoices', 'invoices', 'grp-eng', 0), description: 'Invoice emails, receipts and ledger migrations', maxParallel: 2 },
+					{ ...channel('ch-api', 'api', 'grp-eng', 1), description: 'Public endpoints and client libraries', autonomy: 'propose' },
+					channel('ch-pricing', 'pricing', 'grp-product', 2), channel('ch-launch', 'launch', null, 3), channel('ch-legacy', 'legacy-exporter', null, 4, ago(60 * 24)),
+				],
 				threads: { 'th-invoices': 'ch-invoices', 'th-schema': 'ch-invoices', 'th-api': 'ch-api', 'th-cleanup': 'ch-api' },
-				todos: { 'todo-proration': 'ch-pricing' },
+				todos: { 'todo-proration': 'ch-pricing', 'todo-tax': 'ch-invoices' },
 			},
 		],
 	]);
@@ -893,6 +897,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				if (req.method === 'PATCH' && found) {
 					if (typeof input.name === 'string') found.name = input.name.replace(/^#+/, '').trim();
 					if (typeof input.archived === 'boolean') found.archivedAt = input.archived ? new Date().toISOString() : null;
+					if (typeof input.description === 'string') found.description = input.description;
 					if (input.groupId !== undefined) found.groupId = (input.groupId as string | null) ?? null;
 					for (const key of Object.keys(PROJECT_DEFAULTS) as Array<keyof typeof PROJECT_DEFAULTS>) if (input[key] !== undefined) Object.assign(found, { [key]: input[key] });
 					return json(res, view);

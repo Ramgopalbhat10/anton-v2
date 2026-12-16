@@ -9,6 +9,16 @@ const CONTEXT = 'Context from the project coordinator:';
 
 export type ChannelHandoff = { request: string; context: string };
 
+/** The project feed follows a stable recipient, even if the channel name is later reused. */
+export function handoffReceipt(channel: { id: string; name: string }): string {
+	return `[channel:${channel.id}] Handed to #${channel.name}; its coordinator takes it from here and reports in its channel.`;
+}
+
+export function handoffRecipient(receipt: string, ref: string): string {
+	// Earlier results contain only a name. The input can still be an exact id, never guess from today's names.
+	return /^\[channel:([\w-]+)\] /.exec(receipt)?.[1] ?? ref.trim().replace(/^\[|\]$/g, '');
+}
+
 export function handoffMessage({ request, context }: { request: string; context?: string }): string {
 	return [OPEN, ASKED, request.trim(), ...(context?.trim() ? ['', CONTEXT, context.trim()] : []), CLOSE].join('\n');
 }

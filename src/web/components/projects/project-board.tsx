@@ -704,7 +704,7 @@ function TodoColumn({ todos, done, filtered, onNew, ...cards }: CardProps & { to
 }
 
 /** Working threads hold the project's slots; queued ones start as slots free, unless the project is paused. */
-function Capacity({ space, threads }: { space: Space; threads: Session[] }) {
+export function Capacity({ space, threads, limit }: { space: Space; threads: Session[]; limit?: number | null }) {
 	let working = 0;
 	let queued = 0;
 	for (const thread of threads) {
@@ -712,7 +712,7 @@ function Capacity({ space, threads }: { space: Space; threads: Session[] }) {
 		if (kind === 'working') working += 1;
 		else if (kind === 'queued') queued += 1;
 	}
-	const slots = space.maxParallel;
+	const slots = Math.min(space.maxParallel, limit ?? space.maxParallel);
 	// Lowering the limit stops no thread already working, so the count can pass it; only the markers stop at the limit.
 	const used = Math.min(working, slots);
 	const text = `${working} of ${slots} ${slots === 1 ? 'slot' : 'slots'} in use${queued ? ` · ${queued} queued` : ''}`;

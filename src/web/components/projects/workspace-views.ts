@@ -1,9 +1,11 @@
-import { type IconComponent, List, Workflow } from '@/lib/icons';
+import { useMatch } from '@tanstack/react-router';
+import { Hash, type IconComponent, List, Workflow } from '@/lib/icons';
 
 /** Ways to work in one project. A view only changes what the page shows; it never starts, moves or copies work. */
 export const WORKSPACE_VIEWS = [
 	{ id: 'classic', label: 'Classic', description: 'Delegate through one conversation', icon: Workflow },
 	{ id: 'list', label: 'List', description: 'Filter work and act on several at once', icon: List },
+	{ id: 'channels', label: 'Channels', description: 'Talk to a coordinator beside its work', icon: Hash },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; description: string; icon: IconComponent }>;
 
 export type WorkspaceViewId = (typeof WORKSPACE_VIEWS)[number]['id'];
@@ -17,8 +19,6 @@ export const workspaceView = (id: WorkspaceViewId): WorkspaceView => WORKSPACE_V
 type SavedPreference = { version: 1; defaultView: WorkspaceViewId };
 
 const preferenceKey = (spaceId: string) => `anton.project-workspace.${spaceId}`;
-/** The view a tab last showed in a project, so leaving a thread goes back to it rather than to the default. */
-const originKey = (spaceId: string) => `anton.project-origin.${spaceId}`;
 
 export function readDefaultView(spaceId: string): WorkspaceViewId {
 	try {
@@ -42,25 +42,21 @@ export function resolveView(fromUrl: unknown, spaceId: string): WorkspaceViewId 
 	return isWorkspaceView(fromUrl) ? fromUrl : readDefaultView(spaceId);
 }
 
-export function rememberOrigin(spaceId: string, view: WorkspaceViewId): void {
-	try {
-		sessionStorage.setItem(originKey(spaceId), view);
-	} catch {
-		// Without storage, leaving a thread opens the default view.
-	}
-}
-
-export function readOrigin(spaceId: string): WorkspaceViewId | undefined {
-	try {
-		const saved = sessionStorage.getItem(originKey(spaceId));
-		return isWorkspaceView(saved) ? saved : undefined;
-	} catch {
-		return undefined;
-	}
+/** Only workspace links carry a return destination. A direct visit, even to the same thread, has its own history entry. */
+export function useThreadOrigin() {
+	return useMatch({
+		from: '/projects/$spaceId',
+		shouldThrow: false,
+		select: ({ params, search }) => {
+			const view = resolveView(search.view, params.spaceId);
+			return { spaceId: params.spaceId, view, channel: view === 'channels' ? search.channel : undefined };
+		},
+	});
 }
 
 declare module '@tanstack/history' {
 	interface HistoryState {
+		projectOrigin?: { spaceId: string; view: WorkspaceViewId; channel?: string };
 		/** Set on a project page entry that is a return: from a thread's back link or Escape, or Back to a page already shown. */
 		projectReturn?: boolean;
 	}

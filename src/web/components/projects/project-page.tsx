@@ -1,8 +1,8 @@
 import { useFlueAgent } from '@flue/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
-import { ChevronRight, FileArchive, FolderGit2, Hash, Inbox, Loader, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, SlidersHorizontal, Waypoints, Workflow } from '@/lib/icons';
+import { ChevronRight, FileArchive, FolderGit2, Hash, Inbox, Loader, MoreHorizontal, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, SlidersHorizontal, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '@/lib/api';
 import type { Space } from '@/lib/api/spaces';
@@ -11,9 +11,11 @@ import { MenuButton } from '@/components/kit/nav';
 import { ProjectBoard } from '@/components/projects/project-board';
 import { ProjectList } from '@/components/projects/project-list';
 import { WorkspaceViewSwitcher } from '@/components/projects/workspace-view-switcher';
-import { readDefaultView, readOrigin, rememberOrigin, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
+import { readDefaultView, resolveView, RETURN_FROM_THREAD, saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
 import { addToComposer } from '@/lib/composer-inbox';
-import { type FeedChannel, ProjectFeed, type TodoHandoff, UnsentDrafts } from '@/components/projects/project-feed';
+import { type FeedChannel, ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
+import { useProjectDrafts } from './project-drafts';
+import { ChannelWorkspace } from './channel-workspace';
 import { UNASSIGNED, useChannelFilter, useSpaceChannels } from '@/components/projects/channels';
 import { ChannelCoordinatorSettings } from '@/components/projects/channel-coordinator-settings';
 import { cacheStartedTodo, canStartTodo, todoThreadStartKey, useTodoSaves } from '@/components/projects/todo-saves';
@@ -21,7 +23,7 @@ import { ProjectActivity, ProjectFiles, ProjectPullRequests, ProjectRoutines } f
 import { SpaceMark } from '@/components/projects/project-sidebar';
 import { useModelName, useModels } from '@/lib/models';
 import { startingPanels, TaskWorkspace, type TaskPanels } from '@/components/shell/task-workspace';
-import { Badge, Btn, EmptyState, Icon, IconBtn } from '@/components/kit/signal';
+import { Badge, Btn, EmptyState, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/kit/signal';
 import { useNotifications } from '@/components/shell/notifications';
 import { useOnePane } from '@/lib/one-pane';
 import { useOlderTurns, useWindowedClient } from '@/lib/conversation-window';
@@ -308,24 +310,42 @@ function eligibleTodo(id: string, saves: ReturnType<typeof useTodoSaves>, active
 
 export function ProjectPage() {
 	const { spaceId } = useParams({ from: '/projects/$spaceId' });
+	const { view, channel } = useSearch({ from: '/projects/$spaceId' });
+	const { view: organized, loaded, error } = useSpaceChannels(spaceId);
+	// Don't open a conversation from an unchecked URL or silently send to the project instead.
+	if (view === 'channels' && channel && channel !== UNASSIGNED && !organized.channels.some((entry) => entry.id === channel && !entry.archivedAt)) {
+		return (
+			<div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3">
+				<MenuButton />
+				<span role="status">{error ? 'Could not load channels.' : loaded ? 'This channel was archived or removed.' : 'Loading channel…'}</span>
+				<Link to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels' }} className="text-(--accent-text)">Open project coordinator</Link>
+			</div>
+		);
+	}
+	return <ProjectPageBody key={spaceId} spaceId={spaceId} />;
+}
+
+function ProjectPageBody({ spaceId }: { spaceId: string }) {
 	const search = useSearch({ from: '/projects/$spaceId' });
 	const navigate = useNavigate();
 	const space = useSpace(spaceId);
 	const { threads } = useThreads(spaceId);
 	const { todos } = useSpaceTodos(spaceId);
 	const todoSaves = useTodoSaves(spaceId, todos);
-	// The pane shows the coordinator of the channel the Board and List are on: its own conversation under the channel's id.
+	const view = resolveView(search.view, spaceId);
+	const channels = view === 'channels';
 	const { view: organized, loaded: organizedLoaded } = useSpaceChannels(spaceId);
 	const [channelFilter, setChannelFilter] = useChannelFilter(spaceId, organized, organizedLoaded);
-	const coordinatorId = channelFilter && channelFilter !== UNASSIGNED ? channelFilter : spaceId;
-	// The feed remounts per coordinator; what you had not sent yet waits here for you to come back to it.
-	const [unsent] = useState(() => new UnsentDrafts());
-	const shownChannel = coordinatorId === spaceId ? undefined : organized.channels.find((item) => item.id === coordinatorId);
+	// A link names a conversation, not a Board/List filter. Never construct a coordinator URL from an unchecked search parameter.
+	const scope = channels ? search.channel : channelFilter;
+	const shownChannel = organized.channels.find((item) => item.id === scope && (!channels || !item.archivedAt));
+	const coordinatorId = scope && scope !== UNASSIGNED ? scope : spaceId;
+	const unsent = useProjectDrafts();
 	const feedChannel = useMemo<FeedChannel>(
 		() => (coordinatorId === spaceId ? null : { id: coordinatorId, name: shownChannel?.name ?? '…', archived: Boolean(shownChannel?.archivedAt) }),
 		[coordinatorId, spaceId, shownChannel?.name, shownChannel?.archivedAt],
 	);
-	const [channelSettings, setChannelSettings] = useState(false);
+	const [channelSettings, setChannelSettings] = useState<{ id: string; trigger: HTMLButtonElement } | null>(null);
 	const path = `/api/agents/coordinator/${coordinatorId}`;
 	const client = useWindowedClient(path);
 	const agent = useOlderTurns(path, client, useFlueAgent({ client }));
@@ -358,12 +378,17 @@ export function ProjectPage() {
 	// On a phone the dock covers the board, so it shows only once you open it here; the saved choice is the wide screen's.
 	const onePane = useOnePane();
 	const [paneOpen, setPaneOpen] = useState(false);
-	const dockOpen = onePane ? paneOpen : saved.open;
+	const dockOpen = !channels && (onePane ? paneOpen : saved.open);
 	const [expanded, setExpanded] = useState(false);
-	const [starting, setStarting] = useState(Boolean(search.new));
+	const [starting, setStarting] = useState(() => Boolean(search.new || unsent.newThread.current));
 	const [row, setRow] = useState<HTMLDivElement | null>(null);
 	const drag = useRef<{ pointer: number; x: number; width: number } | null>(null);
 	const [available, setAvailable] = useState(0);
+	const narrow = onePane || (available > 0 && available < 700);
+	const [wideWork, setWideWork] = useState(true);
+	const [smallWork, setSmallWork] = useState(false);
+	const workOpen = narrow ? smallWork : wideWork;
+	useEffect(() => setSmallWork(false), [scope, view]);
 	const [requested, setRequested] = useState(savedDockWidth);
 	const [resizing, setResizing] = useState(false);
 	const asked = useRef(false);
@@ -374,16 +399,14 @@ export function ProjectPage() {
 	const coordinatorName = coordinatorModel ? modelName(coordinatorModel) : '';
 	const slide = usePaneSlide(dockOpen);
 	const [defaultView, setDefaultView] = useState(() => readDefaultView(spaceId));
-	const view = resolveView(search.view, spaceId);
-	// One-time actions (`ask`, `new`) leave the address; the view stays in it.
-	const keptSearch = search.view ? { view: search.view } : {};
-
-	useEffect(() => rememberOrigin(spaceId, view), [spaceId, view]);
+	// One-time actions leave the address; the conversation stays in it.
+	const keptSearch = search.view ? { view: search.view, channel: search.channel } : {};
+	const activeChannel = shownChannel?.archivedAt ? undefined : shownChannel?.id;
 
 	const selectView = useCallback(
 		// A pending `ask` stays until its own effect sends it and clears it.
-		(next: WorkspaceViewId) => void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: (prev) => ({ ...prev, view: next }) }),
-		[navigate, spaceId],
+		(next: WorkspaceViewId) => void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: (prev) => ({ ...prev, view: next, channel: next === 'channels' ? activeChannel : undefined }) }),
+		[navigate, spaceId, activeChannel],
 	);
 	const chooseDefault = useCallback(
 		(next: WorkspaceViewId) => {
@@ -418,21 +441,27 @@ export function ProjectPage() {
 		},
 		[spaceId, onePane],
 	);
-	const openCoordinator = useCallback(() => changeDock({ open: true }), [changeDock]);
+	const openCoordinator = useCallback(() => {
+		if (channels) {
+			setSmallWork(false);
+			if (dockRef.current.view !== 'board') changeDock({ view: 'board' });
+		} else changeDock({ open: true });
+	}, [channels, changeDock]);
 	// Picking a view (from its menu, the command palette or a link) shows its work, not a resource tab left open before.
 	// A return (a thread's back link or Escape, or Back to this page) keeps the tab you had open; a link opens the view's work.
 	const router = useRouter();
 	const [returning] = useState(() => Boolean(router.state.location.state.projectReturn));
-	const shownView = useRef<WorkspaceViewId | null>(search.view && !returning ? null : view);
+	const locationKey = channels ? `channels:${search.channel ?? ''}` : view;
+	const shownView = useRef((channels || search.view) && !returning ? null : locationKey);
 	useEffect(() => {
 		const location = router.state.location;
 		if (!location.state.projectReturn) router.history.replace(location.href, { ...location.state, ...RETURN_FROM_THREAD });
 	}, [router]);
 	useEffect(() => {
-		if (shownView.current === view) return;
-		shownView.current = view;
+		if (shownView.current === locationKey) return;
+		shownView.current = locationKey;
 		changeDock({ view: 'board' });
-	}, [view, changeDock]);
+	}, [locationKey, changeDock]);
 	const focusCoordinator = useCallback(() => heading.current?.focus({ preventScroll: true }), []);
 	const refreshCoordinator = useRef(agent.refresh);
 	const shownCoordinator = useRef(coordinatorId);
@@ -459,7 +488,10 @@ export function ProjectPage() {
 			// It goes to its channel's coordinator, so the pane opens that conversation to show it land.
 			const home = organizedRef.current.channels.find((item) => item.id === organizedRef.current.todos[todo.id] && !item.archivedAt);
 			let target = home?.id ?? spaceId;
-			if (target !== shownCoordinator.current) setChannelFilter(home?.id ?? null);
+			if (target !== shownCoordinator.current) {
+				if (channels) void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: { view: 'channels', channel: home?.id } });
+				else setChannelFilter(home?.id ?? null);
+			}
 			const update = (next: TodoHandoff | null) => setHandoffs((all) => {
 				const others = all.filter((entry) => entry.todo.id !== todo.id);
 				return next ? [...others, { ...next, coordinatorId: target }] : others;
@@ -476,7 +508,7 @@ export function ProjectPage() {
 				update({ todo, state: 'failed', error: error instanceof Error ? error.message : String(error) });
 			}).finally(() => void queryClient.invalidateQueries({ queryKey: key }));
 		},
-		[spaceId, queryClient, focusCoordinator, openCoordinator, setChannelFilter],
+		[spaceId, queryClient, focusCoordinator, openCoordinator, setChannelFilter, channels, navigate],
 	);
 	const retryHandoff = useCallback((id: string) => handTodo(id, true), [handTodo]);
 
@@ -491,8 +523,8 @@ export function ProjectPage() {
 	// The new thread's form opens in the coordinator's conversation, so the board or view beside it stays.
 	const startThread = useCallback(() => {
 		setStarting(true);
-		changeDock({ open: true });
-	}, [changeDock]);
+		openCoordinator();
+	}, [openCoordinator]);
 
 	useEffect(() => {
 		if (search.new) {
@@ -537,6 +569,37 @@ export function ProjectPage() {
 		}
 	};
 
+	const feed = (
+		<>
+			{shownChannel && channelSettings?.id === shownChannel.id ? <ChannelCoordinatorSettings trigger={channelSettings.trigger} spaceId={spaceId} channelId={shownChannel.id} onClose={() => setChannelSettings(null)} /> : null}
+			<ProjectFeed key={coordinatorId} channel={feedChannel} unsent={unsent} space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={resolvedHandoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
+		</>
+	);
+	const switcher = <WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact onSelect={selectView} onSetDefault={chooseDefault} />;
+	if (channels && saved.view === 'board') {
+		return (
+			<div ref={setRow} className="flex min-h-0 min-w-0 flex-1">
+				<ChannelWorkspace space={data} view={organized} scope={search.channel} channel={shownChannel} threads={threads} saves={todoSaves}
+					heading={heading} model={coordinatorName} busy={busy} onSettings={(trigger) => setChannelSettings({ id: coordinatorId, trigger })} onNewThread={startThread}
+					handingOff={handingOff} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} workOpen={workOpen} narrow={narrow}
+					onToggleWork={() => narrow ? setSmallWork(!smallWork) : setWideWork(!wideWork)}
+					controls={<>
+						{switcher}
+						<Menu>
+							<MenuTrigger asChild><IconBtn icon={MoreHorizontal} size="sm" label="Project resources" /></MenuTrigger>
+							<MenuContent align="end">
+								<MenuLabel>{data.name}</MenuLabel>
+								{VIEWS.slice(1).map((item) => <MenuItem key={item.id} onSelect={() => changeDock({ view: item.id })}>{item.label}</MenuItem>)}
+								<MenuSeparator />
+								<MenuItem icon={Settings} onSelect={() => openProjectSettings(spaceId)}>Project settings</MenuItem>
+							</MenuContent>
+						</Menu>
+					</>}>
+					{feed}
+				</ChannelWorkspace>
+			</div>
+		);
+	}
 	return (
 		<div ref={setRow} className="flex min-h-0 min-w-0 flex-1">
 			<div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !centerVisible && 'hidden')}>
@@ -560,12 +623,12 @@ export function ProjectPage() {
 							</span>
 						) : null}
 					</nav>
-					<WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact onSelect={selectView} onSetDefault={chooseDefault} />
+					{switcher}
 					{/* Files, Activity, pull requests and routines belong to the project, so every view keeps them; the first tab is the view's own. */}
 					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
 						{VIEWS.map((item) => (
 							<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
-								{item.id === 'board' && view === 'list' ? 'List' : item.label}
+								{item.id === 'board' && channels ? 'Channels' : item.id === 'board' && view === 'list' ? 'List' : item.label}
 							</PanelTab>
 						))}
 					</PanelTabs>
@@ -579,7 +642,7 @@ export function ProjectPage() {
 					<Btn size="sm" variant="primary" icon={Waypoints} aria-label="New thread" onClick={startThread}>
 						<span className="hidden @md/header:inline">New thread</span>
 					</Btn>
-					{!dockOpen ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
+					{!dockOpen && !channels ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
 				</header>
 				<div className="min-h-0 flex-1 overflow-y-auto">
 					{saved.view === 'board' && view === 'list' ? (
@@ -596,7 +659,7 @@ export function ProjectPage() {
 					)}
 				</div>
 			</div>
-			{slide ? (
+			{slide && !channels ? (
 			<aside
 				aria-label="Coordinator"
 				className={cn(
@@ -661,7 +724,7 @@ export function ProjectPage() {
 						</span>
 					) : null}
 					{shownChannel && !shownChannel.archivedAt ? (
-						<IconBtn icon={SlidersHorizontal} size="sm" label={`#${shownChannel.name} coordinator settings`} onClick={() => setChannelSettings(true)} />
+						<IconBtn icon={SlidersHorizontal} size="sm" label={`#${shownChannel.name} coordinator settings`} onClick={(event) => setChannelSettings({ id: shownChannel.id, trigger: event.currentTarget })} />
 					) : null}
 					<IconBtn
 						icon={expanded ? Minimize2 : Maximize2}
@@ -672,8 +735,7 @@ export function ProjectPage() {
 					/>
 					<IconBtn icon={PanelRight} size="sm" label="Hide the coordinator" onClick={() => changeDock({ open: false })} />
 				</div>
-				{channelSettings && shownChannel ? <ChannelCoordinatorSettings spaceId={spaceId} channelId={shownChannel.id} onClose={() => setChannelSettings(false)} /> : null}
-				<ProjectFeed key={coordinatorId} channel={feedChannel} unsent={unsent} space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={resolvedHandoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
+				{feed}
 				</div>
 			</aside>
 			) : null}
@@ -708,9 +770,15 @@ export function ThreadPage() {
 	const navigate = useNavigate();
 	const space = useSpace(spaceId);
 	const starting = useStarting(threadId);
-	// Back to the view this tab came from; a thread opened from a link goes to your default.
-	const [origin] = useState(() => readOrigin(spaceId));
-	const back = origin ? { view: origin } : {};
+	const origin = useLocation({ select: (location) => location.state.projectOrigin });
+	const { view: organized, loaded } = useSpaceChannels(spaceId);
+	const back = useMemo(() => {
+		if (origin?.spaceId !== spaceId) return {};
+		const { view, channel } = origin;
+		if (channel && channel !== UNASSIGNED && loaded && !organized.channels.some((item) => item.id === channel && !item.archivedAt)) return {};
+		return { view, channel };
+	}, [spaceId, origin, loaded, organized.channels]);
+	const returnState = back.view ? RETURN_FROM_THREAD : undefined;
 	// Each time it opens, a thread shows the panels you pinned; whether its workspace was open is its own.
 	const [panels, setPanels] = useState<TaskPanels>(() => {
 		const start = startingPanels();
@@ -720,11 +788,11 @@ export function ThreadPage() {
 	useEffect(() => {
 		function onKey(event: KeyboardEvent) {
 			if (event.key !== 'Escape' || typing(event)) return;
-			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: RETURN_FROM_THREAD });
+			void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: returnState });
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [spaceId]);
+	}, [spaceId, navigate, back, returnState]);
 
 	const leading = (
 		<>
@@ -732,8 +800,8 @@ export function ThreadPage() {
 				to="/projects/$spaceId"
 				params={{ spaceId }}
 				search={back}
-				state={RETURN_FROM_THREAD}
-				title={origin === 'list' ? 'Back to the list (Esc)' : 'Back to the coordinator (Esc)'}
+				state={returnState}
+				title={back.view === 'list' ? 'Back to the list (Esc)' : 'Back to the coordinator (Esc)'}
 				className="flex min-w-0 shrink items-center gap-1.5 rounded-control py-0.5 pr-1 text-body text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus)"
 			>
 				{space.data ? <SpaceMark space={space.data} size={16} /> : null}
@@ -742,7 +810,7 @@ export function ThreadPage() {
 			<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-4)" />
 		</>
 	);
-	if (starting) return <StartingTask starting={starting} workspace={panels.open} narrow={panels.active === null} leading={leading} onDiscard={() => void navigate({ to: '/projects/$spaceId', params: { spaceId } })} />;
+	if (starting) return <StartingTask starting={starting} workspace={panels.open} narrow={panels.active === null} leading={leading} onDiscard={() => void navigate({ to: '/projects/$spaceId', params: { spaceId }, search: back, state: returnState })} />;
 	return (
 		<TaskWorkspace
 			sessionId={threadId}
@@ -750,7 +818,7 @@ export function ThreadPage() {
 			onPanelsChange={(next) => {
 				setPanels(next);
 				saveThreadPanels(threadId, next);
-				if (search.panel) void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId, threadId }, search: {}, replace: true });
+				if (search.panel) void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId, threadId }, search: {}, state: true, replace: true });
 			}}
 			panelRequest={search.panel}
 			leading={leading}

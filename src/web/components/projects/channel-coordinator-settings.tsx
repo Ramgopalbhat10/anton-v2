@@ -1,3 +1,4 @@
+import { MAX_CHANNEL_DESCRIPTION } from '../../../core/space-channels';
 import { unrouted } from '../../../core/model-route';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Dialog } from 'radix-ui';
@@ -25,7 +26,7 @@ function useDraft(saved: string): [string, (next: string) => void, () => void] {
  * A channel's own coordinator: instructions and memory that add to the project's, and a model, way of starting threads
  * and limit that, left unset, follow the project.
  */
-export function ChannelCoordinatorSettings({ spaceId, channelId, onClose }: { spaceId: string; channelId: string; onClose: () => void }) {
+export function ChannelCoordinatorSettings({ spaceId, channelId, onClose, trigger }: { spaceId: string; channelId: string; onClose: () => void; trigger?: HTMLElement }) {
 	const queryClient = useQueryClient();
 	const { data: space } = useSpace(spaceId);
 	const { view } = useSpaceChannels(spaceId);
@@ -33,7 +34,7 @@ export function ChannelCoordinatorSettings({ spaceId, channelId, onClose }: { sp
 	const channel = view.channels.find((item) => item.id === channelId);
 	const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
 	const save = useMutation({
-		mutationFn: (change: Partial<ChannelSettings>) => api.editChannel(spaceId, channelId, change),
+		mutationFn: (change: Partial<ChannelSettings & Pick<Channel, 'description'>>) => api.editChannel(spaceId, channelId, change),
 		onSuccess: (saved: SpaceChannels) => queryClient.setQueryData(['space-channels', spaceId], saved),
 	});
 	if (!channel || !space) return null;
@@ -41,7 +42,11 @@ export function ChannelCoordinatorSettings({ spaceId, channelId, onClose }: { sp
 		<Dialog.Root open onOpenChange={(open) => !open && onClose()}>
 			<Dialog.Portal>
 				<Dialog.Overlay className="fixed inset-0 z-40 bg-(--bg-scrim)" />
-				<Dialog.Content ref={setDialog} className="in-pop in-pop--modal fixed inset-x-0 top-[8vh] z-50 mx-auto flex max-h-[84dvh] w-[calc(100%-2rem)] max-w-[560px] flex-col">
+				<Dialog.Content ref={setDialog} onCloseAutoFocus={(event) => {
+					if (!trigger?.isConnected) return;
+					event.preventDefault();
+					trigger.focus();
+				}} className="in-pop in-pop--modal fixed inset-x-0 top-[8vh] z-50 mx-auto flex max-h-[84dvh] w-[calc(100%-2rem)] max-w-[560px] flex-col">
 					<header className="flex shrink-0 items-center gap-2 border-b border-(--line) px-4 py-3">
 						<Icon icon={Hash} size={14} className="text-(--text-3)" />
 						<Dialog.Title className="min-w-0 flex-1 truncate text-body-lg font-medium">{channel.name} coordinator</Dialog.Title>
@@ -85,9 +90,10 @@ function Fields({
 	modelName: (id: string) => string;
 	projectAutonomy: 'start' | 'propose';
 	projectParallel: number;
-	save: { mutate: (change: Partial<ChannelSettings>, options?: { onSuccess?: () => void }) => void; isPending: boolean; isSuccess: boolean; error: Error | null };
+	save: { mutate: (change: Partial<ChannelSettings & Pick<Channel, 'description'>>, options?: { onSuccess?: () => void }) => void; isPending: boolean; isSuccess: boolean; error: Error | null };
 	onClose: () => void;
 }) {
+	const [description, setDescription] = useDraft(channel.description);
 	const [instructions, setInstructions, keepInstructions] = useDraft(channel.instructions);
 	const [memory, setMemory, keepMemory] = useDraft(channel.memory);
 	const [model, setModel] = useState(channel.coordinatorModel ? { model: channel.coordinatorModel, reasoning: channel.coordinatorReasoning } : null);
@@ -96,7 +102,7 @@ function Fields({
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
 		save.mutate(
-			{ instructions, memory, coordinatorModel: model?.model ?? null, coordinatorReasoning: model?.reasoning ?? null, autonomy, maxParallel },
+			{ ...(description !== channel.description && { description }), instructions, memory, coordinatorModel: model?.model ?? null, coordinatorReasoning: model?.reasoning ?? null, autonomy, maxParallel },
 			{
 				onSuccess: () => {
 					keepInstructions();
@@ -113,6 +119,10 @@ function Fields({
 				<Dialog.Description className="m-0 text-small text-(--text-3)">
 					#{channel.name} has a coordinator of its own: it starts this channel's threads and hears their reports. Anything left on the project default follows {projectName}.
 				</Dialog.Description>
+				<label className="flex flex-col gap-1.5 text-small font-medium text-(--text-2)">
+					Channel description
+					<input value={description} maxLength={MAX_CHANNEL_DESCRIPTION} onChange={(event) => setDescription(event.target.value)} placeholder="What belongs in this channel?" className={cn(AREA, 'h-8 text-body font-normal')} />
+				</label>
 				<label className="flex flex-col gap-1.5">
 					<span className="flex items-center gap-1.5 text-small font-medium text-(--text-2)">
 						<Icon icon={BookOpen} size={12} className="text-(--text-3)" />

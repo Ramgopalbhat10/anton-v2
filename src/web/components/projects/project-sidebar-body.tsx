@@ -1,74 +1,21 @@
-import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, ChevronsUpDown, LayoutGrid, ListFilter, Plus, Search, Settings, Waypoints, X } from '@/lib/icons';
-import { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { PrStatus, prTone } from '@/components/marks/pr-status';
-import { GroupHeading, ROW, SidebarHeading, SpaceMark } from '@/components/projects/project-sidebar';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { ArrowLeft, ChevronsUpDown, Hash, Inbox, LayoutGrid, ListFilter, Plus, Search, Settings, Waypoints, X } from '@/lib/icons';
+import { channelSections, ChannelsDialog, UNASSIGNED, useSpaceChannels } from './channels';
+import { resolveView } from './workspace-views';
+import { Glyph } from '@/components/marks/thread-glyph';
+import { useNotifications } from '@/components/shell/notifications';
+import { useDeferredValue, useMemo, useState } from 'react';
+import { ThreadGroup } from './thread-group';
+import { GroupHeading, ROW, SpaceMark } from '@/components/projects/project-sidebar';
 import { Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField } from '@/components/kit/signal';
 import { Disclosure } from '@/components/kit/disclosure';
 import { CompactViewItem, FacetSubmenus, FilterChips } from '@/components/shell/task-filters';
-import { TaskPeek } from '@/components/shell/task-peek';
-import { ThreadStateIcon } from '@/components/projects/thread-state-icon';
-import { repoShort, type Session } from '@/lib/api/sessions';
-import type { ThreadState } from '@/lib/api/spaces';
-import { when } from '@/lib/format';
-import { groupByState, STATE_LOOK, threadActiveAt, useSpaces, useThreads } from '@/lib/spaces';
+import type { Session } from '@/lib/api/sessions';
+import type { SpaceChannels } from '@/lib/api/spaces';
+import { groupByState, stateOf, useSpaces, useThreads } from '@/lib/spaces';
 import { openProjectSettings } from '@/lib/project-settings-modal';
-import { DEFAULT_VIEW, FACET_KEYS, type FacetKey, filterCount, matches, readView, saveView, taskNote, type TaskView, toggleIn } from '@/lib/task-view';
+import { DEFAULT_VIEW, FACET_KEYS, type FacetKey, filterCount, matches, readView, saveView, type TaskView, toggleIn } from '@/lib/task-view';
 import { cn } from '@/lib/utils';
-
-const ThreadRow = memo(function ThreadRow({ thread, active, repos, compact, onNavigate }: { thread: Session; active: boolean; repos: number; compact: boolean; onNavigate: () => void }) {
-	const state = thread.threadState ?? 'idle';
-	const note = taskNote(thread);
-	return (
-		<TaskPeek session={thread} disabled={false}>
-			<Link
-				to="/projects/$spaceId/threads/$threadId"
-				params={{ spaceId: thread.spaceId ?? '', threadId: thread.id }}
-				onClick={onNavigate}
-				aria-current={active ? 'page' : undefined}
-				className={cn(ROW, 'cv-row', compact ? 'h-7' : 'h-10', active && 'text-(--text)', state === 'working' && 'text-(--text)')}
-			>
-				{active ? <span aria-hidden className="absolute inset-0 rounded-control bg-(--bg-active)" /> : null}
-				<span className={cn('relative inline-flex shrink-0', !compact && 'self-start pt-1')}>
-					<ThreadStateIcon thread={thread} size={14} />
-				</span>
-				<span className="relative flex min-w-0 flex-1 flex-col gap-px">
-					<span className="truncate text-body">{thread.title}</span>
-					{compact ? null : (
-						<span className={cn('flex min-w-0 items-center gap-1.5 text-micro', state === 'waiting' ? 'text-(--warn)' : 'text-(--text-3)')}>
-							<PrStatus thread={thread} />
-							<span className="min-w-0 truncate">
-								{state === 'waiting' && thread.asking ? thread.asking : state === 'waiting' && thread.stoppedAt ? 'Stopped' : [repos > 1 && repoShort(thread), when(threadActiveAt(thread))].filter(Boolean).join(' · ')}
-							</span>
-						</span>
-					)}
-				</span>
-				{/* Compact rows have no line for what waits on you, so a dot says it. */}
-				{compact && note?.attention ? (
-					<span
-						role="img"
-						aria-label={note.text}
-						className={cn(
-							'relative size-1.5 shrink-0 rounded-full',
-							note.tone === 'conflict' || (note.pullRequest && note.tone === 'danger')
-								? undefined
-								: note.tone === 'danger'
-									? 'bg-(--bad)'
-									: 'bg-(--warn)',
-						)}
-						style={
-							note.tone === 'conflict'
-								? { background: prTone('conflicts') }
-								: note.pullRequest && note.tone === 'danger'
-									? { background: prTone('failing') }
-									: undefined
-						}
-					/>
-				) : null}
-			</Link>
-		</TaskPeek>
-	);
-});
 
 /** Threads narrow by these; their state is what the sections already group by. */
 const THREAD_FACETS = FACET_KEYS.filter((key) => key !== 'status');
@@ -143,30 +90,6 @@ function ThreadsToolbar({
 	);
 }
 
-function StateGroup({ state, threads, activeId, repos, compact, onNavigate }: { state: ThreadState; threads: Session[]; activeId?: string; repos: number; compact: boolean; onNavigate: () => void }) {
-	const [open, setOpen] = useState(state !== 'resolved' || threads.some((thread) => thread.id === activeId));
-	const active = threads.some((thread) => thread.id === activeId);
-	useEffect(() => { if (active) setOpen(true); }, [active, activeId]);
-	const look = STATE_LOOK[state];
-	return (
-		<section aria-label={look.label} className="flex flex-col">
-			<SidebarHeading
-				label={look.label}
-				count={threads.length}
-				open={open}
-				onToggle={() => setOpen((current) => !current)}
-			/>
-			<Disclosure open={open}>
-				<div className="flex flex-col gap-px">
-					{threads.map((thread) => (
-						<ThreadRow key={thread.id} thread={thread} active={thread.id === activeId} repos={repos} compact={compact} onNavigate={onNavigate} />
-					))}
-				</div>
-			</Disclosure>
-		</section>
-	);
-}
-
 /** One line, so collapsed it is an icon the size of the rows around it. Its menu is the way out of the project. */
 export function ProjectSwitcher({ spaceId, collapsed = false, onNavigate }: { spaceId: string; collapsed?: boolean; onNavigate: () => void }) {
 	const navigate = useNavigate();
@@ -221,6 +144,74 @@ export function ProjectSwitcher({ spaceId, collapsed = false, onNavigate }: { sp
 	);
 }
 
+function ChannelLinks({ spaceId, name, threads, view, active, onNavigate }: {
+	spaceId: string;
+	name: string;
+	threads: Session[];
+	view: SpaceChannels;
+	active?: string;
+	onNavigate: () => void;
+}) {
+	const { data } = useNotifications();
+	const [managing, setManaging] = useState(false);
+	const [folded, setFolded] = useState<string[]>([]);
+	const unread = new Set(data?.notifications.filter((row) => row.spaceId === spaceId && !row.read).map((row) => row.sessionId));
+	const counts = new Map<string, { waiting: number; working: number; unread: boolean }>();
+	let waiting = 0;
+	for (const thread of threads) {
+		const id = view.threads[thread.id] ?? UNASSIGNED;
+		const signal = counts.get(id) ?? { waiting: 0, working: 0, unread: false };
+		const state = stateOf(thread);
+		if (state === 'waiting') {
+			signal.waiting++;
+			waiting++;
+		}
+		if (state === 'working') signal.working++;
+		if (unread.has(thread.id)) signal.unread = true;
+		counts.set(id, signal);
+	}
+	const row = (id: string, label: string) => {
+		const signal = counts.get(id);
+		const current = active === id;
+		return (
+			<Link key={id} to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels', channel: id }} activeOptions={{ exact: true }} onClick={onNavigate}
+				aria-current={current ? 'page' : undefined} className={cn(ROW, 'h-7 max-md:h-9', current && 'bg-(--bg-active) text-(--text)')}>
+				<Icon icon={id === UNASSIGNED ? Inbox : Hash} size={14} className={current ? 'text-(--accent-text)' : 'text-(--text-3)'} />
+				<span title={label} className={cn('min-w-0 flex-1 truncate', (signal?.unread || current) && 'font-medium text-(--text)')}>{label}</span>
+				{signal?.working ? <span role="img" aria-label={`${signal.working} working`}><Glyph kind="working" size={13} /></span> : null}
+				{signal?.waiting ? <span className="in-num rounded-full bg-(--warn-soft) px-1.5 text-micro text-(--warn)">{signal.waiting}<span className="sr-only"> waiting on you</span></span> : null}
+				{signal?.unread ? <span role="img" aria-label="Unread notifications" className="mr-1 size-1.5 rounded-full bg-(--accent-text)" /> : null}
+			</Link>
+		);
+	};
+	return (
+		<nav aria-label="Project channels" className="flex flex-col gap-px">
+			<Link to="/inbox" search={{ from: spaceId }} onClick={onNavigate} className={cn(ROW, 'h-7 max-md:h-9')}>
+				<Icon icon={Inbox} size={14} className="text-(--text-3)" />
+				<span className="flex-1">Needs you</span>
+				{waiting ? <span className="in-num text-small text-(--warn)">{waiting}</span> : null}
+			</Link>
+			{channelSections(view).map(({ group, channels }) => {
+				if (group && !channels.length) return null;
+				const key = group?.id ?? '';
+				const open = !folded.includes(key);
+				return (
+					<div key={key}>
+						<GroupHeading label={group?.name ?? 'Channels'} open={open} onToggle={channels.length ? () => setFolded(open ? [...folded, key] : folded.filter((id) => id !== key)) : undefined}>
+							{!group ? <IconBtn icon={Plus} size="xs" label="Manage channels" onClick={() => setManaging(true)} /> : null}
+						</GroupHeading>
+						<Disclosure open={open}>
+							<div className="flex flex-col gap-px">{channels.map((item) => row(item.id, item.name))}</div>
+						</Disclosure>
+					</div>
+				);
+			})}
+			<div className="mt-2 border-t border-(--line) pt-2">{row(UNASSIGNED, 'Unassigned')}</div>
+			{managing ? <ChannelsDialog spaceId={spaceId} spaceName={name} view={view} onClose={() => setManaging(false)} /> : null}
+		</nav>
+	);
+}
+
 export function ProjectSidebarBody({
 	spaceId,
 	threadId,
@@ -264,7 +255,12 @@ export function ProjectSidebarBody({
 	);
 	const narrowed = shown.length !== threads.length;
 	const groups = useMemo(() => groupByState(shown), [shown]);
-	const coordinatorActive = !threadId;
+	const { view } = useSpaceChannels(spaceId);
+	const search = useSearch({ strict: false });
+	const inChannels = !threadId && resolveView(search.view, spaceId) === 'channels';
+	const enabled = inChannels || view.channels.some((item) => !item.archivedAt);
+	const active = threadId ? view.threads[threadId] ?? UNASSIGNED : inChannels ? search.channel : undefined;
+	const coordinatorActive = !threadId && !active;
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div className="-mr-2 flex min-h-0 flex-1 flex-col overflow-y-auto pr-2 pb-2">
@@ -272,6 +268,8 @@ export function ProjectSidebarBody({
 					<Link
 						to="/projects/$spaceId"
 						params={{ spaceId }}
+						search={threadId ? {} : { view: search.view }}
+						activeOptions={{ exact: true }}
 						onClick={onNavigate}
 						aria-current={coordinatorActive ? 'page' : undefined}
 						title={collapsed ? 'Coordinator' : undefined}
@@ -285,7 +283,8 @@ export function ProjectSidebarBody({
 					</Link>
 				</div>
 				<div className="sg-nav-more flex flex-col">
-					{threads.length ? (
+					{enabled ? <ChannelLinks key={spaceId} spaceId={spaceId} name={space?.name ?? 'Project'} view={view} threads={threads} active={active} onNavigate={onNavigate} /> : null}
+					{!inChannels && threads.length ? (
 						<ThreadsToolbar
 							threads={threads}
 							shown={shown.length}
@@ -298,10 +297,10 @@ export function ProjectSidebarBody({
 							onQuery={setQuery}
 						/>
 					) : null}
-					{groups.map((group) => (
-						<StateGroup key={group.state} state={group.state} threads={group.threads} activeId={threadId} repos={space?.repos.length ?? 1} compact={compact} onNavigate={onNavigate} />
+					{!inChannels && groups.map((group) => (
+						<ThreadGroup key={group.state} state={group.state} threads={group.threads} activeId={threadId} repos={space?.repos.length ?? 1} compact={compact} onNavigate={onNavigate} />
 					))}
-					{threads.length === 0 ? (
+					{inChannels ? null : threads.length === 0 ? (
 						<div className="px-2 pt-2 text-small text-(--text-4)">Threads the coordinator or you start show here, by state.</div>
 					) : narrowed && shown.length === 0 ? (
 						<div className="px-2 pt-2 text-small text-(--text-4)">No thread matches.</div>

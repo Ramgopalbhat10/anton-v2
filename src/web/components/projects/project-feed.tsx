@@ -1,7 +1,7 @@
 import { unrouted } from '../../../core/model-route';
 import { type FlueConversationMessage, type FlueConversationPart, type UseFlueAgentResult } from '@flue/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { ArrowUp, Bookmark, Check, ChevronRight, CircleAlert, CornerDownRight, FolderGit2, ListPlus, ListTodo, Plus, Send, Square, Waypoints } from '@/lib/icons';
 import { createContext, Fragment, memo, type ReactNode, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ComposerPlus } from '@/components/composer/composer-plus';
@@ -26,7 +26,7 @@ import { api, SAFETY_NET_MS } from '@/lib/api';
 import type { ModelChoice } from '@/lib/api/plans';
 import type { Session } from '@/lib/api/sessions';
 import type { Space, SpaceChannels, SpaceTodo } from '@/lib/api/spaces';
-import type { FileAttachment, ImageAttachment } from '@/lib/attachments';
+import type { KeptNewThread, Unsent, UnsentDrafts } from './project-drafts';
 import { expandCommand } from '@/lib/completion';
 import type { WindowedAgent } from '@/lib/conversation-window';
 import { useJoinedTodoHandoffs, type HandoffsBeforeTool } from '@/lib/coordinator-handoffs';
@@ -39,7 +39,7 @@ import { useThreadFileResolver } from '@/lib/thread-outputs';
 import { openViewer, sameItem, type ViewerItem } from '@/lib/viewer';
 import { linkTargets } from '../../../core/outputs';
 import { parseReports, type Report, threadsLoaded } from '@/lib/spaces';
-import { type ChannelHandoff, parseHandoff } from '../../../core/channel-handoff';
+import { type ChannelHandoff, handoffRecipient, parseHandoff } from '../../../core/channel-handoff';
 import { draftSession, madeAlready, newTaskId, rememberOpeningThread, startInBackground, titleFrom } from '@/lib/starting';
 import { cn } from '@/lib/utils';
 import { useFollowLatest } from '@/lib/use-follow-latest';
@@ -66,7 +66,7 @@ function outputText(output: unknown): string {
 
 const textOf = (message: FlueConversationMessage) => message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
 
-const DISPLAYED_TOOLS = new Set(['start_thread', 'message_thread', 'remember', 'resolve_thread', 'stop_thread', 'add_repo', 'create_todo']);
+const DISPLAYED_TOOLS = new Set(['start_thread', 'message_thread', 'hand_to_channel', 'remember', 'resolve_thread', 'stop_thread', 'add_repo', 'create_todo']);
 const suggestionsIn = (part: ToolPart) => (part.input as { threads?: Suggestion[] } | undefined)?.threads ?? [];
 const shownPart = (part: FlueConversationPart) => part.type === 'text' ? Boolean(part.text.trim())
 	: part.type === 'dynamic-tool' && (part.toolName === 'suggest_threads' ? suggestionsIn(part).length > 0 : DISPLAYED_TOOLS.has(part.toolName));
@@ -422,89 +422,8 @@ function NoteRow({ icon, failed, text, thread, children }: { icon: typeof Send; 
 
 type Suggestion = { title: string; brief: string; repo?: string };
 
-/** A coordinator's message not sent yet, by the coordinator's id. */
-type Unsent = { text: string; images: ImageAttachment[]; files: FileAttachment[]; notice?: string | null };
-
-type NewThreadDraft = {
-	brief: string;
-	repoId: string | null;
-	choice: Partial<ModelChoice>;
-	planMode: boolean;
-	pickedChannel: string | null | undefined;
-	images: ImageAttachment[];
-	files: FileAttachment[];
-};
-
-/**
- * An open New thread form's state as it changes. The feed around the form remounts per coordinator and renders the next
- * form before the last one unmounts, so it is written on every change rather than when the form goes.
- */
-export class KeptNewThread {
-	current: NewThreadDraft | null = null;
-	private live: ((read: Pick<NewThreadDraft, 'images' | 'files'>) => void) | null = null;
-
-	/** The form showing now takes files read after their own form went; the returned function lets go. */
-	show(take: (read: Pick<NewThreadDraft, 'images' | 'files'>) => void): () => void {
-		this.live = take;
-		return () => {
-			if (this.live === take) this.live = null;
-		};
-	}
-
-	late(read: Pick<NewThreadDraft, 'images' | 'files'>): void {
-		if (this.live) this.live(read);
-		else if (this.current) this.current = { ...this.current, images: [...this.current.images, ...read.images], files: [...this.current.files, ...read.files] };
-	}
-
-	clear(): void {
-		this.current = null;
-	}
-}
-
-/**
- * Each coordinator's unsent message and files, by the coordinator's id, kept while the pane shows another. What comes
- * back after its composer went (a send that failed, a file read late) goes to the composer showing that coordinator now,
- * or waits here for it.
- */
-export class UnsentDrafts {
-	/** The open New thread form's, which no one coordinator owns. */
-	readonly newThread = new KeptNewThread();
-	private kept = new Map<string, Unsent>();
-	private shown = new Map<string, (back: Unsent) => void>();
-
-	get(key: string): Unsent | undefined {
-		return this.kept.get(key);
-	}
-
-	keep(key: string, draft: Unsent): void {
-		if (draft.text.trim() || draft.images.length || draft.files.length) this.kept.set(key, draft);
-		else this.kept.delete(key);
-	}
-
-	/** The composer now showing `key` takes what comes back to it; the returned function lets go. */
-	show(key: string, take: (back: Unsent) => void): () => void {
-		this.shown.set(key, take);
-		return () => {
-			if (this.shown.get(key) === take) this.shown.delete(key);
-		};
-	}
-
-	/** Comes back first, before anything typed since, as a failed send does in its own composer. */
-	giveBack(key: string, back: Unsent): void {
-		const take = this.shown.get(key);
-		if (take) return take(back);
-		const before = this.kept.get(key);
-		this.kept.set(key, {
-			text: [back.text, before?.text].filter(Boolean).join('\n\n'),
-			images: [...back.images, ...(before?.images ?? [])],
-			files: [...back.files, ...(before?.files ?? [])],
-			notice: back.notice ?? before?.notice ?? null,
-		});
-	}
-}
-
 /** The channel whose coordinator the feed shows, for what its replies start there. */
-const ShownChannel = createContext<FeedChannel>(null);
+const ShownChannel = createContext<FeedChannel | undefined>(undefined);
 
 function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: Suggestion[] }) {
 	const queryClient = useQueryClient();
@@ -605,10 +524,33 @@ function Dispatch({ parts, threads, live, unconfirmed }: { parts: ToolPart[]; th
 	return <ThreadRows label={rows.length === 1 ? 'Started a thread' : `Started ${rows.length} threads`}>{rows}</ThreadRows>;
 }
 
+function ChannelHandoffRow({ part, spaceId }: { part: ToolPart; spaceId: string }) {
+	const { view } = useSpaceChannels(spaceId);
+	const ref = field(part.input, 'channel');
+	const id = handoffRecipient(part.state === 'output-available' ? outputText(part.output) : '', ref);
+	const match = view.channels.find((item) => item.id === id);
+	const label = match ? `#${match.name}` : ref || 'channel';
+	if (part.state === 'output-error') return <ActionRow icon={CornerDownRight} failed>Could not hand work to {label}</ActionRow>;
+	if (part.state !== 'output-available') return <ActionRow icon={CornerDownRight}>Handing work to {label}…</ActionRow>;
+	if (!match || match.archivedAt) return <ActionRow icon={CornerDownRight}>Handed over to {label}</ActionRow>;
+	return (
+		<Link to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels', channel: match.id }}
+			className="flex min-w-0 items-center gap-2 rounded-control border border-(--line) px-2.5 py-2 text-small outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)">
+			<Icon icon={CornerDownRight} size={13} className="shrink-0 text-(--text-3)" />
+			<span className="max-w-[40%] truncate font-medium text-(--accent-text)">{label}</span>
+			<span className="min-w-0 flex-1 truncate">{field(part.input, 'request')}</span>
+			<span className="shrink-0 text-(--text-3)">Handed over</span>
+			<Icon icon={ChevronRight} size={12} className="shrink-0 text-(--text-3)" />
+		</Link>
+	);
+}
+
 function ToolBlock({ part, space, threads }: { part: ToolPart; space: Space; threads: Session[] }) {
 	const failed = part.state === 'output-error';
 	const target = byPrefix(threads, field(part.input, 'thread').replace(/^\[|\]$|^id:/g, ''));
 	switch (part.toolName) {
+		case 'hand_to_channel':
+			return <ChannelHandoffRow part={part} spaceId={space.id} />;
 		case 'suggest_threads': {
 			const list = suggestionsIn(part);
 			return list.length ? <SuggestedThreads space={space} suggestions={list} /> : null;
@@ -888,7 +830,7 @@ function Welcome({ space, channel, onPick }: { space: Space; channel: FeedChanne
 }
 
 export function NewThreadForm({ space, onDone: close, kept }: { space: Space; onDone: () => void; kept?: KeptNewThread }) {
-	const navigate = useNavigate();
+	const openThread = useOpenThread();
 	const queryClient = useQueryClient();
 	const models = useModels();
 	const [brief, setBrief] = useState(() => kept?.current?.brief ?? '');
@@ -899,7 +841,9 @@ export function NewThreadForm({ space, onDone: close, kept }: { space: Space; on
 	const channels = useWorkChannels(space.id);
 	// Starts in the channel the Board or List shows; picked, it stays as picked.
 	const [pickedChannel, setPickedChannel] = useState<string | null | undefined>(() => kept?.current?.pickedChannel);
-	const channelId = pickedChannel === undefined ? channels.writeIn : pickedChannel;
+	const shown = useContext(ShownChannel);
+	const home = shown === undefined ? channels.writeIn : shown && !shown.archived ? shown.id : null;
+	const channelId = pickedChannel === undefined ? home : pickedChannel;
 	// Images preview like the coordinator composer while retaining overflow images as ordinary Library files; original File objects upload directly.
 	const attachments = useAttachments({ overflowImagesAsFiles: true, initial: kept?.current ?? undefined, onLate: (read) => kept?.late(read) });
 	const { restore } = attachments;
@@ -945,7 +889,7 @@ export function NewThreadForm({ space, onDone: close, kept }: { space: Space; on
 			preview,
 		);
 		onDone();
-		void navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: space.id, threadId: id } });
+		openThread(draft);
 	}
 	return (
 		<form
@@ -1049,17 +993,10 @@ const CoordinatorComposer = memo(function CoordinatorComposer({
 		onLate: (read) => unsent?.giveBack(draftKey, { text: '', ...read }),
 	});
 	const { addImages, restore } = attachments;
-	const held = useRef({ images: attachments.images, files: attachments.files, notice });
+	// Switching layouts can render another copy of the same composer before this one unmounts.
 	useLayoutEffect(() => {
-		held.current = { images: attachments.images, files: attachments.files, notice };
-	}, [attachments.images, attachments.files, notice]);
-	useLayoutEffect(
-		() => () => {
-			const { images, files, notice: shown } = held.current;
-			unsent?.keep(draftKey, { text: draftRef.current, images, files, notice: shown });
-		},
-		[unsent, draftKey],
-	);
+		unsent?.keep(draftKey, { text: draft, images: attachments.images, files: attachments.files, notice });
+	}, [unsent, draftKey, draft, attachments.images, attachments.files, notice]);
 	/** A failed send's message and files, back before anything typed since. */
 	const takeBack = useCallback(
 		(back: Unsent) => {

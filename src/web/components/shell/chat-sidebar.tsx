@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import {
 	ArrowUpDown,
 	ChevronRight,
@@ -528,6 +528,7 @@ export function ChatSidebar({
 }) {
 	const params = useParams({ strict: false }) as { sessionId?: string; spaceId?: string; threadId?: string };
 	const inProject = Boolean(params.spaceId);
+	const { view: projectView, channel } = useSearch({ strict: false });
 	const theme = useTheme();
 	const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile, staleTime: Number.POSITIVE_INFINITY });
 	const name = profile.data?.name ?? 'You';
@@ -598,7 +599,7 @@ export function ChatSidebar({
 				</Suspense>
 			) : null}
 			<Link
-				{...(params.spaceId ? { to: '/projects/$spaceId' as const, params: { spaceId: params.spaceId }, search: { new: true } } : { to: '/' as const })}
+				{...(params.spaceId ? { to: '/projects/$spaceId' as const, params: { spaceId: params.spaceId }, search: { new: true, view: projectView, channel } } : { to: '/' as const })}
 				onClick={onNavigate}
 				title={tip(inProject ? 'New thread' : 'New task')}
 				className="sg-nav-pin sg-btn sg-btn--secondary mb-2 shrink-0 justify-start px-2"
