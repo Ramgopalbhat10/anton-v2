@@ -296,6 +296,11 @@ export const migrations: string[][] = [
 		`ALTER TABLE space_channels ADD COLUMN autonomy TEXT`,
 		`ALTER TABLE space_channels ADD COLUMN max_parallel INTEGER`,
 	],
+	// 67: opt-in project digests. The post and the fingerprint it covers advance in one write.
+	[
+		`CREATE TABLE IF NOT EXISTS space_digests (space_id TEXT PRIMARY KEY, next_at INTEGER, revision TEXT NOT NULL, data TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS space_digests_due ON space_digests (next_at)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

@@ -6,6 +6,7 @@ import { scheduleWatchedPullRequests, watchRunningChecks } from '../git/pr-watch
 import { releaseClaimsWhenIdle } from '../git/findings.ts';
 import { runAutomaticReviews } from '../git/review-tasks.ts';
 import { resolveIdleThreads } from '../projects/thread-reports.ts';
+import { runDueDigests } from '../projects/digests.ts';
 
 /** The safety net under `pr-watch.ts` and a GitHub webhook, which read a pull request sooner. */
 const POLL_MS = 5 * 60_000;
@@ -42,4 +43,14 @@ export function scheduleHeadlessWork(): void {
 	};
 	setTimeout(() => void due(), 30_000).unref();
 	setInterval(() => void due(), SCHEDULE_MS).unref();
+	// A slow digest writer must not delay scheduled routines.
+	let digesting = false;
+	const digests = async () => {
+		if (digesting) return;
+		digesting = true;
+		await runDueDigests().catch((error: unknown) => logProblem('warn', 'Checking project digests failed', error));
+		digesting = false;
+	};
+	setTimeout(() => void digests(), 30_000).unref();
+	setInterval(() => void digests(), SCHEDULE_MS).unref();
 }

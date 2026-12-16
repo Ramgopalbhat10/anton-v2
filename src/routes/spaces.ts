@@ -10,6 +10,9 @@ import { createTodo, editTodo, listTodos, removeTodo, startTodo } from '../servi
 import { assignToChannel, channelsView, createChannel, createChannelGroup, editChannel, editChannelGroup, openChannel, removeChannel, removeChannelGroup } from '../services/projects/channels.ts';
 import { MAX_ASSIGN, MAX_CHANNEL_DESCRIPTION, MAX_CHANNEL_INSTRUCTIONS, MAX_CHANNEL_MEMORY, MAX_CHANNEL_NAME, MAX_CHANNEL_PARALLEL, MAX_GROUP_NAME } from '../core/space-channels.ts';
 import { threadStarted } from '../services/projects/thread-reports.ts';
+import { DIGEST_MODES } from '../core/project-digest.ts';
+import { MAX_CHANNELS } from '../core/space-channels.ts';
+import { configureDigest, digestView, postDigest } from '../services/projects/digests.ts';
 import { listSpaceFiles, readSpaceFile, readSpaceFileRange, removeSpaceFile, uploadSpaceFile } from '../services/projects/space-files.ts';
 import { attachToProject } from '../services/artifacts/attachments.ts';
 import { REASONING, AGENT_MODEL, body, contentType, bytes } from './shared.ts';
@@ -93,6 +96,17 @@ app.post('/api/spaces/:id/threads/:threadId/nudge', async (c) => {
 	return c.json(await nudgeThread(c.req.param('id'), c.req.param('threadId'), text));
 });
 app.get('/api/spaces/:id/usage', async (c) => c.json(await spaceUsage(c.req.param('id'))));
+app.get('/api/spaces/:id/digest', async (c) => c.json(await digestView(c.req.param('id'))));
+app.put('/api/spaces/:id/digest', async (c) => {
+	const settings = await body(c, v.object({
+		mode: v.picklist(DIGEST_MODES),
+		timeZone: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
+		model: v.nullable(v.pipe(v.string(), v.minLength(1), v.maxLength(500))),
+		excluded: v.pipe(v.array(ID), v.maxLength(MAX_CHANNELS)),
+	}));
+	return c.json(await configureDigest(c.req.param('id'), settings));
+});
+app.post('/api/spaces/:id/digest', async (c) => c.json(await postDigest(c.req.param('id'))));
 
 app.get('/api/spaces/:id/files', async (c) => c.json({ files: await listSpaceFiles(c.req.param('id')) }));
 app.get('/api/spaces/:id/file', async (c) => {

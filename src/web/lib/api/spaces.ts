@@ -1,6 +1,7 @@
 import type { AttachedFile } from '../../../core/attachments';
 import type { Channel, ChannelGroup, ChannelSettings, SpaceChannels } from '../../../core/space-channels';
 import type { SpaceTodo, TodoAttachment } from '../../../core/space-todos';
+import type { DigestSettings, DigestView } from '../../../core/project-digest';
 import { json, post, request } from './http';
 import type { Reasoning } from './plans';
 import type { Automation, AutomationInput } from './projects';
@@ -71,6 +72,9 @@ export const spacesApi = {
 	deleteSpaceTodo: async (id: string, todoId: string) => void (await request(`/api/spaces/${id}/todos/${todoId}`, { method: 'DELETE' })),
 	startSpaceTodo: (id: string, todoId: string, target: 'thread' | 'coordinator') => post<{ todo: SpaceTodo; thread?: Session; threads?: Session[]; submissionId?: string; coordinatorId?: string }>(`/api/spaces/${id}/todos/${todoId}/start`, { target }),
 	spaceChannels: (id: string) => json<SpaceChannels>(`/api/spaces/${id}/channels`),
+	projectDigest: (id: string) => json<DigestView>(`/api/spaces/${id}/digest`),
+	configureDigest: (id: string, settings: DigestSettings) => json<DigestView>(`/api/spaces/${id}/digest`, { method: 'PUT', body: JSON.stringify(settings) }),
+	postDigest: (id: string) => post<DigestView>(`/api/spaces/${id}/digest`),
 	createChannelGroup: (id: string, input: { name: string }) => post<SpaceChannels>(`/api/spaces/${id}/channel-groups`, input),
 	editChannelGroup: (id: string, groupId: string, change: { name?: string; index?: number }) =>
 		json<SpaceChannels>(`/api/spaces/${id}/channel-groups/${groupId}`, { method: 'PATCH', body: JSON.stringify(change) }),

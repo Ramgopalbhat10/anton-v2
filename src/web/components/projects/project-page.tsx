@@ -1,5 +1,5 @@
 import { useFlueAgent } from '@flue/react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
 import { ChevronRight, FileArchive, FolderGit2, Hash, Inbox, Loader, MoreHorizontal, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, SlidersHorizontal, Waypoints, Workflow } from '@/lib/icons';
@@ -15,6 +15,7 @@ import { readDefaultView, resolveView, RETURN_FROM_THREAD, saveDefaultView, type
 import { addToComposer } from '@/lib/composer-inbox';
 import { type FeedChannel, ProjectFeed, type TodoHandoff } from '@/components/projects/project-feed';
 import { useProjectDrafts } from './project-drafts';
+import { DigestButton, DigestPosts } from './project-digest';
 import { ChannelWorkspace } from './channel-workspace';
 import { UNASSIGNED, useChannelFilter, useSpaceChannels } from '@/components/projects/channels';
 import { ChannelCoordinatorSettings } from '@/components/projects/channel-coordinator-settings';
@@ -340,6 +341,8 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 	const scope = channels ? search.channel : channelFilter;
 	const shownChannel = organized.channels.find((item) => item.id === scope && (!channels || !item.archivedAt));
 	const coordinatorId = scope && scope !== UNASSIGNED ? scope : spaceId;
+	const projectFeed = coordinatorId === spaceId && organized.channels.length > 0;
+	const digest = useQuery({ queryKey: ['space-digest', spaceId], queryFn: () => api.projectDigest(spaceId), enabled: projectFeed });
 	const unsent = useProjectDrafts();
 	const feedChannel = useMemo<FeedChannel>(
 		() => (coordinatorId === spaceId ? null : { id: coordinatorId, name: shownChannel?.name ?? '…', archived: Boolean(shownChannel?.archivedAt) }),
@@ -569,10 +572,14 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 		}
 	};
 
+	const digestButton = projectFeed && digest.data ? <DigestButton space={data} channels={organized.channels} view={digest.data} /> : null;
+	const digestPosts = projectFeed && digest.data && (digest.data.posts.length || digest.data.skippedAt || digest.data.error)
+		? <DigestPosts view={digest.data} spaceId={spaceId} channels={organized.channels} threads={threads} /> : null;
 	const feed = (
 		<>
 			{shownChannel && channelSettings?.id === shownChannel.id ? <ChannelCoordinatorSettings trigger={channelSettings.trigger} spaceId={spaceId} channelId={shownChannel.id} onClose={() => setChannelSettings(null)} /> : null}
-			<ProjectFeed key={coordinatorId} channel={feedChannel} unsent={unsent} space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={resolvedHandoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff} />
+			<ProjectFeed key={coordinatorId} channel={feedChannel} unsent={unsent} space={data} agent={agent} threads={threads} starting={starting} onStartingChange={setStarting} handoffs={resolvedHandoffs} canRetryHandoff={canRetryHandoff} onRetryHandoff={retryHandoff}
+				digest={digestPosts} digestAt={digest.data?.posts[0]?.at} />
 		</>
 	);
 	const switcher = <WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact onSelect={selectView} onSetDefault={chooseDefault} />;
@@ -584,6 +591,7 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 					handingOff={handingOff} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} workOpen={workOpen} narrow={narrow}
 					onToggleWork={() => narrow ? setSmallWork(!smallWork) : setWideWork(!wideWork)}
 					controls={<>
+						{digestButton}
 						{switcher}
 						<Menu>
 							<MenuTrigger asChild><IconBtn icon={MoreHorizontal} size="sm" label="Project resources" /></MenuTrigger>
@@ -723,6 +731,7 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 							<Badge>{coordinatorName}</Badge>
 						</span>
 					) : null}
+					{digestButton}
 					{shownChannel && !shownChannel.archivedAt ? (
 						<IconBtn icon={SlidersHorizontal} size="sm" label={`#${shownChannel.name} coordinator settings`} onClick={(event) => setChannelSettings({ id: shownChannel.id, trigger: event.currentTarget })} />
 					) : null}

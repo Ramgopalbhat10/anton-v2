@@ -14,6 +14,7 @@ import type { Plugin } from 'vite';
 import * as v from 'valibot';
 import { type Channel, PROJECT_DEFAULTS, type SpaceChannels } from '../../src/core/space-channels.ts';
 import type { SpaceTodo } from '../../src/core/space-todos.ts';
+import type { DigestView } from '../../src/core/project-digest.ts';
 import { hunkId, isTestPath, splitPatch } from '../../src/core/patch-hunks.ts';
 import { videoContentType } from '../../src/core/outputs.ts';
 import { CREATE_TODO, EDIT_TODO } from '../../src/routes/space-todo-input.ts';
@@ -391,6 +392,19 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		],
 	]);
 	const enabledModels = new Set<string>();
+	const digest: DigestView = {
+		defaultModel: session.model, settings: { mode: 'lands', timeZone: 'UTC', model: null, excluded: ['ch-launch'] },
+		nextAt: null, error: null, skippedAt: null,
+		posts: [{
+			at: Date.now() - 120_000, model: session.model, manual: false, changes: 3,
+			summary: 'The ledger migration needs a table name before the receipt emails can go out. The invoices API is ready for review.',
+			items: [
+				{ section: 'Needs you', channel: 'invoices', channelId: 'ch-invoices', threadId: 'th-invoices', title: 'Name the invoices table', detail: 'Invoices or billing?' },
+				{ section: 'Ready for review', channel: 'api', channelId: 'ch-api', threadId: 'th-api', title: 'Expose invoices over the API', detail: 'Checks passed' },
+				{ section: 'Landed', channel: 'api', channelId: 'ch-api', threadId: 'th-cleanup', title: 'Prune stale webhook retries', detail: 'Resolved' },
+			],
+		}],
+	};
 	const subscriptionEnabled = new Map<string, { enabled: boolean; countAtApiPrices: boolean }>([
 		['antigravity', { enabled: true, countAtApiPrices: false }],
 		['openrouter', { enabled: true, countAtApiPrices: true }],
@@ -863,6 +877,19 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			});
 		if (path === '/api/profile') return json(res, { name: 'Perf' });
 		if (path === '/api/spaces') return json(res, { spaces });
+		if (path === '/api/spaces/space-billing/digest') {
+			if (req.method === 'PUT') {
+				const chunks: Buffer[] = [];
+				req.on('data', (chunk: Buffer) => chunks.push(chunk));
+				req.on('end', () => {
+					digest.settings = JSON.parse(Buffer.concat(chunks).toString());
+					json(res, digest);
+				});
+				return;
+			}
+			if (req.method === 'POST') digest.skippedAt = Date.now();
+			return json(res, digest);
+		}
 		if (/^\/api\/spaces\/[^/]+\/usage$/.test(path)) return json(res, { today: 0, month: 0, byThread: [], byModel: [], daily: [] });
 		const channelsRoute = path.match(/^\/api\/spaces\/([^/]+)\/(channels|channel-groups)(?:\/([^/]+))?$/);
 		if (channelsRoute) {
