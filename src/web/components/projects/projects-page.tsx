@@ -1,17 +1,20 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { Check, FolderGit2, FolderKanban, MessageSquare, Plus, Search, Settings, X } from '@/lib/icons';
-import { useEffect, useRef, useState } from 'react';
-import { Dialog } from 'radix-ui';
+import { Check, ChevronDown, FolderGit2, MessageSquare, Plus, Search, Settings } from '@/lib/icons';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Dialog, Popover } from 'radix-ui';
 import { ProjectArt } from '@/components/marks/illustrations';
 import { Caption } from '@/components/kit/instrument';
 import { IconPicker, suggestIcon } from '@/components/marks/project-icon-picker';
 import { SpaceMark } from '@/components/projects/project-sidebar';
+import { StartingView } from '@/components/projects/starting-view';
+import { saveDefaultView, type WorkspaceViewId } from '@/components/projects/workspace-views';
+import { PopoverContent } from '@/components/ui/popover';
 import { countKinds, dailyActivity, DaySpark, KIND_LABEL, KINDS, StateSplit } from '@/components/projects/project-viz';
 import { STATE_COLOR } from '@/components/marks/thread-glyph';
 import { AREA } from '@/components/settings/repo-settings';
 import { FIELD } from '@/components/settings/parts';
-import { Btn, EmptyState, Icon, IconBtn, SearchField, Spinner } from '@/components/kit/signal';
+import { Btn, EmptyState, Icon, SearchField, Spinner } from '@/components/kit/signal';
 import { MenuButton } from '@/components/kit/nav';
 import { useNow } from '@/components/thread/subagents';
 import { ThreadStateIcon } from '@/components/projects/thread-state-icon';
@@ -155,11 +158,76 @@ function Summary({ spaces }: { spaces: Space[] }) {
 	);
 }
 
+function ProjectRepositories({ value, onChange }: { value: string[]; onChange: (ids: string[]) => void }) {
+	const projects = useProjects();
+	const [query, setQuery] = useState('');
+	if (projects.isPending) return <Spinner size={14} />;
+	if (projects.isError) return <Btn onClick={() => void projects.refetch()}>Retry loading repositories</Btn>;
+	const repos = projects.data.projects;
+	if (!repos.length) {
+		return (
+			<Caption>
+				Threads work as chats. You can <Link to="/settings/$section" params={{ section: 'repos' }} className="text-(--accent-text) hover:underline">add a repository in Settings</Link> later.
+			</Caption>
+		);
+	}
+	const selected = repos.filter((repo) => value.includes(repo.id));
+	const label = selected.length === 0 ? 'Select repositories' : selected.length === 1 ? selected[0]!.repoFullName : `${selected.length} repositories`;
+	const needle = query.trim().toLowerCase();
+	const shown = repos.filter((repo) => repo.repoFullName.toLowerCase().includes(needle));
+	return (
+		<Popover.Root modal onOpenChange={() => setQuery('')}>
+			<Popover.Trigger asChild>
+				<button type="button" aria-label={`Repositories: ${label}`} className={cn(FIELD, 'flex h-8 w-full items-center gap-2 text-left')}>
+					<Icon icon={FolderGit2} size={14} className="shrink-0 text-(--text-3)" />
+					<span className={cn('min-w-0 flex-1 truncate', !selected.length && 'text-(--text-3)')}>{label}</span>
+					<Icon icon={ChevronDown} size={13} className="shrink-0 text-(--text-3)" />
+				</button>
+			</Popover.Trigger>
+			<PopoverContent align="start" collisionPadding={8} aria-label="Select repositories" className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) gap-1 p-1">
+				<SearchField label="Search repositories" placeholder="Search repositories" value={query} onChange={setQuery} />
+				<div className="max-h-56 overflow-y-auto">
+					{shown.map((repo) => {
+						const on = value.includes(repo.id);
+						return (
+							<button
+								key={repo.id}
+								type="button"
+								aria-pressed={on}
+								className="sg-menu-item"
+								onClick={() => onChange(on ? value.filter((id) => id !== repo.id) : [...value, repo.id])}
+							>
+								<Icon icon={FolderGit2} size={13} className="sg-menu-item__icon" />
+								<span className="sg-menu-item__label truncate">{repo.repoFullName}</span>
+								{on ? <Icon icon={Check} size={13} className="sg-menu-item__check" /> : null}
+							</button>
+						);
+					})}
+					{!shown.length ? <Caption className="block p-2">No matching repositories</Caption> : null}
+				</div>
+				<div className="flex items-center justify-between gap-2 border-t border-(--line) px-1 pt-1">
+					<Caption>{selected.length ? 'Each thread uses one repository.' : 'Without a repository, threads work as chats.'}</Caption>
+					<Popover.Close asChild><Btn size="sm">Done</Btn></Popover.Close>
+				</div>
+			</PopoverContent>
+		</Popover.Root>
+	);
+}
+
+// Match the form's md: grid so tab order follows the preview when it moves above the fields.
+const splitDialog = typeof window === 'undefined' ? undefined : window.matchMedia?.('(min-width: 48rem)');
+function subscribeLayout(onChange: () => void) {
+	splitDialog?.addEventListener('change', onChange);
+	return () => splitDialog?.removeEventListener('change', onChange);
+}
+
 function NewProjectDialog({ onClose }: { onClose: () => void }) {
+	const split = useSyncExternalStore(subscribeLayout, () => splitDialog?.matches ?? true, () => true);
 	const navigate = useNavigate();
 	const returnFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
 	const queryClient = useQueryClient();
-	const projects = useProjects();
+	const [view, setView] = useState<WorkspaceViewId>('classic');
+	const preview = <StartingView key="preview" value={view} onChange={setView} />;
 	const [name, setName] = useState('');
 	const [icon, setIcon] = useState<string | null>(null);
 	const mark = icon ?? suggestIcon(name);
@@ -173,86 +241,64 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
 			queryClient.setQueryData<{ spaces: Space[] }>(['spaces'], (current) =>
 				current ? { ...current, spaces: [space, ...current.spaces.filter((item) => item.id !== space.id)] } : { spaces: [space] },
 			);
+			saveDefaultView(space.id, view);
 			onClose();
-			void navigate({ to: '/projects/$spaceId', params: { spaceId: space.id }, search: ask.trim() ? { ask: ask.trim() } : {} });
+			void navigate({ to: '/projects/$spaceId', params: { spaceId: space.id }, search: { view, ask: ask.trim() || undefined } });
 		},
 	});
-	const toggle = (id: string) => setRepoIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
-	const repoIdSet = new Set(repoIds);
 	return (
 		<Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
 			<Dialog.Portal>
 				<Dialog.Overlay className="fixed inset-0 z-40 bg-(--bg-scrim)" />
-				<Dialog.Content aria-describedby={undefined} onCloseAutoFocus={(event) => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus(); } }} className="in-pop in-pop--modal fixed top-[10vh] left-1/2 z-50 flex max-h-[80vh] w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 flex-col overflow-hidden">
-			<form
-				className="flex min-h-0 flex-col"
-				onSubmit={(event) => {
-					event.preventDefault();
-					create.mutate();
-				}}
-			>
-				<header className="flex items-center gap-2 border-b border-(--line) px-4 py-3">
-					<Icon icon={FolderKanban} size={14} className="text-(--text-3)" />
-					<Dialog.Title className="flex-1 text-body-lg font-medium">New project</Dialog.Title>
-					<IconBtn icon={X} size="sm" label="Close" onClick={onClose} />
-				</header>
-				<div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3.5">
-					<div className="flex items-center gap-2.5">
-						<IconPicker value={mark} name={name} onChange={setIcon} size={28} />
-						<input autoFocus aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Name, like Billing v2" className={`${FIELD} h-9 flex-1`} />
-					</div>
-					<textarea aria-label="Goal" value={goal} onChange={(event) => setGoal(event.target.value)} rows={2} placeholder="Goal: what this project is for" className={`${AREA} text-body leading-[19px]`} />
-					<div className="flex flex-col gap-1.5">
-						<Caption>Repositories · optional · {repoIds.length ? 'threads work on one each' : 'without one, threads work as chats'}</Caption>
-						<div className="flex flex-col gap-1">
-							{projects.isPending ? <Spinner size={12} /> : null}
-							{(projects.data?.projects ?? []).map((project) => {
-								const on = repoIdSet.has(project.id);
-								return (
-									<button
-										key={project.id}
-										type="button"
-										aria-pressed={on}
-										onClick={() => toggle(project.id)}
-										className={cn(
-											'flex h-8 items-center gap-2 rounded-control px-2.5 text-left text-body outline-none transition-colors duration-(--t-fast) focus-visible:shadow-(--focus)',
-											on
-												? 'bg-(--accent-soft) text-(--text) shadow-[inset_0_0_0_1px_var(--accent-line)]'
-												: 'bg-(--bg-raised) text-(--text-2) shadow-[inset_0_0_0_1px_var(--line-strong)] hover:bg-(--bg-overlay) hover:text-(--text)',
-										)}
-									>
-										<Icon icon={FolderGit2} size={13} className={on ? 'text-(--accent-text)' : 'text-(--text-3)'} />
-										<span className="min-w-0 flex-1 truncate">{project.repoFullName}</span>
-										{on ? <Icon icon={Check} size={13} className="text-(--accent-text)" /> : null}
-									</button>
-								);
-							})}
-							{projects.data && projects.data.projects.length === 0 ? (
-								<span className="text-small text-(--text-3)">
-									No repositories yet. You can{' '}
-									<Link to="/settings/$section" params={{ section: 'repos' }} className="text-(--accent-text) hover:underline">
-										add one in Settings
-									</Link>{' '}
-									and to the project later.
-								</span>
-							) : null}
+				<Dialog.Content
+					aria-describedby={undefined}
+					onCloseAutoFocus={(event) => {
+						if (returnFocus.current?.isConnected) {
+							event.preventDefault();
+							returnFocus.current.focus();
+						}
+					}}
+					className="in-pop in-pop--modal fixed top-1/2 left-1/2 z-50 w-[calc(100%-1.5rem)] max-w-[440px] -translate-1/2 overflow-hidden md:max-w-[880px]"
+				>
+					<form
+						className="grid max-h-[calc(100dvh-1.5rem)] scroll-pb-16 grid-cols-1 overflow-y-auto md:grid-cols-[48%_52%] md:grid-rows-[1fr_auto]"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (name.trim() && !create.isPending) create.mutate();
+						}}
+					>
+						{!split && preview}
+						<div key="fields" className="flex min-w-0 flex-col gap-3 p-4 text-body md:gap-5 md:p-6">
+							<Dialog.Title className="text-h2 font-semibold tracking-tight">New project</Dialog.Title>
+							<div className="flex flex-col gap-1.5">
+								<label htmlFor="project-name" className="font-medium">Project name</label>
+								<div className="flex items-center gap-2.5">
+									<IconPicker modal value={mark} name={name} onChange={setIcon} size={28} />
+									<input autoFocus required id="project-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Billing v2" className={cn(FIELD, 'h-8 flex-1')} />
+								</div>
+							</div>
+							<div className="flex flex-col gap-1.5">
+								<label htmlFor="project-goal" className="font-medium">Goal <Caption>Optional</Caption></label>
+								<textarea id="project-goal" value={goal} onChange={(event) => setGoal(event.target.value)} rows={2} placeholder="What do you want to accomplish?" className={`${AREA} text-body leading-5`} />
+							</div>
+							<div className="flex flex-col gap-1.5">
+								<span className="font-medium">Repositories <Caption>Optional</Caption></span>
+								<ProjectRepositories value={repoIds} onChange={setRepoIds} />
+							</div>
+							<div className="flex flex-col gap-1.5">
+								<label htmlFor="project-first-message" className="font-medium">First message to the coordinator <Caption>Optional</Caption></label>
+								<textarea id="project-first-message" value={ask} onChange={(event) => setAsk(event.target.value)} rows={2} placeholder="Start by splitting the rollout into threads…" className={`${AREA} text-body leading-5 md:min-h-20`} />
+							</div>
+							{create.isError ? <span role="alert" className="text-small wrap-anywhere text-(--bad)">{create.error.message}</span> : null}
 						</div>
-					</div>
-					<div className="flex flex-col gap-1.5">
-						<label htmlFor="project-first-message" className="in-caption">First message to the coordinator · optional</label>
-						<textarea id="project-first-message" value={ask} onChange={(event) => setAsk(event.target.value)} rows={3} placeholder="Split the billing rewrite into threads: the schema change, the API, and the settings page." className={`${AREA} text-body leading-[19px]`} />
-					</div>
-				</div>
-				<footer className="flex items-center gap-2 border-t border-(--line) px-4 py-2.5">
-					{create.isError ? <span className="min-w-0 flex-1 text-small text-(--bad)">{create.error.message}</span> : <span className="flex-1" />}
-					<Btn size="sm" variant="ghost" onClick={onClose}>
-						Cancel
-					</Btn>
-					<Btn type="submit" size="sm" variant="primary" icon={Plus} disabled={!name.trim() || create.isPending}>
-						{create.isPending ? 'Creating…' : 'Create project'}
-					</Btn>
-				</footer>
-			</form>
+						{split && preview}
+						<footer className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-(--line) bg-(--bg-overlay) px-4 py-3 md:px-6 md:py-4">
+							<Btn size="lg" variant="ghost" onClick={onClose}>Cancel</Btn>
+							<Btn type="submit" size="lg" variant="primary" icon={Plus} disabled={!name.trim() || create.isPending}>
+								{create.isPending ? 'Creating…' : 'Create project'}
+							</Btn>
+						</footer>
+					</form>
 				</Dialog.Content>
 			</Dialog.Portal>
 		</Dialog.Root>

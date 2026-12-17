@@ -15,7 +15,7 @@ export function suggestIcon(name: string): string {
 }
 
 /** Choosing an icon or a tint saves the pair as one value. */
-export function IconPicker({ value, name, onChange, size = 36 }: { value: string | null; name: string; onChange: (value: string) => void; size?: number }) {
+export function IconPicker({ value, name, onChange, size = 36, modal }: { value: string | null; name: string; onChange: (value: string) => void; size?: number; modal?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState('');
 	const parsed = parseIcon(value);
@@ -29,6 +29,7 @@ export function IconPicker({ value, name, onChange, size = 36 }: { value: string
 	}, [query]);
 	return (
 		<PopoverPrimitive.Root
+			modal={modal}
 			open={open}
 			onOpenChange={(next) => {
 				setOpen(next);
