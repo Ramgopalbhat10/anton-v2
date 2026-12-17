@@ -223,17 +223,16 @@ function supersededReports(messages: FlueConversationMessage[], answeredBy: Map<
 		const message = messages[i];
 		if (message.role === 'user' && !changedReports(message)) summarized.clear();
 		const reports = carried.get(message.id);
-		if (reports?.length !== 1 || !message.submissionId || !answeredBy.has(message.submissionId) || joined.has(message.submissionId)) continue;
-		const [report] = reports;
-		if (!report.pr || !report.id) continue;
+		if (!reports?.length || !message.submissionId || !answeredBy.has(message.submissionId) || joined.has(message.submissionId)) continue;
 		const text = textOf(message);
 		if (!text.trim()) continue;
-		const key = report.id + report.pr;
-		const replaced = summarized.has(key);
-		if (report.refresh || report.state === 'resolved') summarized.add(key);
-		if (!replaced || (report.state !== 'review' && report.state !== 'landing')) continue;
+		const keyed = reports.flatMap((report) => (report.pr && report.id ? [{ report, key: report.id + report.pr }] : []));
+		// A batched reply can summarize several PRs, but only a reply about one PR is safe to hide.
+		const replaced = reports.length === 1 && keyed.length === 1 && summarized.has(keyed[0].key);
+		for (const { report, key } of keyed) if (report.refresh || report.state === 'resolved') summarized.add(key);
+		if (!replaced || (reports[0].state !== 'review' && reports[0].state !== 'landing')) continue;
 		if (/[?？؟]/.test(text) || message.parts.some((part) => part.type === 'dynamic-tool')) continue;
-		if (linkTargets(text).some((url) => !/^#thread-[\w-]+$/.test(url))) continue;
+		if (readMarkdown(text).links.some((url) => !/^#thread-[\w-]+$/.test(url))) continue;
 		hidden.add(message.id);
 	}
 	return hidden;
@@ -269,7 +268,7 @@ function readMarkdown(text: string): ParsedMarkdown {
 	const prose: Array<{ value: string; start: number }> = [];
 	const links: string[] = [];
 	const walk = (node: MdNode) => {
-		if (node.type === 'link' && node.url) links.push(node.url);
+		if ((node.type === 'link' || node.type === 'image' || node.type === 'definition') && node.url) links.push(node.url);
 		if (PROSE_ONLY.has(node.type)) return;
 		const start = node.position?.start.offset;
 		const end = node.position?.end.offset;

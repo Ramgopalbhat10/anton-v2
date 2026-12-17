@@ -475,6 +475,27 @@ describe('threads', () => {
 		expect(screen.queryByText(/The picker is ready|Fixed scrolling/)).toBeNull();
 	});
 
+	it('a settled batch replaces each standalone PR summary without hiding an earlier mixed reply', async () => {
+		const picker = '<thread id="pr" title="Picker" state="review" pr="#12 open"';
+		const dialog = '<thread id="runs" title="Dialog" state="review" pr="#13 open"';
+		const turn = (submissionId: string, lines: string[], text: string) => [
+			{ id: `r-${submissionId}`, role: 'user', display: 'visible', submissionId, parts: [{ type: 'text', text: `<thread-reports>\n${lines.join('\n')}\n</thread-reports>` }] },
+			{ id: `a-${submissionId}`, role: 'assistant', display: 'visible', submissionId, parts: [{ type: 'text', text }] },
+		];
+		const messages = [
+			...turn('both', [`${picker}/>`, `${dialog}/>`], 'Both designs are available.'),
+			...turn('picker', [`${picker}/>`], 'The picker is ready.'),
+			...turn('dialog', [`${dialog}/>`], 'The dialog is ready.'),
+			...turn('refresh', [`${picker} refresh="true"/>`, `${dialog} refresh="true"/>`], 'The [picker](#thread-pr) and [dialog](#thread-runs) now support keyboard navigation.'),
+		];
+		const settlements = messages.filter((m) => m.role === 'user').map(({ submissionId }) => ({ submissionId, outcome: 'completed' }));
+		const agent = { messages, status: 'idle', historyReady: true, settlements, sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} />);
+		expect(await screen.findByText(/now support keyboard navigation/)).toBeTruthy();
+		expect(screen.getByText(/Both designs/)).toBeTruthy();
+		expect(screen.queryAllByText(/picker is ready|dialog is ready/)).toHaveLength(0);
+	});
+
 	it.each([null, { id: 'ch_web', name: 'Web', archived: false }])('shows the final PR summary with a mid-sentence chip instead of review chatter (channel: %j)', async (channel) => {
 		const update = (id: string, state: string, text: string, pr = 12) => [
 			{ id, role: 'user', display: 'visible', submissionId: id, parts: [{ type: 'text', text: `<thread-reports><thread id="pr" title="Add the endpoint" state="${state}" pr="#${pr} ${state === 'resolved' ? 'merged' : 'open'}"/></thread-reports>` }] },
@@ -485,6 +506,8 @@ describe('threads', () => {
 			...update('ask', 'waiting', 'Which route should we use?'),
 			...update('verify', 'review', 'PR #12 is ready; can you verify the migration?'),
 			...update('file', 'review', 'See [the documentation](https://example.com).'),
+			...update('bare', 'review', 'The full report is at https://example.com/report.'),
+			...update('reference', 'review', 'Read the [guide][g].\n\n[g]: https://example.com/guide'),
 			...update('open', 'review', '[Add the endpoint](#thread-pr) opened PR #12.'),
 			...update('fix', 'review', 'Addressed two review comments.'),
 			...update('final', 'resolved', 'PR #12 merged the [invoice endpoint](#thread-pr) with a fix for empty invoices.'),
@@ -499,6 +522,8 @@ describe('threads', () => {
 		expect(screen.getByText(/Which route/)).toBeTruthy();
 		expect(screen.getByText(/verify the migration/)).toBeTruthy();
 		expect(screen.getByRole('link', { name: 'the documentation' })).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'https://example.com/report' })).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'guide' })).toBeTruthy();
 	});
 
 	it('keeps a settled handoff in Starting until a new list read confirms its threads, even if an older list read was in flight', async () => {

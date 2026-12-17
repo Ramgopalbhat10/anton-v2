@@ -397,6 +397,55 @@ test('an open PR refreshes once after the last push settles, even without checks
 	assert.match(mine()[2].text, /checks passed" refresh="true">Fixed keyboard navigation/);
 });
 
+test('passing checks replaces the open PR summary after a review push and a failed check', async () => {
+	const space = await spaces.createSpace({ name: 'Check recovery', repoIds: [api.id] });
+	const thread = await spaces.startThread(space.id, { title: 'Picker', brief: 'Add a picker' });
+	const mine = () => toCoordinator.filter((sent) => sent.id === space.id);
+	const prUrl = 'https://github.com/acme/api/pull/24';
+	await updateSession(thread.id, { prUrl, pushedSha: 'a', pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: 'pending', runs: [] }) });
+	await reports.threadFinished(thread.id, 'Added the new picker.');
+	await reports.flushReports();
+	await updateSession(thread.id, { pushedSha: 'b' });
+	await reports.threadFinished(thread.id, 'Fixed scrolling.');
+	await reports.flushReports();
+	assert.equal(mine().length, 1);
+	for (const checks of ['failed', 'passed'] as const) {
+		await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'open', checks, runs: [] });
+		await reports.flushReports();
+	}
+	assert.equal(mine().length, 3);
+	assert.match(mine()[1].text, /state="waiting"/);
+	assert.match(mine()[2].text, /state="review" pr="#24 open, checks passed" refresh="true">Fixed scrolling/);
+	assert.match(mine()[2].text, /Added the new picker/);
+	await reports.threadChanged(thread.id);
+	await reports.flushReports();
+	assert.equal(mine().length, 3);
+});
+
+for (const reportedState of ['review', 'landing']) {
+	test(`upgrading a legacy ${reportedState} key retains the pending review fix but not status-only duplicates`, async (t) => {
+		t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+		const space = await spaces.createSpace({ name: 'Legacy review', repoIds: [api.id] });
+		const mine = () => toCoordinator.filter((sent) => sent.id === space.id);
+		for (const number of [24, 25]) {
+			const thread = await spaces.startThread(space.id, { title: `Picker ${number}`, brief: 'Update the picker' });
+			const prUrl = `https://github.com/acme/api/pull/${number}`;
+			await updateSession(thread.id, { reportedState, prUrl, pushedSha: 'a', pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: 'pending', runs: [] }) });
+			if (number === 24) {
+				await updateSession(thread.id, { pushedSha: 'b' });
+				await reports.threadFinished(thread.id, 'Fixed scrolling.');
+			} else await reports.threadChanged(thread.id);
+		}
+		await reports.flushReports();
+		assert.equal(mine().length, 0);
+		t.mock.timers.tick(121_000);
+		await reports.flushReports();
+		assert.equal(mine().length, 1);
+		assert.match(mine()[0].text, /pr="#24 open, checks pending" refresh="true">Fixed scrolling/);
+		assert.doesNotMatch(mine()[0].text, /#25/);
+	});
+}
+
 test('a PR and a quick fix in one batch keep the main change, without carrying notes into another PR', async () => {
 	const space = await spaces.createSpace({ name: 'Rapid updates', repoIds: [api.id] });
 	const thread = await spaces.startThread(space.id, { title: 'Reports', brief: 'Export reports' });

@@ -115,14 +115,25 @@ async function flush(spaceId: string): Promise<void> {
 		const state = thread.threadState === 'working' && endedIn ? endedIn : thread.threadState;
 		if (!state) continue;
 		const key = milestone(thread, state);
+		// A blocker keeps the PR summary it interrupted (`waiting:<hash> review:<url>`), so its recovery replaces that summary.
+		const reported = record.reportedState;
+		const [blocker, beneath] = reported?.startsWith('waiting:') ? [reported.split(' ')[0], reported.split(' ')[1] ?? null] : [null, reported];
 		if (!key) {
 			// A retry can hit the very same blocker again. Keep review milestones through background work, not blockers.
-			if (record.reportedState?.startsWith('waiting:')) await updateSession(id, { reportedState: null });
+			if (blocker) await updateSession(id, { reportedState: beneath });
 			continue;
 		}
-		const review = state === 'review' || state === 'landing' ? reviewNotes.get(id) : undefined;
-		const refresh = key === record.reportedState;
-		if (refresh) {
+		if (state !== 'review' && state !== 'landing') {
+			if (key === (blocker ?? reported)) continue;
+			const summary = key.startsWith('waiting:') && /^(review|draft):/.test(beneath ?? '') ? ` ${beneath}` : '';
+			await updateSession(id, { reportedState: key + summary });
+			lines.push({ id, line: reportLine(thread, state, undefined, earlierWork(thread, state)) });
+			continue;
+		}
+		const review = reviewNotes.get(id);
+		// Older records kept just the state, without the PR identity.
+		const refresh = key === (beneath === 'review' || beneath === 'landing' ? key : beneath);
+		if (refresh && !blocker) {
 			if (!review?.refreshAt || review.url !== thread.prUrl || thread.pullRequest?.state !== 'open') continue;
 			// Coalesce pushes until checks pass or approval arrives. PRs without CI also get a wrap-up after a quiet interval.
 			const remaining = review.refreshAt - Date.now();
@@ -130,10 +141,9 @@ async function flush(spaceId: string): Promise<void> {
 				await threadChanged(id, remaining);
 				continue;
 			}
-		} else await updateSession(id, { reportedState: key });
+		}
+		if (key !== reported) await updateSession(id, { reportedState: key });
 		if (review) review.refreshAt = null;
-		// Older records kept just the state, without the PR identity.
-		if ((state === 'review' || state === 'landing') && (record.reportedState === 'review' || record.reportedState === 'landing')) continue;
 		lines.push({ id, line: reportLine(thread, state, undefined, earlierWork(thread, state), refresh) });
 	}
 	if (lines.length === 0) return;
