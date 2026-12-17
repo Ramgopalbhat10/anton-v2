@@ -141,7 +141,8 @@ test('digest routes: opt in, summarize only included channels, charge the projec
 	await todos.createTodo(space.id, { title: 'Past decisions', channelId: archived.id });
 	await channels.editChannel(space.id, archived.id, { archived: true });
 	const thread = await spaces.startThread(space.id, { title: 'Invoices', brief: 'Create a table', channelId: billing.id });
-	await updateSession(thread.id, { asking: 'Which table name?' });
+	const prUrl = 'https://github.com/acme/billing/pull/421';
+	await updateSession(thread.id, { asking: 'Which table name?', prUrl });
 	recordAgentEvent({ type: 'submission_settled', instanceId: thread.id, submissionId: 'question' });
 	await runDueDigests();
 	assert.equal(prompts.length, 0);
@@ -152,6 +153,8 @@ test('digest routes: opt in, summarize only included channels, charge the projec
 	assert.doesNotMatch(prompts[0].prompt, /Private frontend note|Past decisions|No channel/);
 	assert.equal(posted.posts[0].items[0].section, 'Needs you');
 	assert.equal(posted.posts[0].items[0].threadId, thread.id);
+	assert.equal(posted.posts[0].items[0].prUrl, prUrl);
+	assert.ok(prompts[0].prompt.includes(prUrl));
 	assert.equal(posted.posts[0].manual, true);
 	assert.equal((await spaces.spaceUsage(space.id)).byThread[0].cost, 0.01);
 	assert.match(await stateBlock(space.id), /The invoice table needs a name/);

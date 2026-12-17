@@ -233,7 +233,7 @@ const PARSED_MAX_CHARS = 200_000;
 const parsedCache = new Map<string, ParsedMarkdown>();
 
 /** The prose text nodes of the parsed Markdown whose source is their exact words, their positions, link URLs, and block shape. */
-function readMarkdown(text: string): ParsedMarkdown {
+export function readMarkdown(text: string): ParsedMarkdown {
 	const hit = text.length <= PARSED_MAX_CHARS ? parsedCache.get(text) : undefined;
 	if (hit) {
 		parsedCache.delete(text);

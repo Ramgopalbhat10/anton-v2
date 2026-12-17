@@ -14,6 +14,7 @@ export type DigestItem = {
 	channelId: string;
 	channel: string;
 	threadId?: string;
+	prUrl?: string | null;
 	title: string;
 	detail: string;
 };

@@ -9,6 +9,8 @@ import type { Space } from '@/lib/api/spaces';
 import { deleteInBackground, dismissFailure, isDeleting } from '@/lib/deleting';
 import { prTone } from '@/components/marks/pr-status';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import type { DigestItem, DigestView } from '../../src/core/project-digest';
+import { PROJECT_DEFAULTS } from '../../src/core/space-channels';
 import { session } from './render';
 
 const api = vi.hoisted(() => ({
@@ -46,6 +48,7 @@ const { ProjectRoutines } = await import('@/components/projects/project-panel');
 const { ProjectIcon, parseIcon } = await import('@/components/marks/project-icon');
 const { IconPicker, suggestIcon } = await import('@/components/marks/project-icon-picker');
 const { chipReports, NewThreadForm, ProjectFeed } = await import('@/components/projects/project-feed');
+const { DigestPosts } = await import('@/components/projects/project-digest');
 const { OutputViewerHost } = await import('@/components/content/output-viewer');
 const { ProjectReposChip } = await import('@/components/projects/project-page');
 const { ProjectsPage } = await import('@/components/projects/projects-page');
@@ -125,6 +128,59 @@ function withProjectsPage() {
 	);
 	return router;
 }
+
+describe('project digests', () => {
+	const channel = { ...PROJECT_DEFAULTS, spaceId: space.id, id: 'ch_api', name: 'API', groupId: null, position: 0, description: '', archivedAt: null };
+	const review = { section: 'Ready for review', channelId: channel.id, channel: channel.name, title: 'Add the endpoint', threadId: 'pr', detail: 'Checks passed' } as const;
+	function digest(summary: string, items: DigestItem[] = [review]) {
+		const view: DigestView = {
+			settings: { mode: 'off', model: null, timeZone: 'UTC', excluded: [] }, defaultModel: 'test', nextAt: null, error: null, skippedAt: null,
+			posts: [{ at: 1, model: 'test', manual: false, changes: items.length, summary, items }],
+		};
+		withRouter(() => <DigestPosts view={view} spaceId={space.id} channels={[channel]} threads={threads} />);
+	}
+
+	it('links old prose to the matching PR and channel without changing links, code or unrelated numbers', async () => {
+		digest('In #API, PR #12 is ready. See [notes #12](https://example.org/notes) and `#12`, not #123.');
+		const pr = await screen.findByRole('link', { name: /Pull request #12/ });
+		expect(pr.getAttribute('href')).toBe(threads[2].prUrl);
+		expect(pr.getAttribute('target')).toBe('_blank');
+		expect(pr.querySelector('.icon-git-pull-request')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'notes #12' }).getAttribute('href')).toBe('https://example.org/notes');
+		expect(screen.getByRole('article').querySelector('code')?.textContent).toBe('#12');
+		expect(screen.getByRole('article').textContent).toContain('not #123.');
+		expect(screen.getAllByRole('link', { name: '#API' }).map((a) => a.getAttribute('href'))).toEqual(Array(2).fill('/projects/space_1?view=channels&channel=ch_api'));
+		expect(screen.getByRole('link', { name: review.title }).getAttribute('href')).toBe('/projects/space_1/threads/pr');
+	});
+
+	it('keeps a bare reference linked to the saved PR after the thread moves on', async () => {
+		const prUrl = 'https://github.com/acme/demo/pull/421';
+		digest('Review #421.', [{ ...review, prUrl }]);
+		expect((await screen.findByRole('link', { name: /Pull request #421/ })).getAttribute('href')).toBe(prUrl);
+	});
+
+	it('uses explicit PR links without guessing between repositories', async () => {
+		const url = 'https://github.com/acme/demo/pull/421';
+		const other = 'https://github.com/acme/web/pull/421';
+		digest(`Review #421, [PR #421](${url}) and ${other}.`, [{ ...review, prUrl: url }, { ...review, threadId: 'old', prUrl: other }]);
+		const prs = await screen.findAllByRole('link', { name: /Pull request #421/ });
+		expect(prs.map((a) => a.getAttribute('href'))).toEqual([url, other]);
+		expect(screen.getByRole('article').textContent).toContain('Review #421,');
+	});
+
+	it('keeps questions visible and exposes status icons to hover and keyboard focus', async () => {
+		const user = userEvent.setup();
+		digest('A decision is needed.', [review, { ...review, title: 'Plan', section: 'Progress', detail: 'In progress' }, { ...review, section: 'Needs you', title: 'Table', detail: 'Which table name?' }]);
+		const passed = await screen.findByRole('img', { name: 'Checks passed' });
+		expect(screen.queryByText('Checks passed')).toBeNull();
+		expect(screen.getByText('Which table name?')).toBeTruthy();
+		await user.hover(passed);
+		expect((await screen.findByRole('tooltip')).textContent).toBe('Checks passed');
+		await user.unhover(passed);
+		act(() => screen.getByRole('img', { name: 'In progress' }).focus());
+		expect((await screen.findByRole('tooltip')).textContent).toBe('In progress');
+	});
+});
 
 describe('threads', () => {
 	it('renders Markdown links and merged PR metadata in a thread peek', async () => {

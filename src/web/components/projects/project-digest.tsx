@@ -6,13 +6,17 @@ import { runsInBackground } from '../../../core/background-gateways';
 import { DIGEST_MODES, DIGEST_SECTIONS, type DigestMode, type DigestSettings, type DigestView, type ProjectDigest } from '../../../core/project-digest';
 import { localTimeZone } from '../../../core/schedule';
 import { ModelPicker } from '@/components/composer/model-picker';
+import { InlineLinks, InlineMarkdown } from '@/components/content/markdown';
 import { Btn, FloatingLayerContainer, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { PrStatus, prTone } from '@/components/marks/pr-status';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import type { Channel, Space } from '@/lib/api/spaces';
 import type { Session } from '@/lib/api/sessions';
-import { CalendarClock, Check, ChevronDown, CircleAlert, CircleCheck, Clock, GitPullRequest, Hash, RotateCcw, Waypoints, X } from '@/lib/icons';
+import { CalendarClock, Check, CheckSquare, ChevronDown, Circle, CircleAlert, CircleCheck, CircleDot, CircleX, Clock, GitMerge, GitPullRequest, Hash, type IconComponent, ListChecks, MessageCircleQuestion, MessageCircleReply, RotateCcw, Waypoints, X } from '@/lib/icons';
 import { useModelName } from '@/lib/models';
 import { cn } from '@/lib/utils';
+import { readMarkdown } from './project-feed';
 import { useThreadOrigin } from './workspace-views';
 
 const labels: Record<DigestMode, string> = { off: 'Off', lands: 'When work lands', hours: 'Every 2 hours', daily: 'Daily at 9:00' };
@@ -136,9 +140,88 @@ export function DigestButton({ space, channels, view }: { space: Space; channels
 	);
 }
 
-const icons = { 'Needs you': CircleAlert, 'Ready for review': GitPullRequest, Landed: CircleCheck, Waiting: Clock, Progress: Waypoints };
+const statuses = new Map<string, [IconComponent, string?]>([
+	['Checks passed', [CircleCheck, prTone('passed')]],
+	['Checks failed', [CircleX, prTone('failing')]],
+	['Merge conflict', [CircleAlert, prTone('conflicts')]],
+	['Review requested', [GitPullRequest]],
+	['Merged', [GitMerge, prTone('merged')]],
+	['Resolved', [CircleCheck, 'var(--ok)']],
+	['Approve the plan', [ListChecks, 'var(--warn)']],
+	['Waiting for a reply', [MessageCircleQuestion, 'var(--warn)']],
+	['Queued', [Clock]],
+	['Working', [Waypoints, 'var(--accent-text)']],
+	['Landing', [GitMerge]],
+	['Replied', [MessageCircleReply]],
+	['To-do completed', [CheckSquare, 'var(--ok)']],
+	['To do', [Circle]],
+	['In progress', [CircleDot, 'var(--accent-text)']],
+]);
 
-function DigestCard({ post, spaceId, channels, threads }: { post: ProjectDigest; spaceId: string; channels: Channel[]; threads: Session[] }) {
+function DigestStatus({ label, status: [icon, color] }: { label: string; status: [IconComponent, string?] }) {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span role="img" tabIndex={0} aria-label={label} className="inline-flex size-5 shrink-0 cursor-help items-center justify-center rounded-mark text-(--text-3) focus-visible:shadow-(--focus)">
+					<Icon icon={icon} size={14} style={{ color }} />
+				</span>
+			</TooltipTrigger>
+			<TooltipContent align="start">{label}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function ChannelChip({ spaceId, channel }: { spaceId: string; channel: Channel }) {
+	return (
+		<Link to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels', channel: channel.id }}
+			className="inline-block max-w-full truncate rounded-control bg-(--bg-hover) px-1.5 align-middle text-small leading-5 text-(--text-2) no-underline hover:text-(--accent-text) focus-visible:shadow-(--focus)">
+			#{channel.name}
+		</Link>
+	);
+}
+
+const githubPull = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\/?$/i;
+
+// Older digests name PRs and channels in prose. Never guess between repositories with the same PR number.
+function linkMentions(summary: string, refs: Map<string, string | null>) {
+	if (!refs.size) return summary;
+	const names = [...refs.keys()].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+	const mention = new RegExp(`(?<![\\p{L}\\p{N}_/])(?:PR\\s+(?=#\\d))?#(${names.join('|')})(?![\\p{L}\\p{N}_-])`, 'giu');
+	let text = summary;
+	for (const { value, start } of readMarkdown(summary).prose.slice().reverse()) {
+		const linked = value.replace(mention, (label, name: string) => {
+			const href = refs.get(name.toLowerCase());
+			return href ? `[${label.replace(/[[\]\\]/g, '\\$&')}](${href})` : label;
+		});
+		text = text.slice(0, start) + linked + text.slice(start + value.length);
+	}
+	return text;
+}
+
+type DigestProps = { post: ProjectDigest; spaceId: string; channels: Channel[]; threads: Session[] };
+
+function DigestSummary({ post, spaceId, channels, threads }: DigestProps) {
+	const refs = new Map<string, string | null>();
+	for (const item of post.items) {
+		const channel = channels.find((entry) => entry.id === item.channelId && !entry.archivedAt);
+		if (channel && !/^\d+$/.test(item.channel)) refs.set(item.channel.toLowerCase(), `#channel-${channel.id}`);
+		const url = item.prUrl === undefined ? threads.find((thread) => thread.id === item.threadId)?.prUrl : item.prUrl;
+		if (!url) continue;
+		const number = githubPull.exec(url)?.[1];
+		if (number) refs.set(number, refs.has(number) && refs.get(number) !== url ? null : url);
+	}
+	const chips: InlineLinks = (href) => {
+		if (githubPull.test(href)) {
+			const thread = threads.find((entry) => entry.prUrl === href) ?? { prUrl: href, pullRequest: null };
+			return <PrStatus thread={thread} link showConflicts={false} showFailing={false} className="h-5 align-middle text-small no-underline" />;
+		}
+		const channel = channels.find((entry) => !entry.archivedAt && href === `#channel-${entry.id}`);
+		return channel ? <ChannelChip spaceId={spaceId} channel={channel} /> : null;
+	};
+	return <InlineLinks.Provider value={chips}><InlineMarkdown text={linkMentions(post.summary, refs)} /></InlineLinks.Provider>;
+}
+
+function DigestCard({ post, spaceId, channels, threads }: DigestProps) {
 	const name = useModelName();
 	const projectOrigin = useThreadOrigin();
 	return (
@@ -149,7 +232,9 @@ function DigestCard({ post, spaceId, channels, threads }: { post: ProjectDigest;
 				<time dateTime={new Date(post.at).toISOString()}>{times(post.at)}</time>
 				<span className="ml-auto truncate">{name(post.model)} · {post.changes} {post.changes === 1 ? 'change' : 'changes'}</span>
 			</header>
-			<p className="px-3 pt-3 leading-relaxed break-words text-(--text)">{post.summary}</p>
+			<p className="px-3 pt-3 leading-relaxed text-(--text) [overflow-wrap:anywhere]">
+				<DigestSummary post={post} spaceId={spaceId} channels={channels} threads={threads} />
+			</p>
 			<div className="flex flex-col gap-3 p-3">
 				{DIGEST_SECTIONS.map((section) => {
 					const rows = post.items.filter((item) => item.section === section);
@@ -160,14 +245,15 @@ function DigestCard({ post, spaceId, channels, threads }: { post: ProjectDigest;
 							{rows.map((item, index) => {
 								const channel = channels.find((entry) => entry.id === item.channelId && !entry.archivedAt);
 								const thread = threads.find((entry) => entry.id === item.threadId);
-								const contents = <>{item.title} <span className="text-small text-(--text-3)">{item.detail}</span></>;
+								const status = statuses.get(item.detail);
 								return (
 									<div key={index} className="flex min-w-0 items-start gap-2 py-1">
-										<Icon icon={icons[section]} size={13} className={cn('mt-1 shrink-0', section === 'Needs you' ? 'text-(--warn)' : section === 'Landed' ? 'text-(--ok)' : 'text-(--text-3)')} />
+										{status ? <DigestStatus label={item.detail} status={status} /> : <Icon icon={CircleAlert} size={14} className="mx-[3px] mt-[3px] text-(--warn)" />}
 										<div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-											{thread ? <Link className="hover:underline" to="/projects/$spaceId/threads/$threadId" params={{ spaceId, threadId: thread.id }} state={{ projectOrigin }}>{contents}</Link> : contents}
+											{thread ? <Link className="hover:underline" to="/projects/$spaceId/threads/$threadId" params={{ spaceId, threadId: thread.id }} state={{ projectOrigin }}>{item.title}</Link> : item.title}
+											{!status ? <span className="block text-small text-(--text-3)">{item.detail}</span> : null}
 										</div>
-										{channel ? <Link to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels', channel: channel.id }} className="max-w-[36%] truncate rounded-control bg-(--bg-hover) px-1.5 py-0.5 text-small text-(--text-2) hover:text-(--accent-text)">#{channel.name}</Link> : <span className="max-w-[36%] truncate text-small text-(--text-3)">#{item.channel}</span>}
+										<div className="flex max-w-[36%]">{channel ? <ChannelChip spaceId={spaceId} channel={channel} /> : <span className="truncate text-small text-(--text-3)">#{item.channel}</span>}</div>
 									</div>
 								);
 							})}
