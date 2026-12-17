@@ -47,7 +47,7 @@ import { sharedBrowserAvailable } from '../../services/browser/live-browser.ts';
 import { isIncognitoId } from '../../core/incognito.ts';
 import { logProblem } from '../../core/log.ts';
 import { recordLatestInput } from '../../services/tasks/latest-input.ts';
-import { noteDelivery } from '../../services/tasks/joins.ts';
+import { noteDelivery, startReplyJoins } from '../../services/tasks/joins.ts';
 import { checkReply, stallReminder, startStallCheck } from '../../services/replies/reply-check.ts';
 import { startAwaitingRun } from '../../services/replies/asks.ts';
 import { finishReview, isRequest, noteJoined, noteRequest, startFinishReview } from '../../services/replies/finish-review.ts';
@@ -125,6 +125,7 @@ function useLatestInput(id: string) {
 	const delivery = useDelivery();
 	useResponseStart(() => {
 		if (delivery.kind === 'user') noteRequest(id, delivery.body);
+		startReplyJoins(id);
 	});
 	useAgentStart(() => {
 		if (delivery.kind !== 'user') return;

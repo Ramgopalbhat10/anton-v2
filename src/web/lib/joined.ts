@@ -17,13 +17,27 @@ export const messageText = (message: FlueConversationMessage) => message.parts.m
 
 const isTool = (part: FlueConversationPart): part is Extract<FlueConversationPart, { type: 'dynamic-tool' }> => part.type === 'dynamic-tool';
 
-/** Where in the reply's parts the message was read: after its tool call, and after the words that closed the reply when it came in last. */
+function isVisiblePart(part: FlueConversationPart): boolean {
+	if (part.type === 'text') return part.text.trim().length > 0;
+	if (part.type === 'reasoning') return true;
+	if (part.type === 'dynamic-tool') return part.toolName !== 'update_todos';
+	return false;
+}
+
+/** Where in the reply's parts the message was read: after its tool call (or leading text/reasoning when none), and after the words that closed the reply when it came in last. */
 function cutAt(parts: FlueConversationPart[], join: Join): number | null {
-	const index = parts.findIndex((part) => isTool(part) && part.toolCallId === join.afterTool);
-	if (index === -1) return null;
-	// The step's last call to start: the message is read once its calls are back.
-	let at = index + 1;
-	if (join.final) while (at < parts.length && (parts[at].type === 'text' || parts[at].type === 'reasoning')) at += 1;
+	let at: number;
+	if (join.afterTool === null) {
+		at = 0;
+		while (at < parts.length && (parts[at].type === 'text' || parts[at].type === 'reasoning')) at += 1;
+	} else {
+		const index = parts.findIndex((part) => isTool(part) && part.toolCallId === join.afterTool);
+		if (index === -1) return null;
+		// The step's last call to start: the message is read once its calls are back.
+		at = index + 1;
+		if (join.final) while (at < parts.length && (parts[at].type === 'text' || parts[at].type === 'reasoning')) at += 1;
+	}
+	if (at <= 0 || !parts.slice(0, at).some(isVisiblePart)) return null;
 	return at;
 }
 
@@ -49,7 +63,7 @@ export function placeJoined(messages: FlueConversationMessage[], joins: Join[], 
 	const cuts = new Map<FlueConversationMessage, Array<{ at: number; message: FlueConversationMessage }>>();
 	const moved = new Set<FlueConversationMessage>();
 	messages.forEach((message, index) => {
-		if (message.role !== 'user' || !message.submissionId) return;
+		if (message.role !== 'user' || !message.submissionId || message.id.startsWith('waiting:')) return;
 		const host = answeredBy.get(message.submissionId);
 		// Answered by the reply it joined; or, before that reply settles, sent after the reply still being written.
 		const reply =
@@ -58,12 +72,21 @@ export function placeJoined(messages: FlueConversationMessage[], joins: Join[], 
 				: !answeredBy.has(message.submissionId) && liveReply && messages.indexOf(liveReply) < index
 					? liveReply
 					: undefined;
-		if (!reply || messages.indexOf(reply) > index) return;
+		if (!reply) return;
+		const replyIndex = messages.indexOf(reply);
+		if (replyIndex === -1 || replyIndex > index) return;
+		if (!host && messages.slice(replyIndex + 1, index).some((between) => Boolean(between.settlement))) return;
 		const text = messageText(message).trim().slice(0, JOIN_TEXT);
-		const found = unused.findIndex((join) => join.text === text);
-		if (found === -1) return;
-		const at = cutAt(reply.parts, unused[found]);
-		if (at === null) return;
+		let at: number | null = null;
+		const found = unused.findIndex((join) => {
+			if (join.text !== text) return false;
+			if (join.hostSubmissionId && reply.submissionId && join.hostSubmissionId !== reply.submissionId) return false;
+			const cut = cutAt(reply.parts, join);
+			if (cut === null) return false;
+			at = cut;
+			return true;
+		});
+		if (found === -1 || at === null) return;
 		unused.splice(found, 1);
 		cuts.set(reply, [...(cuts.get(reply) ?? []), { at, message }]);
 		moved.add(message);
@@ -79,12 +102,18 @@ export function placeJoined(messages: FlueConversationMessage[], joins: Join[], 
 		}
 		const points = [...at].sort((a, b) => a.at - b.at);
 		let from = 0;
-		points.forEach((point, index) => {
-			rows.push({ message, segment: cachedSegment(message.parts, from, point.at, `${message.id}~${index}`, index === 0, false) });
+		let segmentIndex = 0;
+		for (const point of points) {
+			if (segmentIndex === 0 || point.at > from) {
+				// Keep message.id on the first segment so splitting a live reply preserves its mounted header and state.
+				const key = segmentIndex === 0 ? message.id : `${message.id}~${segmentIndex}`;
+				rows.push({ message, segment: cachedSegment(message.parts, from, point.at, key, segmentIndex === 0, false) });
+				segmentIndex += 1;
+				from = point.at;
+			}
 			rows.push({ message: point.message, joined: true });
-			from = point.at;
-		});
-		rows.push({ message, segment: cachedSegment(message.parts, from, message.parts.length, message.id, false, true) });
+		}
+		rows.push({ message, segment: cachedSegment(message.parts, from, message.parts.length, `${message.id}~${segmentIndex}`, false, true) });
 	}
 	return rows;
 }

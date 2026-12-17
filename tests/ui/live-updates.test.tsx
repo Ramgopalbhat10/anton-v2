@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/api/sessions';
-import { AWAY_REFETCH_MS, LIVE_FRESH_MS, LIVE_KEYS, refetcher, refetchOnReturn, rowsFor, setStreamForTest, staleFor } from '@/lib/live-updates';
+import { AWAY_REFETCH_MS, LIVE_FRESH_MS, LIVE_KEYS, applyJoinUpdate, refetcher, refetchOnReturn, rowsFor, setStreamForTest, staleFor } from '@/lib/live-updates';
 import { MOUNT_FRESH_MS } from '@/lib/task-sync';
 import { appQueryClient } from '@/lib/task-sync';
 import { session } from './render';
@@ -171,5 +171,19 @@ describe('changing pages while the event stream is up', () => {
 		vi.advanceTimersByTime(MOUNT_FRESH_MS + 1);
 		await read('pulls');
 		expect(reads).toBe(5);
+	});
+});
+
+describe('live join updates', () => {
+	it('appends to a loaded joins cache, deduplicates identical joins, and does not seed an unloaded cache', () => {
+		const queryClient = appQueryClient();
+		const join = { text: 'Status?', afterTool: 'call-1', final: false, at: '2026-10-16T14:00:00.000Z', hostSubmissionId: 'sub-1' };
+		applyJoinUpdate(queryClient, 's1', join);
+		expect(queryClient.getQueryData(['joins', 's1'])).toBeUndefined();
+
+		queryClient.setQueryData(['joins', 's1'], { joins: [] });
+		applyJoinUpdate(queryClient, 's1', join);
+		applyJoinUpdate(queryClient, 's1', join);
+		expect(queryClient.getQueryData(['joins', 's1'])).toEqual({ joins: [join] });
 	});
 });

@@ -39,7 +39,7 @@ import { messageText, placeJoined, type ThreadRow } from '@/lib/joined';
 import { outputLinkPath } from '../../../core/outputs';
 import { taskQueries } from '@/lib/task-queries';
 import { useStopCatchUp } from '@/lib/stop-catch-up';
-import { afterStop, useStopped } from '@/lib/stopped';
+import { afterStop, useStopped, useStoppedReply } from '@/lib/stopped';
 import { type Block, openedPullRequest, proposesPlan, replyOutputs, toBlocks } from '@/components/thread/blocks';
 import { SessionId } from '@/components/thread/session-context';
 import { StepsCard } from '@/components/thread/steps';
@@ -269,9 +269,10 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	const scroller = useRef<HTMLDivElement>(null);
 	// A stop made here shows at once, before the live stream and the task's next read catch up (`useStopped`).
 	const stopped = useStopped(sessionId);
+	const stoppedReplyId = useStoppedReply(sessionId);
 	const shown = useMemo(() => (stopped ? { ...agent, status: afterStop(agent.status, true) } : agent), [agent, stopped]);
 	const busy = shown.status === 'submitted' || shown.status === 'streaming';
-	const { conversation, working, reply: workingReply } = useReplyActivity(shown);
+	const { conversation, settlements, working, reply: workingReply, liveReply, joinHost } = useReplyActivity(shown, stoppedReplyId);
 	// The runtime lists a message sent while Anton works only once Anton reads it; until then only the page that
 	// sent it shows it, so a thread opened again gets the ones still waiting from the server.
 	const unreadByServer = useQuery(taskQueries.waiting(sessionId)).data?.messages ?? NO_WAITING;
@@ -291,7 +292,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	const serverBrief = session.data?.handingBrief ?? session.data?.brief ?? undefined;
 	const asked = pendingPrompt ?? serverBrief ?? openingPrompt(sessionId);
 	const listedYours =
-		agent.settlements.length > 0 ||
+		settlements.length > 0 ||
 		history.some((message) => message.role === 'assistant' || message.settlement || (asked !== undefined && message.role === 'user' && isOpening(textOf(message), asked)));
 	const firstPrompt = listedYours ? undefined : asked;
 	const pendingImages = pendingPrompt ? peekPendingImages(sessionId) : undefined;
@@ -302,19 +303,26 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 		if (listedYours) forgetOpeningPrompt(sessionId);
 		else if (serverBrief) rememberOpeningPrompt(sessionId, serverBrief);
 	}, [listedYours, serverBrief, sessionId]);
+	const settledIds = useMemo(() => new Set(settlements.map((settlement) => settlement.submissionId)), [settlements]);
+	const canWait = !stopped && (busy || Boolean(session.data?.working));
 	const messages = useMemo(() => {
+		if (!canWait) return history;
 		// This page's own sends show until the runtime lists them, by their words before they have an id.
-		const listed = new Set(history.flatMap((message) => (message.role !== 'user' ? [] : message.submissionId ? [message.submissionId] : [textOf(message)])));
+		const listed = new Set(
+			history.flatMap((message) =>
+				message.role !== 'user' ? [] : message.submissionId ? [message.submissionId] : [withoutAgentNote(textOf(message)).trim()],
+			),
+		);
 		// The opening shows once, from its own copy, not again as a message the server holds.
-		const unread = unreadByServer.filter((message) => !listed.has(message.id) && !listed.has(message.text.trim()) && !(firstPrompt && isOpening(message.text, firstPrompt)));
+		const unread = unreadByServer.filter(
+			(message) => !settledIds.has(message.id) && !listed.has(message.id) && !listed.has(message.text.trim()) && !(firstPrompt && isOpening(message.text, firstPrompt)),
+		);
 		return unread.length ? [...history, ...unread.map(waitingMessage)] : history;
-	}, [history, unreadByServer, firstPrompt]);
+	}, [canWait, history, settledIds, unreadByServer, firstPrompt]);
 	const repo = session.data && !isChat(session.data) ? session.data.repo : undefined;
 	const branch = session.data ? branchLabel(session.data) : undefined;
 	const meta = useMemo(() => (repo && branch ? [repo, branch] : []), [repo, branch]);
 	const lastAssistant = messages.findLast((message) => message.role === 'assistant');
-	// A finished reply carries its usage; the latest one without it is the one being written.
-	const liveReply = busy && lastAssistant && !lastAssistant.metadata?.usage ? lastAssistant : undefined;
 	const liveParts = liveReply?.parts;
 	const liveBlocks = useMemo(() => (liveParts ? toBlocks(liveParts) : null), [liveParts]);
 	// What the reply being written ends on: a steps card's header says what the agent is doing, and streaming text shows itself.
@@ -328,11 +336,10 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 		}),
 		[outputsQuery.data],
 	);
-	const settlements = agent.settlements;
 	const joins = useQuery(taskQueries.joins(sessionId)).data?.joins ?? NO_JOINS;
 	const answeredBy = useMemo(() => new Map(settlements.map((settlement) => [settlement.submissionId, settlement.answeredBySubmissionId])), [settlements]);
 	const unfinished = useMemo(() => new Set(settlements.flatMap((settlement) => (settlement.outcome === 'completed' ? [] : [settlement.submissionId]))), [settlements]);
-	const rows = useMemo(() => placeJoined(messages, joins, answeredBy, workingReply), [messages, joins, answeredBy, workingReply]);
+	const rows = useMemo(() => placeJoined(messages, joins, answeredBy, joinHost), [messages, joins, answeredBy, joinHost]);
 	const notes = useMemo(() => {
 		const indexOf = new Map<FlueConversationMessage, number>();
 		for (let i = 0; i < messages.length; i++) indexOf.set(messages[i], i);
@@ -450,16 +457,23 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	// Stop also drops messages still waiting for the agent's next step, unread; they go back to the composer.
 	const waiting = useRef<{ texts: string[]; until: number } | null>(null);
 	const latest = useRef(messages);
+	const latestStopTarget = useRef<string | null>(null);
 	useLayoutEffect(() => {
 		latest.current = messages;
-	}, [messages]);
+		const active =
+			liveReply ??
+			workingReply ??
+			(lastAssistant && !lastAssistant.metadata?.usage && !(lastAssistant.submissionId && settledIds.has(lastAssistant.submissionId)) ? lastAssistant : undefined);
+		const activeUser = !active ? messages.findLast((message) => message.role === 'user' && Boolean(message.submissionId) && !settledIds.has(message.submissionId!)) : undefined;
+		latestStopTarget.current = active ? (active.submissionId ?? active.id) : (activeUser?.submissionId ?? null);
+	}, [messages, liveReply, workingReply, lastAssistant, settledIds]);
 	const catchUp = useStopCatchUp(sessionId, agent.refresh);
 	const onStop = useCallback(async () => {
 		const shown = latest.current;
 		const last = shown.findLastIndex((message) => message.role === 'assistant');
 		const texts = shown.slice(last + 1).flatMap((message) => (message.role === 'user' ? [textOf(message)] : [])).filter(Boolean);
 		waiting.current = texts.length ? { texts, until: Number.POSITIVE_INFINITY } : null;
-		await catchUp(() => api.stopAgent(sessionId));
+		await catchUp(() => api.stopAgent(sessionId), latestStopTarget.current);
 	}, [sessionId, catchUp]);
 	useEffect(() => {
 		const pending = waiting.current;
@@ -549,7 +563,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 								<div className="text-small font-medium text-(--text-3)">Anton</div>
 							</div>
 						) : null}
-						{busy && (agent.historyReady || messages.length > 0 || Boolean(opening)) ? <Waiting sessionId={sessionId} tail={tail} queued={rows[rows.length - 1]?.message.role === 'user' && !rows[rows.length - 1]?.joined} phase={liveReply ? 'replying' : rows[rows.length - 1]?.message.role === 'assistant' ? 'finishing' : 'starting'} /> : null}
+						{busy && (agent.historyReady || messages.length > 0 || Boolean(opening)) ? <Waiting sessionId={sessionId} tail={tail} queued={rows[rows.length - 1]?.message.role === 'user' && !rows[rows.length - 1]?.joined && Boolean(liveReply)} phase={liveReply ? 'replying' : rows[rows.length - 1]?.message.role === 'assistant' ? 'finishing' : 'starting'} /> : null}
 						{agent.status === 'error' && !messages.some((message) => message.settlement) ? (
 							<Notice>
 								{agent.error?.message
