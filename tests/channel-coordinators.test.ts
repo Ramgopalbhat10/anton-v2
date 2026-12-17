@@ -199,6 +199,60 @@ test('scheduled digest uses local 09:00, respects pause, advances empty runs and
 	await configureDigest(space.id, { ...daily, mode: 'off' });
 });
 
+test('a digest reports the linked thread, not a second change for its to-do', async () => {
+	const { space, frontend } = await project('Linked work');
+	const todo = await todos.createTodo(space.id, { title: 'Redesign new projects component', channelId: frontend.id });
+	const thread = await spaces.startThread(space.id, { title: 'New project modal mockups', brief: todo.title, channelId: frontend.id });
+	await todos.linkTodoToThread(space.id, todo.id, thread.id);
+	const prUrl = 'https://github.com/acme/api/pull/471';
+	await updateSession(thread.id, { prUrl, pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: 'passed', runs: [] }) });
+	recordAgentEvent({ type: 'submission_settled', instanceId: thread.id, submissionId: 'review' });
+
+	const schedule = await configureDigest(space.id, { ...daily, mode: 'hours' }, day);
+	await runDueDigests(schedule.nextAt!);
+	const review = (await digestView(space.id)).posts[0];
+	assert.equal(review.changes, 1);
+	assert.deepEqual(review.items.map(({ threadId, section }) => [threadId, section]), [[thread.id, 'Ready for review']]);
+	assert.ok(!prompts[0].prompt.includes(todo.title));
+	await configureDigest(space.id, { ...daily, mode: 'off' });
+
+	await updateSession(thread.id, { resolvedAt: new Date().toISOString() });
+	const landed = (await postDigest(space.id)).posts[0];
+	assert.deepEqual(landed.items.map(({ threadId, section }) => [threadId, section]), [[thread.id, 'Landed']]);
+	assert.ok((await postDigest(space.id)).skippedAt);
+
+	await todos.editTodo(space.id, todo.id, { status: 'open' });
+	const reopened = (await postDigest(space.id)).posts[0];
+	assert.deepEqual(reopened.items.map(({ title, detail }) => [title, detail]), [[todo.title, 'To do']]);
+});
+
+test('a digest keeps an included to-do when its linked thread is excluded', async () => {
+	const { space, billing, frontend } = await project('Cross-channel work');
+	const todo = await todos.createTodo(space.id, { title: 'Invoices', channelId: billing.id });
+	const thread = await spaces.startThread(space.id, { title: 'Invoice layout', brief: 'Design it', channelId: frontend.id });
+	await todos.linkTodoToThread(space.id, todo.id, thread.id);
+	await configureDigest(space.id, { ...daily, mode: 'off', excluded: [frontend.id] });
+	const post = (await postDigest(space.id)).posts[0];
+	assert.deepEqual(post.items.map(({ title, detail }) => [title, detail]), [[todo.title, 'In progress']]);
+	assert.ok(!prompts[0].prompt.includes(thread.title));
+});
+
+test('a manual to-do completion still triggers a digest when its linked thread stays open', async () => {
+	const { space, billing } = await project('Independent completion');
+	const todo = await todos.createTodo(space.id, { title: 'Invoices', channelId: billing.id });
+	const thread = await spaces.startThread(space.id, { title: 'Invoice table', brief: 'Create it', channelId: billing.id });
+	await todos.linkTodoToThread(space.id, todo.id, thread.id);
+	await configureDigest(space.id, { ...daily, mode: 'lands' }, day);
+	await postDigest(space.id, day);
+	await todos.editTodo(space.id, todo.id, { status: 'done' });
+	await runDueDigests(day + minute);
+	await runDueDigests(day + 2 * minute);
+	const latest = (await digestView(space.id)).posts[0];
+	assert.equal(latest.manual, false);
+	assert.deepEqual(latest.items.map(({ title, detail }) => [title, detail]), [[todo.title, 'To-do completed']]);
+	await configureDigest(space.id, { ...daily, mode: 'off' });
+});
+
 test('when work lands waits for settled outcomes and coalesces a burst without calling the model again on idle ticks', async () => {
 	const { space, billing } = await project('On completion');
 	await configureDigest(space.id, { ...daily, mode: 'lands' }, day);
@@ -345,6 +399,31 @@ test("each thread reports to its channel's coordinator; one in no channel or an 
 	assert.match(by(space.id)[0].text, /title="Badges"[\s\S]*title="Legacy"|title="Legacy"[\s\S]*title="Badges"/);
 	assert.equal(by(archived.id).length, 0);
 	assert.ok(!by(space.id)[0].text.includes('Stripe plans'), 'the project coordinator no longer hears channel threads');
+});
+
+test('a channel hears new decisions on a PR but not repeat questions or review pushes', async () => {
+	const { space, frontend } = await project('Review');
+	const thread = await spaces.startThread(space.id, { title: 'Picker', brief: 'Fix the picker', channelId: frontend.id });
+	const prUrl = 'https://github.com/acme/api/pull/42';
+	await updateSession(thread.id, { prUrl, pushedSha: 'first', pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: null, runs: [] }) });
+	const reply = async (text: string) => {
+		await reports.threadFinished(thread.id, text);
+		await reports.flushReports();
+	};
+	await reply('The new picker is ready.');
+	await updateSession(thread.id, { pushedSha: 'second' });
+	await reply('Fixed scrolling.');
+	await updateSession(thread.id, { asking: 'Keep the old shortcut?' });
+	await reply('Keep the old shortcut?');
+	await updateSession(thread.id, { pushedSha: 'third' });
+	await reply('Fixed focus. Keep the old shortcut?');
+	await updateSession(thread.id, { asking: 'Which key?' });
+	await reply('Which key?');
+	const sent = toCoordinator.filter(({ id }) => id === frontend.id);
+	assert.equal(sent.length, 3);
+	assert.match(sent[0].text, /pr="#42 open"/);
+	assert.match(sent[1].text, /asks="Keep the old shortcut\?"/);
+	assert.match(sent[2].text, /asks="Which key\?"/);
 });
 
 test("a channel's limit holds its queued threads while other channels' start", async () => {
