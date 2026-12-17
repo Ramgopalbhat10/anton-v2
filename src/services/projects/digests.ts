@@ -7,7 +7,7 @@ import { defaultSchedule, isTimeZone, nextRun } from '../../core/schedule.ts';
 import type { Session } from '../../core/types.ts';
 import { readSpaceChannels } from '../../db/space-channels.ts';
 import { type DigestRecord, dueDigests, readDigest, writeDigest } from '../../db/space-digests.ts';
-import { listSpaceTodos } from '../../db/space-todos.ts';
+import { listSpaceTodoLinks, listSpaceTodos } from '../../db/space-todos.ts';
 import { getSpace } from '../../db/spaces.ts';
 import { getProviders } from '../../providers/index.ts';
 import { assertWithinBudget } from '../models/budget.ts';
@@ -59,12 +59,13 @@ function outcome(thread: Session): Pick<DigestItem, 'section' | 'detail'> {
 }
 
 /** Only durable work facts, never elapsed time, usage counters or the coordinator's own replies. */
-async function snapshot(spaceId: string, settings: DigestSettings) {
-	const [view, threads, todos] = await Promise.all([readSpaceChannels(spaceId), listThreads(spaceId), listSpaceTodos(spaceId)]);
+async function snapshot(spaceId: string, settings: DigestSettings, previous: DigestRecord['seen']) {
+	const [view, threads, todos, links] = await Promise.all([readSpaceChannels(spaceId), listThreads(spaceId), listSpaceTodos(spaceId), listSpaceTodoLinks(spaceId)]);
 	const included = new Map(view.channels.filter((channel) => !channel.archivedAt && !settings.excluded.includes(channel.id)).map((channel) => [channel.id, channel.name]));
 	const entries: { key: string; item: DigestItem; note: string }[] = [];
 	const seen: Record<string, string> = {};
 	const landed: Record<string, string> = {};
+	const resolved = new Set<string>();
 	for (const thread of threads) {
 		const channelId = view.threads[thread.id];
 		const channel = included.get(channelId);
@@ -75,6 +76,7 @@ async function snapshot(spaceId: string, settings: DigestSettings) {
 		const pr = thread.pullRequest;
 		const result = hash([thread.threadState, thread.lastReply, thread.asking, thread.plan, thread.resolvedAt, thread.stoppedAt, thread.pushedSha, pr?.state, pr?.checks, pr?.approved, pr?.conflicts]);
 		seen[key] = hash([item, result]);
+		if (thread.threadState === 'resolved') resolved.add(thread.id);
 		if (thread.threadState !== 'working' && thread.threadState !== 'queued' && (thread.threadState !== 'idle' || note)) landed[key] = result;
 		entries.push({ key, item, note });
 	}
@@ -82,11 +84,17 @@ async function snapshot(spaceId: string, settings: DigestSettings) {
 		const channelId = view.todos[todo.id];
 		const channel = included.get(channelId);
 		if (!channel) continue;
+		const linked = links.get(todo.id) ?? [];
+		if (todo.status === 'in_progress' && linked.some((id) => seen[`thread:${id}`])) continue;
 		const done = todo.status === 'done';
 		const key = `todo:${todo.id}`;
 		const item: DigestItem = { channelId, channel, title: todo.title, section: done ? 'Landed' : 'Progress', detail: done ? 'To-do completed' : todo.status === 'open' ? 'To do' : 'In progress' };
 		seen[key] = hash(item);
-		if (done) landed[key] = todo.completedAt ?? 'done';
+		if (done) {
+			landed[key] = todo.completedAt ?? 'done';
+			// Remember the completion even when this digest reports it through the resolving thread.
+			if (linked.every((id) => resolved.has(id)) && linked.some((id) => seen[`thread:${id}`] !== previous[`thread:${id}`])) continue;
+		}
 		entries.push({ key, item, note: '' });
 	}
 	return { entries, seen, landed };
@@ -102,7 +110,7 @@ export async function configureDigest(spaceId: string, settings: DigestSettings,
 	const view = await readSpaceChannels(spaceId);
 	if (settings.excluded.some((id) => !view.channels.some((channel) => channel.id === id))) throw new InvalidInputError('Choose channels in this project');
 	const arm = settings.mode === 'lands' && record.settings.mode !== 'lands';
-	const landed = arm ? (await snapshot(spaceId, settings)).landed : record.landed;
+	const landed = arm ? (await snapshot(spaceId, settings, record.seen)).landed : record.landed;
 	const saved = await writeDigest(spaceId, { ...record, settings, nextAt: nextCheck(settings, now), landed, pending: null, error: null });
 	if (!saved) throw new ConflictError('The digest changed. Try saving again.');
 	return digestView(spaceId);
@@ -135,7 +143,7 @@ async function run(spaceId: string, manual: boolean, now: number): Promise<void>
 		const { space, record } = await load(spaceId);
 		if (space.state !== 'active') throw new ConflictError('Resume this project before posting a digest.');
 		if (!manual && (record.nextAt === null || record.nextAt > now)) return;
-		const { entries, seen, landed } = await snapshot(spaceId, record.settings);
+		const { entries, seen, landed } = await snapshot(spaceId, record.settings, record.seen);
 		const changes = entries.filter(({ key }) => seen[key] !== record.seen[key]);
 		if (!manual && record.settings.mode === 'lands') {
 			// Wait for two consecutive minute ticks with the same new outcomes, grouping a burst of reports.
