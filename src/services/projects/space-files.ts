@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { uploadName } from '../../core/upload-name.ts';
 import { announce } from '../../core/changes.ts';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
-import { listMachineFiles, readMachineFile, writeMachineFile } from '../../core/machine-fs.ts';
+import { listMachineFiles, readMachineFile, writeMachineFile, type MachineFileInfo } from '../../core/machine-fs.ts';
 import type { Machine, ObjectRange } from '../../core/ports.ts';
 import { quote, safeRelativePath } from '../../core/shell.ts';
 import { getSessionRecord, listThreadRecords } from '../../db/sessions.ts';
@@ -106,7 +107,56 @@ export async function keepThreadFiles(spaceId: string, title: string, files: Arr
 }
 
 /** Kept in the machine beside the folder, so it is gone exactly when the folder is, and compares each clock only with itself. */
-type Seen = Record<string, { size: number; mtimeMs: number; libraryAt: number }>;
+type Seen = Record<string, { size: number; mtimeMs: number; libraryAt: number; sha?: string }>;
+
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+/** One round trip for them all. A machine without sha256sum gives none, so its files are judged by size and time alone. */
+async function hashMachineFiles(machine: Machine, dir: string, paths: string[]): Promise<Map<string, string>> {
+	const sums = new Map<string, string>();
+	if (!paths.length) return sums;
+	const result = await machine
+		.exec(`cd ${quote(dir)} && xargs -0 sha256sum -z --`, { plain: true, stdin: new TextEncoder().encode(paths.join('\0')) })
+		.catch(() => null);
+	// A file gone since the listing fails only its own line.
+	for (const entry of result ? new TextDecoder().decode(result.stdout).split('\0') : []) {
+		const match = /^([0-9a-f]{64}) [ *](.+)$/s.exec(entry);
+		if (match) sums.set(match[2], match[1]);
+	}
+	return sums;
+}
+
+async function librarySum(spaceId: string, path: string): Promise<string | null> {
+	const bytes = await readSpaceFile(spaceId, path).catch(() => null);
+	return bytes && sha256(bytes);
+}
+
+/**
+ * Modal brings a machine back from its snapshot with new times on files nobody touched, and each one taken for a change
+ * was read and saved one at a time before the agent could run a command: 145 screenshots held a thread's first command for
+ * 6 minutes. A file the size it was when last matched is compared by its contents instead. Its record is brought up to date.
+ */
+async function untouched(machine: Machine, spaceId: string, changed: MachineFileInfo[], seen: Seen, library: Map<string, number>): Promise<Set<string>> {
+	const candidates = changed.filter((file) => seen[file.path]?.size === file.size);
+	const sums = await hashMachineFiles(machine, `${machine.root}/${PROJECT_FILES}`, candidates.map((file) => file.path));
+	// A record from before contents were kept is compared with the Library's copy.
+	const older = candidates.filter((file) => !seen[file.path].sha && sums.has(file.path) && library.has(file.path));
+	const inLibrary = new Map<string, string | null>();
+	const queue = [...older];
+	const worker = async () => {
+		for (let file = queue.shift(); file; file = queue.shift()) inLibrary.set(file.path, await librarySum(spaceId, file.path));
+	};
+	await Promise.all(Array.from({ length: Math.min(8, older.length) }, worker));
+	const same = new Set<string>();
+	for (const file of candidates) {
+		const sum = sums.get(file.path);
+		const before = seen[file.path];
+		if (!sum || sum !== (before.sha ?? inLibrary.get(file.path))) continue;
+		seen[file.path] = before.sha ? { ...before, mtimeMs: file.mtimeMs } : { size: file.size, mtimeMs: file.mtimeMs, libraryAt: library.get(file.path)!, sha: sum };
+		same.add(file.path);
+	}
+	return same;
+}
 
 const seenFile = (machine: Machine) => `${machine.root}/.anton-project-files.json`;
 
@@ -153,13 +203,15 @@ async function saveChanged(machine: Machine, sessionId: string): Promise<string[
 	const spaceId = session.spaceId;
 	const [present, seen, library] = await Promise.all([listMachineFiles(machine, `${machine.root}/${PROJECT_FILES}`), readSeen(machine), listSpaceFiles(spaceId)]);
 	const inLibrary = new Map(library.map((file) => [file.path, Date.parse(file.modifiedAt)]));
-	const changed = present.filter((file) => {
+	const retimed = present.filter((file) => {
 		const before = seen[file.path];
 		return !before || before.size !== file.size || before.mtimeMs !== file.mtimeMs;
 	});
-	if (!changed.length) return [];
+	if (!retimed.length) return [];
+	const same = await untouched(machine, spaceId, retimed, seen, inLibrary);
+	const changed = retimed.filter((file) => !same.has(file.path));
 	const saved: string[] = [];
-	let matched = false;
+	let matched = same.size > 0;
 	for (const file of changed) {
 		let path: string;
 		try {
@@ -177,7 +229,7 @@ async function saveChanged(machine: Machine, sessionId: string): Promise<string[
 			// another thread's save, so both are kept.
 			const current = await readSpaceFile(spaceId, path);
 			if (current && Buffer.from(current).equals(Buffer.from(bytes))) {
-				seen[path] = { size: file.size, mtimeMs: file.mtimeMs, libraryAt };
+				seen[path] = { size: file.size, mtimeMs: file.mtimeMs, libraryAt, sha: sha256(bytes) };
 				matched = true;
 				continue;
 			}
@@ -185,7 +237,7 @@ async function saveChanged(machine: Machine, sessionId: string): Promise<string[
 		}
 		await getProviders().store.put(`${prefix(spaceId)}${target}`, bytes);
 		saved.push(target);
-		if (target === path) seen[path] = { size: file.size, mtimeMs: file.mtimeMs, libraryAt: Number.NaN };
+		if (target === path) seen[path] = { size: file.size, mtimeMs: file.mtimeMs, libraryAt: Number.NaN, sha: sha256(bytes) };
 	}
 	if (!saved.length) {
 		if (matched) await writeSeen(machine, seen);
@@ -230,10 +282,11 @@ export function copySpaceFiles(machine: Machine, sessionId: string): Promise<voi
 		const removed = present.filter((file) => !inLibrary.has(file.path) && seen[file.path]?.size === file.size && seen[file.path]?.mtimeMs === file.mtimeMs);
 		if (removed.length) await machine.exec(`cd ${quote(dir)} && rm -f -- ${removed.map((file) => quote(file.path)).join(' ')}`);
 		if (written.length) {
-			const now = new Map((await listMachineFiles(machine, dir)).map((file) => [file.path, file]));
+			const [listed, sums] = await Promise.all([listMachineFiles(machine, dir), hashMachineFiles(machine, dir, written)]);
+			const now = new Map(listed.map((file) => [file.path, file]));
 			for (const path of written) {
 				const file = now.get(path);
-				if (file) next[path] = { ...next[path], size: file.size, mtimeMs: file.mtimeMs };
+				if (file) next[path] = { ...next[path], size: file.size, mtimeMs: file.mtimeMs, ...(sums.has(path) && { sha: sums.get(path) }) };
 			}
 		}
 		await writeSeen(machine, next);
