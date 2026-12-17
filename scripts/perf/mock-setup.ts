@@ -19,6 +19,7 @@ function slots(): Slot[] {
 		{ id: 'models', name: 'Models', required: true, live: true, provider: null, restart: false, saved: false, options: [
 			{ id: 'openrouter', label: 'OpenRouter', fields: [field('OPENROUTER_API_KEY', 'API key', { secret: true })] },
 			{ id: 'vercel', label: 'Vercel AI Gateway', fields: [field('AI_GATEWAY_API_KEY', 'API key', { secret: true })] },
+			{ id: 'gemini', label: 'Gemini API', fields: [field('GEMINI_API_KEY', 'API key', { secret: true })] },
 		] },
 		{ id: 'git', name: 'Code host', required: true, live: true, provider: 'github', restart: false, saved: false, options: [
 			{ id: 'github', label: 'GitHub', fields: [field('ANTON_GITHUB_TOKEN', 'Personal access token', { secret: true }), field('ANTON_GITHUB_API_URL', 'API address', { optional: true, fallback: 'https://api.github.com' })] },
@@ -95,7 +96,7 @@ function freshServer() {
 			{ id: 'git', name: 'Code host', provider: 'github', detail: 'ANTON_GITHUB_TOKEN is not set.', state: 'off' },
 			{ id: 'sandbox', name: 'Sandboxes', provider: 'local', detail: 'Tasks run in this server, in folders under the data directory. 0 running now.', state: 'ok' },
 			{ id: 'store', name: 'Object storage', provider: 'disk', detail: 'Files under the data directory on this server.', state: 'ok' },
-			{ id: 'models', name: 'Models', provider: 'openrouter', detail: 'No OpenRouter key.', state: 'off' },
+			{ id: 'models', name: 'Models', provider: 'openrouter', detail: 'No model key.', state: 'off' },
 			{ id: 'decisions', name: 'Decision model', provider: 'off', detail: 'Needs an OpenRouter key.', state: 'off' },
 			{ id: 'web', name: 'Web search', provider: 'search.parallel.ai', detail: OK.web, state: 'set' },
 			{ id: 'database', name: 'Database', provider: 'sqlite', detail: OK.database, state: 'ok' },
