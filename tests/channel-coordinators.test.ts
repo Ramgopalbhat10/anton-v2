@@ -196,6 +196,32 @@ test('scheduled digest uses local 09:00, respects pause, advances empty runs and
 	await configureDigest(space.id, { ...daily, mode: 'off' });
 });
 
+test('a digest reports the linked thread, not a second change for its to-do', async () => {
+	const { space, frontend } = await project('Linked work');
+	const todo = await todos.createTodo(space.id, { title: 'Redesign new projects component', channelId: frontend.id });
+	const thread = await spaces.startThread(space.id, { title: 'New project modal mockups', brief: todo.title, channelId: frontend.id });
+	await todos.linkTodoToThread(space.id, todo.id, thread.id);
+	const prUrl = 'https://github.com/acme/api/pull/471';
+	await updateSession(thread.id, { prUrl, pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: 'passed', runs: [] }) });
+	recordAgentEvent({ type: 'submission_settled', instanceId: thread.id, submissionId: 'review' });
+
+	const schedule = await configureDigest(space.id, { ...daily, mode: 'hours' }, day);
+	await runDueDigests(schedule.nextAt!);
+	const review = (await digestView(space.id)).posts[0];
+	assert.equal(review.changes, 1);
+	assert.deepEqual(review.items.map(({ threadId, section }) => [threadId, section]), [[thread.id, 'Ready for review']]);
+	assert.ok(!prompts[0].prompt.includes(todo.title));
+	await configureDigest(space.id, { ...daily, mode: 'off' });
+
+	await updateSession(thread.id, { resolvedAt: new Date().toISOString() });
+	const landed = (await postDigest(space.id)).posts[0];
+	assert.deepEqual(landed.items.map(({ threadId, section }) => [threadId, section]), [[thread.id, 'Landed']]);
+
+	await todos.editTodo(space.id, todo.id, { status: 'open' });
+	const reopened = (await postDigest(space.id)).posts[0];
+	assert.deepEqual(reopened.items.map(({ title, detail }) => [title, detail]), [[todo.title, 'To do']]);
+});
+
 test('when work lands waits for settled outcomes and coalesces a burst without calling the model again on idle ticks', async () => {
 	const { space, billing } = await project('On completion');
 	await configureDigest(space.id, { ...daily, mode: 'lands' }, day);

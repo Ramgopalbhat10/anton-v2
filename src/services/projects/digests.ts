@@ -79,6 +79,8 @@ async function snapshot(spaceId: string, settings: DigestSettings) {
 		entries.push({ key, item, note });
 	}
 	for (const todo of todos) {
+		// Linked work is reported by its threads. Reopening a to-do keeps its old links.
+		if (todo.threads > 0 && todo.status !== 'open') continue;
 		const channelId = view.todos[todo.id];
 		const channel = included.get(channelId);
 		if (!channel) continue;
