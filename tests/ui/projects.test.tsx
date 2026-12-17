@@ -14,6 +14,8 @@ import { session } from './render';
 const api = vi.hoisted(() => ({
 	sessions: vi.fn(),
 	spaces: vi.fn(),
+	projects: vi.fn(),
+	createSpace: vi.fn(),
 	nudgeThread: vi.fn(async () => ({})),
 	stopAgent: vi.fn(async () => undefined),
 	models: vi.fn(async () => ({ models: [], default: 'openrouter/test/cheap' })),
@@ -47,6 +49,7 @@ const { chipReports, NewThreadForm, ProjectFeed } = await import('@/components/p
 const { OutputViewerHost } = await import('@/components/content/output-viewer');
 const { ProjectReposChip } = await import('@/components/projects/project-page');
 const { ProjectsPage } = await import('@/components/projects/projects-page');
+const { readDefaultView } = await import('@/components/projects/workspace-views');
 
 const thread = (patch: Partial<Session>): Session => session({ spaceId: 'space_1', threadState: 'idle', ...patch });
 
@@ -164,6 +167,53 @@ describe('threads', () => {
 		localStorage.clear();
 		api.sessions.mockResolvedValue({ sessions: threads });
 		api.spaces.mockResolvedValue({ spaces: [space] });
+	});
+
+	it('opens a new project in its chosen default view with the selected repositories and first message', async () => {
+		api.projects.mockResolvedValueOnce({ projects: [{ id: 'web', repoFullName: 'acme/web' }, { id: 'api', repoFullName: 'acme/api' }] });
+		api.createSpace.mockResolvedValueOnce({ ...space, id: 'new' });
+		const router = withProjectsPage();
+		await userEvent.click((await screen.findAllByRole('button', { name: 'New project' }))[0]!);
+		const dialog = within(await screen.findByRole('dialog', { name: 'New project' }));
+		const submit = dialog.getByRole('button', { name: 'Create project' });
+		expect(submit.hasAttribute('disabled')).toBe(true);
+		expect(dialog.getByRole('radio', { name: 'Classic', checked: true })).toBeTruthy();
+		await userEvent.type(dialog.getByLabelText('Project name'), 'Billing v2');
+		await userEvent.type(dialog.getByLabelText(/^Goal/), 'Ship billing');
+		await userEvent.click(dialog.getByRole('button', { name: /Repositories:/ }));
+		await userEvent.click(await screen.findByRole('button', { name: 'acme/web' }));
+		await userEvent.type(screen.getByRole('searchbox', { name: 'Search repositories' }), 'api');
+		expect(screen.queryByRole('button', { name: 'acme/web' })).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'acme/api' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+		await userEvent.type(dialog.getByLabelText(/^First message/), 'Plan the work');
+		await userEvent.click(dialog.getByRole('radio', { name: 'List' }));
+		await userEvent.keyboard('{ArrowRight}');
+		expect(dialog.getByRole('radio', { name: 'Channels', checked: true })).toBeTruthy();
+		await userEvent.click(submit);
+		await waitFor(() => expect(router.state.location.pathname).toBe('/projects/new'));
+		expect(api.createSpace).toHaveBeenCalledWith({ name: 'Billing v2', icon: suggestIcon('Billing v2'), goal: 'Ship billing', repoIds: ['web', 'api'] });
+		expect(router.state.location.search).toEqual({ view: 'channels', ask: 'Plan the work' });
+		expect(readDefaultView('new')).toBe('channels');
+	});
+
+	it('keeps the chosen view on failure and can retry without a repository or first message', async () => {
+		api.projects.mockResolvedValueOnce({ projects: [] });
+		api.createSpace.mockRejectedValueOnce(new Error('Try again')).mockResolvedValueOnce({ ...space, id: 'retry' });
+		const router = withProjectsPage();
+		await userEvent.click((await screen.findAllByRole('button', { name: 'New project' }))[0]!);
+		const dialog = within(await screen.findByRole('dialog', { name: 'New project' }));
+		await userEvent.type(dialog.getByLabelText('Project name'), 'Research');
+		await userEvent.click(dialog.getByRole('radio', { name: 'List' }));
+		const submit = dialog.getByRole('button', { name: 'Create project' });
+		await userEvent.click(submit);
+		expect((await dialog.findByRole('alert')).textContent).toBe('Try again');
+		expect(dialog.getByRole('radio', { name: 'List', checked: true })).toBeTruthy();
+		await userEvent.click(submit);
+		await waitFor(() => expect(router.state.location.pathname).toBe('/projects/retry'));
+		expect(api.createSpace).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Research', repoIds: [] }));
+		expect(router.state.location.search).toEqual({ view: 'list' });
+		expect(readDefaultView('retry')).toBe('list');
 	});
 
 	it('opens a thread straight from its project card row', async () => {
