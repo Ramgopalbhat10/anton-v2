@@ -1374,6 +1374,7 @@ describe('channels', () => {
 		expect(within(banner).getByRole('tablist', { name: 'Project views' })).toBeTruthy();
 		expect(screen.queryByText(/of \d+ running/)).toBeNull();
 		expect(within(banner).queryByText(/cheap/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Switch channel/ })).toBeNull();
 		await userEvent.click(work.getByRole('button', { name: 'Add to-do' }));
 		const dialog = within(await screen.findByRole('dialog', { name: 'New to-do' }));
 		await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Add tax');
@@ -1390,6 +1391,24 @@ describe('channels', () => {
 		expect(unassigned.queryByText('Add invoices table')).toBeNull();
 		expect(router.state.location.search).toMatchObject({ view: 'channels', channel: 'unassigned' });
 		expect(localStorage.getItem('anton.project-channel.space_1')).toBe(saved);
+	});
+
+	it('switches and manages channels from the phone title', async () => {
+		const matchMedia = window.matchMedia.bind(window);
+		const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => matchMedia(query === '(max-width: 699px)' ? 'all' : query));
+		try {
+			coordinatorConversation();
+			const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels&channel=ch_b');
+			await userEvent.click(await screen.findByRole('button', { name: 'Switch channel: billing' }));
+			await userEvent.click(await screen.findByRole('menuitem', { name: /roadmap/ }));
+			expect(await screen.findByRole('heading', { level: 1, name: 'roadmap' })).toBeTruthy();
+			expect(router.state.location.search).toMatchObject({ view: 'channels', channel: 'ch_r' });
+			await userEvent.click(await screen.findByRole('button', { name: 'Switch channel: roadmap' }));
+			await userEvent.click(await screen.findByRole('menuitem', { name: 'Manage channels…' }));
+			expect(await screen.findByRole('dialog', { name: 'Channels' })).toBeTruthy();
+		} finally {
+			media.mockRestore();
+		}
 	});
 
 	it('opens sidebar channels with live activity, and keeps the draft through a thread visit', async () => {

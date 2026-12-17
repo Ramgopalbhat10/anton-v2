@@ -632,7 +632,7 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 				{channelsBoard ? (
 					<ChannelWorkspace space={data} view={organized} scope={search.channel} channel={shownChannel} threads={threads} saves={todoSaves}
 						heading={heading} busy={busy} digest={digestButton} onSettings={(trigger) => setChannelSettings({ id: coordinatorId, trigger })}
-						handingOff={handingOff} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} workOpen={workOpen} narrow={narrow}>
+						handingOff={handingOff} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} workOpen={workOpen} narrow={narrow} switcher={onePane}>
 						{feed}
 					</ChannelWorkspace>
 				) : (

@@ -1,12 +1,13 @@
+import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, type Ref, useState } from 'react';
-import { Btn, Icon } from '@/components/kit/signal';
+import { Btn, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/kit/signal';
 import type { Session } from '@/lib/api/sessions';
 import type { Channel, Space, SpaceChannels, SpaceTodo } from '@/lib/api/spaces';
-import { Hash, Inbox, ListTodo, Plus, SlidersHorizontal, Waypoints } from '@/lib/icons';
+import { ChevronDown, Hash, Inbox, ListTodo, Plus, Settings, SlidersHorizontal, Waypoints } from '@/lib/icons';
 import { openProjectSettings } from '@/lib/project-settings-modal';
 import { groupByState } from '@/lib/spaces';
 import { cn } from '@/lib/utils';
-import { UNASSIGNED } from './channels';
+import { channelSections, ChannelsDialog, UNASSIGNED } from './channels';
 import { Capacity, type TodoActions, TodoDialog, TodoMenu, TodoSaveNotice, useStartTodo, waitingTodo } from './project-board';
 import { SidebarHeading } from './project-sidebar';
 import { ThreadGroup } from './thread-group';
@@ -83,7 +84,7 @@ function Work({ space, channel, threads, todos, saves, handingOff, ...actions }:
 	);
 }
 
-export function ChannelWorkspace({ space, view, scope, channel, threads, saves, heading, busy, digest, children, onSettings, workOpen, narrow, ...actions }: Actions & {
+export function ChannelWorkspace({ space, view, scope, channel, threads, saves, heading, busy, digest, children, onSettings, workOpen, narrow, switcher, ...actions }: Actions & {
 	space: Space;
 	view: SpaceChannels;
 	scope?: string;
@@ -98,7 +99,11 @@ export function ChannelWorkspace({ space, view, scope, channel, threads, saves, 
 	onSettings: (trigger: HTMLButtonElement) => void;
 	workOpen: boolean;
 	narrow: boolean;
+	switcher: boolean;
 }) {
+	const navigate = useNavigate();
+	const [managing, setManaging] = useState(false);
+	const go = (id?: string) => void navigate({ to: '/projects/$spaceId', params: { spaceId: space.id }, search: { view: 'channels', channel: id } });
 	const inScope = (home?: string | null) => !scope || (home ?? UNASSIGNED) === scope;
 	const scoped = threads.filter((thread) => inScope(view.threads[thread.id]));
 	const todos = saves.todos.filter((todo) => waitingTodo(todo) && inScope(view.todos[todo.id] ?? saves.homeOf(todo.id)));
@@ -111,7 +116,30 @@ export function ChannelWorkspace({ space, view, scope, channel, threads, saves, 
 				<section aria-label="Coordinator" className={cn('min-h-0 min-w-0 flex-1 flex-col', workOpen && narrow ? 'hidden' : 'flex')}>
 					<div className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) px-3 md:px-4">
 						<Icon icon={channel ? Hash : scope ? Inbox : Waypoints} size={14} className="shrink-0 text-(--text-3)" />
-						<h1 ref={heading} tabIndex={-1} className="min-w-0 shrink truncate rounded-control text-body font-medium outline-none focus-visible:shadow-(--focus)">{title}</h1>
+						<h1 ref={heading} tabIndex={-1} className="min-w-0 shrink truncate rounded-control text-body font-medium outline-none focus-visible:shadow-(--focus)">
+							{switcher ? (
+								<Menu>
+									<MenuTrigger asChild>
+										<button type="button" aria-label={`Switch channel: ${title}`} className="flex min-w-0 items-center gap-1 rounded-control outline-none focus-visible:shadow-(--focus)">
+											<span className="truncate">{title}</span>
+											<Icon icon={ChevronDown} size={12} className="shrink-0 text-(--text-3)" />
+										</button>
+									</MenuTrigger>
+									<MenuContent align="start" className="w-[240px]">
+										<MenuItem icon={Waypoints} checked={!scope} onSelect={() => go()}>Project coordinator</MenuItem>
+										{channelSections(view).filter((group) => group.channels.length).map(({ group, channels }) => (
+											<div key={group?.id ?? ''}>
+												<MenuLabel>{group?.name ?? 'Channels'}</MenuLabel>
+												{channels.map((item) => <MenuItem key={item.id} icon={Hash} checked={scope === item.id} onSelect={() => go(item.id)}>{item.name}</MenuItem>)}
+											</div>
+										))}
+										<MenuSeparator />
+										<MenuItem icon={Inbox} checked={scope === UNASSIGNED} onSelect={() => go(UNASSIGNED)}>Unassigned</MenuItem>
+										<MenuItem icon={Settings} onSelect={() => setManaging(true)}>Manage channels…</MenuItem>
+									</MenuContent>
+								</Menu>
+							) : title}
+						</h1>
 						{busy ? <span className="shrink-0 text-small text-(--accent-text) @max-sm/channel:sr-only" role="status">Working</span> : null}
 						<span className="min-w-0 flex-1 truncate text-small text-(--text-3) @max-md/channel:hidden" title={description}>{description}</span>
 						{digest}
@@ -129,6 +157,7 @@ export function ChannelWorkspace({ space, view, scope, channel, threads, saves, 
 					</div>
 				) : null}
 			</div>
+			{managing ? <ChannelsDialog spaceId={space.id} spaceName={space.name} view={view} onClose={() => setManaging(false)} /> : null}
 		</div>
 	);
 }

@@ -13,6 +13,18 @@ async function check() {
 				['/projects/space-billing', 'Show the coordinator', 'Hide the coordinator'],
 			]) {
 				await page.goto(new URL(path, url).href);
+				if (path.includes('view=channels')) {
+					const switcher = page.getByRole('button', { name: /^Switch channel: / });
+					await switcher.waitFor({ state: 'visible' });
+					const bounds = await switcher.evaluate((node) => {
+						const rect = node.getBoundingClientRect();
+						return { left: rect.left, right: rect.right };
+					});
+					assert(bounds.left >= 0 && bounds.right <= width, `Switch channel fits the ${width}px viewport (spans ${bounds.left}–${bounds.right}px)`);
+					await switcher.click();
+					await page.getByRole('menuitem', { name: 'invoices', exact: true }).click();
+					await page.waitForFunction(() => document.querySelector('h1')?.textContent?.trim() === 'invoices');
+				}
 				const button = page.getByRole('button', { name: label, exact: true });
 				await button.waitFor({ state: 'visible' });
 				const { left, right, hit } = await button.evaluate((node) => {
@@ -27,7 +39,7 @@ async function check() {
 			}
 			await page.close();
 		}
-		console.log('Project header panel toggles fit and open at 320, 360 and 390px.');
+		console.log('Project header panel toggles fit and open, and the Channels phone switcher fits and switches, at 320, 360 and 390px.');
 	} finally {
 		await browser.close();
 	}
