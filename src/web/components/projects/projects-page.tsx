@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Check, ChevronDown, FolderGit2, MessageSquare, Plus, Search, Settings } from '@/lib/icons';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Dialog, Popover } from 'radix-ui';
 import { ProjectArt } from '@/components/marks/illustrations';
 import { Caption } from '@/components/kit/instrument';
@@ -176,7 +176,7 @@ function ProjectRepositories({ value, onChange }: { value: string[]; onChange: (
 	const needle = query.trim().toLowerCase();
 	const shown = repos.filter((repo) => repo.repoFullName.toLowerCase().includes(needle));
 	return (
-		<Popover.Root onOpenChange={() => setQuery('')}>
+		<Popover.Root modal onOpenChange={() => setQuery('')}>
 			<Popover.Trigger asChild>
 				<button type="button" aria-label={`Repositories: ${label}`} className={cn(FIELD, 'flex h-8 w-full items-center gap-2 text-left')}>
 					<Icon icon={FolderGit2} size={14} className="shrink-0 text-(--text-3)" />
@@ -214,11 +214,20 @@ function ProjectRepositories({ value, onChange }: { value: string[]; onChange: (
 	);
 }
 
+// Match the form's md: grid so tab order follows the preview when it moves above the fields.
+const splitDialog = typeof window === 'undefined' ? undefined : window.matchMedia?.('(min-width: 48rem)');
+function subscribeLayout(onChange: () => void) {
+	splitDialog?.addEventListener('change', onChange);
+	return () => splitDialog?.removeEventListener('change', onChange);
+}
+
 function NewProjectDialog({ onClose }: { onClose: () => void }) {
+	const split = useSyncExternalStore(subscribeLayout, () => splitDialog?.matches ?? true, () => true);
 	const navigate = useNavigate();
 	const returnFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
 	const queryClient = useQueryClient();
 	const [view, setView] = useState<WorkspaceViewId>('classic');
+	const preview = <StartingView key="preview" value={view} onChange={setView} />;
 	const [name, setName] = useState('');
 	const [icon, setIcon] = useState<string | null>(null);
 	const mark = icon ?? suggestIcon(name);
@@ -258,12 +267,13 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
 							if (name.trim() && !create.isPending) create.mutate();
 						}}
 					>
-						<div className="flex min-w-0 flex-col gap-3 p-4 text-body md:gap-5 md:p-6">
+						{!split && preview}
+						<div key="fields" className="flex min-w-0 flex-col gap-3 p-4 text-body md:gap-5 md:p-6">
 							<Dialog.Title className="text-h2 font-semibold tracking-tight">New project</Dialog.Title>
 							<div className="flex flex-col gap-1.5">
 								<label htmlFor="project-name" className="font-medium">Project name</label>
 								<div className="flex items-center gap-2.5">
-									<IconPicker value={mark} name={name} onChange={setIcon} size={28} />
+									<IconPicker modal value={mark} name={name} onChange={setIcon} size={28} />
 									<input autoFocus required id="project-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Billing v2" className={cn(FIELD, 'h-8 flex-1')} />
 								</div>
 							</div>
@@ -281,7 +291,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
 							</div>
 							{create.isError ? <span role="alert" className="text-small wrap-anywhere text-(--bad)">{create.error.message}</span> : null}
 						</div>
-						<StartingView value={view} onChange={setView} />
+						{split && preview}
 						<footer className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-(--line) bg-(--bg-overlay) px-4 py-3 md:px-6 md:py-4">
 							<Btn size="lg" variant="ghost" onClick={onClose}>Cancel</Btn>
 							<Btn type="submit" size="lg" variant="primary" icon={Plus} disabled={!name.trim() || create.isPending}>

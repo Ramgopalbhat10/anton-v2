@@ -19,7 +19,7 @@ export function StartingView({ value, onChange }: { value: WorkspaceViewId; onCh
 	return (
 		<section
 			data-theme="dark"
-			className="relative isolate order-first flex min-w-0 flex-col items-center justify-center gap-3 bg-(--bg-panel) bg-cover bg-center px-4 py-4 text-center text-(--text) md:order-none md:col-start-2 md:row-span-2 md:row-start-1 md:gap-5 md:px-8 md:py-10"
+			className="relative isolate flex min-w-0 flex-col items-center justify-center gap-3 bg-(--bg-panel) bg-cover bg-center px-4 py-4 text-center text-(--text) md:col-start-2 md:row-span-2 md:row-start-1 md:gap-5 md:px-8 md:py-10"
 			style={{ backgroundImage: `url(${studio})` }}
 		>
 			<div className="absolute inset-x-0 top-0 -z-10 h-1/4 bg-linear-to-b from-(--bg-panel) to-transparent" />
