@@ -1,3 +1,4 @@
+import { FocusScope } from '@radix-ui/react-focus-scope';
 import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { ChevronLeft, ChevronRight, Download, ExternalLink, FileX2, PencilLine, X } from '@/lib/icons';
@@ -281,7 +282,9 @@ function MarkupStage({ item, composer, onDone }: { item: ViewerItem; composer: s
 	);
 }
 
-function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean }) {
+function ViewerPanel({ viewer, docked, phone = false }: { viewer: ViewerState; docked: boolean; phone?: boolean }) {
+	const panelRef = useRef<HTMLElement>(null);
+	const closeButton = useRef<HTMLButtonElement>(null);
 	const item = viewer.items[viewer.index];
 	const image = isImageItem(item);
 	const [markingViewer, setMarkingViewer] = useState<ViewerState | null>(null);
@@ -290,6 +293,16 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 	const info = categoryInfo(categoryOf(item.path));
 	const deleted = useDeletedOutput(item.sessionId, item.path);
 	const marking = !deleted && markingViewer === viewer;
+
+	// Leave initial focus to FocusScope so it can record the opener before moving focus.
+	const wasPhone = useRef(phone);
+	useEffect(() => {
+		const becameFullScreen = phone && !wasPhone.current;
+		wasPhone.current = phone;
+		if (!becameFullScreen || panelRef.current?.contains(document.activeElement)) return;
+		if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+		closeButton.current?.focus({ preventScroll: true });
+	}, [phone]);
 
 	useEffect(() => {
 		if (!notice) return;
@@ -300,15 +313,19 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 	// Escape here never also leaves the page, as it does on a thread.
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
-			// Keys typed into the composer beside it are the composer's.
-			if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
+			// A foreground dialog gets first refusal even though this listener runs before Radix.
+			if (event.target instanceof Element) {
+				if (event.target.closest('input, textarea, [contenteditable="true"]')) return;
+				const layer = event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]');
+				if (layer && !panelRef.current?.contains(layer)) return;
+			}
 			if (event.key === 'Escape') {
 				if (document.fullscreenElement instanceof HTMLVideoElement) return;
 				event.stopPropagation();
 				if (marking) setMarkingViewer(null);
 				else closeViewer();
 			} else if (!marking && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-				if (event.target instanceof Element && event.target.closest('.sg-source-scroll, video')) return;
+				if (event.target instanceof Element && event.target.closest('.sg-source-scroll, video, [role="tablist"], [role="radiogroup"]')) return;
 				stepViewer(event.key === 'ArrowLeft' ? -1 : 1);
 			}
 		};
@@ -316,8 +333,9 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 		return () => window.removeEventListener('keydown', onKey, true);
 	}, [marking]);
 
-	return (
+	const panel = (
 		<aside
+			ref={panelRef}
 			aria-label={`Viewing ${nameOf(item.path)}`}
 			className={cn(
 				'@container/viewer flex min-h-0 min-w-0 flex-col overflow-hidden bg-(--bg-panel)',
@@ -368,7 +386,7 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 						<IconBtn icon={Download} size="sm" label="Download" onClick={() => download(item)} className="shrink-0" />
 					</>
 				)}
-				<IconBtn icon={X} size="sm" label="Close" onClick={closeViewer} className="shrink-0" />
+				<IconBtn ref={closeButton} icon={X} size="sm" label="Close" onClick={closeViewer} className="shrink-0" />
 			</header>
 			<div className={cn('relative min-h-0 flex-1 bg-(--bg-app)', image ? 'overflow-hidden' : 'overflow-y-auto')}>
 				{marking && viewer.composer && !deleted ? (
@@ -409,6 +427,15 @@ function ViewerPanel({ viewer, docked }: { viewer: ViewerState; docked: boolean 
 			) : null}
 		</aside>
 	);
+	if (docked) return panel;
+	return (
+		<FocusScope asChild trapped={phone} loop={phone} onMountAutoFocus={(event) => {
+			event.preventDefault();
+			closeButton.current?.focus({ preventScroll: true });
+		}}>
+			{panel}
+		</FocusScope>
+	);
 }
 
 export function OutputViewerHost(): ReactNode {
@@ -424,5 +451,5 @@ export function OutputViewerHost(): ReactNode {
 		closeViewer();
 	}, [pathname]);
 	if (!viewer) return null;
-	return dock && !onePane ? createPortal(<ViewerPanel viewer={viewer} docked />, dock) : <ViewerPanel viewer={viewer} docked={false} />;
+	return dock && !onePane ? createPortal(<ViewerPanel viewer={viewer} docked />, dock) : <ViewerPanel viewer={viewer} docked={false} phone={onePane} />;
 }

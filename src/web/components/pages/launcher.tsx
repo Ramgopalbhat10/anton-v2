@@ -4,15 +4,15 @@ import { ArrowUp, BookOpen, CalendarClock, ChartNoAxesColumn, Compass, EyeOff, F
 import { Dialog, Tabs } from 'radix-ui';
 import { lazy, Suspense, useRef, useState } from 'react';
 import type { DraftHandle } from '@/components/composer/draft-input';
-import { FeaturedTemplates } from '@/components/home/templates';
 import { PlanToggle } from '@/components/composer/plan-toggle';
 import { HomeDashboard, homeSummary } from '@/components/pages/home-dashboard';
 import { TopBar } from '@/components/kit/page-frame';
-import { LazyPart } from '@/components/kit/error-boundary';
+import { ErrorBoundary, LazyPart } from '@/components/kit/error-boundary';
 import { useOnboarding } from './onboarding/progress';
 
 const SetupCard = lazy(() => import('@/components/pages/setup-card').then((module) => ({ default: module.SetupCard })));
 const Explore = lazy(() => import('@/components/home/explore'));
+const FeaturedTemplates = lazy(() => import('@/components/home/templates').then(({ FeaturedTemplates }) => ({ default: FeaturedTemplates })));
 const Onboarding = lazy(() => import('./onboarding/studio').then((module) => ({ default: module.Studio })));
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
@@ -364,7 +364,7 @@ export function Launcher() {
 	const tabs = !needsSetup && (
 		<Tabs.List aria-label="New task" className="flex h-full gap-4">
 			{(['home', 'explore'] as const).map((value) => (
-				<Tabs.Trigger key={value} ref={value === 'explore' ? exploreTab : undefined} value={value} className="inline-flex items-center gap-1.5 text-body font-medium text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus-inset) data-[state=active]:text-(--text) data-[state=active]:shadow-[inset_0_-1.5px_0_var(--text)]">
+				<Tabs.Trigger key={value} ref={value === 'explore' ? exploreTab : undefined} value={value} className="relative inline-flex items-center gap-1.5 text-body font-medium text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus-inset) data-[state=active]:text-(--text) data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:bottom-0 data-[state=active]:after:h-px data-[state=active]:after:bg-current">
 					<Icon icon={value === 'home' ? Home : Compass} size={15} className="max-sm:hidden" />
 					{value === 'home' ? 'Home' : 'Explore'}
 				</Tabs.Trigger>
@@ -456,7 +456,13 @@ export function Launcher() {
 					</div>
 
 					<Tabs.Content value="home" forceMount hidden={explore} className="mx-auto w-full max-w-[760px] data-[state=inactive]:hidden">
-						<HomeDashboard templates={!needsSetup && <FeaturedTemplates chat={chat} onPick={pickPrompt} onExplore={() => exploreTab.current?.focus()} />} />
+						<HomeDashboard templates={!needsSetup && (
+							<ErrorBoundary label="Templates">
+								<Suspense fallback={<div className="@container"><div className="h-96 @min-[696px]:h-36" /></div>}>
+									<FeaturedTemplates chat={chat} onPick={pickPrompt} onExplore={() => exploreTab.current?.focus()} />
+								</Suspense>
+							</ErrorBoundary>
+						)} />
 					</Tabs.Content>
 					<Tabs.Content value="explore">
 						<LazyPart label="Explore"><Explore chat={chat} onPick={pickPrompt} /></LazyPart>
