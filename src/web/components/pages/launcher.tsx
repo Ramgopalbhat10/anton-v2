@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, BookOpen, CalendarClock, ChartNoAxesColumn, EyeOff, FileText, FlaskConical, Folder, GitBranch, GitPullRequest, Globe, type IconComponent, MessageSquare, Plus, Settings, TriangleAlert } from '@/lib/icons';
-import { lazy, Suspense, useState } from 'react';
+import { ArrowUp, BookOpen, CalendarClock, ChartNoAxesColumn, Compass, EyeOff, FileText, FlaskConical, Folder, GitBranch, GitPullRequest, Globe, Home, type IconComponent, MessageSquare, Plus, Settings, TriangleAlert } from '@/lib/icons';
+import { Dialog, Tabs } from 'radix-ui';
+import { lazy, Suspense, useRef, useState } from 'react';
+import type { DraftHandle } from '@/components/composer/draft-input';
+import { FeaturedTemplates } from '@/components/home/templates';
 import { PlanToggle } from '@/components/composer/plan-toggle';
 import { HomeDashboard, homeSummary } from '@/components/pages/home-dashboard';
 import { TopBar } from '@/components/kit/page-frame';
@@ -9,6 +12,7 @@ import { LazyPart } from '@/components/kit/error-boundary';
 import { useOnboarding } from './onboarding/progress';
 
 const SetupCard = lazy(() => import('@/components/pages/setup-card').then((module) => ({ default: module.SetupCard })));
+const Explore = lazy(() => import('@/components/home/explore'));
 const Onboarding = lazy(() => import('./onboarding/studio').then((module) => ({ default: module.Studio })));
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
@@ -233,6 +237,12 @@ export function Launcher() {
 	const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, staleTime: 60_000 });
 	const needsSetup = setup.data ? !setup.data.canRunTasks : false;
 	const [prompt, setPrompt] = useState('');
+	const input = useRef<DraftHandle>(null);
+	const scroll = useRef<HTMLDivElement>(null);
+	const [tab, setTab] = useState('home');
+	const [pending, setPending] = useState<string | null>(null);
+	const returnFocus = useRef<HTMLElement | null>(null);
+	const exploreTab = useRef<HTMLButtonElement>(null);
 	const [choice, setChoice] = useState<Partial<ModelChoice>>({});
 	const [projectId, setProjectId] = useState('');
 	const [branch, setBranch] = useState('');
@@ -275,6 +285,28 @@ export function Launcher() {
 	function onPromptChange(next: string) {
 		setPrompt(next);
 		if (next.trim()) warmWorkspace();
+	}
+	function switchTab(next: string) {
+		setTab(next);
+		if (scroll.current) scroll.current.scrollTop = 0;
+	}
+
+	function fillPrompt(next: string) {
+		returnFocus.current = null;
+		setPending(null);
+		onPromptChange(next);
+		if (scroll.current) scroll.current.scrollTop = 0;
+		requestAnimationFrame(() => {
+			input.current?.focus();
+			input.current?.setSelectionRange(next.length, next.length);
+		});
+	}
+
+	function pickPrompt(next: string) {
+		if (prompt.trim() && next !== prompt) {
+			returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			setPending(next);
+		} else fillPrompt(next);
 	}
 
 	async function start() {
@@ -322,20 +354,40 @@ export function Launcher() {
 		);
 	}
 
+	const activeTab = needsSetup ? 'home' : tab;
+	const explore = activeTab === 'explore';
+	const summary = needsSetup ? 'Connect what Anton needs, then start a task here.' : sessions.data ? homeSummary(sessions.data.sessions) : chat ? 'Ask anything, or hand off a job on the web.' : 'What should Anton work on?';
+	const headings = [
+		{ value: 'home', title: greeting(profile.data?.name), description: summary },
+		{ value: 'explore', title: 'What will you make?', description: 'Choose a template or start from scratch.' },
+	];
+	const tabs = !needsSetup && (
+		<Tabs.List aria-label="New task" className="flex h-full gap-4">
+			{(['home', 'explore'] as const).map((value) => (
+				<Tabs.Trigger key={value} ref={value === 'explore' ? exploreTab : undefined} value={value} className="inline-flex items-center gap-1.5 text-body font-medium text-(--text-3) outline-none hover:text-(--text) focus-visible:shadow-(--focus-inset) data-[state=active]:text-(--text) data-[state=active]:shadow-[inset_0_-1.5px_0_var(--text)]">
+					<Icon icon={value === 'home' ? Home : Compass} size={15} className="max-sm:hidden" />
+					{value === 'home' ? 'Home' : 'Explore'}
+				</Tabs.Trigger>
+			))}
+		</Tabs.List>
+	);
 	return (
-		<div className="relative flex min-h-0 flex-1 flex-col">
-			<TopBar>
+		<Tabs.Root value={activeTab} onValueChange={switchTab} className="relative flex min-h-0 flex-1 flex-col">
+			<TopBar leading={tabs}>
 				{setup.data && (needsSetup || empty) && !hasContent && <Btn variant="ghost" size="sm" onClick={() => update({ step: 'goal', goal: 'build' })}>Guided setup</Btn>}
 				<IconBtn size="sm" variant="ghost" icon={EyeOff} label="Start a chat that keeps nothing" onMouseEnter={warmIncognito} onFocus={warmIncognito} onClick={() => void navigate({ to: '/incognito' })} />
 			</TopBar>
-			<div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-6">
-				<div className="mx-auto flex max-w-[760px] flex-col gap-11 pt-8 md:pt-[min(11vh,88px)]">
-					<div className="flex w-full flex-col gap-3">
-						<div className="mb-2 flex flex-col gap-1">
-							<h1 className="m-0 text-h1 leading-[30px] font-semibold tracking-[-0.02em] text-(--text)">{greeting(profile.data?.name)}</h1>
-							<p className="m-0 text-body-lg leading-5 text-(--text-2)">
-								{needsSetup ? 'Connect what Anton needs, then start a task here.' : sessions.data ? homeSummary(sessions.data.sessions) : chat ? 'Ask anything, or hand off a job on the web.' : 'What should Anton work on?'}
-							</p>
+			<div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-6">
+				<div className="mx-auto flex max-w-[1060px] flex-col gap-11 pt-8 md:pt-[min(11vh,88px)]">
+					<div className="mx-auto flex w-full max-w-[760px] flex-col gap-3">
+						{/* Share a grid cell so a wrapping greeting can't shift the composer between tabs. */}
+						<div className="mb-2 grid grid-cols-1">
+							{headings.map(({ value, title, description }) => (
+								<div key={value} className="col-start-1 row-start-1 flex flex-col gap-1 wrap-anywhere" style={{ visibility: value === activeTab ? 'visible' : 'hidden' }}>
+									<h1 className="m-0 text-h1 leading-[30px] font-semibold tracking-[-0.02em] text-(--text)">{title}</h1>
+									<p className="m-0 pr-14 text-body-lg leading-5 text-(--text-2)">{description}</p>
+								</div>
+							))}
 						</div>
 
 						{needsSetup && setup.data ? (
@@ -356,6 +408,7 @@ export function Launcher() {
 							<Mascot mood={mood} className="absolute right-6 bottom-[calc(100%-1px)]" />
 							<AttachmentTray attachments={attachments} className="px-3.5 pt-3" />
 							<ComposerInput
+								inputRef={input}
 								autoFocus
 								value={prompt}
 								onChange={onPromptChange}
@@ -399,12 +452,36 @@ export function Launcher() {
 								onCancel={() => setAdding(false)}
 							/>
 						) : null}
-						{needsSetup ? null : <Starters chat={chat} onPick={onPromptChange} />}
+						{needsSetup || explore ? null : <Starters chat={chat} onPick={pickPrompt} />}
 					</div>
 
-					<HomeDashboard />
+					<Tabs.Content value="home" forceMount hidden={explore} className="mx-auto w-full max-w-[760px] data-[state=inactive]:hidden">
+						<HomeDashboard templates={!needsSetup && <FeaturedTemplates chat={chat} onPick={pickPrompt} onExplore={() => exploreTab.current?.focus()} />} />
+					</Tabs.Content>
+					<Tabs.Content value="explore">
+						<LazyPart label="Explore"><Explore chat={chat} onPick={pickPrompt} /></LazyPart>
+					</Tabs.Content>
 				</div>
 			</div>
-		</div>
+			{pending !== null && (
+				<Dialog.Root open onOpenChange={(open) => !open && setPending(null)}>
+					<Dialog.Portal>
+						<Dialog.Overlay className="fixed inset-0 z-40 bg-(--bg-scrim)" />
+						<Dialog.Content className="in-pop in-pop--modal fixed inset-x-0 top-[15dvh] z-50 mx-auto flex max-h-[75dvh] w-[calc(100%-2rem)] max-w-[480px] flex-col gap-4 overflow-auto p-5" onCloseAutoFocus={(event) => {
+							event.preventDefault();
+							returnFocus.current?.focus();
+						}}>
+							<Dialog.Title className="text-h3 font-semibold">Use this prompt?</Dialog.Title>
+							<Dialog.Description className="text-body leading-5 text-(--text-2)">{pending}</Dialog.Description>
+							<div className="flex flex-wrap justify-end gap-2">
+								<Dialog.Close asChild><Btn variant="ghost">Cancel</Btn></Dialog.Close>
+								<Btn onClick={() => fillPrompt(pending)}>Replace draft</Btn>
+								<Btn variant="primary" onClick={() => fillPrompt(`${prompt.trimEnd()}\n\n${pending}`)}>Add to draft</Btn>
+							</div>
+						</Dialog.Content>
+					</Dialog.Portal>
+				</Dialog.Root>
+			)}
+		</Tabs.Root>
 	);
 }

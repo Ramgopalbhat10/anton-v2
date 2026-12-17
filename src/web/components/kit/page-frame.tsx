@@ -3,10 +3,11 @@ import { Fragment, type ReactNode } from 'react';
 import { MenuButton } from '@/components/kit/nav';
 import { Icon } from '@/components/kit/signal';
 
-export function TopBar({ crumbs = [], children }: { crumbs?: ReactNode[]; children?: ReactNode }) {
+export function TopBar({ crumbs = [], leading, children }: { crumbs?: ReactNode[]; leading?: ReactNode; children?: ReactNode }) {
 	return (
 		<header className="flex h-11 shrink-0 items-center gap-2 border-b border-(--line) pr-3 pl-2 md:pl-4">
 			<MenuButton />
+			{leading}
 			{crumbs.length ? <nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5 text-body text-(--text-3)">
 				{crumbs.map((crumb, index) => (
 					<Fragment key={index}>
