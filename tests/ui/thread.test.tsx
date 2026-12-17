@@ -45,6 +45,7 @@ const { setPendingPrompt } = await import('@/lib/pending-prompt');
 const { addToComposer } = await import('@/lib/composer-inbox');
 const { forgetOpeningPrompt, openingPrompt } = await import('@/lib/starting');
 const { taskStatus } = await import('@/lib/working');
+const { clearStopped } = await import('@/lib/stopped');
 
 const user = (id: string, text: string) => ({ id, role: 'user', purpose: 'user', display: 'visible', parts: [{ type: 'text', text }] });
 const assistant = (id: string, parts: unknown[]) => ({ id, role: 'assistant', purpose: 'assistant', display: 'visible', parts });
@@ -81,6 +82,7 @@ describe('Thread', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		api.waiting.mockResolvedValue({ messages: [] });
+		api.joins.mockResolvedValue({ joins: [] });
 		forgetOpeningPrompt('s1');
 	});
 
@@ -717,6 +719,186 @@ describe('Thread', () => {
 		await waitFor(() => expect(openingPrompt('s1')).toBeUndefined());
 		expect(screen.getAllByText('Prorate mid-cycle plan changes')).toHaveLength(1);
 		expect(screen.getAllByText('rules.md')).toHaveLength(1);
+	});
+
+	it('keeps joined messages inside the active reply without a duplicate Anton header when sending while a command or subagent runs', async () => {
+		api.joins.mockResolvedValue({
+			joins: [{ text: 'Any progress?', afterTool: 'bash-1', final: false, at: new Date().toISOString(), hostSubmissionId: 'sub-1' }],
+		});
+		const reply = {
+			...assistant('a1', [
+				tool('bash', { command: 'npm test' }, { output: 'ok' }),
+				{ type: 'text', text: 'Next checking subagent.' },
+				{ ...tool('task', { agent: 'browser', prompt: 'Inspect' }), toolCallId: 'task-1' },
+			]),
+			submissionId: 'sub-1',
+		};
+		const u1 = { ...user('u1', 'Run checks'), submissionId: 'sub-1' };
+		const u2 = { ...user('u2', 'Any progress?'), submissionId: 'sub-2' };
+		const u3 = user('local:3', 'Also check logs');
+		const view = show(agent([u1, reply, u2, u3], { status: 'submitted' }));
+
+		await screen.findByText('Sent while Anton worked, read here');
+		const firstJoined = screen.getByText('Any progress?');
+		const continuation = screen.getByText('Next checking subagent.');
+		const newSend = screen.getByText('Also check logs');
+		expect(firstJoined.compareDocumentPosition(continuation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(continuation.compareDocumentPosition(newSend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getAllByRole('status', { name: 'Anton is working' })).toHaveLength(1);
+		expect(view.container.querySelector('.group\\/reply .anton-working')).toBeTruthy();
+		api.joins.mockResolvedValue({ joins: [] });
+	});
+
+	it('never revives a stopped reply, mislabels a new input, ghost-renders stale waiting items, or fires catch-up refreshes after starting again', async () => {
+		api.stopAgent.mockImplementationOnce(async () => {
+			api.waiting.mockResolvedValue({ messages: [] });
+		});
+		api.joins.mockResolvedValue({
+			joins: [{ text: 'Continue', afterTool: 'bash-1', final: false, at: new Date().toISOString() }],
+		});
+		api.waiting.mockResolvedValue({ messages: [{ id: 'sub-stale', text: 'Stale queued prompt', at: new Date().toISOString() }] });
+		const refresh = vi.fn();
+		const stoppedReply = {
+			...assistant('a1', [tool('bash', { command: 'sleep 10' }), { type: 'text', text: 'Partial before stop' }]),
+			submissionId: 'sub-1',
+		};
+		const u1 = { ...user('u1', 'Run'), submissionId: 'sub-1' };
+		const view = show(agent([u1, stoppedReply], { status: 'streaming', refresh }));
+		expect(await screen.findByText('Stale queued prompt')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
+		await waitFor(() => expect(api.stopAgent).toHaveBeenCalledWith('s1'));
+		expect(screen.queryByText('Stale queued prompt')).toBeNull();
+
+		// User immediately sends a new message before SSE delivers submission_settled.
+		act(() => clearStopped(view.client, 's1'));
+		const u2 = { ...user('u2', 'Continue'), submissionId: 'sub-2' };
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread sessionId="s1" agent={agent([u1, stoppedReply, u2], { status: 'streaming', refresh })} />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.queryByText('Live')).toBeNull();
+		expect(screen.queryByText('Anton reads this between its steps')).toBeNull();
+		expect(screen.queryByText('Sent while Anton worked, read here')).toBeNull();
+		const partial = screen.getByText('Partial before stop');
+		const followUp = screen.getByText('Continue');
+		expect(partial.compareDocumentPosition(followUp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+		// Pending stop catch-up refreshes must have been cancelled when the new reply started.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 1100)));
+		expect(refresh).not.toHaveBeenCalled();
+
+		// Once settlement arrives, ordering remains strictly intact.
+		const aborted = { id: 'aborted-1', role: 'system', purpose: 'advisory', display: 'visible', parts: [], settlement: { outcome: 'aborted' } };
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread
+					sessionId="s1"
+					agent={agent([u1, stoppedReply, aborted, u2], {
+						status: 'streaming',
+						settlements: [{ submissionId: 'sub-1', outcome: 'aborted' }],
+						refresh,
+					})}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText('Live')).toBeNull();
+		expect(screen.queryByText('Sent while Anton worked, read here')).toBeNull();
+		expect(screen.getByText('Partial before stop').compareDocumentPosition(screen.getByText('Continue')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		api.joins.mockResolvedValue({ joins: [] });
+	});
+
+	it('preserves stopped reply id and skips catch-up refreshes when sending immediately while stop is still in flight', async () => {
+		let resolveStop!: () => void;
+		api.stopAgent.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveStop = resolve;
+				}),
+		);
+		api.joins.mockResolvedValue({
+			joins: [{ text: 'Start fresh', afterTool: 'bash-1', final: false, at: new Date().toISOString() }],
+		});
+		const refresh = vi.fn();
+		const stoppedReply = {
+			...assistant('a1', [tool('bash', { command: 'sleep 10' }), { type: 'text', text: 'Stopped mid-way' }]),
+			submissionId: 'sub-1',
+		};
+		const u1 = { ...user('u1', 'Run'), submissionId: 'sub-1' };
+		const view = show(agent([u1, stoppedReply], { status: 'streaming', refresh }));
+		await waitFor(() => expect(view.client.getQueryData(['joins', 's1'])).toBeDefined());
+
+		fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
+		await waitFor(() => expect(api.stopAgent).toHaveBeenCalledWith('s1'));
+
+		// User sends a new message while stopAgent is still in flight.
+		act(() => clearStopped(view.client, 's1'));
+		const u2 = { ...user('u2', 'Start fresh'), submissionId: 'sub-2' };
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread sessionId="s1" agent={agent([u1, stoppedReply, u2], { status: 'streaming', refresh })} />
+			</QueryClientProvider>,
+		);
+
+		// Stop resolves after the new send already started: stoppedReply stays terminated and no catch-up refresh timers are scheduled.
+		await act(async () => resolveStop());
+		expect(screen.queryByText('Live')).toBeNull();
+		expect(screen.queryByText('Anton reads this between its steps')).toBeNull();
+		expect(screen.queryByText('Sent while Anton worked, read here')).toBeNull();
+		expect(screen.getByText('Stopped mid-way').compareDocumentPosition(screen.getByText('Start fresh')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+		await act(() => new Promise((resolve) => setTimeout(resolve, 1100)));
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it('keeps message order intact and does not revive a completed reply when sending while PR review runs', async () => {
+		api.joins.mockResolvedValue({
+			joins: [{ text: 'Check formatting too', afterTool: 'open_pull_request-1', final: true, at: new Date().toISOString() }],
+		});
+		const done = {
+			...assistant('a1', [
+				tool('open_pull_request', { title: 'Fix' }, { output: { url: 'https://github.com/acme/demo/pull/9' } }),
+				{ type: 'text', text: 'Opened PR #9.' },
+			]),
+			submissionId: 'sub-1',
+			metadata: { usage: { inputTokens: 10, outputTokens: 5, cost: 0 } },
+		};
+		const u1 = { ...user('u1', 'Ship it'), submissionId: 'sub-1' };
+		const u2Optimistic = user('local:1', 'Check formatting too');
+		const view = show(
+			agent([u1, done, u2Optimistic], {
+				status: 'streaming',
+				settlements: [{ submissionId: 'sub-1', outcome: 'completed' }],
+			}),
+			{ working: true },
+		);
+
+		await waitFor(() => expect(view.client.getQueryData(['joins', 's1'])).toBeDefined());
+		expect(screen.queryByText('Live')).toBeNull();
+		expect(screen.queryByText('Anton reads this between its steps')).toBeNull();
+		expect(screen.queryByText('Sent while Anton worked, read here')).toBeNull();
+		expect(screen.getByText('Opened PR #9.').compareDocumentPosition(screen.getByText('Check formatting too')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+		const u2Admitted = { ...user('local:1', 'Check formatting too'), submissionId: 'sub-2' };
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread
+					sessionId="s1"
+					agent={agent([u1, done, u2Admitted], {
+						status: 'streaming',
+						settlements: [{ submissionId: 'sub-1', outcome: 'completed' }],
+					})}
+				/>
+			</QueryClientProvider>,
+		);
+
+		expect(screen.queryByText('Live')).toBeNull();
+		expect(screen.queryByText('Anton reads this between its steps')).toBeNull();
+		expect(screen.queryByText('Sent while Anton worked, read here')).toBeNull();
+		expect(screen.getByText('Ship it').compareDocumentPosition(screen.getByText('Opened PR #9.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText('Opened PR #9.').compareDocumentPosition(screen.getByText('Check formatting too')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 });

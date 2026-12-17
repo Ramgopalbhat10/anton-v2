@@ -1,6 +1,6 @@
 import { focusManager, type Query, type QueryClient, type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import type { AgentNow, Session } from '@/lib/api/sessions';
+import type { AgentNow, Join, Session } from '@/lib/api/sessions';
 import { taskQueries } from '@/lib/task-queries';
 
 type Change =
@@ -19,7 +19,9 @@ type Change =
 	| { kind: 'general' }
 	| PageChange
 	/** What a task's agent is doing this moment, sent whole as it changes too often to refetch. */
-	| { kind: 'now'; id: string; now: AgentNow | null };
+	| { kind: 'now'; id: string; now: AgentNow | null }
+	/** Where a mid-reply message was read, pushed at once so the page places it before the continuation streams. */
+	| { kind: 'join'; id: string; join: Join };
 
 export type PageChange = { kind: 'page'; id: string; path: string; version: number; from: string };
 
@@ -31,7 +33,7 @@ export function onPageChange(listener: (change: PageChange) => void): () => void
 }
 
 /** The queries each change makes stale. Keys match by prefix, so ['file', id] covers every open file. */
-export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
+export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' }>): QueryKey[] {
 	// The pages themselves fetch their state; only the Artifacts page's edited times move.
 	if (change.kind === 'page') return [['artifacts']];
 	// A sign-in finishing, or a plan's models changing, changes what the model picker offers.
@@ -98,7 +100,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' }>): QueryKey[] {
 }
 
 /** Tasks whose row in the list a change moves, read alone and written into the list rather than reading the whole list again. */
-export function rowsFor(change: Exclude<Change, { kind: 'now' }>): string[] {
+export function rowsFor(change: Exclude<Change, { kind: 'now' | 'join' }>): string[] {
 	return change.kind === 'task' && (change.what === 'usage' || change.what === 'meta') ? [change.id] : [];
 }
 
@@ -227,6 +229,15 @@ export function installReturnRefetch(): void {
 	});
 }
 
+export function applyJoinUpdate(queryClient: QueryClient, id: string, join: Join): void {
+	queryClient.setQueryData<{ joins: Join[] }>(['joins', id], (current) => {
+		// Only update an already-loaded cache so an unopened task still fetches its persisted joins from the server.
+		if (!current) return current;
+		if (current.joins.some((item) => item.at === join.at && item.text === join.text && item.afterTool === join.afterTool && item.hostSubmissionId === join.hostSubmissionId)) return current;
+		return { joins: [...current.joins, join].slice(-50) };
+	});
+}
+
 /** Refetches just what the server says changed; after a dropped connection everything is refetched, since changes may have been missed. */
 export function useLiveUpdates() {
 	const queryClient = useQueryClient();
@@ -238,6 +249,10 @@ export function useLiveUpdates() {
 			const change = JSON.parse(event.data) as Change;
 			if (change.kind === 'now') {
 				queryClient.setQueryData(['now', change.id], { now: change.now });
+				return;
+			}
+			if (change.kind === 'join') {
+				applyJoinUpdate(queryClient, change.id, change.join);
 				return;
 			}
 			if (change.kind === 'page') for (const listener of pageListeners) listener(change);

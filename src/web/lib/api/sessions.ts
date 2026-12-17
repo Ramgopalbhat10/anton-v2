@@ -1,4 +1,5 @@
 import type { AgentNow } from '../../../core/agent-now';
+import type { Join } from '../../../core/joins';
 import type { ModelRoute } from '../../../core/model-route';
 import type { Trace } from '../../../core/trace';
 import { withStarting } from '../starting';
@@ -101,11 +102,9 @@ export type TodoStatus = 'pending' | 'in_progress' | 'completed';
 export type Todo = { content: string; status: TodoStatus; evidence?: string };
 export type TodoList = { todos: Todo[]; updatedAt: string };
 
-/** Where the agent read a message sent while it worked: after which tool call, and whether the reply had already said its last words. */
-export type Join = { text: string; afterTool: string; final: boolean; at: string };
+export type { AgentNow, Join };
 /** A message the agent has not read yet, by the runtime's submission id. */
 export type WaitingMessage = { id: string; text: string; at: string };
-export type { AgentNow };
 
 export type SubagentRun = {
 	id: string;

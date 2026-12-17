@@ -27,3 +27,74 @@ it('keeps animating until the deferred final response commits, not merely until 
 	expect(screen.getByText('Entire final response')).toBeTruthy();
 	expect(screen.queryByRole('status', { name: 'Anton is working' })).toBeNull();
 });
+
+it('keeps the active reply as reply/liveReply/joinHost when submitting mid-reply while a command or subagent runs', () => {
+	let result!: ReturnType<typeof useReplyActivity>;
+	function Probe({ agent, stoppedReplyId = null }: { agent: UseFlueAgentResult; stoppedReplyId?: string | null }) {
+		result = useReplyActivity(agent, stoppedReplyId);
+		return null;
+	}
+	const a1 = {
+		id: 'a1',
+		role: 'assistant',
+		display: 'visible',
+		submissionId: 'sub-1',
+		parts: [{ type: 'dynamic-tool', toolCallId: 'task-1', toolName: 'task', state: 'input-available', input: { agent: 'browser' } }],
+	};
+	const u2 = { id: 'local:1', role: 'user', display: 'visible', parts: [{ type: 'text', text: 'Any luck?' }] };
+	render(<Probe agent={{ messages: [a1, u2], settlements: [], status: 'submitted' } as unknown as UseFlueAgentResult} />);
+	expect(result.reply).toBe(a1);
+	expect(result.liveReply).toBe(a1);
+	expect(result.joinHost).toBe(a1);
+});
+
+it('never revives a stopped or PR-reviewed reply as liveReply or joinHost on a new send', () => {
+	let result!: ReturnType<typeof useReplyActivity>;
+	function Probe({ agent, stoppedReplyId = null }: { agent: UseFlueAgentResult; stoppedReplyId?: string | null }) {
+		result = useReplyActivity(agent, stoppedReplyId);
+		return null;
+	}
+	const stoppedWithoutUsage = {
+		id: 'a1',
+		role: 'assistant',
+		display: 'visible',
+		submissionId: 'sub-1',
+		parts: [{ type: 'text', text: 'Partial before stop', state: 'done' }],
+	};
+	const u2 = { id: 'local:2', role: 'user', display: 'visible', submissionId: 'sub-2', parts: [{ type: 'text', text: 'Continue' }] };
+
+	// Stopped before settlement arrived: stoppedReplyId prevents reviving a1 when a new message sends.
+	const view = render(<Probe agent={{ messages: [stoppedWithoutUsage, u2], settlements: [], status: 'streaming' } as unknown as UseFlueAgentResult} stoppedReplyId="sub-1" />);
+	expect(result.reply).toBeUndefined();
+	expect(result.liveReply).toBeUndefined();
+	expect(result.joinHost).toBeUndefined();
+
+	// Once aborted settlement notice arrives, stoppedReplyId is no longer even needed.
+	const abortedNotice = { id: 'aborted-1', role: 'system', display: 'visible', parts: [], settlement: { outcome: 'aborted' } };
+	view.rerender(<Probe agent={{ messages: [stoppedWithoutUsage, abortedNotice, u2], settlements: [], status: 'streaming' } as unknown as UseFlueAgentResult} />);
+	expect(result.reply).toBeUndefined();
+	expect(result.liveReply).toBeUndefined();
+	expect(result.joinHost).toBeUndefined();
+
+	// PR review keeping status 'streaming' after a completed reply must not revive it when a user sends a message.
+	const finished = {
+		id: 'a-done',
+		role: 'assistant',
+		display: 'visible',
+		submissionId: 'sub-done',
+		parts: [{ type: 'text', text: 'Opened PR #1' }],
+		metadata: { usage: { inputTokens: 10, outputTokens: 5, cost: 0 } },
+	};
+	view.rerender(
+		<Probe
+			agent={{
+				messages: [finished, u2],
+				settlements: [{ submissionId: 'sub-done', outcome: 'completed' }],
+				status: 'streaming',
+			} as unknown as UseFlueAgentResult}
+		/>,
+	);
+	expect(result.reply).toBeUndefined();
+	expect(result.liveReply).toBeUndefined();
+	expect(result.joinHost).toBeUndefined();
+});
