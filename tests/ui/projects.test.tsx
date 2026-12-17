@@ -132,12 +132,12 @@ function withProjectsPage() {
 describe('project digests', () => {
 	const channel = { ...PROJECT_DEFAULTS, spaceId: space.id, id: 'ch_api', name: 'API', groupId: null, position: 0, description: '', archivedAt: null };
 	const review = { section: 'Ready for review', channelId: channel.id, channel: channel.name, title: 'Add the endpoint', threadId: 'pr', detail: 'Checks passed' } as const;
-	function digest(summary: string, items: DigestItem[] = [review]) {
+	function digest(summary: string, items: DigestItem[] = [review], channels = [channel]) {
 		const view: DigestView = {
 			settings: { mode: 'off', model: null, timeZone: 'UTC', excluded: [] }, defaultModel: 'test', nextAt: null, error: null, skippedAt: null,
 			posts: [{ at: 1, model: 'test', manual: false, changes: items.length, summary, items }],
 		};
-		withRouter(() => <DigestPosts view={view} spaceId={space.id} channels={[channel]} threads={threads} />);
+		withRouter(() => <DigestPosts view={view} spaceId={space.id} channels={channels} threads={threads} />);
 	}
 
 	it('links old prose to the matching PR and channel without changing links, code or unrelated numbers', async () => {
@@ -151,6 +151,47 @@ describe('project digests', () => {
 		expect(screen.getByRole('article').textContent).toContain('not #123.');
 		expect(screen.getAllByRole('link', { name: '#API' }).map((a) => a.getAttribute('href'))).toEqual(Array(2).fill('/projects/space_1?view=channels&channel=ch_api'));
 		expect(screen.getByRole('link', { name: review.title }).getAttribute('href')).toBe('/projects/space_1/threads/pr');
+	});
+
+	it('matches full project channel names even when only their prefix appears in posted rows', async () => {
+		digest('Ask #api.v2 to review. Not #api.v3. Then ask #api.', [review], [channel, { ...channel, id: 'ch_v2', name: 'api.v2' }]);
+		const summary = within(await screen.findByRole('paragraph'));
+		expect(summary.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+			'/projects/space_1?view=channels&channel=ch_v2', '/projects/space_1?view=channels&channel=ch_api',
+		]);
+	});
+
+	it('leaves a numeric channel and PR collision unlinked except for explicit PR mentions', async () => {
+		digest('In #12, the endpoint is ready. Review PR #12 in #98.', [{ ...review, title: 'Update #12', detail: 'Does #12 look right?' }],
+			[channel, { ...channel, name: '12', id: 'ch_12' }, { ...channel, name: '98', id: 'ch_98' }]);
+		await screen.findByRole('article');
+		expect(screen.getAllByRole('link', { name: /Pull request #12/ })).toHaveLength(1);
+		expect(screen.getByRole('link', { name: '#98' }).getAttribute('href')).toContain('channel=ch_98');
+		expect(screen.getByRole('link', { name: 'Update #12' })).toBeTruthy();
+	});
+
+	it.each(['---', '![Screenshot](https://example.org/chart.png)'])('preserves literal project titles and details: %s', async (title) => {
+		digest('A question.', [{ ...review, title, detail: title, section: 'Needs you' }, { ...review, title, threadId: undefined }]);
+		await screen.findByRole('article');
+		expect(screen.getByRole('link', { name: title }).getAttribute('href')).toBe('/projects/space_1/threads/pr');
+		expect(screen.getAllByText(title)).toHaveLength(3);
+	});
+
+	it('toggles a status label by touch and keyboard', async () => {
+		const user = userEvent.setup();
+		digest('Ready for review.');
+		const status = await screen.findByLabelText('Checks passed');
+		const tap = () => user.pointer({ keys: '[TouchA]', target: status });
+		await tap();
+		expect((await screen.findByRole('tooltip')).textContent).toBe('Checks passed');
+		await tap();
+		expect(screen.queryByRole('tooltip')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Checks passed' })).toBe(status);
+		act(() => status.focus());
+		await user.keyboard('{Escape}{Enter}');
+		expect((await screen.findByRole('tooltip')).textContent).toBe('Checks passed');
+		await user.keyboard(' ');
+		expect(screen.queryByRole('tooltip')).toBeNull();
 	});
 
 	it('keeps a bare reference linked to the saved PR after the thread moves on', async () => {
@@ -185,13 +226,13 @@ describe('project digests', () => {
 	it('keeps questions visible and exposes status icons to hover and keyboard focus', async () => {
 		const user = userEvent.setup();
 		digest('A decision is needed.', [review, { ...review, title: 'Plan', section: 'Progress', detail: 'In progress' }, { ...review, section: 'Needs you', title: 'Table', detail: 'Which table name?' }]);
-		const passed = await screen.findByRole('img', { name: 'Checks passed' });
+		const passed = await screen.findByRole('button', { name: 'Checks passed' });
 		expect(screen.queryByText('Checks passed')).toBeNull();
 		expect(screen.getByText('Which table name?')).toBeTruthy();
 		await user.hover(passed);
 		expect((await screen.findByRole('tooltip')).textContent).toBe('Checks passed');
 		await user.unhover(passed);
-		act(() => screen.getByRole('img', { name: 'In progress' }).focus());
+		act(() => screen.getByRole('button', { name: 'In progress' }).focus());
 		expect((await screen.findByRole('tooltip')).textContent).toBe('In progress');
 	});
 });

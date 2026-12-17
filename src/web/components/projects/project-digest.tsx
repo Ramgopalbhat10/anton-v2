@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Dialog } from 'radix-ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { runsInBackground } from '../../../core/background-gateways';
 import { DIGEST_MODES, DIGEST_SECTIONS, type DigestItem, type DigestMode, type DigestSettings, type DigestView, type ProjectDigest } from '../../../core/project-digest';
 import { localTimeZone } from '../../../core/schedule';
@@ -159,12 +159,16 @@ const statuses = new Map<string, [IconComponent, string?]>([
 ]);
 
 function DigestStatus({ label, status: [icon, color] }: { label: string; status: [IconComponent, string?] }) {
+	const [open, setOpen] = useState(false);
+	const wasOpen = useRef(false);
 	return (
-		<Tooltip>
+		<Tooltip open={open} onOpenChange={setOpen}>
 			<TooltipTrigger asChild>
-				<span role="img" tabIndex={0} aria-label={label} className="inline-flex size-5 shrink-0 cursor-help items-center justify-center rounded-mark text-(--text-3) focus-visible:shadow-(--focus)">
+				<button type="button" aria-label={label} className="inline-flex size-5 shrink-0 items-center justify-center rounded-mark text-(--text-3) focus-visible:shadow-(--focus)"
+					onPointerDown={() => { wasOpen.current = open; }} onKeyDown={() => { wasOpen.current = open; }}
+					onClick={(event) => { event.preventDefault(); setOpen(!wasOpen.current); }}>
 					<Icon icon={icon} size={14} style={{ color }} />
-				</span>
+				</button>
 			</TooltipTrigger>
 			<TooltipContent align="start">{label}</TooltipContent>
 		</Tooltip>
@@ -183,15 +187,18 @@ function ChannelChip({ spaceId, channel }: { spaceId: string; channel: Channel }
 const githubPull = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\/?$/i;
 
 // Older digests name PRs and channels in prose. Never guess between repositories with the same PR number.
-function linkMentions(source: string, refs: Map<string, string | null>, rowUrl?: string) {
-	if (!refs.size || !source.includes('#')) return source;
+function linkMentions(source: string, channelRefs: Map<string, string | null>, prRefs: Map<string, string | null>, rowUrl?: string) {
+	if ((!channelRefs.size && !prRefs.size) || !source.includes('#')) return source;
 	const rowNumber = rowUrl && githubPull.exec(rowUrl)?.[1];
-	const names = [...refs.keys()].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-	const mention = new RegExp(`(?<![\\p{L}\\p{N}_/])(?:PR\\s+(?=#\\d))?#(${names.join('|')})(?![\\p{L}\\p{N}_-])`, 'giu');
+	const names = [...new Set([...channelRefs.keys(), ...prRefs.keys()])].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+	const mention = new RegExp(`(?<![\\p{L}\\p{N}_/])(PR\\s+)?#(${names.join('|')})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_])`, 'giu');
 	let text = source;
 	for (const { value, start } of readMarkdown(source).prose.slice().reverse()) {
-		const linked = value.replace(mention, (label, name: string) => {
-			const href = name === rowNumber ? rowUrl : refs.get(name.toLowerCase());
+		const linked = value.replace(mention, (label, pr: string | undefined, name: string) => {
+			const key = name.toLowerCase();
+			const row = name === rowNumber;
+			if (!pr && channelRefs.has(key) && (prRefs.has(name) || row)) return label;
+			const href = pr ? (row ? rowUrl : prRefs.get(name)) : row ? rowUrl : prRefs.get(name) ?? channelRefs.get(key);
 			return href ? `[${label.replace(/[[\]\\]/g, '\\$&')}](${href})` : label;
 		});
 		text = text.slice(0, start) + linked + text.slice(start + value.length);
@@ -202,17 +209,25 @@ function linkMentions(source: string, refs: Map<string, string | null>, rowUrl?:
 type DigestProps = { post: ProjectDigest; spaceId: string; channels: Channel[]; threads: Session[] };
 
 function digestLinks({ post, spaceId, channels, threads }: DigestProps) {
-	const refs = new Map<string, string | null>();
+	const channelRefs = new Map<string, string | null>();
+	const prRefs = new Map<string, string | null>();
 	const pulls = new Map<DigestItem, string>();
+	const channelRef = (name: string, href: string) => channelRefs.set(name, channelRefs.has(name) && channelRefs.get(name) !== href ? null : href);
 	for (const item of post.items) {
 		const channel = channels.find((entry) => entry.id === item.channelId && !entry.archivedAt);
-		if (channel && !/^\d+$/.test(item.channel)) refs.set(item.channel.toLowerCase(), `#channel-${channel.id}`);
+		if (channel) channelRef(item.channel.toLowerCase(), `#channel-${channel.id}`);
 		const url = item.prUrl === undefined ? threads.find((thread) => thread.id === item.threadId)?.prUrl : item.prUrl;
 		if (!url) continue;
 		const number = githubPull.exec(url)?.[1];
 		if (!number) continue;
 		pulls.set(item, url);
-		refs.set(number, refs.has(number) && refs.get(number) !== url ? null : url);
+		prRefs.set(number, prRefs.has(number) && prRefs.get(number) !== url ? null : url);
+	}
+	for (const channel of channels) {
+		if (channel.archivedAt) continue;
+		const name = channel.name.toLowerCase();
+		const href = `#channel-${channel.id}`;
+		channelRef(name, href);
 	}
 	const chips: InlineLinks = (href) => {
 		if (githubPull.test(href)) {
@@ -222,13 +237,18 @@ function digestLinks({ post, spaceId, channels, threads }: DigestProps) {
 		const channel = channels.find((entry) => !entry.archivedAt && href === `#channel-${entry.id}`);
 		return channel ? <ChannelChip spaceId={spaceId} channel={channel} /> : null;
 	};
-	return { chips, format: (text: string, item?: DigestItem) => linkMentions(text, refs, item && pulls.get(item)) };
+	return { chips, format: (text: string, item?: DigestItem) => linkMentions(text, channelRefs, prRefs, item && pulls.get(item)) };
 }
 
-function DigestTitle({ text, thread, spaceId }: { text: string; thread?: Session; spaceId: string }) {
+const inlineSafe = (text: string) => {
+	const md = readMarkdown(text);
+	return md.shape.join() === 'paragraph' && !md.media;
+};
+
+function DigestTitle({ raw, text, thread, spaceId }: { raw: string; text: string; thread?: Session; spaceId: string }) {
 	const projectOrigin = useThreadOrigin();
-	if (!thread) return <InlineMarkdown text={text} />;
-	const linked = readMarkdown(text).links.length > 0;
+	const linked = inlineSafe(raw) && readMarkdown(text).links.length > 0;
+	if (!thread) return linked ? <InlineMarkdown text={text} /> : raw;
 	// A title with its own links needs a sibling thread target, not an enclosing anchor.
 	return (
 		<div className="relative">
@@ -236,7 +256,7 @@ function DigestTitle({ text, thread, spaceId }: { text: string; thread?: Session
 			<Link to="/projects/$spaceId/threads/$threadId" params={{ spaceId, threadId: thread.id }} state={{ projectOrigin }}
 				aria-label={linked ? `Open thread: ${thread.title}` : undefined}
 				className={linked ? 'ml-1 text-(--text-3) after:absolute after:inset-0 hover:text-(--accent-text) focus-visible:after:shadow-(--focus)' : 'hover:underline'}>
-				{linked ? <Icon icon={ArrowUpRight} size={13} className="inline" /> : <InlineMarkdown text={text} links={false} />}
+				{linked ? <Icon icon={ArrowUpRight} size={13} className="inline" /> : raw}
 			</Link>
 		</div>
 	);
@@ -272,8 +292,8 @@ function DigestCard(props: DigestProps) {
 									<div key={index} className="flex min-w-0 items-start gap-2 py-1">
 										{status ? <DigestStatus label={item.detail} status={status} /> : <Icon icon={CircleAlert} size={14} className="mx-[3px] mt-[3px] text-(--warn)" />}
 										<div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-											<DigestTitle text={format(item.title, item)} thread={thread} spaceId={spaceId} />
-											{!status ? <span className="block text-small text-(--text-3)"><InlineMarkdown text={format(item.detail, item)} /></span> : null}
+											<DigestTitle raw={item.title} text={format(item.title, item)} thread={thread} spaceId={spaceId} />
+											{!status ? <span className="block text-small text-(--text-3)">{inlineSafe(item.detail) ? <InlineMarkdown text={format(item.detail, item)} /> : item.detail}</span> : null}
 										</div>
 										<div className="flex max-w-[36%]">{channel ? <ChannelChip spaceId={spaceId} channel={channel} /> : <span className="truncate text-small text-(--text-3)">#{item.channel}</span>}</div>
 									</div>

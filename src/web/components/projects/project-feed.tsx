@@ -226,7 +226,7 @@ const markdown = unified().use(remarkParse).use(remarkGfm);
 const PROSE_ONLY = new Set(['link', 'linkReference', 'image', 'imageReference', 'definition', 'inlineCode', 'code', 'html']);
 
 type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
-type ParsedMarkdown = { prose: Array<{ value: string; start: number }>; links: string[]; shape: string[]; startsWithThreadLink: boolean };
+type ParsedMarkdown = { prose: Array<{ value: string; start: number }>; links: string[]; shape: string[]; startsWithThreadLink: boolean; media: boolean };
 
 const PARSED_LIMIT = 256;
 const PARSED_MAX_CHARS = 200_000;
@@ -242,8 +242,10 @@ export function readMarkdown(text: string): ParsedMarkdown {
 	}
 	const prose: Array<{ value: string; start: number }> = [];
 	const links: string[] = [];
+	let media = false;
 	const walk = (node: MdNode) => {
 		if (node.type === 'link' && node.url) links.push(node.url);
+		if (node.type === 'image' || node.type === 'imageReference' || node.type === 'html') media = true;
 		if (PROSE_ONLY.has(node.type)) return;
 		const start = node.position?.start.offset;
 		const end = node.position?.end.offset;
@@ -260,6 +262,7 @@ export function readMarkdown(text: string): ParsedMarkdown {
 		links,
 		shape: children.map((node) => node.type),
 		startsWithThreadLink: opening?.type === 'link' && Boolean(opening.url?.startsWith('#thread-')),
+		media,
 	};
 	if (text.length <= PARSED_MAX_CHARS) {
 		if (parsedCache.size >= PARSED_LIMIT) parsedCache.delete(parsedCache.keys().next().value!);
