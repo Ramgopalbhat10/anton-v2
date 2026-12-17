@@ -168,6 +168,20 @@ describe('project digests', () => {
 		expect(screen.getByRole('article').textContent).toContain('Review #421,');
 	});
 
+	it('links PRs in titles and freeform details independently of the thread and other rows', async () => {
+		const prUrl = 'https://github.com/acme/demo/pull/421';
+		const other = 'https://github.com/acme/web/pull/421';
+		digest('Review the changes.', [
+			{ ...review, section: 'Needs you', title: 'Review PR #421', detail: 'Does #421 match the [spec](https://example.org/spec)?', prUrl },
+			{ ...review, title: 'Update #421', threadId: undefined, prUrl: other },
+		]);
+		const prs = await screen.findAllByRole('link', { name: /Pull request #421/ });
+		expect(prs.map((a) => a.getAttribute('href'))).toEqual([prUrl, prUrl, other]);
+		expect(screen.getByRole('link', { name: 'spec' }).getAttribute('href')).toBe('https://example.org/spec');
+		expect(screen.getByRole('link', { name: /Open thread:/ }).getAttribute('href')).toBe('/projects/space_1/threads/pr');
+		expect(screen.getByRole('article').querySelector('a a')).toBeNull();
+	});
+
 	it('keeps questions visible and exposes status icons to hover and keyboard focus', async () => {
 		const user = userEvent.setup();
 		digest('A decision is needed.', [review, { ...review, title: 'Plan', section: 'Progress', detail: 'In progress' }, { ...review, section: 'Needs you', title: 'Table', detail: 'Which table name?' }]);

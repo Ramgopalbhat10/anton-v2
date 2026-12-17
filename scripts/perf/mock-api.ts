@@ -399,8 +399,8 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			at: Date.now() - 120_000, model: session.model, manual: false, changes: 3,
 			summary: 'The ledger migration in #invoices needs a table name before the receipt emails can go out. PR #12 in #api is ready for review.',
 			items: [
-				{ section: 'Needs you', channel: 'invoices', channelId: 'ch-invoices', threadId: 'th-invoices', title: 'Name the invoices table', detail: 'Invoices or billing?' },
-				{ section: 'Ready for review', channel: 'api', channelId: 'ch-api', threadId: 'th-api', title: 'Expose invoices over the API', detail: 'Checks passed' },
+				{ section: 'Needs you', channel: 'invoices', channelId: 'ch-invoices', threadId: 'th-invoices', title: 'Name the invoices table', detail: 'Use the name from #12?' },
+				{ section: 'Ready for review', channel: 'api', channelId: 'ch-api', threadId: 'th-api', title: 'Expose invoices over the API in PR #12', detail: 'Checks passed' },
 				{ section: 'Landed', channel: 'api', channelId: 'ch-api', threadId: 'th-cleanup', title: 'Prune stale webhook retries', detail: 'Resolved' },
 			],
 		}],
