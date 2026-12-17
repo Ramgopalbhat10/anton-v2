@@ -2,7 +2,7 @@ import { useFlueAgent } from '@flue/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { Popover } from 'radix-ui';
-import { ChevronRight, FileArchive, FolderGit2, Hash, Inbox, Loader, MoreHorizontal, Maximize2, Minimize2, PanelRight, Pause, Plus, Settings, SlidersHorizontal, Waypoints, Workflow } from '@/lib/icons';
+import { ChevronRight, FileArchive, FolderGit2, Hash, Inbox, Loader, Maximize2, Minimize2, PanelRight, Pause, Settings, SlidersHorizontal, Waypoints, Workflow } from '@/lib/icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api } from '@/lib/api';
 import type { Space } from '@/lib/api/spaces';
@@ -22,9 +22,8 @@ import { ChannelCoordinatorSettings } from '@/components/projects/channel-coordi
 import { cacheStartedTodo, canStartTodo, todoThreadStartKey, useTodoSaves } from '@/components/projects/todo-saves';
 import { ProjectActivity, ProjectFiles, ProjectPullRequests, ProjectRoutines } from '@/components/projects/project-panel';
 import { SpaceMark } from '@/components/projects/project-sidebar';
-import { useModelName, useModels } from '@/lib/models';
 import { startingPanels, TaskWorkspace, type TaskPanels } from '@/components/shell/task-workspace';
-import { Badge, Btn, EmptyState, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/kit/signal';
+import { Btn, EmptyState, Icon, IconBtn } from '@/components/kit/signal';
 import { useNotifications } from '@/components/shell/notifications';
 import { useOnePane } from '@/lib/one-pane';
 import { useOlderTurns, useWindowedClient } from '@/lib/conversation-window';
@@ -396,10 +395,6 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 	const [resizing, setResizing] = useState(false);
 	const asked = useRef(false);
 	const busy = agent.status === 'submitted' || agent.status === 'streaming' || handingOff.size > 0;
-	const models = useModels();
-	const modelName = useModelName();
-	const coordinatorModel = shownChannel?.coordinatorModel ?? space.data?.coordinatorModel ?? models.data?.default ?? '';
-	const coordinatorName = coordinatorModel ? modelName(coordinatorModel) : '';
 	const slide = usePaneSlide(dockOpen);
 	const [defaultView, setDefaultView] = useState(() => readDefaultView(spaceId));
 	// One-time actions leave the address; the conversation stays in it.
@@ -550,12 +545,13 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 	}
 	if (!space.data) return <div className="flex-1" />;
 	const data = space.data;
-	const projectStatus = busy ? { label: 'Coordinating', icon: Loader }
+	const coordinating = busy && !channels;
+	const projectStatus = coordinating ? { label: 'Coordinating', icon: Loader }
 		: data.state === 'paused' ? { label: 'Paused', icon: Pause }
 		: data.state === 'archived' ? { label: 'Archived', icon: FileArchive }
 		: null;
-	const statusTone = busy ? 'accent' : 'warning';
-	const centerVisible = !(dockOpen && (onePane || expanded));
+	const statusTone = coordinating ? 'accent' : 'warning';
+	const centerVisible = channels || !(dockOpen && (onePane || expanded));
 	// Expanded or on a phone the dock covers the board, so it has no width of its own to keep.
 	const covers = expanded || onePane;
 	const minimum = Math.min(DOCK_MIN, available);
@@ -583,31 +579,8 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 		</>
 	);
 	const switcher = <WorkspaceViewSwitcher spaceName={data.name} view={view} defaultView={defaultView} compact onSelect={selectView} onSetDefault={chooseDefault} />;
-	if (channels && saved.view === 'board') {
-		return (
-			<div ref={setRow} className="flex min-h-0 min-w-0 flex-1">
-				<ChannelWorkspace space={data} view={organized} scope={search.channel} channel={shownChannel} threads={threads} saves={todoSaves}
-					heading={heading} model={coordinatorName} busy={busy} onSettings={(trigger) => setChannelSettings({ id: coordinatorId, trigger })} onNewThread={startThread}
-					handingOff={handingOff} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} workOpen={workOpen} narrow={narrow}
-					onToggleWork={() => narrow ? setSmallWork(!smallWork) : setWideWork(!wideWork)}
-					controls={<>
-						{digestButton}
-						{switcher}
-						<Menu>
-							<MenuTrigger asChild><IconBtn icon={MoreHorizontal} size="sm" label="Project resources" /></MenuTrigger>
-							<MenuContent align="end">
-								<MenuLabel>{data.name}</MenuLabel>
-								{VIEWS.slice(1).map((item) => <MenuItem key={item.id} onSelect={() => changeDock({ view: item.id })}>{item.label}</MenuItem>)}
-								<MenuSeparator />
-								<MenuItem icon={Settings} onSelect={() => openProjectSettings(spaceId)}>Project settings</MenuItem>
-							</MenuContent>
-						</Menu>
-					</>}>
-					{feed}
-				</ChannelWorkspace>
-			</div>
-		);
-	}
+	const channelsBoard = channels && saved.view === 'board';
+	const toggleWork = () => narrow ? setSmallWork(!smallWork) : setWideWork(!wideWork);
 	return (
 		<div ref={setRow} className="flex min-h-0 min-w-0 flex-1">
 			<div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !centerVisible && 'hidden')}>
@@ -624,7 +597,7 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 						{projectStatus ? (
 							<span title={projectStatus.label} className="col-start-5 ml-1.5 flex">
 								<Caption tone={statusTone} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-									<StatusDot tone={statusTone} pulse={busy} className="hidden @xl/header:block" />
+									<StatusDot tone={statusTone} pulse={coordinating} className="hidden @xl/header:block" />
 									<Icon icon={projectStatus.icon} size={12} className="@xl/header:hidden" />
 									<span className="@max-xl/header:sr-only">{projectStatus.label}</span>
 								</Caption>
@@ -633,7 +606,7 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 					</nav>
 					{switcher}
 					{/* Files, Activity, pull requests and routines belong to the project, so every view keeps them; the first tab is the view's own. */}
-					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-[14rem]/header:min-w-14">
+					<PanelTabs label="Project views" className="sg-fade-x min-w-[112px] @max-2xl/header:shrink-[3] @max-sm/header:min-w-14">
 						{VIEWS.map((item) => (
 							<PanelTab key={item.id} on={saved.view === item.id} onSelect={() => changeDock({ view: item.id })}>
 								{item.id === 'board' && channels ? 'Channels' : item.id === 'board' && view === 'list' ? 'List' : item.label}
@@ -650,8 +623,19 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 					<Btn size="sm" variant="primary" icon={Waypoints} aria-label="New thread" onClick={startThread}>
 						<span className="hidden @md/header:inline">New thread</span>
 					</Btn>
-					{!dockOpen && !channels ? <IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} /> : null}
+					{channelsBoard ? (
+						<IconBtn icon={PanelRight} size="sm" label={workOpen ? 'Hide work' : 'Show work'} aria-pressed={workOpen} onClick={toggleWork} />
+					) : !dockOpen && !channels ? (
+						<IconBtn icon={PanelRight} size="sm" label="Show the coordinator" onClick={() => changeDock({ open: true })} />
+					) : null}
 				</header>
+				{channelsBoard ? (
+					<ChannelWorkspace space={data} view={organized} scope={search.channel} channel={shownChannel} threads={threads} saves={todoSaves}
+						heading={heading} busy={busy} digest={digestButton} onSettings={(trigger) => setChannelSettings({ id: coordinatorId, trigger })}
+						handingOff={handingOff} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} workOpen={workOpen} narrow={narrow} switcher={onePane}>
+						{feed}
+					</ChannelWorkspace>
+				) : (
 				<div className="min-h-0 flex-1 overflow-y-auto">
 					{saved.view === 'board' && view === 'list' ? (
 						<ProjectList space={data} threads={threads} saves={todoSaves} handingOff={handingOff} onNewThread={startThread} onAskAbout={askAbout} onHandTodo={handTodo} onHandoffFocus={focusCoordinator} />
@@ -666,6 +650,7 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 						</div>
 					)}
 				</div>
+				)}
 			</div>
 			{slide && !channels ? (
 			<aside
@@ -726,11 +711,6 @@ function ProjectPageBody({ spaceId }: { spaceId: string }) {
 						{feedChannel ? feedChannel.name : 'Coordinator'}
 						{feedChannel ? <span className="sr-only"> coordinator</span> : null}
 					</h2>
-					{coordinatorName ? (
-						<span className="hidden shrink-0 sm:inline-flex">
-							<Badge>{coordinatorName}</Badge>
-						</span>
-					) : null}
 					{digestButton}
 					{shownChannel && !shownChannel.archivedAt ? (
 						<IconBtn icon={SlidersHorizontal} size="sm" label={`#${shownChannel.name} coordinator settings`} onClick={(event) => setChannelSettings({ id: shownChannel.id, trigger: event.currentTarget })} />

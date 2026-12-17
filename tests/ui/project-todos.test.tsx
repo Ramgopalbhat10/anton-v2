@@ -991,6 +991,10 @@ describe('workspace views', () => {
 		await userEvent.click(await screen.findByRole('menuitemradio', { name: /Classic/ }));
 		expect(await screen.findByRole('region', { name: 'To do' })).toBeTruthy();
 		expect(within(tabs).getByRole('tab', { name: 'Board', selected: true })).toBeTruthy();
+		// The dock header carries no model badge: the composer's picker shows and sets that model.
+		const dock = screen.getByRole('complementary', { name: 'Coordinator' });
+		const dockBar = within(dock).getByRole('heading', { name: 'Coordinator' }).parentElement as HTMLElement;
+		expect(within(dockBar).queryByText('cheap')).toBeNull();
 	});
 
 	it('opens a linked view on its work, even when a resource tab was left open', async () => {
@@ -1306,7 +1310,7 @@ describe('channels', () => {
 		expect(post.getByRole('link', { name: /Invoice schema/ }).getAttribute('href')).toBe('/projects/space_1/threads/thread_1');
 		expect(send).not.toHaveBeenCalled();
 		await userEvent.click(post.getByRole('link', { name: '#billing' }));
-		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		await screen.findByRole('heading', { level: 1, name: 'billing' });
 		expect(screen.queryByRole('article', { name: 'Project digest' })).toBeNull();
 		expect(screen.queryByRole('button', { name: /^Digest:/ })).toBeNull();
 	});
@@ -1323,14 +1327,14 @@ describe('channels', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'Workspace view: List' }));
 		await userEvent.click(await screen.findByRole('menuitemradio', { name: /Channels/ }));
 		await screen.findByRole('complementary', { name: 'Work' });
-		expect(screen.getByRole('button', { name: 'Switch channel: Project coordinator' })).toBeTruthy();
+		expect(screen.getByRole('heading', { level: 1, name: 'Project coordinator' })).toBeTruthy();
 		expect(router.state.location.href).toBe('/projects/space_1?view=channels');
 	});
 
 	it('does not inherit a previously visited channel when opening a thread directly', async () => {
 		coordinatorConversation();
 		const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels&channel=ch_b', ThreadPage);
-		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		await screen.findByRole('heading', { level: 1, name: 'billing' });
 		await act(() => router.navigate({ to: '/' }));
 		await act(() => router.navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: 'space_1', threadId: 'thread_1' } }));
 		const back = await screen.findByTitle('Back to the coordinator (Esc)');
@@ -1345,7 +1349,7 @@ describe('channels', () => {
 		const work = within(await screen.findByRole('complementary', { name: 'Work' }));
 		await userEvent.click(await work.findByRole('link', { name: /Add invoices table/ }));
 		await userEvent.click(await screen.findByTitle('Back to the coordinator (Esc)'));
-		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		await screen.findByRole('heading', { level: 1, name: 'billing' });
 		await act(() => router.navigate({ to: '/projects/$spaceId/threads/$threadId', params: { spaceId: 'space_1', threadId: 'thread_1' } }));
 		expect((await screen.findByTitle('Back to the coordinator (Esc)')).getAttribute('href')).toBe('/projects/space_1');
 	});
@@ -1365,19 +1369,46 @@ describe('channels', () => {
 		expect(work.getByText('1 of 2 slots in use')).toBeTruthy();
 		expect(screen.getByText('Invoices and receipts')).toBeTruthy();
 		expect(screen.getByText('Asks first')).toBeTruthy();
+		const banner = screen.getAllByRole('banner').find((el) => within(el).queryByRole('navigation', { name: 'Where you are' }))!;
+		expect(within(banner).getByRole('navigation', { name: 'Where you are' })).toBeTruthy();
+		expect(within(banner).getByRole('tablist', { name: 'Project views' })).toBeTruthy();
+		expect(screen.queryByText(/of \d+ running/)).toBeNull();
+		expect(within(banner).queryByText(/cheap/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Switch channel/ })).toBeNull();
 		await userEvent.click(work.getByRole('button', { name: 'Add to-do' }));
 		const dialog = within(await screen.findByRole('dialog', { name: 'New to-do' }));
 		await userEvent.type(dialog.getByRole('textbox', { name: 'Title' }), 'Add tax');
 		await userEvent.click(dialog.getByRole('button', { name: 'Add to-do' }));
 		await waitFor(() => expect(api.createSpaceTodo).toHaveBeenCalledWith('space_1', expect.objectContaining({ channelId: 'ch_b' })));
-		await userEvent.click(screen.getByRole('button', { name: 'Switch channel: billing' }));
-		await userEvent.click(await screen.findByRole('menuitem', { name: 'Unassigned' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Hide work' }));
+		expect(screen.queryByRole('complementary', { name: 'Work' })).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Show work' }));
+		expect(await screen.findByRole('complementary', { name: 'Work' })).toBeTruthy();
+		await act(() => router.navigate({ to: '/projects/$spaceId', params: { spaceId: 'space_1' }, search: { view: 'channels', channel: 'unassigned' } }));
 		expect(await screen.findByRole('textbox', { name: 'Tell the coordinator what Billing needs' })).toBeTruthy();
 		const unassigned = within(screen.getByRole('complementary', { name: 'Work' }));
 		expect(unassigned.getByText('Pricing page')).toBeTruthy();
 		expect(unassigned.queryByText('Add invoices table')).toBeNull();
 		expect(router.state.location.search).toMatchObject({ view: 'channels', channel: 'unassigned' });
 		expect(localStorage.getItem('anton.project-channel.space_1')).toBe(saved);
+	});
+
+	it('switches and manages channels from the phone title', async () => {
+		const matchMedia = window.matchMedia.bind(window);
+		const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => matchMedia(query === '(max-width: 699px)' ? 'all' : query));
+		try {
+			coordinatorConversation();
+			const router = renderWithRouter(() => <Outlet />, '/projects/space_1?view=channels&channel=ch_b');
+			await userEvent.click(await screen.findByRole('button', { name: 'Switch channel: billing' }));
+			await userEvent.click(await screen.findByRole('menuitem', { name: /roadmap/ }));
+			expect(await screen.findByRole('heading', { level: 1, name: 'roadmap' })).toBeTruthy();
+			expect(router.state.location.search).toMatchObject({ view: 'channels', channel: 'ch_r' });
+			await userEvent.click(await screen.findByRole('button', { name: 'Switch channel: roadmap' }));
+			await userEvent.click(await screen.findByRole('menuitem', { name: 'Manage channels…' }));
+			expect(await screen.findByRole('dialog', { name: 'Channels' })).toBeTruthy();
+		} finally {
+			media.mockRestore();
+		}
 	});
 
 	it('opens sidebar channels with live activity, and keeps the draft through a thread visit', async () => {
@@ -1538,7 +1569,7 @@ describe('channels', () => {
 		expect(await screen.findByRole('textbox', { name: "Tell #billing's coordinator what it needs" })).toBeTruthy();
 	});
 
-	it('keeps the channel draft across the view switcher and project resources, and starts a thread in the displayed channel', async () => {
+	it('keeps the channel draft across the view switcher and project view tabs, and starts a thread in the displayed channel', async () => {
 		localStorage.setItem('anton.project-channel.space_1', JSON.stringify({ version: 1, channel: 'ch_b' }));
 		localStorage.setItem('anton.project-panel.space_1', JSON.stringify({ open: true, view: 'board' }));
 		coordinatorConversation();
@@ -1547,14 +1578,14 @@ describe('channels', () => {
 		await userEvent.type(await screen.findByRole('textbox', { name }), 'Keep this draft');
 		await userEvent.click(screen.getByRole('button', { name: 'Workspace view: List' }));
 		await userEvent.click(await screen.findByRole('menuitemradio', { name: /Channels/ }));
-		await screen.findByRole('button', { name: 'Switch channel: billing' });
+		await screen.findByRole('heading', { level: 1, name: 'billing' });
 		expect(router.state.location.search).toMatchObject({ view: 'channels', channel: 'ch_b' });
-		await userEvent.click(screen.getByRole('button', { name: 'Project resources' }));
-		await userEvent.click(await screen.findByRole('menuitem', { name: 'Files' }));
-		await userEvent.click(await screen.findByRole('tab', { name: 'Channels' }));
+		await userEvent.click(screen.getByRole('tab', { name: 'Files' }));
+		expect(await screen.findByRole('tab', { name: 'Files', selected: true })).toBeTruthy();
+		await userEvent.click(screen.getByRole('tab', { name: 'Channels' }));
 		expect((await screen.findByRole('textbox', { name })).textContent).toBe('Keep this draft');
-		await userEvent.click(screen.getByRole('button', { name: 'Switch channel: billing' }));
-		await userEvent.click(await screen.findByRole('menuitem', { name: /roadmap/ }));
+		await act(() => router.navigate({ to: '/projects/$spaceId', params: { spaceId: 'space_1' }, search: { view: 'channels', channel: 'ch_r' } }));
+		await screen.findByRole('heading', { level: 1, name: 'roadmap' });
 		await userEvent.click(screen.getByRole('button', { name: 'Start a thread yourself' }));
 		expect(await screen.findByRole('button', { name: 'Channel: #roadmap' })).toBeTruthy();
 	});
