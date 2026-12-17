@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import type { FlueConversationMessage, UseFlueAgentResult } from '@flue/react';
+import type { AgentSendResult, FlueConversationMessage, UseFlueAgentResult } from '@flue/react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,13 +42,15 @@ const { Thread } = await import('@/components/thread/thread');
 const { setPendingPrompt } = await import('@/lib/pending-prompt');
 const { forgetOpeningPrompt, openingPrompt, rememberOpeningPrompt } = await import('@/lib/starting');
 
+const receipt: AgentSendResult = { streamUrl: 'stream', offset: '0', submissionId: 'sub', uid: 'uid' };
+
 function agent(messages: unknown[], patch: Partial<UseFlueAgentResult> = {}): UseFlueAgentResult {
 	return {
 		messages: messages as FlueConversationMessage[],
 		status: 'idle',
 		historyReady: true,
 		settlements: [],
-		sendMessage: vi.fn(async () => undefined),
+		sendMessage: vi.fn(async () => receipt),
 		...patch,
 	} as unknown as UseFlueAgentResult;
 }
@@ -76,7 +78,7 @@ describe('Thread opening preview', () => {
 			'<attachment name="plan-change.png" path="plan-change.png" kind="PNG image" size="1024" library="project">\nAn image.\n</attachment>',
 			'<attachment name="rules.md" path="rules.md" kind="Markdown" size="512" library="project">\n# Rules\n</attachment>',
 		].join('\n\n');
-		const sendMessage = vi.fn(async () => undefined);
+		const sendMessage = vi.fn(async () => receipt);
 		const view = show(
 			agent([], { status: 'streaming', historyReady: false, sendMessage }),
 			{ spaceId: 'space_1', working: true, threadState: 'working', brief: null, handingBrief: brief },
@@ -211,7 +213,7 @@ describe('Thread opening preview', () => {
 			display: 'visible',
 			parts: [{ type: 'text', text: assembled, state: 'done' }],
 		};
-		const sendMessage = vi.fn(async () => undefined);
+		const sendMessage = vi.fn(async () => receipt);
 		const view = show(agent([], { status: 'idle', historyReady: true, sendMessage }), { working: true, threadState: 'working' });
 		await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(assembled));
 		view.rerender(

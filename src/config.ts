@@ -52,6 +52,12 @@ export const config = {
 		apiKey: read('OPENROUTER_API_KEY'),
 		ttlMs: 60 * 60_000,
 	},
+	gemini: {
+		apiUrl: read('ANTON_GEMINI_API_URL', 'https://generativelanguage.googleapis.com/v1beta'),
+		/** Used while no key is pasted in Settings › Subscriptions. */
+		apiKey: read('GEMINI_API_KEY'),
+		ttlMs: 60 * 60_000,
+	},
 	vercel: {
 		apiUrl: read('ANTON_VERCEL_API_URL', 'https://ai-gateway.vercel.sh'),
 		apiKey: read('AI_GATEWAY_API_KEY'),

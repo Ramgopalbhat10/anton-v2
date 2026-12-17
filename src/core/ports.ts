@@ -369,7 +369,7 @@ export type ModelCatalog = {
 	endpoints?(model: string): Promise<ModelEndpoint[]>;
 };
 
-/** The account behind a pay-per-token gateway (OpenRouter, Vercel AI Gateway): a key pasted in Settings, else the server's. */
+/** The account behind a pay-per-token gateway (OpenRouter, Vercel AI Gateway, Gemini API): a key pasted in Settings, else the server's. */
 export type GatewayAccount = {
 	readonly id: string;
 	readonly name: string;

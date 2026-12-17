@@ -30,6 +30,7 @@ test('OpenRouter models keep their own port, and need its key', async () => {
 test('which gateways a background task may name', () => {
 	assert.ok(runsInBackground('openai/gpt-5.5'));
 	assert.ok(runsInBackground('claude-code/claude-sonnet-5.5'));
+	assert.ok(runsInBackground('google/gemini-4-neon'));
 	assert.ok(!runsInBackground('antigravity/gemini-3'));
 	assert.ok(isAgentProgram('cursor/composer-2'));
 	assert.ok(!isAgentProgram('vercel/openai/gpt-5.5'));

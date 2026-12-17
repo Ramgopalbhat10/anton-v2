@@ -7,12 +7,15 @@ import {
 	type Context,
 	createAssistantMessageEventStream,
 	createProvider,
+	getCurrentSystemPrompt,
+	getCurrentTools,
 	type Message,
 	type Model,
 	parseStreamingJson,
 	type Provider,
 	type SimpleStreamOptions,
 	type ToolCall,
+	type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import { noteCallContext } from '../core/call-context.ts';
 import { type AgentRuntime, type ModelInfo, REASONING_LEVELS, type RuntimeContent, type RuntimeConversation, type RuntimeEvent, type RuntimeTool, type RuntimeToolOutput } from '../core/ports.ts';
@@ -20,6 +23,13 @@ import { type AgentRuntime, type ModelInfo, REASONING_LEVELS, type RuntimeConten
 /** Flue's tool shape to the runtime's; schemas are deep-copied so a later mutation cannot leak in. */
 const runtimeTools = (tools: Context['tools']): RuntimeTool[] =>
 	(tools ?? []).map((tool) => ({ name: tool.name, description: tool.description, inputSchema: JSON.parse(JSON.stringify(tool.parameters)) }));
+
+type AnyContext = Context | TranscriptContext;
+
+const promptOf = (context: AnyContext): string => ('systemPrompt' in context ? (context.systemPrompt ?? '') : getCurrentSystemPrompt(context.messages));
+const toolsOf = (context: AnyContext): Context['tools'] => ('tools' in context ? context.tools : getCurrentTools(context.messages));
+/** pi 1.x carries the prompt and tool declarations as system messages; the runtimes get those separately. */
+const conversationMessages = (context: AnyContext): Message[] => context.messages.filter((message) => message.role !== 'system');
 
 /**
  * Flue calls the model once per step and runs the tools itself; the vendor's agent runs a whole loop. The bridge meets
@@ -101,10 +111,11 @@ export function fingerprint(message: Message): string {
 	const cached = fingerprints.get(message);
 	if (cached !== undefined) return cached;
 	const hash = (value: unknown) => createHash('sha1').update(JSON.stringify(value)).digest('base64url');
+	const blocks = typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : message.content;
 	const print =
 		message.role === 'user'
 			? `u:${hash(message.content)}`
-			: `a:${message.content
+			: `a:${blocks
 					.map((block) => (block.type === 'toolCall' ? `t:${block.id}` : block.type === 'text' ? `x:${hash(block.text)}` : ''))
 					.filter(Boolean)
 					.join(',')}`;
@@ -147,8 +158,9 @@ function renderLine(message: Message, short: boolean): string {
 			? `${head} ${text.length.toLocaleString('en-US')} characters, left out of this replay: call the tool again if you need it.`
 			: `${head}\n${text}`;
 	}
-	const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
-	const calls = message.content.flatMap((block) => {
+	const blocks = typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : message.content;
+	const text = blocks.flatMap((block) => (block.type === 'text' ? [block.text] : []));
+	const calls = blocks.flatMap((block) => {
 		if (block.type !== 'toolCall') return [];
 		const args = JSON.stringify(block.arguments);
 		return [`[called ${block.name} ${short && !KEPT_WHOLE.has(block.name) ? clip(args, ARGS_CHARS) : args}]`];
@@ -245,8 +257,8 @@ function charsOf(content: Message['content']): number {
  * By the runtime's rule of thumb (four characters a token). Cursor counts a whole run at its end, so its sum would read
  * as a context far past the window and the runtime would compact after every long reply.
  */
-export function estimatedUsage(context: Context, written: AssistantMessage['content']): { input: number; output: number } {
-	const sent = (context.systemPrompt ?? '').length + JSON.stringify(context.tools ?? []).length + context.messages.reduce((sum, message) => sum + charsOf(message.content), 0);
+export function estimatedUsage(context: AnyContext, written: AssistantMessage['content']): { input: number; output: number } {
+	const sent = promptOf(context).length + JSON.stringify(toolsOf(context) ?? []).length + conversationMessages(context).reduce((sum, message) => sum + charsOf(message.content), 0);
 	return { input: Math.ceil(sent / 4), output: Math.ceil(charsOf(written) / 4) };
 }
 
@@ -385,7 +397,7 @@ export function runtimeProvider(
 		sweeping.unref();
 	}
 
-	async function run(model: RuntimeModel, context: Context, options: SimpleStreamOptions | undefined, stream: AssistantMessageEventStream): Promise<void> {
+	async function run(model: RuntimeModel, context: TranscriptContext, options: SimpleStreamOptions | undefined, stream: AssistantMessageEventStream): Promise<void> {
 		const output: AssistantMessage = {
 			role: 'assistant',
 			content: [],
@@ -412,13 +424,15 @@ export function runtimeProvider(
 
 		const key = options?.sessionId ?? `once-${randomUUID()}`;
 		const mapped = options?.reasoning ? model.thinkingLevelMap?.[clampThinkingLevel(model, options.reasoning)] : undefined;
+		const tools = toolsOf(context);
 		const settings: Settings = {
 			model: model.id,
-			instructions: context.systemPrompt ?? '',
-			tools: JSON.stringify((context.tools ?? []).map((tool) => [tool.name, tool.description, tool.parameters])),
+			instructions: promptOf(context),
+			tools: JSON.stringify((tools ?? []).map((tool) => [tool.name, tool.description, tool.parameters])),
 			effort: mapped && mapped !== 'off' ? mapped : 'off',
 		};
-		const prints = context.messages.map(fingerprint);
+		const conversation = conversationMessages(context);
+		const prints = conversation.map(fingerprint);
 		let bridged = open.get(key);
 		let fits =
 			bridged &&
@@ -433,11 +447,11 @@ export function runtimeProvider(
 		// model, instructions and effort still do.
 		if (fits && bridged!.settings.tools !== settings.tools) {
 			if (typeof bridged!.conversation.setTools === 'function') {
-				bridged!.conversation.setTools(runtimeTools(context.tools));
+				bridged!.conversation.setTools(runtimeTools(tools));
 				bridged!.settings.tools = settings.tools;
 			} else fits = false;
 		}
-		const next = fits ? continuation(context.messages.slice(bridged!.seen.length), bridged!.awaiting) : null;
+		const next = fits ? continuation(conversation.slice(bridged!.seen.length), bridged!.awaiting) : null;
 		if (bridged && next) {
 			for (const result of next.results) bridged.deliver(result.toolCallId, { content: asContent(result.content), isError: result.isError });
 			if (next.user.length) bridged.conversation.send(next.user);
@@ -460,10 +474,10 @@ export function runtimeProvider(
 			if (bridged && !bridged.busy) bridged.close();
 			open.delete(key);
 			makeRoom(open, maxOpen);
-			bridged = new Bridged(agent, settings, context.tools);
+			bridged = new Bridged(agent, settings, tools);
 			open.set(key, bridged);
 			bridged.conversation.send(
-				transcript(context.messages, REPLAY_CHARS, (replay) =>
+				transcript(conversation, REPLAY_CHARS, (replay) =>
 					console.error(
 						`[flue:${plan.gateway}] replay to a new session cut to ${replay.sent} of ${replay.full} characters (${replay.omitted} oldest messages left out)`,
 					),
@@ -609,7 +623,7 @@ export function runtimeProvider(
 		}
 	}
 
-	const streamSimple = (model: Model<never>, context: Context, options?: SimpleStreamOptions) => {
+	const streamSimple = (model: Model<never>, context: TranscriptContext, options?: SimpleStreamOptions) => {
 		const stream = createAssistantMessageEventStream();
 		void run(model as unknown as RuntimeModel, context, options, stream);
 		return stream;

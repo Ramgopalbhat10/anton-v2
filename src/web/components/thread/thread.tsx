@@ -418,18 +418,18 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 
 	const { pending, onPending, rises } = useSends();
 	// A task this page just made has no history to wait for: its first message goes at once, as its history loads.
-	const sentEarly = useRef<Promise<void> | null>(null);
+	const sentEarly = useRef<Promise<unknown> | null>(null);
 	useEffect(() => {
 		if (!agent.historyReady && openingPrompt(sessionId) === undefined) return;
 		const pending = takePendingPrompt(sessionId);
 		if (!pending) return;
-		const sent = pending.images.length ? agent.sendMessage(pending.prompt, { images: deliveredImages(pending.images) }) : agent.sendMessage(pending.prompt);
+		const sent = pending.images.length ? send(pending.prompt, { images: deliveredImages(pending.images) }) : send(pending.prompt);
 		if (!agent.historyReady) sentEarly.current = sent;
 		// It was taken from storage to send it; one the agent does not take goes back to the composer, as a failed send from it would.
 		void sent.catch((error: unknown) => {
 			addToComposer(sessionId, { kind: 'returned', text: pending.prompt, images: pending.images, notice: `Not sent: ${error instanceof Error ? error.message : String(error)}` });
 		});
-	}, [agent.historyReady, agent.sendMessage, sessionId]);
+	}, [agent.historyReady, send, sessionId]);
 	// Its history may have been read before the message made the conversation, which then reads as absent and
 	// is not followed; once both are in, it is read again.
 	const refresh = agent.refresh;
@@ -441,11 +441,11 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 	}, [agent.historyReady, refresh]);
 
 	const onSend = useCallback(
-		(text: string, images: ImageAttachment[]) => {
+		async (text: string, images: ImageAttachment[]) => {
 			follow();
-			return agent.sendMessage(text, { images: deliveredImages(images) });
+			await send(text, { images: deliveredImages(images) });
 		},
-		[agent.sendMessage, follow],
+		[send, follow],
 	);
 	const showPending = useCallback(
 		(change: PendingChange) => {
@@ -578,9 +578,9 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 				{planned ? (
 					<ApproveBar
 						sessionId={sessionId}
-						send={(text) => {
+						send={async (text) => {
 							follow();
-							return agent.sendMessage(text);
+							await send(text);
 						}}
 					/>
 				) : null}

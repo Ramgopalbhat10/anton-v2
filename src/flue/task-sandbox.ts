@@ -1,4 +1,4 @@
-import { Type } from '@earendil-works/pi-ai';
+import { Type } from 'typebox';
 import { type Sandbox, type SandboxDriver, type SandboxToolFactory, sandboxFromDriver } from '@flue/runtime';
 import { MAX_READ_LINES, numberedLines, READ_LINES } from '../services/sandbox/repo-snapshot.ts';
 import type { ToolProfile } from '../core/tool-profile.ts';

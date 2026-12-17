@@ -54,19 +54,19 @@ const usage = {
 
 test('OpenCode Go lists the plan’s models, filled in from pi where it knows them, and leaves out Gemini', async () => {
 	const seen = stubFetch({
-		[`${GO}/models`]: () => Response.json({ object: 'list', data: [{ id: 'glm-5.1' }, { id: 'gemini-3-pro' }, { id: 'glm-9-flash' }, { id: 'glm-5.1' }] }),
+		[`${GO}/models`]: () => Response.json({ object: 'list', data: [{ id: 'glm-5.3' }, { id: 'gemini-3-pro' }, { id: 'mystery-flash' }, { id: 'glm-5.3' }] }),
 	});
 	const models = await openCodeGoPlan().listModels('sk-go');
 	assert.deepEqual(
 		models.map((model) => model.id),
-		['opencode-go/glm-5.1', 'opencode-go/glm-9-flash'],
+		['opencode-go/glm-5.3', 'opencode-go/mystery-flash'],
 	);
 	const known = models[0];
 	assert.ok(known.contextLength > 0);
 	assert.ok(known.listPrice, 'pi’s prices are what the caps count at');
 	const unknown = models[1];
-	assert.equal(unknown.name, 'GLM-9 Flash');
-	assert.equal(unknown.vendor, 'Z.ai');
+	assert.equal(unknown.name, 'Mystery Flash');
+	assert.equal(unknown.vendor, 'OpenCode');
 	assert.deepEqual(unknown.reasoning, [], 'a model pi does not know gets no effort it might refuse');
 	assert.equal(unknown.listPrice, null);
 	assert.equal(seen[0].headers.get('authorization'), 'Bearer sk-go');

@@ -209,6 +209,27 @@ describe('Subscriptions', () => {
 		await waitFor(() => expect(id.value).toBe(''));
 	});
 
+	it('puts the Gemini API key controls inside the Antigravity tab instead of a standalone tab', async () => {
+		const antigravity = plan({ id: 'antigravity', name: 'Antigravity', kind: 'runtime', gateway: 'antigravity', signIn: 'Sign in with Google' });
+		const gemini = plan({
+			id: 'gemini',
+			name: 'Gemini API',
+			kind: 'gateway',
+			gateway: 'google',
+			keyPage: 'https://aistudio.google.com/app/apikey',
+			keySource: null,
+			envVar: 'GEMINI_API_KEY',
+			windows: null,
+		});
+		api.subscriptions.mockResolvedValue({ subscriptions: [antigravity, gemini] });
+		page();
+		expect(await screen.findByRole('button', { name: 'Sign in with Antigravity' })).toBeTruthy();
+		expect(within(screen.getByRole('tablist', { name: 'Plans' })).queryByRole('tab', { name: 'Gemini API' })).toBeNull();
+		expect(await screen.findByText('Connect Gemini API')).toBeTruthy();
+		expect(screen.getByText(/alongside your Antigravity subscription/)).toBeTruthy();
+		expect(screen.getByLabelText('Gemini API key')).toBeTruthy();
+	});
+
 	it('keeps a refused code’s message after the sign-in ends', async () => {
 		const claudePending = { url: 'https://claude.com/cai/oauth/authorize?code=true', redirectUri: '', listening: false, startedAt: new Date().toISOString() };
 		api.subscriptions.mockResolvedValue({ subscriptions: [{ ...claude, login: claudePending }] });

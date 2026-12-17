@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Type } from '@earendil-works/pi-ai';
+import { Type } from 'typebox';
 import type { Sandbox } from '@flue/runtime';
 import { quote } from '../core/shell.ts';
 import type { Tool } from './sandbox-tools.ts';

@@ -1,4 +1,4 @@
-import { Type } from '@earendil-works/pi-ai';
+import { Type } from 'typebox';
 import { createGlobTool, createGrepTool, createReadTool, createWriteTool, type Sandbox, type SandboxToolFactory } from '@flue/runtime';
 import { changeLine, PatchError, parsePatch, type PatchState, plainPunctuation, planPatch } from '../core/apply-patch.ts';
 import { LINE_MARK, type ToolProfile } from '../core/tool-profile.ts';

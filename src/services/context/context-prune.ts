@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Context, Message, Model, Api } from '@earendil-works/pi-ai';
+import { getCurrentSystemPrompt, getCurrentTools, type Context, type Message, type Model, type Api, type TranscriptContext } from '@earendil-works/pi-ai';
 import { isIncognitoId } from '../../core/incognito.ts';
 import { logProblem } from '../../core/log.ts';
 import { ANTHROPIC_LONG_CACHE_MS, CACHE_LIFETIMES, type CacheRetentionMode, DEFAULT_CACHE_MS } from '../../core/prompt-cache.ts';
@@ -152,7 +152,11 @@ function pickedUpStale(messages: Message[], now: number): boolean {
 	return last > 0 && now - last >= STALE_MS;
 }
 
-export type Pruned = { context: Context; cleared: number; tokens: number; call: number; cacheRetention?: 'long' };
+type AnyContext = Context | TranscriptContext;
+export type Pruned<T extends AnyContext = Context> = { context: T; cleared: number; tokens: number; call: number; cacheRetention?: 'long' };
+
+const promptOf = (context: AnyContext): string => ('systemPrompt' in context ? (context.systemPrompt ?? '') : getCurrentSystemPrompt(context.messages));
+const toolsOf = (context: AnyContext) => ('tools' in context ? (context.tools ?? []) : getCurrentTools(context.messages));
 
 const toolLengths = new WeakMap<readonly unknown[], number>();
 function toolsChars(tools: readonly unknown[] | undefined): number {
@@ -195,7 +199,7 @@ function scheduleWrite(key: string, state: State): void {
 }
 
 /** `key` is the runtime's session id for the conversation. */
-export function pruneContext(key: string, context: Context, point: number, now = Date.now(), model: PruneModel = {}): Pruned {
+export function pruneContext<T extends AnyContext>(key: string, context: T, point: number, now = Date.now(), model: PruneModel = {}): Pruned<T> {
 	const state = conversations.get(key) ?? { cleared: new Set<string>(), lastAt: null, calls: 0, sent: null, longCache: false };
 	state.calls += 1;
 	conversations.delete(key);
@@ -223,7 +227,8 @@ export function pruneContext(key: string, context: Context, point: number, now =
 	const cold = priorAt === null || now - priorAt >= cacheMs;
 	state.lastAt = now;
 
-	const canRead = Boolean(context.tools?.some((tool) => tool.name === MORE_TOOL));
+	const tools = toolsOf(context);
+	const canRead = Boolean(tools.some((tool) => tool.name === MORE_TOOL));
 	/** Only what it would send: nothing is kept to read back until it is cleared. */
 	const stubOf = (message: Message & { role: 'toolResult' }): Message => ({
 		...message,
@@ -241,9 +246,9 @@ export function pruneContext(key: string, context: Context, point: number, now =
 		return made;
 	};
 
-	const fixed = tokensOf((context.systemPrompt ?? '').length + toolsChars(context.tools));
+	const fixed = tokensOf(promptOf(context).length + toolsChars(tools));
 	const sizes = context.messages.map((message) =>
-		message.role === 'toolResult' && state.cleared.has(message.toolCallId) ? messageTokens(stubFor(message)) : messageTokens(message),
+		message.role === 'system' ? 0 : message.role === 'toolResult' && state.cleared.has(message.toolCallId) ? messageTokens(stubFor(message)) : messageTokens(message),
 	);
 	const sum = (from: number) => sizes.slice(from).reduce((total, size) => total + size, 0);
 	// What the provider counted of the previous call, where this one starts as it did, and the messages since estimated.
@@ -312,7 +317,7 @@ export function pruneContext(key: string, context: Context, point: number, now =
 			}
 			return message;
 		});
-		outContext = { ...context, messages };
+		outContext = { ...context, messages } as T;
 		cleared = stubs.size;
 	}
 	// Cold gaps past 5 minutes trigger promotion AFTER any cold-cache pruning has already shrunk the prefix.
@@ -338,7 +343,7 @@ const STATE_GONE = `${STATE_OPEN}\nAn earlier state of the project, left out: th
 const isState = (message: Message) => message.role === 'user' && (typeof message.content === 'string' ? message.content : ((message.content as Part[]).find((part) => part.type === 'text')?.text ?? '')).startsWith(STATE_OPEN);
 
 /** A coordinator is told the project's state after each change, and one project's conversation held 91 of them, 89K of its 161K tokens. Only the latest is kept whole. */
-export function latestStateOnly(context: Context): Context {
+export function latestStateOnly<T extends AnyContext>(context: T): T {
 	let latest = -1;
 	let earlier = false;
 	for (let index = context.messages.length - 1; index >= 0; index--) {
@@ -351,7 +356,7 @@ export function latestStateOnly(context: Context): Context {
 	}
 	if (!earlier) return context;
 	const messages = context.messages.map((message, index) => (index < latest && isState(message) ? ({ ...message, content: [{ type: 'text', text: STATE_GONE }] } as Message) : message));
-	return { ...context, messages };
+	return { ...context, messages } as T;
 }
 
 /** A count for any but its latest call, or of nothing (a call that failed), is not kept. */

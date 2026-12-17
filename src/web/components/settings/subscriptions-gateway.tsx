@@ -112,6 +112,14 @@ const GATEWAY_COPY: Record<string, { howTo: string; placeholder: string; billed:
 		uses: "Anton lists the gateway's models in the picker and the agents call them with your key; the decision model, titles and the computer's eyes stay on OpenRouter.",
 		pricedAs: "Vercel's price",
 	},
+	google: {
+		howTo: 'Make a key in Google AI Studio and paste it here.',
+		placeholder: 'AIza…',
+		billed: 'Billed per token to your Gemini API credits.',
+		pitch: 'Direct Gemini models through your API key, alongside your Antigravity subscription.',
+		uses: 'Anton lists the direct Gemini models your key may use. Agents and background calls run in Anton with your key, not in the Antigravity ACP agent.',
+		pricedAs: 'the Gemini API price',
+	},
 };
 
 export function GatewayPlan({ subscription }: { subscription: Subscription }) {
@@ -172,7 +180,7 @@ export function GatewayPlan({ subscription }: { subscription: Subscription }) {
 							{ label: 'Connected', value: pasted && subscription.connectedAt ? day(subscription.connectedAt) : fromServer ? 'From the server' : '—' },
 							pickerModelsStat(subscription),
 							{ label: 'This month', value: `${tokens(subscription.monthTokens)} tokens`, tone: 'accent' },
-							{ label: 'Counted as', value: subscription.gateway === 'vercel' ? 'Vercel prices' : 'OpenRouter prices' },
+							{ label: 'Counted as', value: subscription.gateway === 'vercel' ? 'Vercel prices' : subscription.gateway === 'google' ? 'Gemini API prices' : 'OpenRouter prices' },
 						]}
 					/>
 					{subscription.windows?.length ? <Windows windows={subscription.windows} label="Limits and credits" /> : null}

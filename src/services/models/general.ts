@@ -138,7 +138,7 @@ export async function setGeneralSettings(next: GeneralSettings): Promise<General
 		if (!model) continue;
 		const info = await findModel(model);
 		if (!info) throw new InvalidInputError(`Unknown model: ${model}`);
-		if (ON_PORTS.includes(task) && !runsInBackground(model)) throw new InvalidInputError(`${model} cannot run ${task}: it needs a model on OpenRouter, Vercel, a ChatGPT, OpenCode Go, Claude or Cursor plan`);
+		if (ON_PORTS.includes(task) && !runsInBackground(model)) throw new InvalidInputError(`${model} cannot run ${task}: it needs a model on OpenRouter, Vercel, Gemini, a ChatGPT, OpenCode Go, Claude or Cursor plan`);
 		if (task === 'vision' && !info.vision) throw new InvalidInputError(`${model} does not read images`);
 		if (task === 'vision' && isAgentProgram(model)) throw new InvalidInputError(`${model} runs in its vendor's agent program, which Anton cannot hand a screenshot`);
 	}

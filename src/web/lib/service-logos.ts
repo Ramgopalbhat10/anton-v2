@@ -3,6 +3,7 @@ import claudecode from '@lobehub/icons-static-svg/icons/claudecode.svg?raw';
 import cursor from '@lobehub/icons-static-svg/icons/cursor.svg?raw';
 import devin from '@lobehub/icons-static-svg/icons/devin.svg?raw';
 import github from '@lobehub/icons-static-svg/icons/github.svg?raw';
+import google from '@lobehub/icons-static-svg/icons/google-color.svg?raw';
 import openai from '@lobehub/icons-static-svg/icons/openai.svg?raw';
 import opencode from '@lobehub/icons-static-svg/icons/opencode.svg?raw';
 import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg?raw';
@@ -13,6 +14,7 @@ const simple = (path: string) => `<svg viewBox="0 0 24 24" width="1em" height="1
 export const SERVICE_LOGOS: Record<string, string> = {
 	openrouter,
 	vercel,
+	google,
 	github,
 	openai,
 	'claude-code': claudecode,
