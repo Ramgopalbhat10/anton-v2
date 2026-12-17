@@ -313,7 +313,7 @@ test('a thread reopened after its pull request merged stays open when its reply 
 	assert.equal((await sessions.getSession(thread.id)).threadState, 'waiting');
 });
 
-test('review pushes and approvals stay quiet and the final PR report includes earlier fixes', async () => {
+test('approval rolls up review pushes while the PR is open and the merge retains earlier fixes', async () => {
 	const space = await spaces.createSpace({ name: 'Review rounds', repoIds: [api.id] });
 	const thread = await spaces.startThread(space.id, { title: 'Rate limits', brief: 'Add rate limits' });
 	await reports.flushReports();
@@ -325,7 +325,7 @@ test('review pushes and approvals stay quiet and the final PR report includes ea
 	const reviewing = (submissionId: string) => recordAgentEvent({ type: 'submission_running', instanceId: thread.id, submissionId });
 	const reviewed = (submissionId: string) => recordAgentEvent({ type: 'submission_settled', instanceId: thread.id, submissionId });
 
-	await reports.threadFinished(thread.id, 'Opened the pull request.');
+	await reports.threadFinished(thread.id, 'Opened the pull request. Added rate limits.');
 	reviewing('review-1');
 	await reports.flushReports();
 	assert.equal(mine().length, sentBefore + 1);
@@ -344,18 +344,57 @@ test('review pushes and approvals stay quiet and the final PR report includes ea
 
 	await updateSession(thread.id, { pushedSha: 'sha-3' });
 	await reports.threadFinished(thread.id, 'Fixed a retry bug.');
-	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'open', approved: true, checks: 'passed', runs: [] });
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'open', approved: true, checks: null, runs: [] });
 	await reports.flushReports();
-	assert.equal(mine().length, sentBefore + 1);
+	assert.equal(mine().length, sentBefore + 2);
+	const refresh = mine().at(-1)!.text;
+	assert.match(refresh, /state="landing" pr="#9 open" refresh="true"/);
+	assert.match(refresh, /Added rate limits/);
+	assert.match(refresh, /Addressed the 3 review comments/);
+	assert.match(refresh, /Fixed a retry bug/);
+	await reports.threadChanged(thread.id);
+	await reports.flushReports();
+	assert.equal(mine().length, sentBefore + 2);
 
 	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'merged', checks: null, runs: [] });
 	await reports.flushReports();
-	assert.equal(mine().length, sentBefore + 2);
+	assert.equal(mine().length, sentBefore + 3);
 	const summary = mine().at(-1)!.text;
 	assert.match(summary, /state="resolved" pr="#9 merged"/);
 	assert.match(summary, /Addressed the 3 review comments\./);
 	assert.match(summary, /Fixed a retry bug\./);
 	assert.equal(summary.match(/<thread /g)?.length, 1);
+});
+
+test('an open PR refreshes once after the last push settles, even without checks', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+	const space = await spaces.createSpace({ name: 'Open summary', repoIds: [api.id] });
+	const thread = await spaces.startThread(space.id, { title: 'Picker', brief: 'Add a picker' });
+	const prUrl = 'https://github.com/acme/api/pull/24';
+	await updateSession(thread.id, { prUrl, pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: null, runs: [] }) });
+	const mine = () => toCoordinator.filter((sent) => sent.id === space.id);
+	const push = async (pushedSha: string, text: string) => {
+		await updateSession(thread.id, { pushedSha });
+		await reports.threadFinished(thread.id, text);
+		await reports.flushReports();
+	};
+	await push('a', 'Added the new picker.');
+	await push('b', 'Fixed scrolling.');
+	t.mock.timers.tick(90_000);
+	await push('c', 'Fixed focus.');
+	t.mock.timers.tick(60_000);
+	await reports.flushReports();
+	assert.equal(mine().length, 1);
+	t.mock.timers.tick(60_000);
+	await reports.flushReports();
+	assert.equal(mine().length, 2);
+	assert.match(mine()[1].text, /state="review" pr="#24 open" refresh="true"/);
+	for (const part of ['Added the new picker.', 'Fixed scrolling.', 'Fixed focus.']) assert.ok(mine()[1].text.includes(part));
+	await push('d', 'Fixed keyboard navigation.');
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'open', checks: 'passed', runs: [] });
+	await reports.flushReports();
+	assert.equal(mine().length, 3);
+	assert.match(mine()[2].text, /checks passed" refresh="true">Fixed keyboard navigation/);
 });
 
 test('a PR and a quick fix in one batch keep the main change, without carrying notes into another PR', async () => {

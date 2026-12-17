@@ -459,6 +459,22 @@ describe('threads', () => {
 		expect(within(waiting).getByRole('button', { name: 'Pick a name' })).toBeTruthy();
 	});
 
+	it.each([null, { id: 'ch_web', name: 'Web', archived: false }])('replaces the open PR summary after review without waiting for a merge (channel: %j)', async (channel) => {
+		const messages = ['The picker is ready.', 'Fixed scrolling in the picker.', 'PR #12 adds the [picker](#thread-pr) with scrolling and focus fixes.'].flatMap((text, index) => {
+			const submissionId = `s-${index}`;
+			return [
+				{ id: `r-${index}`, role: 'user', display: 'visible', submissionId, parts: [{ type: 'text', text: `<thread-reports><thread id="pr" title="Picker" state="review" pr="#12 open"${index ? ' refresh="true"' : ''}/></thread-reports>` }] },
+				{ id: `a-${index}`, role: 'assistant', display: 'visible', submissionId, parts: [{ type: 'text', text }] },
+			];
+		});
+		const settlements = messages.filter((m) => m.role === 'user').map(({ submissionId }) => ({ submissionId, outcome: 'completed' }));
+		const agent = { messages, status: 'idle', historyReady: true, settlements, sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => <ProjectFeed space={space} channel={channel} agent={agent as never} threads={threads} onStartingChange={() => {}} />);
+		const chip = await screen.findByRole('button', { name: 'picker' });
+		expect(chip.closest('p')?.textContent).toBe('PR #12 adds the picker with scrolling and focus fixes.');
+		expect(screen.queryByText(/The picker is ready|Fixed scrolling/)).toBeNull();
+	});
+
 	it.each([null, { id: 'ch_web', name: 'Web', archived: false }])('shows the final PR summary with a mid-sentence chip instead of review chatter (channel: %j)', async (channel) => {
 		const update = (id: string, state: string, text: string, pr = 12) => [
 			{ id, role: 'user', display: 'visible', submissionId: id, parts: [{ type: 'text', text: `<thread-reports><thread id="pr" title="Add the endpoint" state="${state}" pr="#${pr} ${state === 'resolved' ? 'merged' : 'open'}"/></thread-reports>` }] },

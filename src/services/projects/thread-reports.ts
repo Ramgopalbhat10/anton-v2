@@ -47,20 +47,28 @@ const prNumber = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
 const clip = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1).trimEnd()}…` : text).trim();
 
 // The latest reply survives a restart. Keep a few earlier fixes for the wrap-up, bounded even for PRs that never close.
-const reviewNotes = new Map<string, { url: string; notes: string[] }>();
+const REVIEW_QUIET_MS = 2 * 60_000;
+type ReviewNotes = { url: string; notes: string[]; head: string | null; refreshAt: number | null };
+const reviewNotes = new Map<string, ReviewNotes>();
 
 function rememberReview(thread: Session) {
 	if (!thread.prUrl || !thread.lastReply) return;
 	const prior = reviewNotes.get(thread.id);
-	const notes = prior?.url === thread.prUrl ? prior.notes : [];
+	const review: ReviewNotes = prior?.url === thread.prUrl ? prior : { url: thread.prUrl, notes: [], head: null, refreshAt: null };
+	if (thread.pushedSha && thread.pushedSha !== review.head) {
+		review.head = thread.pushedSha;
+		review.refreshAt = Date.now() + REVIEW_QUIET_MS;
+	}
+	const { notes } = review;
 	const note = clip(thread.lastReply, 300);
-	if (!note || notes.includes(note)) return;
-	// Retain the original change alongside the most recent follow-ups.
-	if (notes.length === 4) notes.splice(1, 1);
-	notes.push(note);
+	if (note && !notes.includes(note)) {
+		// Retain the original change alongside the most recent follow-ups.
+		if (notes.length === 4) notes.splice(1, 1);
+		notes.push(note);
+	}
 	reviewNotes.delete(thread.id);
 	if (reviewNotes.size >= 256) reviewNotes.delete(reviewNotes.keys().next().value!);
-	reviewNotes.set(thread.id, { url: thread.prUrl, notes });
+	reviewNotes.set(thread.id, review);
 }
 
 function earlierWork(thread: Session, state: ThreadState): string[] {
@@ -70,7 +78,7 @@ function earlierWork(thread: Session, state: ThreadState): string[] {
 	return prior?.url === thread.prUrl ? prior.notes.filter((note) => note !== clip(thread.lastReply ?? '', 300)) : [];
 }
 
-export function reportLine(thread: Session, state: ThreadState, started?: Starter, earlier: string[] = []): string {
+export function reportLine(thread: Session, state: ThreadState, started?: Starter, earlier: string[] = [], refresh = false): string {
 	const pr = thread.prUrl && thread.pullRequest ? ` pr="#${prNumber(thread.prUrl) ?? '?'} ${thread.pullRequest.state}${thread.pullRequest.checks ? `, checks ${thread.pullRequest.checks}` : ''}"` : '';
 	const asks = state === 'waiting' && thread.asking ? ` asks="${attr(thread.asking)}"` : '';
 	const said = (thread.lastReply ?? '').slice(0, 600).trim();
@@ -78,7 +86,7 @@ export function reportLine(thread: Session, state: ThreadState, started?: Starte
 	const why = started?.by === 'routine' ? `Started by the routine that runs ${started.routine}.` : started?.by === 'you' ? clip(splitAttachments(started.brief).text, 600) : '';
 	const text = (failed || said || why) + (earlier.length ? `\nEarlier work on this PR: ${earlier.join(' ')}` : '');
 	const by = started ? ` started="${started.by}"` : '';
-	const open = `  <thread id="${thread.id.slice(0, 8)}" title="${attr(thread.title)}" state="${state}"${by}${pr}${asks}`;
+	const open = `  <thread id="${thread.id.slice(0, 8)}" title="${attr(thread.title)}" state="${state}"${by}${pr}${asks}${refresh ? ' refresh="true"' : ''}`;
 	return text ? `${open}>${body(text)}</thread>` : `${open}/>`;
 }
 
@@ -112,11 +120,21 @@ async function flush(spaceId: string): Promise<void> {
 			if (record.reportedState?.startsWith('waiting:')) await updateSession(id, { reportedState: null });
 			continue;
 		}
-		if (key === record.reportedState) continue;
-		await updateSession(id, { reportedState: key });
+		const review = state === 'review' || state === 'landing' ? reviewNotes.get(id) : undefined;
+		const refresh = key === record.reportedState;
+		if (refresh) {
+			if (!review?.refreshAt || review.url !== thread.prUrl || thread.pullRequest?.state !== 'open') continue;
+			// Coalesce pushes until checks pass or approval arrives. PRs without CI also get a wrap-up after a quiet interval.
+			const remaining = review.refreshAt - Date.now();
+			if (remaining > 0 && state !== 'landing' && thread.pullRequest.checks !== 'passed') {
+				await threadChanged(id, remaining);
+				continue;
+			}
+		} else await updateSession(id, { reportedState: key });
+		if (review) review.refreshAt = null;
 		// Older records kept just the state, without the PR identity.
 		if ((state === 'review' || state === 'landing') && (record.reportedState === 'review' || record.reportedState === 'landing')) continue;
-		lines.push({ id, line: reportLine(thread, state, undefined, earlierWork(thread, state)) });
+		lines.push({ id, line: reportLine(thread, state, undefined, earlierWork(thread, state), refresh) });
 	}
 	if (lines.length === 0) return;
 	const view = await readSpaceChannels(spaceId);

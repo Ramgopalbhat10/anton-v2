@@ -213,15 +213,15 @@ function answeredReports(messages: FlueConversationMessage[], settlements: UseFl
 	return { carried, folded, superseded: supersededReports(messages, answeredBy, carried) };
 }
 
-/** A finished PR's summary replaces standalone review chatter, never a user exchange, joined turn, action or deliverable. */
+/** A refreshed or final PR summary replaces standalone review chatter, never a user exchange, joined turn, action or deliverable. */
 function supersededReports(messages: FlueConversationMessage[], answeredBy: Map<string, string>, carried: Map<string, Report[]>) {
 	const joined = new Set<string>();
 	for (const [id, host] of answeredBy) if (id !== host) joined.add(host);
-	const finished = new Set<string>();
+	const summarized = new Set<string>();
 	const hidden = new Set<string>();
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i];
-		if (message.role === 'user' && !changedReports(message)) finished.clear();
+		if (message.role === 'user' && !changedReports(message)) summarized.clear();
 		const reports = carried.get(message.id);
 		if (reports?.length !== 1 || !message.submissionId || !answeredBy.has(message.submissionId) || joined.has(message.submissionId)) continue;
 		const [report] = reports;
@@ -229,8 +229,9 @@ function supersededReports(messages: FlueConversationMessage[], answeredBy: Map<
 		const text = textOf(message);
 		if (!text.trim()) continue;
 		const key = report.id + report.pr;
-		if (report.state === 'resolved') finished.add(key);
-		if (!finished.has(key) || (report.state !== 'review' && report.state !== 'landing')) continue;
+		const replaced = summarized.has(key);
+		if (report.refresh || report.state === 'resolved') summarized.add(key);
+		if (!replaced || (report.state !== 'review' && report.state !== 'landing')) continue;
 		if (/[?？؟]/.test(text) || message.parts.some((part) => part.type === 'dynamic-tool')) continue;
 		if (linkTargets(text).some((url) => !/^#thread-[\w-]+$/.test(url))) continue;
 		hidden.add(message.id);
