@@ -6,7 +6,8 @@ import { after, beforeEach, describe, test } from 'node:test';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-notifications-'));
 process.env.ANTON_DATA_DIR = dir;
-after(() => rmSync(dir, { recursive: true, force: true }));
+// A background write into the data folder can land mid-removal (ENOTEMPTY); retry instead of failing the file.
+after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 const { upsertProject } = await import('../src/db/projects.ts');
 const { getSessionRecord, insertSession, updateSession } = await import('../src/db/sessions.ts');

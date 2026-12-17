@@ -1,18 +1,22 @@
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Dialog } from 'radix-ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { runsInBackground } from '../../../core/background-gateways';
-import { DIGEST_MODES, DIGEST_SECTIONS, type DigestMode, type DigestSettings, type DigestView, type ProjectDigest } from '../../../core/project-digest';
+import { DIGEST_MODES, DIGEST_SECTIONS, type DigestItem, type DigestMode, type DigestSettings, type DigestView, type ProjectDigest } from '../../../core/project-digest';
 import { localTimeZone } from '../../../core/schedule';
 import { ModelPicker } from '@/components/composer/model-picker';
+import { InlineLinks, InlineMarkdown } from '@/components/content/markdown';
 import { Btn, FloatingLayerContainer, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { PrStatus, prTone } from '@/components/marks/pr-status';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import type { Channel, Space } from '@/lib/api/spaces';
 import type { Session } from '@/lib/api/sessions';
-import { CalendarClock, Check, ChevronDown, CircleAlert, CircleCheck, Clock, GitPullRequest, Hash, RotateCcw, Waypoints, X } from '@/lib/icons';
+import { ArrowUpRight, CalendarClock, Check, CheckSquare, ChevronDown, Circle, CircleAlert, CircleCheck, CircleDot, CircleX, Clock, GitMerge, GitPullRequest, Hash, type IconComponent, ListChecks, MessageCircleQuestion, MessageCircleReply, RotateCcw, Waypoints, X } from '@/lib/icons';
 import { useModelName } from '@/lib/models';
 import { cn } from '@/lib/utils';
+import { readMarkdown } from './project-feed';
 import { useThreadOrigin } from './workspace-views';
 
 const labels: Record<DigestMode, string> = { off: 'Off', lands: 'When work lands', hours: 'Every 2 hours', daily: 'Daily at 9:00' };
@@ -136,12 +140,133 @@ export function DigestButton({ space, channels, view }: { space: Space; channels
 	);
 }
 
-const icons = { 'Needs you': CircleAlert, 'Ready for review': GitPullRequest, Landed: CircleCheck, Waiting: Clock, Progress: Waypoints };
+const statuses = new Map<string, [IconComponent, string?]>([
+	['Checks passed', [CircleCheck, prTone('passed')]],
+	['Checks failed', [CircleX, prTone('failing')]],
+	['Merge conflict', [CircleAlert, prTone('conflicts')]],
+	['Review requested', [GitPullRequest]],
+	['Merged', [GitMerge, prTone('merged')]],
+	['Resolved', [CircleCheck, 'var(--ok)']],
+	['Approve the plan', [ListChecks, 'var(--warn)']],
+	['Waiting for a reply', [MessageCircleQuestion, 'var(--warn)']],
+	['Queued', [Clock]],
+	['Working', [Waypoints, 'var(--accent-text)']],
+	['Landing', [GitMerge]],
+	['Replied', [MessageCircleReply]],
+	['To-do completed', [CheckSquare, 'var(--ok)']],
+	['To do', [Circle]],
+	['In progress', [CircleDot, 'var(--accent-text)']],
+]);
 
-function DigestCard({ post, spaceId, channels, threads }: { post: ProjectDigest; spaceId: string; channels: Channel[]; threads: Session[] }) {
-	const name = useModelName();
-	const projectOrigin = useThreadOrigin();
+function DigestStatus({ label, status: [icon, color] }: { label: string; status: [IconComponent, string?] }) {
+	const [open, setOpen] = useState(false);
+	const wasOpen = useRef(false);
 	return (
+		<Tooltip open={open} onOpenChange={setOpen}>
+			<TooltipTrigger asChild>
+				<button type="button" aria-label={label} className="inline-flex size-5 shrink-0 items-center justify-center rounded-mark text-(--text-3) focus-visible:shadow-(--focus)"
+					onPointerDown={() => { wasOpen.current = open; }} onKeyDown={() => { wasOpen.current = open; }}
+					onClick={(event) => { event.preventDefault(); setOpen(!wasOpen.current); }}>
+					<Icon icon={icon} size={14} style={{ color }} />
+				</button>
+			</TooltipTrigger>
+			<TooltipContent align="start">{label}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function ChannelChip({ spaceId, channel }: { spaceId: string; channel: Channel }) {
+	return (
+		<Link to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels', channel: channel.id }}
+			className="inline-block max-w-full truncate rounded-control bg-(--bg-hover) px-1.5 align-middle text-small leading-5 text-(--text-2) no-underline hover:text-(--accent-text) focus-visible:shadow-(--focus)">
+			#{channel.name}
+		</Link>
+	);
+}
+
+const githubPull = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\/?$/i;
+
+// Older digests name PRs and channels in prose. Never guess between repositories with the same PR number.
+function linkMentions(source: string, channelRefs: Map<string, string | null>, prRefs: Map<string, string | null>, rowUrl?: string) {
+	if ((!channelRefs.size && !prRefs.size) || !source.includes('#')) return source;
+	const rowNumber = rowUrl && githubPull.exec(rowUrl)?.[1];
+	const names = [...new Set([...channelRefs.keys(), ...prRefs.keys()])].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+	const mention = new RegExp(`(?<![\\p{L}\\p{N}_/])(PR\\s+)?#(${names.join('|')})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_])`, 'giu');
+	let text = source;
+	for (const { value, start } of readMarkdown(source).prose.slice().reverse()) {
+		const linked = value.replace(mention, (label, pr: string | undefined, name: string) => {
+			const key = name.toLowerCase();
+			const row = name === rowNumber;
+			if (!pr && channelRefs.has(key) && (prRefs.has(name) || row)) return label;
+			const href = pr ? (row ? rowUrl : prRefs.get(name)) : row ? rowUrl : prRefs.get(name) ?? channelRefs.get(key);
+			return href ? `[${label.replace(/[[\]\\]/g, '\\$&')}](${href})` : label;
+		});
+		text = text.slice(0, start) + linked + text.slice(start + value.length);
+	}
+	return text;
+}
+
+type DigestProps = { post: ProjectDigest; spaceId: string; channels: Channel[]; threads: Session[] };
+
+function digestLinks({ post, spaceId, channels, threads }: DigestProps) {
+	const channelRefs = new Map<string, string | null>();
+	const prRefs = new Map<string, string | null>();
+	const pulls = new Map<DigestItem, string>();
+	const channelRef = (name: string, href: string) => channelRefs.set(name, channelRefs.has(name) && channelRefs.get(name) !== href ? null : href);
+	for (const item of post.items) {
+		const channel = channels.find((entry) => entry.id === item.channelId && !entry.archivedAt);
+		if (channel) channelRef(item.channel.toLowerCase(), `#channel-${channel.id}`);
+		const url = item.prUrl === undefined ? threads.find((thread) => thread.id === item.threadId)?.prUrl : item.prUrl;
+		if (!url) continue;
+		const number = githubPull.exec(url)?.[1];
+		if (!number) continue;
+		pulls.set(item, url);
+		prRefs.set(number, prRefs.has(number) && prRefs.get(number) !== url ? null : url);
+	}
+	for (const channel of channels) {
+		if (channel.archivedAt) continue;
+		const name = channel.name.toLowerCase();
+		const href = `#channel-${channel.id}`;
+		channelRef(name, href);
+	}
+	const chips: InlineLinks = (href) => {
+		if (githubPull.test(href)) {
+			const thread = threads.find((entry) => entry.prUrl === href) ?? { prUrl: href, pullRequest: null };
+			return <PrStatus thread={thread} link showConflicts={false} showFailing={false} className="h-5 align-middle text-small no-underline" />;
+		}
+		const channel = channels.find((entry) => !entry.archivedAt && href === `#channel-${entry.id}`);
+		return channel ? <ChannelChip spaceId={spaceId} channel={channel} /> : null;
+	};
+	return { chips, format: (text: string, item?: DigestItem) => linkMentions(text, channelRefs, prRefs, item && pulls.get(item)) };
+}
+
+const inlineSafe = (text: string) => {
+	const md = readMarkdown(text);
+	return md.shape.join() === 'paragraph' && !md.media;
+};
+
+function DigestTitle({ raw, text, thread, spaceId }: { raw: string; text: string; thread?: Session; spaceId: string }) {
+	const projectOrigin = useThreadOrigin();
+	const linked = inlineSafe(raw) && readMarkdown(text).links.length > 0;
+	if (!thread) return linked ? <InlineMarkdown text={text} /> : raw;
+	// A title with its own links needs a sibling thread target, not an enclosing anchor.
+	return (
+		<div className="relative">
+			{linked ? <InlineMarkdown text={text} className="[&_a]:relative [&_a]:z-10" /> : null}
+			<Link to="/projects/$spaceId/threads/$threadId" params={{ spaceId, threadId: thread.id }} state={{ projectOrigin }}
+				aria-label={linked ? `Open thread: ${thread.title}` : undefined}
+				className={linked ? 'ml-1 text-(--text-3) after:absolute after:inset-0 hover:text-(--accent-text) focus-visible:after:shadow-(--focus)' : 'hover:underline'}>
+				{linked ? <Icon icon={ArrowUpRight} size={13} className="inline" /> : raw}
+			</Link>
+		</div>
+	);
+}
+
+function DigestCard(props: DigestProps) {
+	const { post, spaceId, channels, threads } = props;
+	const name = useModelName();
+	const { chips, format } = digestLinks(props);
+	const card = (
 		<article aria-label="Project digest" className="overflow-hidden rounded-control border border-(--line) text-body">
 			<header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-(--line) px-3 py-2 text-small text-(--text-3)">
 				<Icon icon={CalendarClock} size={14} className="text-(--accent-text)" />
@@ -149,7 +274,9 @@ function DigestCard({ post, spaceId, channels, threads }: { post: ProjectDigest;
 				<time dateTime={new Date(post.at).toISOString()}>{times(post.at)}</time>
 				<span className="ml-auto truncate">{name(post.model)} · {post.changes} {post.changes === 1 ? 'change' : 'changes'}</span>
 			</header>
-			<p className="px-3 pt-3 leading-relaxed break-words text-(--text)">{post.summary}</p>
+			<p className="px-3 pt-3 leading-relaxed text-(--text) [overflow-wrap:anywhere]">
+				<InlineMarkdown text={format(post.summary)} />
+			</p>
 			<div className="flex flex-col gap-3 p-3">
 				{DIGEST_SECTIONS.map((section) => {
 					const rows = post.items.filter((item) => item.section === section);
@@ -160,14 +287,15 @@ function DigestCard({ post, spaceId, channels, threads }: { post: ProjectDigest;
 							{rows.map((item, index) => {
 								const channel = channels.find((entry) => entry.id === item.channelId && !entry.archivedAt);
 								const thread = threads.find((entry) => entry.id === item.threadId);
-								const contents = <>{item.title} <span className="text-small text-(--text-3)">{item.detail}</span></>;
+								const status = statuses.get(item.detail);
 								return (
 									<div key={index} className="flex min-w-0 items-start gap-2 py-1">
-										<Icon icon={icons[section]} size={13} className={cn('mt-1 shrink-0', section === 'Needs you' ? 'text-(--warn)' : section === 'Landed' ? 'text-(--ok)' : 'text-(--text-3)')} />
+										{status ? <DigestStatus label={item.detail} status={status} /> : <Icon icon={CircleAlert} size={14} className="mx-[3px] mt-[3px] text-(--warn)" />}
 										<div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-											{thread ? <Link className="hover:underline" to="/projects/$spaceId/threads/$threadId" params={{ spaceId, threadId: thread.id }} state={{ projectOrigin }}>{contents}</Link> : contents}
+											<DigestTitle raw={item.title} text={format(item.title, item)} thread={thread} spaceId={spaceId} />
+											{!status ? <span className="block text-small text-(--text-3)">{inlineSafe(item.detail) ? <InlineMarkdown text={format(item.detail, item)} /> : item.detail}</span> : null}
 										</div>
-										{channel ? <Link to="/projects/$spaceId" params={{ spaceId }} search={{ view: 'channels', channel: channel.id }} className="max-w-[36%] truncate rounded-control bg-(--bg-hover) px-1.5 py-0.5 text-small text-(--text-2) hover:text-(--accent-text)">#{channel.name}</Link> : <span className="max-w-[36%] truncate text-small text-(--text-3)">#{item.channel}</span>}
+										<div className="flex max-w-[36%]">{channel ? <ChannelChip spaceId={spaceId} channel={channel} /> : <span className="truncate text-small text-(--text-3)">#{item.channel}</span>}</div>
 									</div>
 								);
 							})}
@@ -178,6 +306,7 @@ function DigestCard({ post, spaceId, channels, threads }: { post: ProjectDigest;
 			</div>
 		</article>
 	);
+	return <InlineLinks.Provider value={chips}>{card}</InlineLinks.Provider>;
 }
 
 export function DigestPosts({ view, ...props }: { view: DigestView; spaceId: string; channels: Channel[]; threads: Session[] }) {
