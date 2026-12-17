@@ -168,6 +168,24 @@ export async function deleteSpaceTodoRecord(todo: SpaceTodo): Promise<void> {
 	announce({ kind: 'space', id: todo.spaceId, what: 'todos' });
 }
 
+export async function listSpaceTodoLinks(spaceId: string): Promise<Map<string, string[]>> {
+	const db = await appDb();
+	const { rows } = await db.execute({
+		sql: `SELECT l.todo_id, l.session_id FROM space_todo_threads l
+			JOIN space_todos t ON t.id = l.todo_id JOIN sessions s ON s.id = l.session_id
+			WHERE t.space_id = ?`,
+		args: [spaceId],
+	});
+	const links = new Map<string, string[]>();
+	for (const row of rows) {
+		const id = String(row.todo_id);
+		const threads = links.get(id) ?? [];
+		threads.push(String(row.session_id));
+		links.set(id, threads);
+	}
+	return links;
+}
+
 /** The to-do a thread was started or messaged for, the earliest if several. */
 export async function todoIdOfThread(sessionId: string): Promise<string | null> {
 	const db = await appDb();
