@@ -146,7 +146,7 @@ export function saveThreadPanels<Name extends string>(threadId: string, panels: 
 }
 
 /** One thread's line in a coordinator report; `started` says who started it just now, when the coordinator did not. */
-export type Report = { id: string; title: string; state: ThreadState; text: string; started: 'you' | 'routine' | null };
+export type Report = { id: string; title: string; state: ThreadState; text: string; started: 'you' | 'routine' | null; pr?: string };
 
 export function parseReports(text: string): Report[] | null {
 	const match = /^\s*<thread-reports>([\s\S]*)<\/thread-reports>\s*$/.exec(text);
@@ -156,7 +156,8 @@ export function parseReports(text: string): Report[] | null {
 	for (const line of match[1].matchAll(/<thread ([^>]*?)(?:\/>|>([\s\S]*?)<\/thread>)/g)) {
 		const attrs = Object.fromEntries([...line[1].matchAll(/(\w+)="([^"]*)"/g)].map(([, key, value]) => [key, unescape(value)]));
 		const state = (THREAD_STATES as readonly string[]).includes(attrs.state) ? (attrs.state as ThreadState) : 'idle';
-		reports.push({ id: attrs.id ?? '', title: attrs.title ?? 'A thread', state, text: unescape(line[2] ?? attrs.asks ?? '').trim(), started: attrs.started === 'you' || attrs.started === 'routine' ? attrs.started : null });
+		const pr = attrs.pr?.match(/^#\d+\b/)?.[0];
+		reports.push({ id: attrs.id ?? '', title: attrs.title ?? 'A thread', state, text: unescape(line[2] ?? attrs.asks ?? '').trim(), started: attrs.started === 'you' || attrs.started === 'routine' ? attrs.started : null, ...(pr ? { pr } : {}) });
 	}
 	return reports;
 }

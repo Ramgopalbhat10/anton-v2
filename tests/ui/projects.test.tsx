@@ -459,6 +459,32 @@ describe('threads', () => {
 		expect(within(waiting).getByRole('button', { name: 'Pick a name' })).toBeTruthy();
 	});
 
+	it.each([null, { id: 'ch_web', name: 'Web', archived: false }])('shows the final PR summary with a mid-sentence chip instead of review chatter (channel: %j)', async (channel) => {
+		const update = (id: string, state: string, text: string, pr = 12) => [
+			{ id, role: 'user', display: 'visible', submissionId: id, parts: [{ type: 'text', text: `<thread-reports><thread id="pr" title="Add the endpoint" state="${state}" pr="#${pr} ${state === 'resolved' ? 'merged' : 'open'}"/></thread-reports>` }] },
+			{ id: `a-${id}`, role: 'assistant', display: 'visible', submissionId: id, parts: [{ type: 'text', text }] },
+		];
+		const messages = [
+			...update('other', 'review', 'Earlier PR #11 is ready.', 11),
+			...update('ask', 'waiting', 'Which route should we use?'),
+			...update('verify', 'review', 'PR #12 is ready; can you verify the migration?'),
+			...update('file', 'review', 'See [the documentation](https://example.com).'),
+			...update('open', 'review', '[Add the endpoint](#thread-pr) opened PR #12.'),
+			...update('fix', 'review', 'Addressed two review comments.'),
+			...update('final', 'resolved', 'PR #12 merged the [invoice endpoint](#thread-pr) with a fix for empty invoices.'),
+		];
+		const settlements = messages.filter((m) => m.role === 'user').map(({ submissionId }) => ({ submissionId, outcome: 'completed' }));
+		const agent = { messages, status: 'idle', historyReady: true, settlements, sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => <ProjectFeed space={space} channel={channel} agent={agent as never} threads={threads} onStartingChange={() => {}} />);
+		const chip = await screen.findByRole('button', { name: 'invoice endpoint' });
+		expect(chip.closest('p')?.textContent).toBe('PR #12 merged the invoice endpoint with a fix for empty invoices.');
+		expect(screen.queryByText(/opened PR|Addressed two/)).toBeNull();
+		expect(screen.getByText(/Earlier PR/)).toBeTruthy();
+		expect(screen.getByText(/Which route/)).toBeTruthy();
+		expect(screen.getByText(/verify the migration/)).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'the documentation' })).toBeTruthy();
+	});
+
 	it('keeps a settled handoff in Starting until a new list read confirms its threads, even if an older list read was in flight', async () => {
 		const newThreads = [
 			thread({ id: 'fresh-working', title: 'Start the API thread', threadState: 'working', working: true }),
@@ -1619,12 +1645,13 @@ describe('chipReports', () => {
 		expect(reported).toHaveLength(3);
 	});
 
-	it('prepends unmentioned reports to an opening paragraph via leadWith but falls back to lead for blocks it would alter', () => {
+	it('puts a missing chip after a complete sentence, before a fragment and outside non-paragraph Markdown', () => {
 		const unmentioned = [{ id: 't111111', title: 'Side task' }];
 
 		const paragraph = chipReports([block('p', 'Everything else is ready.')], unmentioned);
 		expect(paragraph.lead).toEqual([]);
-		expect((paragraph.blocks[0] as { kind: 'text'; text: string }).text).toBe('[Side task](#thread-t111111) Everything else is ready.');
+		expect((paragraph.blocks[0] as { kind: 'text'; text: string }).text).toBe('Everything else is ready. [Side task](#thread-t111111)');
+		expect(chipReports([block('p', 'is ready')], unmentioned).blocks).toEqual([block('p', '[Side task](#thread-t111111) is ready')]);
 
 		for (const source of [
 			'# Heading\n\nBody text.',

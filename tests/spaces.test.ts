@@ -313,7 +313,7 @@ test('a thread reopened after its pull request merged stays open when its reply 
 	assert.equal((await sessions.getSession(thread.id)).threadState, 'waiting');
 });
 
-test('each review round that pushes commits is reported, though the automatic review has the thread working again', async () => {
+test('review pushes and approvals stay quiet and the final PR report includes earlier fixes', async () => {
 	const space = await spaces.createSpace({ name: 'Review rounds', repoIds: [api.id] });
 	const thread = await spaces.startThread(space.id, { title: 'Rate limits', brief: 'Add rate limits' });
 	await reports.flushReports();
@@ -330,20 +330,77 @@ test('each review round that pushes commits is reported, though the automatic re
 	await reports.flushReports();
 	assert.equal(mine().length, sentBefore + 1);
 	assert.match(mine().at(-1)!.text, /state="review" pr="#9 open, checks pending">Opened the pull request\./);
+	// A status refresh during automatic review must not reset the last milestone to Working.
+	await reports.threadChanged(thread.id);
+	await reports.flushReports();
 	reviewed('review-1');
 
 	await updateSession(thread.id, { pushedSha: 'sha-2' });
 	await reports.threadFinished(thread.id, 'Addressed the 3 review comments.');
 	reviewing('review-2');
 	await reports.flushReports();
-	assert.equal(mine().length, sentBefore + 2);
-	assert.match(mine().at(-1)!.text, /state="review"[^>]*>Addressed the 3 review comments\./);
+	assert.equal(mine().length, sentBefore + 1);
 	reviewed('review-2');
 
-	// A reply that pushed nothing new, in the same state, is not news.
-	await reports.threadFinished(thread.id, 'Nothing left to change.');
+	await updateSession(thread.id, { pushedSha: 'sha-3' });
+	await reports.threadFinished(thread.id, 'Fixed a retry bug.');
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'open', approved: true, checks: 'passed', runs: [] });
+	await reports.flushReports();
+	assert.equal(mine().length, sentBefore + 1);
+
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'merged', checks: null, runs: [] });
 	await reports.flushReports();
 	assert.equal(mine().length, sentBefore + 2);
+	const summary = mine().at(-1)!.text;
+	assert.match(summary, /state="resolved" pr="#9 merged"/);
+	assert.match(summary, /Addressed the 3 review comments\./);
+	assert.match(summary, /Fixed a retry bug\./);
+	assert.equal(summary.match(/<thread /g)?.length, 1);
+});
+
+test('a PR and a quick fix in one batch keep the main change, without carrying notes into another PR', async () => {
+	const space = await spaces.createSpace({ name: 'Rapid updates', repoIds: [api.id] });
+	const thread = await spaces.startThread(space.id, { title: 'Reports', brief: 'Export reports' });
+	const open = (prUrl: string) => updateSession(thread.id, { prUrl, pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: null, runs: [] }) });
+	const mine = () => toCoordinator.filter((sent) => sent.id === space.id);
+	await open('https://github.com/acme/api/pull/21');
+	await reports.threadFinished(thread.id, 'Added CSV exports.');
+	await reports.threadFinished(thread.id, 'Fixed escaping of <names>.');
+	await reports.flushReports();
+	assert.equal(mine().length, 1);
+	assert.match(mine()[0].text, /Added CSV exports/);
+	assert.match(mine()[0].text, /Fixed escaping of &lt;names>/);
+	await open('https://github.com/acme/api/pull/22');
+	await reports.threadFinished(thread.id, 'Added PDF exports.');
+	await reports.flushReports();
+	assert.equal(mine().length, 2);
+	assert.match(mine()[1].text, /#22 open/);
+	assert.doesNotMatch(mine()[1].text, /CSV|escaping/);
+});
+
+test('a draft becoming ready and a blocker recurring after a retry are new milestones', async () => {
+	const space = await spaces.createSpace({ name: 'Retry', repoIds: [api.id] });
+	const thread = await spaces.startThread(space.id, { title: 'Retry CI', brief: 'Retry CI' });
+	const mine = () => toCoordinator.filter((sent) => sent.id === space.id);
+	const prUrl = 'https://github.com/acme/api/pull/23';
+	await updateSession(thread.id, { prUrl, pullRequestJson: JSON.stringify({ url: prUrl, state: 'draft', checks: null, runs: [] }) });
+	await reports.threadFinished(thread.id, 'Drafted the change.');
+	await reports.flushReports();
+	assert.match(mine()[0].text, /pr="#23 draft"/);
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'open', checks: null, runs: [] });
+	await reports.flushReports();
+	assert.match(mine()[1].text, /pr="#23 open"/);
+	await savePullRequestStatus((await getSessionRecord(thread.id))!, { state: 'open', checks: 'failed', runs: [] });
+	await reports.flushReports();
+	assert.match(mine()[2].text, /state="waiting"/);
+	recordAgentEvent({ type: 'submission_running', instanceId: thread.id, submissionId: 'retry' });
+	await reports.threadChanged(thread.id);
+	await reports.flushReports();
+	assert.equal(mine().length, 3);
+	recordAgentEvent({ type: 'submission_settled', instanceId: thread.id, submissionId: 'retry' });
+	await reports.threadFinished(thread.id, 'Still blocked.');
+	await reports.flushReports();
+	assert.match(mine()[3].text, /state="waiting".*Still blocked/);
 });
 
 test('the coordinator reads the project, its threads and what they ask', async () => {

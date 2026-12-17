@@ -210,7 +210,32 @@ function answeredReports(messages: FlueConversationMessage[], settlements: UseFl
 		folded.add(message.id);
 	}
 	const carried = new Map([...held].map(([id, entries]) => [id, entries.length === 1 ? changedReports(entries[0])! : entries.flatMap((entry) => changedReports(entry)!)]));
-	return { carried, folded };
+	return { carried, folded, superseded: supersededReports(messages, answeredBy, carried) };
+}
+
+/** A finished PR's summary replaces standalone review chatter, never a user exchange, joined turn, action or deliverable. */
+function supersededReports(messages: FlueConversationMessage[], answeredBy: Map<string, string>, carried: Map<string, Report[]>) {
+	const joined = new Set<string>();
+	for (const [id, host] of answeredBy) if (id !== host) joined.add(host);
+	const finished = new Set<string>();
+	const hidden = new Set<string>();
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i];
+		if (message.role === 'user' && !changedReports(message)) finished.clear();
+		const reports = carried.get(message.id);
+		if (reports?.length !== 1 || !message.submissionId || !answeredBy.has(message.submissionId) || joined.has(message.submissionId)) continue;
+		const [report] = reports;
+		if (!report.pr || !report.id) continue;
+		const text = textOf(message);
+		if (!text.trim()) continue;
+		const key = report.id + report.pr;
+		if (report.state === 'resolved') finished.add(key);
+		if (!finished.has(key) || (report.state !== 'review' && report.state !== 'landing')) continue;
+		if (/[?？؟]/.test(text) || message.parts.some((part) => part.type === 'dynamic-tool')) continue;
+		if (linkTargets(text).some((url) => !/^#thread-[\w-]+$/.test(url))) continue;
+		hidden.add(message.id);
+	}
+	return hidden;
 }
 
 const labelOf = (text: string) => text.replace(/[[\]\\]/g, '\\$&');
@@ -268,13 +293,15 @@ function readMarkdown(text: string): ParsedMarkdown {
 	return parsed;
 }
 
-const shapeOf = (text: string) => readMarkdown(text).shape;
-
-/** The text led by the chips in its opening paragraph, or null when that would change how any of it parses (a fence, list, heading or table then keeps its source as it is). */
-function leadWith(source: string, chips: string): string | null {
+/** A standalone sentence can carry the missing chip after the result. Never change the shape of more complex Markdown. */
+function withChips(source: string, chips: string): string | null {
 	const text = source.replace(/^\n+/, '');
-	const shape = shapeOf(text);
+	const { shape, prose } = readMarkdown(text);
 	if (shape[0] !== 'paragraph' || /^\s/.test(text)) return null;
+	if (prose[0]?.value === text && /[.!?]$/.test(text)) {
+		const trailing = `${text} ${chips}`;
+		if (readMarkdown(trailing).links.length) return trailing;
+	}
 	const led = `${chips} ${text}`;
 	const after = readMarkdown(led);
 	const same = after.shape.length === shape.length && after.shape.every((type, index) => type === shape[index]);
@@ -282,8 +309,8 @@ function leadWith(source: string, chips: string): string | null {
 }
 
 /**
- * A reply's text blocks with every thread a report it answers covers drawn as a chip in its words: where the words already link or name it, else leading its opening paragraph.
- * `lead` is the threads left to show as chips of their own above its first text, when leading it would change its Markdown.
+ * Place chips where the reply links or names the thread, falling back to its opening paragraph.
+ * `lead` holds chips that would change the Markdown if placed inline.
  */
 export function chipReports(blocks: Block[], reported: Named[]): { blocks: Block[]; lead: Named[] } {
 	const texts = blocks.filter((block): block is Extract<Block, { kind: 'text' }> => block.kind === 'text');
@@ -347,7 +374,7 @@ export function chipReports(blocks: Block[], reported: Named[]): { blocks: Block
 	}
 	if (lead.length) {
 		const first = texts[0].key;
-		const led = leadWith(edited.get(first)!, lead.map((thread) => chipLink(thread)).join(' '));
+		const led = withChips(edited.get(first)!, lead.map((thread) => chipLink(thread)).join(' '));
 		if (led !== null) {
 			edited.set(first, led);
 			lead = [];
@@ -1309,7 +1336,7 @@ export function ProjectFeed({
 					<OlderTurnsRow older={agent.older} scroller={scroller} following={following} first={messages[0]?.id ?? null} />
 					{timeline.map((message) => {
 						if (!message) return <Fragment key="project-digests">{digest}</Fragment>;
-						if (joined.moved.has(message.id)) return null;
+						if (joined.moved.has(message.id) || answered.superseded.has(message.id)) return null;
 						if (message.settlement) {
 							return (
 								<ActionRow key={message.id} icon={CircleAlert} failed>
