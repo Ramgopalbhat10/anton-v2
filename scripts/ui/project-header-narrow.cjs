@@ -39,7 +39,21 @@ async function check() {
 			}
 			await page.close();
 		}
-		console.log('Project header panel toggles fit and open, and the Channels phone switcher fits and switches, at 320, 360 and 390px.');
+		{
+			const page = await browser.newPage({ viewport: { width: 320, height: 260 }, reducedMotion: 'reduce' });
+			await page.goto(new URL('/projects/space-billing?view=channels', url).href);
+			await page.getByRole('button', { name: /^Switch channel: / }).click();
+			const menu = page.getByRole('menu');
+			await menu.waitFor({ state: 'visible' });
+			const bottom = await menu.evaluate((node) => node.getBoundingClientRect().bottom);
+			assert(bottom - 260 <= 0.5, `Switch channel menu fits the short viewport within subpixel rounding (bottom ${bottom}px of 260px)`);
+			const manage = page.getByRole('menuitem', { name: 'Manage channels…', exact: true });
+			await manage.scrollIntoViewIfNeeded();
+			await manage.click();
+			await page.getByRole('dialog', { name: 'Channels' }).waitFor({ state: 'visible' });
+			await page.close();
+		}
+		console.log('Project header panel toggles fit and open, and the Channels phone switcher fits, switches and scrolls, at phone sizes.');
 	} finally {
 		await browser.close();
 	}

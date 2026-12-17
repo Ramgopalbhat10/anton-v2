@@ -125,7 +125,7 @@ export function ChannelWorkspace({ space, view, scope, channel, threads, saves, 
 											<Icon icon={ChevronDown} size={12} className="shrink-0 text-(--text-3)" />
 										</button>
 									</MenuTrigger>
-									<MenuContent align="start" className="w-[240px]">
+									<MenuContent align="start" className="max-h-(--radix-dropdown-menu-content-available-height) w-[240px] overflow-y-auto">
 										<MenuItem icon={Waypoints} checked={!scope} onSelect={() => go()}>Project coordinator</MenuItem>
 										{channelSections(view).filter((group) => group.channels.length).map(({ group, channels }) => (
 											<div key={group?.id ?? ''}>
