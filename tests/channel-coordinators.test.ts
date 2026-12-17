@@ -398,6 +398,31 @@ test("each thread reports to its channel's coordinator; one in no channel or an 
 	assert.ok(!by(space.id)[0].text.includes('Stripe plans'), 'the project coordinator no longer hears channel threads');
 });
 
+test('a channel hears new decisions on a PR but not repeat questions or review pushes', async () => {
+	const { space, frontend } = await project('Review');
+	const thread = await spaces.startThread(space.id, { title: 'Picker', brief: 'Fix the picker', channelId: frontend.id });
+	const prUrl = 'https://github.com/acme/api/pull/42';
+	await updateSession(thread.id, { prUrl, pushedSha: 'first', pullRequestJson: JSON.stringify({ url: prUrl, state: 'open', checks: null, runs: [] }) });
+	const reply = async (text: string) => {
+		await reports.threadFinished(thread.id, text);
+		await reports.flushReports();
+	};
+	await reply('The new picker is ready.');
+	await updateSession(thread.id, { pushedSha: 'second' });
+	await reply('Fixed scrolling.');
+	await updateSession(thread.id, { asking: 'Keep the old shortcut?' });
+	await reply('Keep the old shortcut?');
+	await updateSession(thread.id, { pushedSha: 'third' });
+	await reply('Fixed focus. Keep the old shortcut?');
+	await updateSession(thread.id, { asking: 'Which key?' });
+	await reply('Which key?');
+	const sent = toCoordinator.filter(({ id }) => id === frontend.id);
+	assert.equal(sent.length, 3);
+	assert.match(sent[0].text, /pr="#42 open"/);
+	assert.match(sent[1].text, /asks="Keep the old shortcut\?"/);
+	assert.match(sent[2].text, /asks="Which key\?"/);
+});
+
 test("a channel's limit holds its queued threads while other channels' start", async () => {
 	const { space, billing, frontend } = await project('Caps', 3);
 	await channels.editChannel(space.id, billing.id, { maxParallel: 1 });

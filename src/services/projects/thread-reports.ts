@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { splitAttachments } from '../../core/attachments.ts';
 import type { Session } from '../../core/types.ts';
 import { getAutomation } from '../../db/automations.ts';
@@ -14,7 +15,7 @@ import { coordinatorFor } from './coordinator.ts';
 
 /**
  * Notes are batched per project, and each goes to the coordinator of the thread's channel as it is when the batch goes
- * (the project's for a thread in no channel or an archived one). A thread is reported when its state changes, or when a reply of its pushed new commits, so a round of review fixes is news. */
+ * (the project's for a thread in no channel or an archived one). */
 export const REPORT_DELAY_MS = 20_000;
 const MAX_REPLY = 4_000;
 
@@ -25,26 +26,67 @@ const starts = new Map<string, Starter>();
 /** Threads started together go as one. */
 export const START_REPORT_DELAY_MS = 1_000;
 
-const QUIET: ThreadState[] = ['working', 'queued'];
 /** The state a reply ended in: the automatic review or the next message can have the thread working again before its batch goes. */
 const ended = new Map<string, ThreadState>();
-/** The pushed head each thread's last report went out with. Unknown after a restart, so the first round then reports only a change of state. */
-const reportedHead = new Map<string, string | null>();
+
+/** A push, approval or another round of work on the same PR isn't a new request for review. */
+function milestone(thread: Session, state: ThreadState): string | null {
+	if (state === 'working' || state === 'queued') return null;
+	if (state === 'review' || state === 'landing') return `${thread.pullRequest?.state === 'draft' ? 'draft' : 'review'}:${thread.prUrl}`;
+	if (state === 'waiting') {
+		// A second decision can arrive without an intervening visible state. Don't store the question in reported_state.
+		const reason = thread.status === 'error' ? thread.errorMessage : thread.stoppedAt ?? thread.asking ?? thread.plan ?? 'checks';
+		return `waiting:${createHash('sha256').update(JSON.stringify([thread.prUrl, reason])).digest('hex')}`;
+	}
+	return state;
+}
 
 const attr = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const body = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const prNumber = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1];
 const clip = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1).trimEnd()}…` : text).trim();
 
-export function reportLine(thread: Session, state: ThreadState, started?: Starter): string {
+// The latest reply survives a restart. Keep a few earlier fixes for the wrap-up, bounded even for PRs that never close.
+const REVIEW_QUIET_MS = 2 * 60_000;
+type ReviewNotes = { url: string; notes: string[]; head: string | null; refreshAt: number | null };
+const reviewNotes = new Map<string, ReviewNotes>();
+
+function rememberReview(thread: Session) {
+	if (!thread.prUrl || !thread.lastReply) return;
+	const prior = reviewNotes.get(thread.id);
+	const review: ReviewNotes = prior?.url === thread.prUrl ? prior : { url: thread.prUrl, notes: [], head: null, refreshAt: null };
+	if (thread.pushedSha && thread.pushedSha !== review.head) {
+		review.head = thread.pushedSha;
+		review.refreshAt = Date.now() + REVIEW_QUIET_MS;
+	}
+	const { notes } = review;
+	const note = clip(thread.lastReply, 300);
+	if (note && !notes.includes(note)) {
+		// Retain the original change alongside the most recent follow-ups.
+		if (notes.length === 4) notes.splice(1, 1);
+		notes.push(note);
+	}
+	reviewNotes.delete(thread.id);
+	if (reviewNotes.size >= 256) reviewNotes.delete(reviewNotes.keys().next().value!);
+	reviewNotes.set(thread.id, review);
+}
+
+function earlierWork(thread: Session, state: ThreadState): string[] {
+	if (state !== 'review' && state !== 'landing' && state !== 'resolved') return [];
+	const prior = reviewNotes.get(thread.id);
+	if (state === 'resolved') reviewNotes.delete(thread.id);
+	return prior?.url === thread.prUrl ? prior.notes.filter((note) => note !== clip(thread.lastReply ?? '', 300)) : [];
+}
+
+export function reportLine(thread: Session, state: ThreadState, started?: Starter, earlier: string[] = [], refresh = false): string {
 	const pr = thread.prUrl && thread.pullRequest ? ` pr="#${prNumber(thread.prUrl) ?? '?'} ${thread.pullRequest.state}${thread.pullRequest.checks ? `, checks ${thread.pullRequest.checks}` : ''}"` : '';
 	const asks = state === 'waiting' && thread.asking ? ` asks="${attr(thread.asking)}"` : '';
 	const said = (thread.lastReply ?? '').slice(0, 600).trim();
 	const failed = thread.status === 'error' && thread.errorMessage ? `Failed: ${thread.errorMessage}` : thread.stoppedAt && state === 'waiting' ? 'The user stopped this reply before it finished.' : '';
 	const why = started?.by === 'routine' ? `Started by the routine that runs ${started.routine}.` : started?.by === 'you' ? clip(splitAttachments(started.brief).text, 600) : '';
-	const text = failed || said || why;
+	const text = (failed || said || why) + (earlier.length ? `\nEarlier work on this PR: ${earlier.join(' ')}` : '');
 	const by = started ? ` started="${started.by}"` : '';
-	const open = `  <thread id="${thread.id.slice(0, 8)}" title="${attr(thread.title)}" state="${state}"${by}${pr}${asks}`;
+	const open = `  <thread id="${thread.id.slice(0, 8)}" title="${attr(thread.title)}" state="${state}"${by}${pr}${asks}${refresh ? ' refresh="true"' : ''}`;
 	return text ? `${open}>${body(text)}</thread>` : `${open}/>`;
 }
 
@@ -72,13 +114,37 @@ async function flush(spaceId: string): Promise<void> {
 		ended.delete(id);
 		const state = thread.threadState === 'working' && endedIn ? endedIn : thread.threadState;
 		if (!state) continue;
-		// A review round that pushed commits is news though the state stays Ready for review.
-		const head = record.pushedSha ?? null;
-		const pushed = endedIn !== undefined && head !== null && reportedHead.has(id) && reportedHead.get(id) !== head;
-		reportedHead.set(id, head);
-		if (state === record.reportedState && !pushed) continue;
-		if (state !== record.reportedState) await updateSession(id, { reportedState: state });
-		if (!QUIET.includes(state)) lines.push({ id, line: reportLine(thread, state) });
+		const key = milestone(thread, state);
+		// A blocker keeps the PR summary it interrupted (`waiting:<hash> review:<url>`), so its recovery replaces that summary.
+		const reported = record.reportedState;
+		const [blocker, beneath] = reported?.startsWith('waiting:') ? [reported.split(' ')[0], reported.split(' ')[1] ?? null] : [null, reported];
+		if (!key) {
+			// A retry can hit the very same blocker again. Keep review milestones through background work, not blockers.
+			if (blocker) await updateSession(id, { reportedState: beneath });
+			continue;
+		}
+		if (state !== 'review' && state !== 'landing') {
+			if (key === (blocker ?? reported)) continue;
+			const summary = key.startsWith('waiting:') && /^(review|draft):/.test(beneath ?? '') ? ` ${beneath}` : '';
+			await updateSession(id, { reportedState: key + summary });
+			lines.push({ id, line: reportLine(thread, state, undefined, earlierWork(thread, state)) });
+			continue;
+		}
+		const review = reviewNotes.get(id);
+		// Older records kept just the state, without the PR identity.
+		const refresh = key === (beneath === 'review' || beneath === 'landing' ? key : beneath);
+		if (refresh && !blocker) {
+			if (!review?.refreshAt || review.url !== thread.prUrl || thread.pullRequest?.state !== 'open') continue;
+			// Coalesce pushes until checks pass or approval arrives. PRs without CI also get a wrap-up after a quiet interval.
+			const remaining = review.refreshAt - Date.now();
+			if (remaining > 0 && state !== 'landing' && thread.pullRequest.checks !== 'passed') {
+				await threadChanged(id, remaining);
+				continue;
+			}
+		}
+		if (key !== reported) await updateSession(id, { reportedState: key });
+		if (review) review.refreshAt = null;
+		lines.push({ id, line: reportLine(thread, state, undefined, earlierWork(thread, state), refresh) });
 	}
 	if (lines.length === 0) return;
 	const view = await readSpaceChannels(spaceId);
@@ -126,7 +192,10 @@ export async function threadFinished(id: string, reply: string | null): Promise<
 	if (reply) await updateSession(id, { lastReply: reply.slice(0, MAX_REPLY) });
 	if (reply) await closeIfFinished(id, reply).catch((error: unknown) => logProblem('warn', 'Could not judge whether the task is done', error, id));
 	if (!record.spaceId) return;
-	ended.set(id, threadState({ ...(await getSession(id)), working: false }));
+	const thread = await getSession(id);
+	const state = threadState({ ...thread, working: false });
+	if (reply && (state === 'review' || state === 'landing')) rememberReview(thread);
+	ended.set(id, state);
 	await threadChanged(id);
 	await drainQueue(record.spaceId, id);
 }
