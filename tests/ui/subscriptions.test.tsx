@@ -105,6 +105,10 @@ describe('Subscriptions', () => {
 		page();
 		const tablist = await screen.findByRole('tablist', { name: 'Plans' });
 		expect(tablist.hasAttribute('data-noscrollbar')).toBe(true);
+		expect(tablist.className).toContain('sg-fade-x');
+		expect(tablist.className).toContain('gap-3');
+		expect(within(tablist).getByRole('tab', { name: 'OpenCode' })).toBeTruthy();
+		expect(within(tablist).getByRole('tab', { name: 'Vercel' })).toBeTruthy();
 		Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 400 });
 		Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 900 });
 		tablist.scrollLeft = 0;
@@ -243,7 +247,7 @@ describe('Subscriptions', () => {
 		});
 		api.subscriptions.mockResolvedValue({ subscriptions: [fireworks] });
 		page();
-		expect(await screen.findByRole('tab', { name: 'Fireworks Nexus' })).toBeTruthy();
+		expect(await screen.findByRole('tab', { name: 'Fireworks' })).toBeTruthy();
 		expect(await screen.findByText('Connect Fireworks Nexus')).toBeTruthy();
 		expect(screen.getByText(/no ACP agent or Nexus CLI/)).toBeTruthy();
 		expect(screen.getByLabelText('Fireworks Nexus key')).toBeTruthy();
@@ -1149,7 +1153,7 @@ describe('Plans used with a key', () => {
 		api.connectSubscriptionKey.mockResolvedValue(goConnected);
 		page();
 		const tabs = within(await screen.findByRole('tablist', { name: 'Plans' })).getAllByRole('tab');
-		expect(tabs.map((tab) => [tab.getAttribute('aria-selected'), tab.textContent?.endsWith(tab.id === 'plan-tab-cursor' ? 'Cursor' : 'OpenCode Go'), Boolean(tab.querySelector('svg'))])).toEqual([
+		expect(tabs.map((tab) => [tab.getAttribute('aria-selected'), tab.textContent?.endsWith(tab.id === 'plan-tab-cursor' ? 'Cursor' : 'OpenCode'), Boolean(tab.querySelector('svg'))])).toEqual([
 			['true', true, true],
 			['false', true, true],
 		]);
