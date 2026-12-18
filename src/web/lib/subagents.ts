@@ -1,14 +1,15 @@
 import type { IconComponent } from '@/lib/icons';
-import { AppWindow, Bot, FlaskConical, Monitor, Telescope } from '@/lib/icons';
+import { Bot, FlaskConical, FolderSearch, Globe, Monitor, ShieldCheck } from '@/lib/icons';
 import type { SubagentRun } from '@/lib/api/sessions';
 
 type Look = { icon: IconComponent; tone: string; label: string };
 
 const LOOKS: Record<string, Look> = {
-	browser: { icon: AppWindow, tone: 'var(--data-3)', label: 'Browser' },
+	browser: { icon: Globe, tone: 'var(--accent-text)', label: 'Browser' },
+	reviewer: { icon: ShieldCheck, tone: 'var(--accent-text)', label: 'Reviewer' },
 	computer: { icon: Monitor, tone: 'var(--data-3)', label: 'Computer' },
-	explorer: { icon: Telescope, tone: 'var(--data-1)', label: 'Explorer' },
-	tester: { icon: FlaskConical, tone: 'var(--data-2)', label: 'Tester' },
+	explorer: { icon: FolderSearch, tone: 'var(--info)', label: 'Explorer' },
+	tester: { icon: FlaskConical, tone: 'var(--ok)', label: 'Tester' },
 	'flue-general': { icon: Bot, tone: 'var(--data-5)', label: 'General' },
 };
 
@@ -68,11 +69,4 @@ export function runEnd(run: SubagentRun, now: number): number {
 
 export function decisionsOf(run: SubagentRun): { decisions: number; cost: number } {
 	return run.steps.reduce((sum, step) => ({ decisions: sum.decisions + (step.detail?.decisions ?? 0), cost: sum.cost + (step.detail?.cost ?? 0) }), { decisions: 0, cost: 0 });
-}
-
-export function spanOf(runs: SubagentRun[], now: number): { from: number; to: number } {
-	if (!runs.length) return { from: now, to: now };
-	const from = Math.min(...runs.map((run) => Date.parse(run.startedAt)));
-	const to = Math.max(...runs.map((run) => runEnd(run, now)));
-	return { from, to: Math.max(to, from + 1000) };
 }

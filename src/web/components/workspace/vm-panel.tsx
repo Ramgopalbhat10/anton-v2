@@ -127,7 +127,7 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 	const pinnedSet = new Set(pinned);
 	const tabSet = new Set(tabs);
 	const current = active && tabSet.has(active) ? active : null;
-	const fixedPanel = current === 'Terminal' || current === 'Preview' || current === 'Browser' || current === 'Files' || current === 'Changes';
+	const fixedPanel = current === 'Terminal' || current === 'Preview' || current === 'Browser' || current === 'Files' || current === 'Changes' || current === 'Agents';
 	const scrollingFlexPanel = current === 'PR' || current === 'History';
 	const View = current ? VIEWS[current] : null;
 

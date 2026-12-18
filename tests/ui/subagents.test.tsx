@@ -1,11 +1,12 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { SubagentRun } from '@/lib/api/sessions';
-import { renderWithQueries } from './render';
+import { renderWithQueries, session } from './render';
 
 const { AgentsCard } = await import('@/components/thread/subagents');
 const { plainLine } = await import('@/lib/subagents');
 const { AgentsTab } = await import('@/components/workspace/agents-tab');
+const { toggleQueuedFix, clearQueuedFixes } = await import('@/lib/fix-queue');
 const { ShowPanel, focusRun } = await import('@/lib/workspace');
 
 const now = Date.now();
@@ -58,7 +59,7 @@ describe('Agents card in the thread', () => {
 			[[['subagents', 's1'], { runs: [run({}), finished] }]],
 		);
 		const card = screen.getByRole('region', { name: '2 agents on this reply' });
-		// Its kind, steps and time as chips; no totals, lanes or footer: those are the Agents panel's.
+		// Its kind, steps and time as chips; no totals or footer.
 		expect(within(card).getByText('Browser')).toBeTruthy();
 		expect(within(card).getByText('2 steps')).toBeTruthy();
 		expect(within(card).getByText('Went back')).toBeTruthy();
@@ -114,42 +115,80 @@ describe('Agents card in the thread', () => {
 	});
 });
 
-describe('Agents panel', () => {
-	it('says what a phase of a lane was when the pointer rests on it, from one card per lane', async () => {
-		focusRun('s8', null);
-		const { container } = renderWithQueries(<AgentsTab sessionId="s8" />, [[['subagents', 's8'], { runs: [run({})] }]]);
-		const bars = container.querySelectorAll<HTMLElement>('[data-step]');
-		expect(bars).toHaveLength(2);
-		const card = () => document.querySelector('.in-pop')?.textContent ?? '';
-		fireEvent.pointerOver(bars[0]);
-		await waitFor(() => expect(card()).toContain('Opened https://news.ycombinator.com'));
-		fireEvent.pointerOver(bars[1]);
-		await waitFor(() => expect(card()).toContain('Went back'));
-		expect(document.querySelectorAll('.in-pop')).toHaveLength(1);
-	});
-	it('lists the runs once, a line and a lane each, and opens one into its live transcript', () => {
-		focusRun('s2', null);
-		renderWithQueries(<AgentsTab sessionId="s2" />, [[['subagents', 's2'], { runs: [run({}), finished] }]]);
-		const latest = screen.getByRole('region', { name: 'Latest' });
-		expect(within(latest).getByText('Check top Hacker News stories')).toBeTruthy();
-		expect(within(latest).getByText('Run the tests')).toBeTruthy();
-		expect(within(latest).getByText('npm test exited 1')).toBeTruthy();
-		// Each run is listed once: no separate timeline repeats its title.
-		expect(screen.getAllByText('Check top Hacker News stories')).toHaveLength(1);
+function renderPanel(id: string, runs: SubagentRun[]) {
+	return renderWithQueries(<AgentsTab sessionId={id} />, [
+		[['session', id], session({ id })],
+		[['findings', id], { findings: [] }],
+		[['subagents', id], { runs }],
+	]);
+}
 
-		fireEvent.click(within(latest).getAllByRole('button', { name: /Check top Hacker News stories/ })[0]);
-		expect(screen.getByText('Brief from the agent')).toBeTruthy();
+describe('Agents panel', () => {
+	it('shows the full original response, then only the findings belonging to that run', () => {
+		const s = 'review';
+		const review = run({ agent: 'reviewer', status: 'done', result: '**Answer**\n\nThe last paragraph.' });
+		const bug = { id: 'f1', runId: review.id, ref: 'bug-1', number: 1, title: 'Small inputs', body: 'Safari may zoom.', status: 'open', severity: 'medium', kind: 'bug', repro: 'Focus the field' };
+		const claimed = { ...bug, id: 'f2', number: 2, runId: 'claimed', claimedAt: '2026-01-01' };
+		const queued = { ...bug, id: 'f3', number: 3, runId: 'queued' };
+		toggleQueuedFix(s, 3);
+		const { unmount } = renderWithQueries(<AgentsTab sessionId={s} />, [
+			[['session', s], session({ id: s, working: true })],
+			[['findings', s], { findings: [bug, claimed, queued, { ...bug, runId: null }] }],
+			[['subagents', s], { runs: [review, { ...review, id: 'claimed' }, { ...review, id: 'queued' }] }],
+		]);
+		const pending = screen.getByRole('region', { name: 'Needs you' });
+		fireEvent.click(within(pending).getByRole('button'));
+		const response = screen.getByRole('tabpanel', { name: 'Response' });
+		expect(within(response).getByText('Answer').tagName).toBe('STRONG');
+		expect(within(response).getByText('The last paragraph.')).toBeTruthy();
+		expect(within(response).getByRole('button', { name: 'Copy response' })).toBeTruthy();
+		fireEvent.click(screen.getByRole('tab', { name: /Findings.*1/ }));
+		expect(screen.getByText('Safari may zoom.')).toBeTruthy();
+		expect(screen.getByText('How to reproduce')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Quote in chat' })).toBeTruthy();
+		unmount();
+		clearQueuedFixes(s);
+	});
+
+	it('shows live writing and the final response for a run opened from chat, without a findings tab', async () => {
+		focusRun('direct', 'run-1');
+		const { client } = renderPanel('direct', [run({ writing: 'Partial answer' })]);
+		expect(screen.queryByRole('tab', { name: /Findings/ })).toBeNull();
+		fireEvent.click(screen.getByRole('tab', { name: 'Response' }));
+		expect(await screen.findByText('Partial answer')).toBeTruthy();
+		client.setQueryData(['subagents', 'direct'], { runs: [run({ status: 'done', result: 'Complete answer' })] });
+		expect(await screen.findByText('Complete answer')).toBeTruthy();
+	});
+
+	it('groups runs, filters the list and returns from live Activity with the filter intact', () => {
+		focusRun('s2', null);
+		renderPanel('s2', [run({}), finished]);
+		const running = screen.getByRole('region', { name: 'Running' });
+		expect(within(running).getByText('Check top Hacker News stories')).toBeTruthy();
+		const done = screen.getByRole('region', { name: 'Finished' });
+		expect(within(done).getByText('Run the tests')).toBeTruthy();
+		expect(within(done).getByText('npm test exited 1')).toBeTruthy();
+		fireEvent.click(screen.getByRole('tab', { name: /Running/ }));
+		expect(screen.queryByText('Run the tests')).toBeNull();
+		fireEvent.click(screen.getByText('Check top Hacker News stories'));
+		expect(screen.getByRole('tabpanel', { name: 'Activity' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Stop the browser agent' })).toBeTruthy();
+		fireEvent.click(screen.getByText('Brief from the agent'));
 		expect(screen.getByText(/Use the comments pages/)).toBeTruthy();
 		const steps = screen.getByRole('region', { name: 'Steps' });
-		expect(within(steps).getAllByRole('listitem').map((item) => item.textContent)).toEqual([expect.stringContaining('Opened https://news.ycombinator.com'), expect.stringContaining('Went back')]);
+		expect(
+			within(steps)
+				.getAllByRole('listitem')
+				.map((item) => item.textContent),
+		).toEqual([expect.stringContaining('Opened https://news.ycombinator.com'), expect.stringContaining('Went back')]);
 		expect(screen.getByText('15K')).toBeTruthy();
 		expect(screen.getByText('gpt-6-luna')).toBeTruthy();
 
 		fireEvent.click(screen.getByRole('button', { name: 'All agents' }));
-		expect(screen.getByRole('region', { name: 'Latest' })).toBeTruthy();
+		expect(screen.getByRole('tab', { name: /Running/, selected: true })).toBeTruthy();
 	});
 
-	it('sums the task up in a sentence, a work-mix bar and its totals, and opens a step the decision model drove into its actions', () => {
+	it('opens a step the decision model drove into its actions', () => {
 		const driven = run({
 			id: 'run-2',
 			toolCallId: 'call-2',
@@ -161,22 +200,24 @@ describe('Agents panel', () => {
 					state: 'done',
 					at: new Date(now - 20_000).toISOString(),
 					durationMs: 2900,
-					detail: { outcome: 'needs_confirmation', actions: [{ what: 'Typed email into textbox "Email"', p: 1 }, { what: 'Clicked checkbox "Weekly"', p: 0.62 }], decisions: 4, cost: 0.0004 },
+					detail: {
+						outcome: 'needs_confirmation',
+						actions: [
+							{ what: 'Typed email into textbox "Email"', p: 1 },
+							{ what: 'Clicked checkbox "Weekly"', p: 0.62 },
+						],
+						decisions: 4,
+						cost: 0.0004,
+					},
 				},
 			],
 		});
 		focusRun('s5', null);
-		renderWithQueries(<AgentsTab sessionId="s5" />, [[['subagents', 's5'], { runs: [driven, finished] }]]);
-		const overview = screen.getByLabelText('Agents overview');
-		const totals = within(overview).getByLabelText('Every run in this task');
-		expect([...totals.querySelectorAll('dt')].map((term) => `${term.textContent} ${term.nextSibling?.textContent}`)).toEqual(['Runs 2', 'Steps 2', 'Tokens 17K', 'Jev $0.0004']);
-		expect(within(overview).getByText('1 agent working, 1 finished')).toBeTruthy();
-		expect(within(overview).getByText('1 failed')).toBeTruthy();
-		expect(within(overview).getByRole('img', { name: 'A mix of running commands and browsing over 2 steps.' })).toBeTruthy();
-
+		renderPanel('s5', [driven, finished]);
 		fireEvent.click(screen.getAllByRole('button', { name: /Check top Hacker News stories/ })[0]);
 		const steps = screen.getByRole('region', { name: 'Steps' });
 		expect(within(steps).getByText('Fill in the newsletter form')).toBeTruthy();
+		fireEvent.click(within(steps).getByText('Fill in the newsletter form'));
 		expect(within(steps).getByText('Typed email into textbox "Email"')).toBeTruthy();
 		expect(within(steps).getByText('0.62')).toBeTruthy();
 		expect(within(steps).getByText('Needs confirmation')).toBeTruthy();
@@ -201,7 +242,9 @@ describe('Agents panel', () => {
 			],
 		});
 		focusRun('s7', 'run-7');
-		renderWithQueries(<AgentsTab sessionId="s7" />, [[['subagents', 's7'], { runs: [read] }]]);
+		renderPanel('s7', [read]);
+		fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
+		fireEvent.click(screen.getByText('Expand all'));
 		const steps = screen.getByRole('region', { name: 'Steps' });
 		expect(within(steps).getByText('Kept 3 of 7 parts of the page for the job')).toBeTruthy();
 		expect(within(steps).getByText('Jev 1 · $0.0002')).toBeTruthy();
@@ -209,29 +252,40 @@ describe('Agents panel', () => {
 		expect(within(steps).queryByText('Driving')).toBeNull();
 	});
 
-	it('lists a burst of runs in the order they started, says how they ran, and times a quick step in milliseconds', () => {
+	it('lists newest runs first and times a quick step in milliseconds', () => {
 		focusRun('s6', null);
 		const started = (id: string, ago: number, description: string): SubagentRun =>
-			run({ id, description, status: 'done', startedAt: new Date(now - ago).toISOString(), durationMs: 4000, steps: [{ id: `${id}-1`, tool: 'read', input: { path: 'src/app.ts' }, state: 'done', at: new Date(now - ago).toISOString(), durationMs: 44 }] });
+			run({
+				id,
+				description,
+				status: 'done',
+				startedAt: new Date(now - ago).toISOString(),
+				durationMs: 4000,
+				steps: [{ id: `${id}-1`, tool: 'read', input: { path: 'src/app.ts' }, state: 'done', at: new Date(now - ago).toISOString(), durationMs: 44 }],
+			});
 		// Newest first, as the server lists them.
-		renderWithQueries(<AgentsTab sessionId="s6" />, [[['subagents', 's6'], { runs: [started('c', 1000, 'Batch 3'), started('b', 2000, 'Batch 2'), started('a', 3000, 'Batch 1')] }]]);
-		expect(screen.getByText('3 browsers ran side by side for 6s')).toBeTruthy();
-		expect(screen.getByRole('img', { name: 'All reading: 3 steps.' })).toBeTruthy();
-		const done = screen.getByRole('region', { name: 'Latest' });
-		expect(within(done).getAllByText(/^Batch/).map((item) => item.textContent)).toEqual(['Batch 1', 'Batch 2', 'Batch 3']);
+		renderPanel('s6', [started('c', 1000, 'Batch 3'), started('b', 2000, 'Batch 2'), started('a', 3000, 'Batch 1')]);
+		const done = screen.getByRole('region', { name: 'Finished' });
+		expect(
+			within(done)
+				.getAllByText(/^Batch/)
+				.map((item) => item.textContent),
+		).toEqual(['Batch 3', 'Batch 2', 'Batch 1']);
 		fireEvent.click(within(done).getAllByRole('button')[0]);
+		expect(screen.getByText('No written response.')).toBeTruthy();
+		fireEvent.click(screen.getByRole('tab', { name: 'Activity' }));
 		expect(within(screen.getByRole('region', { name: 'Steps' })).getByText('44ms')).toBeTruthy();
 	});
 
 	it('shows a failed run with why', () => {
 		focusRun('s3', 'run-0');
-		renderWithQueries(<AgentsTab sessionId="s3" />, [[['subagents', 's3'], { runs: [finished] }]]);
+		renderPanel('s3', [finished]);
 		const why = screen.getByRole('region', { name: 'Why it failed' });
 		expect(why.textContent).toContain('npm test exited 1');
 	});
 
 	it('says what will show before any subagent runs', () => {
-		renderWithQueries(<AgentsTab sessionId="s4" />, [[['subagents', 's4'], { runs: [] }]]);
+		renderPanel('s4', []);
 		expect(screen.getByText('No subagents yet')).toBeTruthy();
 	});
 });

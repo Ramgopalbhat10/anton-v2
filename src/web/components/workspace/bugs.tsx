@@ -120,6 +120,20 @@ function stanceOf(finding: Finding, working: boolean, queued: boolean): Stance {
 	return finding.note && finding.resolvedBy === null ? 'asks' : 'yours';
 }
 
+export function needsDecision(finding: Finding, working: boolean, queue: readonly number[]) {
+	const stance = stanceOf(finding, working, queue.includes(finding.number));
+	return stance === 'yours' || stance === 'asks';
+}
+
+export function findingSummary(findings: Finding[], working: boolean, queue: readonly number[]) {
+	if (!findings.length) return;
+	const count = findings.length === 1 ? '1 finding' : `${findings.length} findings`;
+	const first = findings.find((finding) => finding.status === 'open') ?? findings[0];
+	if (findings.length > 1 && first.status !== 'open') return `${count} · All settled`;
+	const chip = chipOf(first, stanceOf(first, working, queue.includes(first.number)));
+	return chip ? `${count} · ${chip.label}` : count;
+}
+
 /** The chip at the end of a row; none while it simply waits for you. */
 function chipOf(finding: Finding, stance: Stance): { label: string; tone: Tone; live?: boolean } | null {
 	const who = finding.resolvedBy === 'user' ? 'you' : 'Anton';
@@ -234,6 +248,7 @@ type RowProps = {
 	onJump?: (finding: Finding) => void;
 	open: boolean;
 	onToggle: () => void;
+	inPanel?: boolean;
 };
 
 const SECOND = { agree: 'agrees', disagree: 'disagrees', unsure: 'unsure' } as const;
@@ -303,7 +318,7 @@ function InvalidReason({ finding, canFix, onReason, saving, sessionId }: { findi
 	);
 }
 
-export function FindingRow({ sessionId, finding, canFix, canPost, working, onJump, open, onToggle }: RowProps) {
+export function FindingRow({ sessionId, finding, canFix, canPost, working, onJump, open, onToggle, inPanel }: RowProps) {
 	const { status, post } = useFindingActions(sessionId);
 	const sendFixes = useSendFixes(sessionId);
 	const queued = useQueuedFixes(sessionId).includes(finding.number);
@@ -343,7 +358,7 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 		action[key]();
 	};
 	return (
-		<li className={cn('flex min-w-0 flex-col rounded-control', open && 'bg-(--bg-hover)')}>
+		<li className={cn('flex min-w-0 flex-col rounded-control', inPanel ? 'in-card' : open && 'bg-(--bg-hover)')}>
 			<button
 				type="button"
 				data-bug-row
@@ -363,7 +378,7 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 					)}
 				</span>
 				<span className="flex min-w-0 flex-1 flex-col gap-1">
-					<span className={cn('min-w-0 text-body leading-[18px] font-medium text-pretty', settled ? 'text-(--text-3)' : 'text-(--text)')}>{finding.title}</span>
+					<span className={cn('min-w-0 text-body leading-[18px] font-medium text-pretty', settled && !inPanel ? 'text-(--text-3)' : 'text-(--text)')}>{finding.title}</span>
 					<span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-micro text-(--text-4)">
 						<span className="in-num shrink-0 text-(--text-3)">{finding.ref}</span>
 						{finding.kind === 'security' ? (
@@ -404,7 +419,7 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 				) : null}
 			</button>
 			{open ? (
-				<div className="flex min-w-0 flex-col gap-2.5 pt-1 pr-2.5 pb-3 pl-[34px]">
+				<div className={cn('flex min-w-0 flex-col gap-2.5 pt-1 pr-2.5 pb-3', inPanel ? 'pl-2.5' : 'pl-[34px]')}>
 					<div className="text-body leading-[20px] text-(--text-2) [&_.sg-markdown]:text-body [&_.sg-markdown]:leading-[20px] [&_.sg-markdown]:text-inherit">
 						<Markdown text={finding.body} />
 					</div>
@@ -416,7 +431,12 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 							</p>
 						</div>
 					) : null}
-					{finding.repro ? (
+					{finding.repro && inPanel ? (
+						<details className="text-small text-(--text-2)">
+							<summary className="cursor-pointer py-1 font-medium">How to reproduce</summary>
+							<pre className="in-well m-0 max-h-48 overflow-auto px-2.5 py-2 font-mono text-micro whitespace-pre-wrap">{finding.repro}</pre>
+						</details>
+					) : finding.repro ? (
 						<div className="flex flex-col gap-1">
 							<span className="flex items-center gap-1.5 text-micro text-(--text-3)">
 								<Icon icon={FlaskConical} size={12} />
@@ -437,10 +457,10 @@ export function FindingRow({ sessionId, finding, canFix, canPost, working, onJum
 						</div>
 					) : null}
 					{finding.note ? (
-						<div className="flex gap-2 text-small text-(--text-2)">
+						<div className={cn('flex gap-2 text-small text-(--text-2)', inPanel && 'rounded-control bg-(--bg-hover) p-3')}>
 							{finding.resolvedBy === 'user' ? null : <Logo size={14} className="mt-0.5" />}
 							<p className="m-0">
-								<span className="font-medium text-(--text)">{finding.resolvedBy === 'user' ? 'Your reason' : 'Anton'}</span> {finding.note}
+								<span className="font-medium text-(--text)">{finding.resolvedBy === 'user' ? 'Your reason' : inPanel && stance === 'invalid' ? 'Why Anton declined' : 'Anton'}</span> {finding.note}
 							</p>
 						</div>
 					) : null}
@@ -691,30 +711,34 @@ export function BugsList({ sessionId, findings, canFix, canPost, onJump }: { ses
 }
 
 /** Under the reviewer's row in the thread: what that run found, as a strip of pips, then each finding with its actions. */
-export function RunFindings({ sessionId, runId, className }: { sessionId: string; runId: string; className?: string }) {
+export function RunFindings({ sessionId, runId, inPanel = false }: { sessionId: string; runId: string; inPanel?: boolean }) {
 	const showPanel = useContext(ShowPanel);
 	const findings = (useFindings(sessionId).data?.findings ?? []).filter((finding) => finding.runId === runId).sort(bySeverity);
 	const session = useQuery(taskQueries.session(sessionId)).data;
-	const [open, setOpen] = useState<string | null>(null);
+	const queue = useQueuedFixes(sessionId);
+	const waiting = findings.filter((finding) => needsDecision(finding, Boolean(session?.working), queue));
+	const [open, setOpen] = useState<string | null>(() => (inPanel ? ((waiting[0] ?? findings[0])?.id ?? null) : null));
 	if (findings.length === 0) return null;
-	// Those Anton is fixing in the reply now are not waiting on you.
 	const left = findings.filter((finding) => finding.status === 'open' && !(finding.claimedAt && session?.working)).length;
 	return (
-		<div className={cn('flex min-w-0 flex-col gap-1 px-1 pt-1.5 pb-1', className)}>
-			<span className="flex items-center gap-2 px-2.5">
-				<Pips
-					label={`${findings.length} findings, ${left} open`}
-					items={findings.map((finding) => ({ color: finding.status === 'open' ? SEVERITY[finding.severity].tone : 'var(--text-4)', title: `${finding.ref} · ${SEVERITY[finding.severity].label}` }))}
-				/>
-				<Caption>
-					{findings.length === 1 ? '1 bug' : `${findings.length} bugs`}
-					{left < findings.length ? ` · ${left ? `${left} need${left === 1 ? 's' : ''} you` : 'all settled'}` : ''}
-				</Caption>
-			</span>
-			<ul data-bugs className="m-0 flex list-none flex-col gap-0.5 p-0">
+		<div className={cn('flex min-w-0 flex-col gap-1', !inPanel && 'px-1 pt-1.5 pb-1')}>
+			{!inPanel && (
+				<span className="flex items-center gap-2 px-2.5">
+					<Pips
+						label={`${findings.length} findings, ${left} open`}
+						items={findings.map((finding) => ({ color: finding.status === 'open' ? SEVERITY[finding.severity].tone : 'var(--text-4)', title: `${finding.ref} · ${SEVERITY[finding.severity].label}` }))}
+					/>
+					<Caption>
+						{findings.length === 1 ? '1 bug' : `${findings.length} bugs`}
+						{left < findings.length ? ` · ${left ? `${left} need${left === 1 ? 's' : ''} you` : 'all settled'}` : ''}
+					</Caption>
+				</span>
+			)}
+			<ul data-bugs className={cn('m-0 flex list-none flex-col p-0', inPanel ? 'gap-2' : 'gap-0.5')}>
 				{findings.map((finding) => (
 					<FindingRow
 						key={finding.id}
+						inPanel={inPanel}
 						sessionId={sessionId}
 						finding={finding}
 						canFix={!session?.review}
