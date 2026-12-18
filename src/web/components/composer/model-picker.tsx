@@ -206,7 +206,7 @@ export const ModelPicker = memo(function ModelPicker({
 					sideOffset={6}
 					collisionPadding={12}
 					onKeyDown={(event) => onKeyDownRef.current?.(event)}
-					className="@container/picker z-[var(--z-popover)] flex h-[min(440px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(380px,calc(100vw-24px))] in-pop flex-col overflow-hidden text-(--text) outline-none"
+					className="@container/picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(424px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
 				>
 					{open || openCount > 0 ? (
 						<Suspense

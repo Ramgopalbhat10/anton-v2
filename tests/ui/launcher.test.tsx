@@ -6,6 +6,7 @@ import { renderWithQueries } from './render';
 
 const mocks = vi.hoisted(() => ({ mutate: vi.fn(), navigate: vi.fn() }));
 const api = vi.hoisted(() => ({
+	modelEndpoints: vi.fn(async () => ({ endpoints: [] })),
 	artifacts: vi.fn(async () => ({ artifacts: Array.from({ length: 5 }, (_, i) => ({
 		sessionId: 's1', path: i === 1 ? 'reports/summary.pdf' : `preview-${i}.html`, title: `Preview ${i}`, size: 1024, mtimeMs: Date.now() - i * 1000,
 	})) })),
@@ -255,8 +256,8 @@ describe('new task composer', () => {
 			[['commands'], { commands: [] }],
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-		await userEvent.click(await screen.findByRole('button', { name: 'Sort providers: default' }));
-		await userEvent.click(screen.getByRole('menuitem', { name: /Throughput/ }));
+		await userEvent.click(await screen.findByRole('button', { name: 'Routing: Auto' }));
+		await userEvent.click(screen.getByRole('button', { name: /Throughput/ }));
 		await userEvent.keyboard('{Escape}');
 		await userEvent.type(screen.getByRole('textbox'), 'Hello');
 		await userEvent.keyboard('{Control>}{Enter}{/Control}');
@@ -270,7 +271,7 @@ describe('new task composer', () => {
 			[['general-settings'], { reasoning: null, planMode: false }], [['commands'], { commands: [] }],
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-		expect(await screen.findByRole('button', { name: 'Sort providers: Price' })).toBeTruthy();
+		expect(await screen.findByRole('button', { name: 'Routing: Price' })).toBeTruthy();
 		await userEvent.click(screen.getByRole('option', { name: /Plan/ }));
 		await userEvent.keyboard('{Escape}');
 		await userEvent.type(screen.getByRole('textbox'), 'Hello');

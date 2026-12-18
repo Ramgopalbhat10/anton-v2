@@ -11,8 +11,8 @@ Every outside service sits behind an interface in `src/core/ports.ts`; implement
 | `SandboxProvider` | `modal`, `docker` (a container per task), `local` (a folder, no isolation) | `ANTON_SANDBOX` (default `modal` when `MODAL_TOKEN_ID` is set, else `local`) |
 | `ObjectStore` | `s3` (Tigris or any S3 API), `disk` | `ANTON_STORE` (default `s3` when `TIGRIS_SECRET_ACCESS_KEY` is set) |
 | `GitHost` | `github` | |
-| `ModelCatalog` | `openrouter` (`/models/user` with a key, else `/models`, cached an hour); `vercel` and `gemini` beside it as gateway catalogs | |
-| `GatewayAccount` | `openrouter` (`GET /key`, `/credits`), `vercel` (`GET /v1/credits`), `gemini` (`GET /models`) | Settings › Subscriptions key, else `OPENROUTER_API_KEY` / `AI_GATEWAY_API_KEY` / `GEMINI_API_KEY` |
+| `ModelCatalog` | `openrouter` (`/models/user` with a key, else `/models`, cached an hour); `vercel`, `gemini` and `fireworks` beside it as gateway catalogs | |
+| `GatewayAccount` | `openrouter` (`GET /key`, `/credits`), `vercel` (`GET /v1/credits`), `gemini` (`GET /models`), `fireworks` (`GET /v1/serverless/models?use_cases=coding`) | Settings › Subscriptions key, else `OPENROUTER_API_KEY` / `AI_GATEWAY_API_KEY` / `GEMINI_API_KEY` / `FIREWORKS_API_KEY` |
 | `SubscriptionProvider` | `chatgpt` | Settings › Subscriptions |
 | `AgentRuntime` | `claude-code` (Claude Agent SDK), `devin` + `antigravity` (ACP agents in Modal, when `MODAL_TOKEN_ID` is set) | Settings › Subscriptions |
 | `KeyPlan` | `opencode-go`, `cursor` (Cursor SDK) | Settings › Subscriptions |

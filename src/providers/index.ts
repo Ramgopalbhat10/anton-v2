@@ -34,6 +34,9 @@ import { composioApps } from './composio/index.ts';
 import { composioKeySlot } from './composio/key.ts';
 import { cursorPlan } from './cursor/plan.ts';
 import { diskStore } from './disk/store.ts';
+import { fireworksAccount } from './fireworks/account.ts';
+import { fireworksCatalog } from './fireworks/catalog.ts';
+import { fireworksKeySlot } from './fireworks/key.ts';
 import { githubHost } from './github/host.ts';
 import { geminiAccount } from './gemini/account.ts';
 import { geminiCatalog } from './gemini/catalog.ts';
@@ -172,6 +175,11 @@ function production(): Providers {
 				account: geminiAccount({ apiUrl: config.gemini.apiUrl }),
 				models: geminiCatalog({ apiUrl: config.gemini.apiUrl, ttlMs: config.gemini.ttlMs, apiKey: geminiKeySlot.get }),
 				key: geminiKeySlot,
+			},
+			{
+				account: fireworksAccount({ apiUrl: config.fireworks.apiUrl }),
+				models: fireworksCatalog({ apiUrl: config.fireworks.apiUrl, ttlMs: config.fireworks.ttlMs, apiKey: fireworksKeySlot.get }),
+				key: fireworksKeySlot,
 			},
 		],
 		get decisions() {

@@ -25,7 +25,7 @@ const api = vi.hoisted(() => ({
 	subscriptions: vi.fn(),
 	setPinnedModels: vi.fn(),
 	imageModels: vi.fn(),
-	modelEndpoints: vi.fn(),
+	modelEndpoints: vi.fn(async () => ({ endpoints: [] })),
 	backgroundModelDefaults: vi.fn(),
 }));
 
@@ -68,8 +68,8 @@ describe('General settings', () => {
 		}
 		// Background calls reach a ChatGPT plan's models through the agents' providers, not only OpenRouter's.
 		if (caller === 'webDigest' || caller === 'vision' || caller === 'replyCheck' || caller === 'reviewBrief' || caller === 'secondOpinion') expect(screen.getByRole('option', { name: /Plan/ })).toBeTruthy();
-		await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
-		await userEvent.click(screen.getByRole('menuitem', { name: /Latency/ }));
+		await userEvent.click(screen.getByRole('button', { name: 'Routing: Auto' }));
+		await userEvent.click(screen.getByRole('button', { name: /Latency/ }));
 		await userEvent.keyboard('{Escape}');
 		expect(api.saveGeneralSettings).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole('button', { name: 'Save' }));

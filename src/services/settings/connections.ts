@@ -80,7 +80,14 @@ async function checks(): Promise<Check[]> {
 	const keyedGateway = gateways().find((gateway) => gateway.key.source());
 	const keySource = keyedGateway?.key.source() ?? null;
 	const keyEnv = keyedGateway?.account.envVar ?? 'OPENROUTER_API_KEY';
-	const modelsUrl = keyedGateway?.account.id === 'vercel' ? config.vercel.apiUrl : keyedGateway?.account.id === 'gemini' ? config.gemini.apiUrl : config.openrouter.apiUrl;
+	const modelsUrl =
+		keyedGateway?.account.id === 'vercel'
+			? config.vercel.apiUrl
+			: keyedGateway?.account.id === 'gemini'
+				? config.gemini.apiUrl
+				: keyedGateway?.account.id === 'fireworks'
+					? config.fireworks.apiUrl
+					: config.openrouter.apiUrl;
 	const web = config.web.mcpUrl === 'off' ? null : new URL(config.web.mcpUrl);
 	const geminiDecision = config.decisionModel.startsWith('google/');
 	return [

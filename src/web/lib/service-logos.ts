@@ -2,6 +2,7 @@
 import claudecode from '@lobehub/icons-static-svg/icons/claudecode.svg?raw';
 import cursor from '@lobehub/icons-static-svg/icons/cursor.svg?raw';
 import devin from '@lobehub/icons-static-svg/icons/devin.svg?raw';
+import fireworks from '@lobehub/icons-static-svg/icons/fireworks-color.svg?raw';
 import github from '@lobehub/icons-static-svg/icons/github.svg?raw';
 import google from '@lobehub/icons-static-svg/icons/google-color.svg?raw';
 import openai from '@lobehub/icons-static-svg/icons/openai.svg?raw';
@@ -15,6 +16,7 @@ export const SERVICE_LOGOS: Record<string, string> = {
 	openrouter,
 	vercel,
 	google,
+	fireworks,
 	github,
 	openai,
 	'claude-code': claudecode,

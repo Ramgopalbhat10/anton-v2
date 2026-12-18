@@ -343,7 +343,10 @@ async function testGateway(id: string, typed: Values): Promise<string> {
 	const key = Object.values(typed)[0]?.trim() || gateway.key.get();
 	if (!key) throw new InvalidInputError('API key is needed.');
 	try {
-		await withTimeout(gateway.account.check(key), id === 'vercel' ? config.vercel.apiUrl : id === 'gemini' ? config.gemini.apiUrl : config.openrouter.apiUrl);
+		await withTimeout(
+			gateway.account.check(key),
+			id === 'vercel' ? config.vercel.apiUrl : id === 'gemini' ? config.gemini.apiUrl : id === 'fireworks' ? config.fireworks.apiUrl : config.openrouter.apiUrl,
+		);
 	} catch (error) {
 		throw failure(error);
 	}
