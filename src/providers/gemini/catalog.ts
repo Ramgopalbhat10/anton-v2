@@ -19,7 +19,7 @@ const modelId = (model: GeminiListedModel): string => (model.name ?? '').replace
 export function isAgentModel(model: GeminiListedModel): boolean {
 	const id = modelId(model);
 	return (
-		id.startsWith('gemini-') &&
+		(id.startsWith('gemini-') || id.startsWith('gemma-')) &&
 		!id.startsWith('gemini-2.') &&
 		!id.includes('robotics') &&
 		Boolean(model.supportedGenerationMethods?.includes('generateContent')) &&

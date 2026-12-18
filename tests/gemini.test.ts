@@ -70,12 +70,12 @@ test('the Gemini catalog follows pages and merges live limits with pi metadata',
 		return Response.json(
 			page === 1
 				? { models: [listed('gemini-4-neon'), listed('gemini-robotics-er-2-preview'), listed('gemini-unknown-future'), { ...listed('gemini-4-carbon'), supportedGenerationMethods: ['countTokens'] }], nextPageToken: 'two' }
-				: { models: [listed('gemini-4-hydrogen', ['generateContent'], 999_000, 44_000)] },
+				: { models: [listed('gemini-4-hydrogen', ['generateContent'], 999_000, 44_000), listed('gemma-4-31b-it')] },
 		);
 	});
 	const catalog = geminiCatalog({ apiUrl: API, ttlMs: 60_000, apiKey: () => 'key-1' });
 	const models = await catalog.list();
-	assert.deepEqual(models.map((model) => model.id), ['google/gemini-4-neon', 'google/gemini-4-hydrogen']);
+	assert.deepEqual(models.map((model) => model.id), ['google/gemini-4-neon', 'google/gemini-4-hydrogen', 'google/gemma-4-31b-it']);
 	assert.equal(seen.length, 2, 'both pages are read once');
 	await catalog.list();
 	assert.equal(seen.length, 2, 'the list is cached');
@@ -90,6 +90,7 @@ test('the Gemini catalog follows pages and merges live limits with pi metadata',
 
 test('Gemini model filtering keeps only pi-known direct generateContent chat models', () => {
 	assert.equal(isAgentModel(listed('gemini-4-neon')), true);
+	assert.equal(isAgentModel(listed('gemma-4-31b-it')), true, 'Gemma chat models use the same generateContent and tool-calling path');
 	assert.equal(isAgentModel(listed('gemini-robotics-er-2-preview')), false);
 	assert.equal(isAgentModel(listed('gemini-unknown-future')), false);
 	assert.equal(isAgentModel(listed('gemini-2.5-flash')), false, 'Google retires it for new keys while still listing it');
