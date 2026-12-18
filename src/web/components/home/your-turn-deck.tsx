@@ -53,7 +53,7 @@ const BTN_LINK = 'sg-btn sg-btn--md';
 
 function Body({ session, kind }: { session: Session; kind: TurnKind }) {
 	if (kind === 'question' && session.asking) {
-		return <p className="m-0 line-clamp-4 text-h3 leading-6 text-pretty text-(--text)">“{plainPreview(session.asking)}”</p>;
+		return <p className="m-0 line-clamp-1 text-small leading-4 text-(--text)">“{plainPreview(session.asking)}”</p>;
 	}
 	if (kind === 'plan' && session.plan) {
 		const steps = planSteps(session.plan);
@@ -164,7 +164,7 @@ function Card({ session, pos, sinking, lifting, front, answering, onAnswer }: { 
 					<textarea
 						id={`answer-${session.id}`}
 						autoFocus
-						rows={3}
+						rows={1}
 						value={draft}
 						onChange={(event) => setDraft(event.target.value)}
 						onKeyDown={(event) => {
@@ -178,7 +178,7 @@ function Card({ session, pos, sinking, lifting, front, answering, onAnswer }: { 
 							}
 						}}
 						placeholder="Type your answer. Anton picks up from here."
-						className="sg-field min-h-[72px] resize-none px-3 py-2 text-body leading-5"
+						className="sg-field resize-none px-3 py-2 text-body leading-5"
 					/>
 					<div className="flex items-center gap-1.5">
 						<Btn type="submit" variant="primary" disabled={!draft.trim()}>
