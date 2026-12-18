@@ -120,6 +120,14 @@ const GATEWAY_COPY: Record<string, { howTo: string; placeholder: string; billed:
 		uses: 'Anton lists the direct Gemini models your key may use. Agents and background calls run in Anton with your key, not in the Antigravity ACP agent.',
 		pricedAs: 'the Gemini API price',
 	},
+	fireworks: {
+		howTo: 'Make a key in Nexus Settings › API keys and paste it here.',
+		placeholder: 'fw_…',
+		billed: 'Open-model usage counts against your Fireworks Nexus usage at serverless rates.',
+		pitch: 'Nexus Auto and Fireworks-hosted open models through one key, with no ACP agent or Nexus CLI in the way.',
+		uses: 'Anton lists Nexus Auto, latest aliases and pinned coding models your key may use. Agents and background calls run in Anton with your key.',
+		pricedAs: "Fireworks' reported cost",
+	},
 };
 
 export function GatewayPlan({ subscription }: { subscription: Subscription }) {
@@ -180,7 +188,7 @@ export function GatewayPlan({ subscription }: { subscription: Subscription }) {
 							{ label: 'Connected', value: pasted && subscription.connectedAt ? day(subscription.connectedAt) : fromServer ? 'From the server' : '—' },
 							pickerModelsStat(subscription),
 							{ label: 'This month', value: `${tokens(subscription.monthTokens)} tokens`, tone: 'accent' },
-							{ label: 'Counted as', value: subscription.gateway === 'vercel' ? 'Vercel prices' : subscription.gateway === 'google' ? 'Gemini API prices' : 'OpenRouter prices' },
+							{ label: 'Counted as', value: subscription.gateway === 'vercel' ? 'Vercel prices' : subscription.gateway === 'google' ? 'Gemini API prices' : subscription.gateway === 'fireworks' ? 'Fireworks costs' : 'OpenRouter prices' },
 						]}
 					/>
 					{subscription.windows?.length ? <Windows windows={subscription.windows} label="Limits and credits" /> : null}

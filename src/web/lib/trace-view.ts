@@ -190,6 +190,8 @@ export const gatewayOf = (model: string) => model.split('/')[0] ?? '';
 const GATEWAYS: Record<string, string> = {
 	openrouter: 'OpenRouter',
 	vercel: 'Vercel AI Gateway',
+	google: 'Gemini API',
+	fireworks: 'Fireworks Nexus',
 	openai: 'ChatGPT plan',
 	'claude-code': 'Claude plan',
 	'opencode-go': 'OpenCode Go',

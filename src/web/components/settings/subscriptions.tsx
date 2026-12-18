@@ -286,7 +286,7 @@ export function SubscriptionsPage() {
 		<>
 			<PageHeading
 				title="Subscriptions"
-				info="A connected plan gets its own tab in the model picker, its models are marked PLAN, and their calls count against the plan's own limits. OpenRouter, Vercel AI Gateway and Gemini API take your key for the models they bill per token."
+				info="A connected plan gets its own tab in the model picker, its models are marked PLAN, and their calls count against the plan's own limits. OpenRouter, Vercel AI Gateway, Gemini API and Fireworks Nexus take your key for the models they bill per token."
 			>
 				Run tasks on a plan you already pay for.
 			</PageHeading>
