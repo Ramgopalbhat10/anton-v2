@@ -15,7 +15,7 @@ const { openRouterImages, toImageModelInfo } = await import('../src/providers/op
 const { insertSession, getSessionRecord } = await import('../src/db/sessions.ts');
 const { saveOutput, readOutput } = await import('../src/services/git/checkpoints.ts');
 const { primeModel } = await import('../src/services/tasks/sessions.ts');
-const { generateImage, imageModelFor } = await import('../src/services/artifacts/images.ts');
+const { generateImage, imageModelFor, defaultImageModel } = await import('../src/services/artifacts/images.ts');
 const { generalSettings, setGeneralSettings } = await import('../src/services/models/general.ts');
 const { onChange } = await import('../src/core/changes.ts');
 const { countReplyCall, finishReply, startReply } = await import('../src/services/models/response-usage.ts');
@@ -95,10 +95,25 @@ test('the image model is the task\'s own when it draws, else the one in Settings
 	await setGeneralSettings({ ...settings, imageModel: null });
 });
 
-test('without an OpenRouter key there is no image model, and the tool says how to get one', async () => {
+test('without an image-provider key there is no image model, and the tool says how to get one', async () => {
 	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] } });
 	try {
-		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs an OpenRouter key/);
+		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs an OpenRouter or Gemini API key/);
+	} finally {
+		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
+	}
+});
+
+test('a Gemini-only image catalog falls back to the cheapest direct Gemini image model', async () => {
+	const googleOnly: ImageModel = {
+		runs: (model) => model.startsWith('google/'),
+		list: async () => [{ id: 'google/gemini-3.1-flash-lite-image', name: 'Flash Lite Image', vendor: 'Google', description: '', references: 4, aspectRatios: ['1:1'], transparent: false }],
+		generate: async () => ({ image: new Uint8Array(), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
+	};
+	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: googleOnly });
+	try {
+		assert.equal(await defaultImageModel(), 'google/gemini-3.1-flash-lite-image');
+		assert.equal(await imageModelFor('img'), 'google/gemini-3.1-flash-lite-image');
 	} finally {
 		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
 	}

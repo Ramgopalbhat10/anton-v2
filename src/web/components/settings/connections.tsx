@@ -26,6 +26,7 @@ const PROVIDERS: Record<string, { help: string; logo?: string; icon?: IconCompon
 	'database:sqlite': { help: 'A file on this server. Nothing to set up.', logo: 'sqlite' },
 	'database:turso': { help: 'Hosted libSQL.', logo: 'turso' },
 	'decisions:openrouter': { help: 'Uses the OpenRouter key from Models.', logo: 'openrouter' },
+	'decisions:gemini': { help: 'Uses the Gemini API key from Models.', logo: 'google' },
 	'decisions:off': { help: 'Every comment wakes the agent and every pull request is reviewed.', icon: X },
 	'web:parallel': { help: 'search.parallel.ai, free without a key.', icon: Search },
 	'web:mcp': { help: 'Any MCP server with web_search and web_fetch.', icon: Link },

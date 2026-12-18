@@ -43,6 +43,7 @@ function page(settings: object = general, models: object[] = []) {
 		models: [
 			{ id: 'openrouter/openai/gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare', vendor: 'OpenAI', description: '', references: 16, aspectRatios: [], transparent: true },
 			{ id: 'openrouter/google/gemini-3.1-flash-image', name: 'Gemini 3.1 Flash Image', vendor: 'Google', description: '', references: 14, aspectRatios: [], transparent: false },
+			{ id: 'google/gemini-3.1-flash-lite-image', name: 'Gemini Flash Lite Image', vendor: 'Google', description: '', references: 4, aspectRatios: [], transparent: false },
 		],
 	});
 	api.backgroundModelDefaults.mockResolvedValue({ defaults: { webDigest: 'openrouter/acme/model', vision: null, compaction: null, replyCheck: 'openrouter/acme/model', reviewBrief: 'openrouter/acme/model', secondOpinion: 'openrouter/acme/model' } });
@@ -220,9 +221,9 @@ describe('General settings', () => {
 		);
 	});
 
-	it('says an image model needs an OpenRouter key when there is none', async () => {
+	it('says an image model needs an OpenRouter or Gemini API key when there is none', async () => {
 		api.imageModels.mockResolvedValueOnce({ available: false, default: 'openrouter/openai/gpt-image-2.5-flare', models: [] });
 		page();
-		expect(await screen.findByText('Needs an OpenRouter key')).toBeTruthy();
+		expect(await screen.findByText('Needs an OpenRouter or Gemini API key')).toBeTruthy();
 	});
 });
