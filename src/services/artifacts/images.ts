@@ -21,7 +21,7 @@ export const IMAGE_DIR = 'images';
 export const MAX_REFERENCES = 4;
 const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
 
-const NO_KEY = 'Making images needs an OpenRouter key. Add one under Settings › Subscriptions.';
+const NO_KEY = 'Making images needs an OpenRouter or Gemini API key. Add one under Settings › Subscriptions.';
 
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' };
@@ -32,11 +32,28 @@ export async function imageModels(): Promise<ImageModelInfo[]> {
 	return (await getProviders().images?.list()) ?? [];
 }
 
+const GEMINI_IMAGE_FALLBACKS = [
+	'google/gemini-3.1-flash-lite-image',
+	'google/gemini-3.1-flash-image',
+	'google/gemini-nano-banana-2.1',
+	'google/gemini-nano-banana-3',
+	'google/gemini-3-pro-image',
+];
+
+function fallbackImageModel(listed: ImageModelInfo[]): string {
+	if (listed.some((info) => info.id === config.imageModel)) return config.imageModel;
+	return GEMINI_IMAGE_FALLBACKS.find((id) => listed.some((info) => info.id === id)) ?? listed[0]?.id ?? config.imageModel;
+}
+
+export async function defaultImageModel(): Promise<string> {
+	return fallbackImageModel(await imageModels().catch(() => []));
+}
+
 export async function imageModelFor(id: string): Promise<string> {
 	const listed = await imageModels().catch(() => []);
 	const task = modelFor(id).model;
 	if (listed.some((info) => info.id === task)) return task;
-	return (await generalSettings()).imageModel ?? config.imageModel;
+	return (await generalSettings()).imageModel ?? fallbackImageModel(listed);
 }
 
 /** `../outputs/images/a.png` and `images/a.png` are the same file. */

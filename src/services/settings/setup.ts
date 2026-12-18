@@ -1,7 +1,8 @@
 import { config } from '../../config.ts';
 import { announce } from '../../core/changes.ts';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
-import { checkDecisionModel, checkDocker, checkGitHub, checkLibsql, checkMcpServer, checkModal, checkS3 } from '../../providers/checks.ts';
+import { checkDecisionModel, checkDocker, checkGeminiDecisionModel, checkGitHub, checkLibsql, checkMcpServer, checkModal, checkS3 } from '../../providers/checks.ts';
+import { geminiKeySlot } from '../../providers/gemini/key.ts';
 import { refreshLiveProviders } from '../../providers/index.ts';
 import { openRouterKey } from '../../providers/openrouter/key.ts';
 import { bootValue, environmentValue, savedValue, writeSavedEnv } from '../../saved-env.ts';
@@ -15,14 +16,37 @@ import { connectKey, disconnect, gateways, loadGatewayKey, plansSignedIn } from 
  */
 
 type Field = { env: string; label: string; secret?: boolean; optional?: boolean; fallback?: string };
-type Option = { id: string; label: string; fields: Field[]; set?: Record<string, string>; url?: (values: Values) => string | undefined; check: (values: Values) => Promise<string> };
+type Option = {
+	id: string;
+	label: string;
+	fields: Field[];
+	set?: Record<string, string>;
+	url?: (values: Values) => string | undefined;
+	check: (values: Values) => Promise<string>;
+	/** Rewrites a value for this provider before it is checked or kept, such as one provider's model left in a shared setting. */
+	normalize?: (values: Values) => Values;
+	/** Keeps the normalized effective value even when the field is left blank; for a setting two providers share. */
+	writeResolved?: boolean;
+};
 type Values = Record<string, string>;
 type Slot = { id: string; name: string; required: boolean; live: boolean; options: Option[]; current: (value: (env: string) => string) => string | null };
 
 const GITHUB_API = 'https://api.github.com';
 const PARALLEL = 'https://search.parallel.ai/mcp';
 const DECISION_MODEL = '~typesafe/jev-latest';
+const GEMINI_DECISION_MODEL = 'google/gemini-decision-2';
 const ok = (sentence: string) => async () => sentence;
+
+function openRouterDecisionModel(model: string): string {
+	const value = model.trim();
+	return value === 'off' || value.startsWith('google/') || !value ? DECISION_MODEL : value;
+}
+
+function geminiDecisionModel(model: string): string {
+	const value = model.trim();
+	if (!value || value === 'off' || (value.includes('/') && !value.startsWith('google/'))) return GEMINI_DECISION_MODEL;
+	return value.startsWith('google/') ? value : `google/${value}`;
+}
 
 const SLOTS: Slot[] = [
 	{
@@ -123,14 +147,28 @@ const SLOTS: Slot[] = [
 				label: 'OpenRouter',
 				fields: [{ env: 'ANTON_DECISION_MODEL', label: 'Model', fallback: DECISION_MODEL }],
 				url: () => config.openrouter.apiUrl,
+				normalize: (values) => ({ ...values, ANTON_DECISION_MODEL: openRouterDecisionModel(values.ANTON_DECISION_MODEL) }),
+				writeResolved: true,
 				check: async (values) => {
 					if (!openRouterKey()) throw new Error('Needs the OpenRouter key from Models first.');
 					return checkDecisionModel(config.openrouter.apiUrl, openRouterKey, values.ANTON_DECISION_MODEL);
 				},
 			},
+			{
+				id: 'gemini',
+				label: 'Gemini API',
+				fields: [{ env: 'ANTON_DECISION_MODEL', label: 'Model', fallback: GEMINI_DECISION_MODEL }],
+				url: () => config.gemini.apiUrl,
+				normalize: (values) => ({ ...values, ANTON_DECISION_MODEL: geminiDecisionModel(values.ANTON_DECISION_MODEL) }),
+				writeResolved: true,
+				check: async (values) => {
+					if (!geminiKeySlot.get()) throw new Error('Needs the Gemini API key from Models first.');
+					return checkGeminiDecisionModel(config.gemini.apiUrl, geminiKeySlot.get, values.ANTON_DECISION_MODEL);
+				},
+			},
 			{ id: 'off', label: 'Off', set: { ANTON_DECISION_MODEL: 'off' }, fields: [], check: ok('Off. Every comment wakes the agent and every pull request is reviewed.') },
 		],
-		current: (value) => (value('ANTON_DECISION_MODEL') === 'off' ? 'off' : 'openrouter'),
+		current: (value) => (value('ANTON_DECISION_MODEL') === 'off' ? 'off' : value('ANTON_DECISION_MODEL').startsWith('google/') ? 'gemini' : 'openrouter'),
 	},
 	{
 		id: 'web',
@@ -282,15 +320,21 @@ function candidate(option: Option, typed: Values): Values {
 
 const failure = (error: unknown) => new InvalidInputError(error instanceof Error ? error.message : String(error));
 
-export async function testSlot(slotId: string, provider: string, typed: Values): Promise<{ detail: string }> {
-	if (slotId === 'models') return { detail: await testGateway(provider, typed) };
+async function checkedValues(slotId: string, provider: string, typed: Values): Promise<{ detail: string; values: Values }> {
 	const option = optionOf(slotOf(slotId), provider);
-	const values = candidate(option, typed);
+	const resolved = candidate(option, typed);
+	const values = option.normalize?.(resolved) ?? resolved;
 	try {
-		return { detail: await withTimeout(option.check(values), option.url?.(values)) };
+		return { detail: await withTimeout(option.check(values), option.url?.(values)), values };
 	} catch (error) {
 		throw failure(error);
 	}
+}
+
+export async function testSlot(slotId: string, provider: string, typed: Values): Promise<{ detail: string }> {
+	if (slotId === 'models') return { detail: await testGateway(provider, typed) };
+	const { detail } = await checkedValues(slotId, provider, typed);
+	return { detail };
 }
 
 async function testGateway(id: string, typed: Values): Promise<string> {
@@ -318,11 +362,12 @@ export async function saveSlot(slotId: string, provider: string, typed: Values):
 	}
 	const slot = slotOf(slotId);
 	const option = optionOf(slot, provider);
-	const { detail } = await testSlot(slotId, provider, typed);
+	const { detail, values } = await checkedValues(slotId, provider, typed);
 	const changes: Record<string, string | null> = { ...(option.set ?? {}) };
 	for (const field of option.fields) {
 		const value = typed[field.env]?.trim();
-		if (value) changes[field.env] = value;
+		if (value) changes[field.env] = values[field.env];
+		else if (option.writeResolved) changes[field.env] = values[field.env];
 	}
 	writeSavedEnv(changes, slot.live);
 	if (slot.live) refreshLiveProviders();

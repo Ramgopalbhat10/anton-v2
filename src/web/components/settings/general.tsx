@@ -152,7 +152,7 @@ const COMPACT_POINTS: Array<{ value: GeneralSettings['compactAt']; label: string
 function ImageModelPicker({ value, onChange, disabled }: { value: string | null; onChange: (value: string | null) => void; disabled: boolean }) {
 	const listed = useQuery({ queryKey: ['image-models'], queryFn: api.imageModels, staleTime: 5 * 60_000 });
 	if (!listed.data) return listed.error ? <span className="text-small text-(--bad)">Could not list image models</span> : <Spinner size={12} />;
-	if (!listed.data.available) return <span className="text-small text-(--text-3)">Needs an OpenRouter key</span>;
+	if (!listed.data.available) return <span className="text-small text-(--text-3)">Needs an OpenRouter or Gemini API key</span>;
 	const { models, default: fallback } = listed.data;
 	const label = (id: string) => models.find((model) => model.id === unrouted(id))?.name ?? unrouted(id).replace(/^openrouter\//, '');
 	const vendors = new Map<string, ImageModelInfo[]>();

@@ -13,6 +13,8 @@ delete process.env.MODAL_TOKEN_ID;
 delete process.env.MODAL_TOKEN_SECRET;
 // This server starts on Docker, so choosing this server's folders waits for a restart.
 process.env.ANTON_SANDBOX = 'docker';
+process.env.GEMINI_API_KEY = 'gemini-test-key';
+process.env.ANTON_DECISION_MODEL = '~typesafe/jev-latest';
 writeFileSync(path.join(dir, 'anton.env'), 'ANTON_WEB_MCP_URL="https://saved.example/mcp"\nNOT A LINE\n');
 
 const { config } = await import('../src/config.ts');
@@ -87,4 +89,25 @@ test('saving what already runs, under a value it only defaulted to, does not ask
 	const saved = await setup.saveSlot('store', 'disk', {});
 	assert.equal(saved.restart, false);
 	await setup.clearSlot('store', '');
+});
+
+test('switching the decision model provider normalizes the shared model setting before saving it', async () => {
+	const realFetch = globalThis.fetch;
+	const requested: Array<{ model?: string }> = [];
+	globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+		requested.push(JSON.parse(String(init?.body)));
+		return Response.json({ answers: { ok: { noul: 1 } }, usage: { total_input_tokens: 1 } });
+	}) as typeof fetch;
+	try {
+		await setup.saveSlot('decisions', 'gemini', {});
+		assert.equal(savedEnv.savedValue('ANTON_DECISION_MODEL'), 'google/gemini-decision-2');
+		assert.equal(config.decisionModel, 'google/gemini-decision-2');
+		assert.equal(requested[0].model, 'gemini-decision-2');
+
+		await setup.saveSlot('decisions', 'gemini', { ANTON_DECISION_MODEL: 'gemini-decision-2' });
+		assert.equal(savedEnv.savedValue('ANTON_DECISION_MODEL'), 'google/gemini-decision-2');
+	} finally {
+		globalThis.fetch = realFetch;
+		await setup.clearSlot('decisions', '');
+	}
 });

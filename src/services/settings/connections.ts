@@ -82,6 +82,7 @@ async function checks(): Promise<Check[]> {
 	const keyEnv = keyedGateway?.account.envVar ?? 'OPENROUTER_API_KEY';
 	const modelsUrl = keyedGateway?.account.id === 'vercel' ? config.vercel.apiUrl : keyedGateway?.account.id === 'gemini' ? config.gemini.apiUrl : config.openrouter.apiUrl;
 	const web = config.web.mcpUrl === 'off' ? null : new URL(config.web.mcpUrl);
+	const geminiDecision = config.decisionModel.startsWith('google/');
 	return [
 		{
 			id: 'git',
@@ -126,13 +127,15 @@ async function checks(): Promise<Check[]> {
 		{
 			id: 'decisions',
 			name: 'Decision model',
-			provider: decisions?.name.replace(/^openrouter\//, '') ?? 'off',
-			url: config.openrouter.apiUrl,
+			provider: decisions?.name.replace(/^(openrouter|google)\//, '') ?? 'off',
+			url: geminiDecision ? config.gemini.apiUrl : config.openrouter.apiUrl,
 			off: decisions
 				? undefined
 				: config.decisionModel === 'off'
 					? 'Off, so every comment wakes the agent and every pull request is reviewed.'
-					: 'Needs an OpenRouter key (Settings › Subscriptions). Without it, every comment wakes the agent and every pull request is reviewed.',
+					: geminiDecision
+						? 'Needs a Gemini API key (Settings › Subscriptions). Without it, every comment wakes the agent and every pull request is reviewed.'
+						: 'Needs an OpenRouter key (Settings › Subscriptions). Without it, every comment wakes the agent and every pull request is reviewed.',
 			run: async () => {
 				// One tiny question, a hundred-thousandth of a dollar.
 				await decisions!.decide({ check: 'connection' }, { ok: { type: 'yes-no', instructions: 'Is this a connection check?' } });

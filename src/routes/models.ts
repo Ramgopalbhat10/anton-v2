@@ -1,9 +1,8 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
-import { config } from '../config.ts';
 import { InvalidInputError } from '../core/errors.ts';
 import { listModels, modelEndpoints, pinnedModels, setPinnedModels } from '../services/models/models.ts';
-import { imageModels, imagesAvailable } from '../services/artifacts/images.ts';
+import { defaultImageModel, imageModels, imagesAvailable } from '../services/artifacts/images.ts';
 import { defaultModel } from '../services/models/general.ts';
 import {
 	beginLogin,
@@ -32,7 +31,7 @@ app.get('/api/models/endpoints', async (c) => {
 	if (!model) throw new InvalidInputError('Name a model.');
 	return c.json({ endpoints: await modelEndpoints(model) });
 });
-app.get('/api/image-models', async (c) => c.json({ models: await imageModels(), default: config.imageModel, available: imagesAvailable() }));
+app.get('/api/image-models', async (c) => c.json({ models: await imageModels(), default: await defaultImageModel(), available: imagesAvailable() }));
 app.put('/api/models/pinned', async (c) => {
 	const { pinned } = await body(c, v.object({ pinned: v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(200))), v.maxLength(100)) }));
 	return c.json({ pinned: await setPinnedModels(pinned) });
