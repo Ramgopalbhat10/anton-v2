@@ -141,10 +141,10 @@ export const Recap = memo(function Recap() {
 				{shown ? (
 					<ul aria-label={GROUPS.find((group) => group.id === shown)?.label} className="m-0 flex list-none flex-col p-0">
 						{groups[shown].slice(0, 6).map((notification) => (
-							<li key={notification.id} className="border-t border-(--line)">
+							<li key={notification.id}>
 								<Link
 									to={notification.url}
-									className="flex h-9 min-w-0 items-center gap-2.5 rounded-control px-1 text-body outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)"
+									className="flex min-w-0 items-center gap-2.5 rounded-control p-2 text-body outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)"
 								>
 									{GROUPS.find((group) => group.id === shown)?.mark}
 									<span className="min-w-0 flex-1 truncate text-(--text)">{notification.title}</span>
