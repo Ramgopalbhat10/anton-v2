@@ -53,7 +53,7 @@ export type SubscriptionView = {
 	name: string;
 	/**
 	 * `oauth`: Anton signs in and holds the token. `runtime`: the vendor's own program signs in on the server.
-	 * `key`: a key from the vendor's dashboard. `gateway`: OpenRouter, Vercel AI Gateway or Gemini API, billed per token.
+	 * `key`: a key from the vendor's dashboard. `gateway`: OpenRouter, Vercel AI Gateway, Gemini API or Fireworks Nexus, billed per token.
 	 */
 	kind: 'oauth' | 'runtime' | 'key' | 'gateway';
 	gateway: string;

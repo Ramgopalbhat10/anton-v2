@@ -8,6 +8,8 @@ const dataDir = path.resolve(read('ANTON_DATA_DIR', 'data'));
 // Values saved in Settings › Connections (data/anton.env) go over the environment before any setting is read.
 loadSavedEnv(dataDir);
 
+const fireworksApiUrl = read('ANTON_FIREWORKS_API_URL', 'https://api.fireworks.ai').replace(/\/$/, '');
+
 export const config = {
 	/** Model for new tasks, as `<gateway>/<model id>`. */
 	model: read('ANTON_MODEL', 'openrouter/~deepseek/deepseek-flash-latest'),
@@ -61,6 +63,12 @@ export const config = {
 	vercel: {
 		apiUrl: read('ANTON_VERCEL_API_URL', 'https://ai-gateway.vercel.sh'),
 		apiKey: read('AI_GATEWAY_API_KEY'),
+		ttlMs: 60 * 60_000,
+	},
+	fireworks: {
+		apiUrl: fireworksApiUrl,
+		inferenceUrl: read('ANTON_FIREWORKS_INFERENCE_URL', `${fireworksApiUrl}/inference`).replace(/\/$/, ''),
+		apiKey: read('FIREWORKS_API_KEY'),
 		ttlMs: 60 * 60_000,
 	},
 	/** The decision model for pull request comments and pushes, and for run_script programs; `off` turns it off. */

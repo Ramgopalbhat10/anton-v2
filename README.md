@@ -38,6 +38,7 @@ A tasks file holds one `{"name", "prompt", "project", "model", "reasoning"}` obj
 | `OPENROUTER_API_KEY` | OpenRouter key, used while none is pasted in Settings › Subscriptions (optional) |
 | `AI_GATEWAY_API_KEY` | Vercel AI Gateway key, used while none is pasted (optional) |
 | `GEMINI_API_KEY` | Gemini API key, used while none is pasted (optional) |
+| `FIREWORKS_API_KEY` | Fireworks Nexus key, used while none is pasted (optional) |
 | `ANTON_GITHUB_TOKEN` | Fine-grained token: Contents and Pull requests read/write |
 | `ANTON_GITHUB_WEBHOOK_SECRET` | Secret for a GitHub webhook on `/api/github/webhook` (optional) |
 | `ANTON_DEFAULT_REPO` | `owner/name` added on first run (optional) |

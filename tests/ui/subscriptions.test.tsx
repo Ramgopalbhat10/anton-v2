@@ -230,6 +230,25 @@ describe('Subscriptions', () => {
 		expect(screen.getByLabelText('Gemini API key')).toBeTruthy();
 	});
 
+	it('shows Fireworks Nexus as a standalone key gateway', async () => {
+		const fireworks = plan({
+			id: 'fireworks',
+			name: 'Fireworks Nexus',
+			kind: 'gateway',
+			gateway: 'fireworks',
+			keyPage: 'https://nexus.fireworks.ai/settings/api-keys',
+			keySource: null,
+			envVar: 'FIREWORKS_API_KEY',
+			windows: null,
+		});
+		api.subscriptions.mockResolvedValue({ subscriptions: [fireworks] });
+		page();
+		expect(await screen.findByRole('tab', { name: 'Fireworks Nexus' })).toBeTruthy();
+		expect(await screen.findByText('Connect Fireworks Nexus')).toBeTruthy();
+		expect(screen.getByText(/no ACP agent or Nexus CLI/)).toBeTruthy();
+		expect(screen.getByLabelText('Fireworks Nexus key')).toBeTruthy();
+	});
+
 	it('keeps a refused code’s message after the sign-in ends', async () => {
 		const claudePending = { url: 'https://claude.com/cai/oauth/authorize?code=true', redirectUri: '', listening: false, startedAt: new Date().toISOString() };
 		api.subscriptions.mockResolvedValue({ subscriptions: [{ ...claude, login: claudePending }] });
