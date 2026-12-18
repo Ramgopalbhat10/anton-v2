@@ -449,18 +449,20 @@ export function Count({ children, tone = 'neutral', className }: { children: Rea
 	);
 }
 
-const RADIO_STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+const ARROW_STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
-/** A radiogroup is one Tab stop at its checked segment; the arrows (wrapping), Home and End move and check, as native radios do. */
-function onRadioKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-	const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')];
-	const at = radios.indexOf(document.activeElement as HTMLButtonElement);
-	if (at < 0 || !radios.length) return;
-	const to = event.key === 'Home' ? 0 : event.key === 'End' ? radios.length - 1 : event.key in RADIO_STEP ? (at + RADIO_STEP[event.key] + radios.length) % radios.length : -1;
-	if (to < 0) return;
+function onChoiceKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+	const tabs = event.currentTarget.role === 'tablist';
+	const { key } = event;
+	if (tabs && (key === 'ArrowDown' || key === 'ArrowUp')) return;
+	if (key !== 'Home' && key !== 'End' && !ARROW_STEP[key]) return;
+	const choices = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(tabs ? '[role="tab"]:not(:disabled)' : '[role="radio"]:not(:disabled)')];
+	const at = choices.indexOf(document.activeElement as HTMLButtonElement);
+	if (at < 0) return;
+	const to = key === 'Home' ? 0 : key === 'End' ? choices.length - 1 : (at + ARROW_STEP[key] + choices.length) % choices.length;
 	event.preventDefault();
-	radios[to].focus();
-	radios[to].click();
+	choices[to].focus();
+	choices[to].click();
 }
 
 /** Whether a segment in the group is on: with none checked, every radio stays a Tab stop so the group can still be reached. */
@@ -470,7 +472,7 @@ export function Segmented({ children, label, className, role = 'tablist' }: { ch
 	const checked = Children.toArray(children).some((child) => isValidElement<{ on?: boolean }>(child) && child.props.on === true);
 	return (
 		<SegmentedChecked.Provider value={checked}>
-			<div role={role} aria-label={label} onKeyDown={role === 'radiogroup' ? onRadioKeyDown : undefined} className={cn('inline-flex min-w-0 items-center gap-0.5 rounded-control bg-(--bg-hover) p-0.5 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
+			<div role={role} aria-label={label} onKeyDown={role === 'radiogroup' ? onChoiceKeyDown : undefined} className={cn('inline-flex min-w-0 items-center gap-0.5 rounded-control bg-(--bg-hover) p-0.5 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
 				{children}
 			</div>
 		</SegmentedChecked.Provider>
@@ -524,6 +526,7 @@ export function Tabs({ label, children, className }: { label: string; children: 
 			{...dragScroll}
 			data-noscrollbar
 			role="tablist"
+			onKeyDown={onChoiceKeyDown}
 			aria-label={label}
 			className={cn('sg-fade-x flex min-w-0 gap-4 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--line)]', className)}
 		>
@@ -538,6 +541,7 @@ export function Tab({ on, onSelect, children, id, controls }: { on: boolean; onS
 			type="button"
 			role="tab"
 			id={id}
+			tabIndex={on ? 0 : -1}
 			aria-controls={controls}
 			aria-selected={on}
 			onClick={onSelect}

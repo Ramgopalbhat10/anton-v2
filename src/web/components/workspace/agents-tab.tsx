@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, ChevronRight } from '@/lib/icons';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { AgentsArt } from '@/components/marks/illustrations';
 import { Markdown } from '@/components/content/markdown';
 import { field } from '@/components/thread/tool-describe';
@@ -109,9 +109,9 @@ function RunList({
 	}
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-4 pt-1">
-			<Segmented label="Show runs" className="self-start">
+			<Segmented label="Show runs" role="radiogroup" className="self-start">
 				{(['All', 'Needs you', 'Running'] as const).map((name) => (
-					<SegmentedItem key={name} on={filter === name} onClick={() => onFilter(name)}>
+					<SegmentedItem key={name} role="radio" on={filter === name} onClick={() => onFilter(name)}>
 						{name}
 						<Count>{name === 'All' ? runs.length : groups[name].length}</Count>
 					</SegmentedItem>
@@ -164,8 +164,10 @@ function Response({ run }: { run: SubagentRun }) {
 
 function RunDetail({ sessionId, run, now, count }: { sessionId: string; run: SubagentRun; now: number; count: number }) {
 	const live = run.status === 'running';
-	const [selected, select] = useState<View | null>(null);
-	const view = selected === 'Findings' && !count ? 'Response' : (selected ?? (live ? 'Activity' : 'Response'));
+	const [selected, select] = useState<View>(live ? 'Activity' : 'Response');
+	const view = selected === 'Findings' && !count ? 'Response' : selected;
+	const panelId = useId();
+	const views: View[] = count ? ['Response', 'Findings', 'Activity'] : ['Response', 'Activity'];
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-3">
 			<div className="flex items-center gap-2">
@@ -178,19 +180,14 @@ function RunDetail({ sessionId, run, now, count }: { sessionId: string; run: Sub
 				{live ? <StopRunButton sessionId={sessionId} run={run} /> : null}
 			</div>
 			<Tabs label="Agent run">
-				<Tab on={view === 'Response'} onSelect={() => select('Response')}>
-					Response
-				</Tab>
-				{count > 0 ? (
-					<Tab on={view === 'Findings'} onSelect={() => select('Findings')}>
-						Findings<Count>{count}</Count>
+				{views.map((name) => (
+					<Tab key={name} id={`${panelId}-${name}`} controls={panelId} on={view === name} onSelect={() => select(name)}>
+						{name}
+						{name === 'Findings' ? <Count>{count}</Count> : null}
 					</Tab>
-				) : null}
-				<Tab on={view === 'Activity'} onSelect={() => select('Activity')}>
-					Activity
-				</Tab>
+				))}
 			</Tabs>
-			<div key={view} role="tabpanel" aria-label={view} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto pb-2 outline-none focus-visible:shadow-(--focus-inset)">
+			<div key={view} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${view}`} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto pb-2 outline-none focus-visible:shadow-(--focus-inset)">
 				{view === 'Activity' ? <Activity run={run} now={now} /> : view === 'Findings' ? <RunFindings sessionId={sessionId} runId={run.id} inPanel /> : <Response run={run} />}
 			</div>
 		</div>

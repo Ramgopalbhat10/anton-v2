@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { SubagentRun } from '@/lib/api/sessions';
 import { renderWithQueries, session } from './render';
@@ -124,6 +125,66 @@ function renderPanel(id: string, runs: SubagentRun[]) {
 }
 
 describe('Agents panel', () => {
+	it('keeps the focused Activity step expanded when the run finishes, but reopens on Response', async () => {
+		const user = userEvent.setup();
+		const live = run({});
+		focusRun('follow', live.id);
+		const { client } = renderPanel('follow', [live]);
+		const activity = screen.getByRole('tabpanel', { name: 'Activity' });
+		const step = within(activity).getByRole('button', { name: /Went back/ });
+		step.focus();
+		await user.keyboard('{Enter}');
+		activity.scrollTop = 80;
+		const steps = live.steps.map((entry) => ({ ...entry, state: 'done', durationMs: entry.durationMs ?? 500 }));
+		client.setQueryData(['subagents', 'follow'], { runs: [{ ...live, steps, status: 'done', durationMs: 25000, result: 'Complete answer' }] });
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop the browser agent' })).toBeNull());
+		expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Activity');
+		expect(screen.getByRole('tabpanel')).toBe(activity);
+		expect(activity.scrollTop).toBe(80);
+		expect(step.getAttribute('aria-expanded')).toBe('true');
+		expect(document.activeElement).toBe(step);
+		await user.click(screen.getByRole('button', { name: 'All agents' }));
+		await user.click(screen.getByText('Check top Hacker News stories'));
+		expect(screen.getByRole('tabpanel', { name: 'Response' }).textContent).toContain('Complete answer');
+	});
+
+	it('moves between the available run tabs with arrows and tabs into the linked panel', async () => {
+		const user = userEvent.setup();
+		focusRun('keys', finished.id);
+		renderPanel('keys', [finished]);
+		const response = screen.getByRole('tab', { name: 'Response' });
+		const activity = screen.getByRole('tab', { name: 'Activity' });
+		response.focus();
+		await user.keyboard('{ArrowRight}');
+		expect(document.activeElement).toBe(activity);
+		expect(screen.getByRole('tab', { selected: true })).toBe(activity);
+		await user.keyboard('{ArrowRight}');
+		expect(document.activeElement).toBe(response);
+		await user.keyboard('{ArrowLeft}');
+		expect(document.activeElement).toBe(activity);
+		await user.keyboard('{Home}');
+		expect(document.activeElement).toBe(response);
+		const panel = screen.getByRole('tabpanel', { name: 'Response' });
+		expect(document.getElementById(response.getAttribute('aria-controls')!)).toBe(panel);
+		expect(document.getElementById(panel.getAttribute('aria-labelledby')!)).toBe(response);
+		await user.tab();
+		expect(document.activeElement).toBe(panel);
+	});
+
+	it('uses a single keyboard stop and arrow selection for the run filters', async () => {
+		const user = userEvent.setup();
+		renderPanel('filter-keys', [run({}), finished]);
+		const filters = within(screen.getByRole('radiogroup', { name: 'Show runs' }));
+		filters.getByRole('radio', { name: /All/ }).focus();
+		await user.keyboard('{ArrowLeft}');
+		expect(document.activeElement).toBe(filters.getByRole('radio', { name: /Running/, checked: true }));
+		expect(screen.queryByText('Run the tests')).toBeNull();
+		await user.keyboard('{ArrowRight}');
+		expect(document.activeElement).toBe(filters.getByRole('radio', { name: /All/, checked: true }));
+		await user.tab();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: /Check top Hacker News stories/ }));
+	});
+
 	it('shows the full original response, then only the findings belonging to that run', () => {
 		const s = 'review';
 		const review = run({ agent: 'reviewer', status: 'done', result: '**Answer**\n\nThe last paragraph.' });
@@ -168,7 +229,7 @@ describe('Agents panel', () => {
 		const done = screen.getByRole('region', { name: 'Finished' });
 		expect(within(done).getByText('Run the tests')).toBeTruthy();
 		expect(within(done).getByText('npm test exited 1')).toBeTruthy();
-		fireEvent.click(screen.getByRole('tab', { name: /Running/ }));
+		fireEvent.click(screen.getByRole('radio', { name: /Running/ }));
 		expect(screen.queryByText('Run the tests')).toBeNull();
 		fireEvent.click(screen.getByText('Check top Hacker News stories'));
 		expect(screen.getByRole('tabpanel', { name: 'Activity' })).toBeTruthy();
@@ -185,7 +246,7 @@ describe('Agents panel', () => {
 		expect(screen.getByText('gpt-6-luna')).toBeTruthy();
 
 		fireEvent.click(screen.getByRole('button', { name: 'All agents' }));
-		expect(screen.getByRole('tab', { name: /Running/, selected: true })).toBeTruthy();
+		expect(screen.getByRole('radio', { name: /Running/, checked: true })).toBeTruthy();
 	});
 
 	it('opens a step the decision model drove into its actions', () => {
