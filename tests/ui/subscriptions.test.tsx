@@ -780,7 +780,9 @@ describe('Model picker', () => {
 		const [plan, ...gateway] = within(list).getAllByRole('option');
 		expect(plan.textContent).toContain('1KPlan');
 		expect(plan.textContent).not.toContain('$');
-		expect(within(gateway[0]).getByTitle('US dollars per million input / output tokens').textContent).toBe('$0.1 / $0.5');
+		expect(gateway[0].textContent).toContain('$0.10 / $0.50');
+		expect(gateway[0].title).toContain('$0.10 in · $0.50 out per 1M tokens');
+		expect(within(list).getByText('Input / Output per 1M')).toBeTruthy();
 		expect(gateway[1].textContent).toContain('Free');
 	});
 
@@ -806,12 +808,67 @@ describe('Model picker', () => {
 		await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Pinned models' })).toBeNull());
 	});
 
-	it('puts pinned matches first while searching', async () => {
+	it('keeps matching pins in the strip without overriding the results order', async () => {
 		openPicker({ model: gpt.id, reasoning: null }, [connected], [gpt, routed, model({ id: 'openrouter/acme/fast-two', name: 'Fast Two' })], ['openrouter/acme/fast-two']);
 		fireEvent.change(await screen.findByLabelText('Search models'), { target: { value: 'fast' } });
 		const list = screen.getByRole('listbox', { name: 'Models' });
 		expect(within(list).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Matches']);
-		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('Fast Two'), expect.stringContaining('Fast')]);
+		expect(screen.getByRole('toolbar', { name: 'Pinned models' }).textContent).toContain('Fast Two');
+		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.not.stringContaining('Fast Two'), expect.stringContaining('Fast Two')]);
+	});
+
+	it('starts on the current model, then lets arrows take over from the pointer', async () => {
+		openPicker({ model: routed.id, reasoning: 'high' });
+		const search = await screen.findByRole('combobox', { name: 'Search models' });
+		const list = screen.getByRole('listbox', { name: 'Models' });
+		const selected = within(list).getByRole('option', { selected: true });
+		expect(search.getAttribute('aria-activedescendant')).toBe(selected.id);
+		fireEvent.change(search, { target: { value: 'GPT' } });
+		fireEvent.change(search, { target: { value: '' } });
+		expect(search.getAttribute('aria-activedescendant')).toBe(within(list).getByRole('option', { selected: true }).id);
+		fireEvent.mouseMove(within(list).getByRole('option', { name: /GPT/ }));
+		expect(list.hasAttribute('data-pointer')).toBe(true);
+		fireEvent.keyDown(search, { key: 'ArrowDown' });
+		expect(list.hasAttribute('data-pointer')).toBe(false);
+		expect(search.getAttribute('aria-activedescendant')).toBe(selected.id);
+		fireEvent.keyDown(search, { key: 'Enter' });
+		expect(screen.getByRole('button', { name: /^Model and reasoning/ }).textContent).toContain('High');
+	});
+
+	it('reveals every match in a large catalog instead of stopping after one page', async () => {
+		const catalog = Array.from({ length: 121 }, (_, index) => model({ id: `openrouter/acme/${index}`, name: `Choice ${index}` }));
+		openPicker({ model: catalog[0].id, reasoning: null }, [], catalog);
+		fireEvent.change(await screen.findByLabelText('Search models'), { target: { value: 'Choice' } });
+		const list = screen.getByRole('listbox', { name: 'Models' });
+		fireEvent.click(within(list).getByRole('button', { name: /Show more · 60 of 121/ }));
+		fireEvent.scroll(list);
+		expect(within(list).getByText('Choice 120')).toBeTruthy();
+		expect(within(list).queryByText(/Show more/)).toBeNull();
+	});
+
+	it('sorts paid pins after free matches and clears a conflicting search and filter', async () => {
+		const paid = model({ id: 'openrouter/acme/paid', name: 'Paid', price: { input: 0.034, output: 0.46 } });
+		openPicker({ model: paid.id, reasoning: null }, [], [paid, routed], [paid.id]);
+		const search = await screen.findByLabelText('Search models');
+		fireEvent.click(screen.getByRole('button', { name: 'Sort: Newest' }));
+		const options = screen.getAllByRole('option');
+		expect(options[0].textContent).toContain('Free');
+		expect(options[1].textContent).toContain('$0.034 / $0.46');
+		fireEvent.click(screen.getByRole('button', { name: 'Free' }));
+		fireEvent.change(search, { target: { value: 'Paid' } });
+		expect(screen.queryByRole('toolbar', { name: 'Pinned models' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+		expect(document.activeElement).toBe(search);
+		expect(screen.getAllByRole('option')).toHaveLength(2);
+		expect(screen.getByRole('toolbar', { name: 'Pinned models' }).textContent).toContain('Paid');
+	});
+
+	it('reports a failed pin and restores the previous strip', async () => {
+		api.setPinnedModels.mockRejectedValueOnce(new Error('offline'));
+		openPicker({ model: routed.id, reasoning: null });
+		fireEvent.click(await screen.findByRole('button', { name: 'Pin Fast' }));
+		expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t save pinned models');
+		expect(screen.queryByRole('toolbar', { name: 'Pinned models' })).toBeNull();
 	});
 
 	it('keeps the active match tied to the search input and clears the query without picking', async () => {
@@ -837,7 +894,7 @@ describe('Model picker', () => {
 		const claude = model({ id: 'openrouter/anthropic/claude-x', name: 'Claude X', vendor: 'Anthropic' });
 		openPicker({ model: routed.id, reasoning: null }, [connected], [routed, gpt, claude]);
 		const list = await screen.findByRole('listbox', { name: 'Models' });
-		const trigger = await screen.findByRole('button', { name: 'Filter by provider' });
+		const trigger = await screen.findByRole('button', { name: 'Filter by maker' });
 		fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
 		let menu = await screen.findByRole('menu');
 		expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([expect.stringMatching(/Acme1$/), expect.stringMatching(/Anthropic1$/), expect.stringMatching(/OpenAI1$/)]);
@@ -848,19 +905,19 @@ describe('Model picker', () => {
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('GPT-6.1-Sol'), expect.stringContaining('Claude X')]);
 		expect(screen.getByText('2/3')).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Providers: Anthropic, OpenAI' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Makers: Anthropic, OpenAI' })).toBeTruthy();
 
-		fireEvent.click(screen.getByRole('button', { name: 'Clear the provider filter' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Clear the maker filter' }));
 		expect(within(list).getAllByRole('option')).toHaveLength(3);
 		expect(screen.getByText('3')).toBeTruthy();
 		menu = await (async () => {
-			fireEvent.pointerDown(screen.getByRole('button', { name: 'Filter by provider' }), { button: 0, ctrlKey: false, pointerType: 'mouse' });
+			fireEvent.pointerDown(screen.getByRole('button', { name: 'Filter by maker' }), { button: 0, ctrlKey: false, pointerType: 'mouse' });
 			return screen.findByRole('menu');
 		})();
 		expect(within(menu).queryByRole('button', { name: /Clear/ })).toBeNull();
 	});
 
-	it('scopes repeated Antigravity SVG ids across picker rows and prefers direct vendor marks in ProviderFilter', async () => {
+	it('scopes repeated Antigravity SVG ids across picker rows and prefers direct vendor marks in MakerFilter', async () => {
 		const antiOne = model({ id: 'antigravity/gemini-4-neon', name: 'Gemini 4 Neon', vendor: 'Google', subscription: 'Antigravity' });
 		const antiTwo = model({ id: 'antigravity/gemini-4-argon', name: 'Gemini 4 Argon', vendor: 'Google', subscription: 'Antigravity' });
 		const googleDirect = model({ id: 'openrouter/google/gemini-3-pro', name: 'Gemini 3 Pro', vendor: 'Google' });
@@ -871,7 +928,7 @@ describe('Model picker', () => {
 		expect(svgIds.length).toBeGreaterThan(2);
 		expect(new Set(svgIds).size).toBe(svgIds.length);
 
-		fireEvent.pointerDown(screen.getByRole('button', { name: 'Filter by provider' }), { button: 0, ctrlKey: false, pointerType: 'mouse' });
+		fireEvent.pointerDown(screen.getByRole('button', { name: 'Filter by maker' }), { button: 0, ctrlKey: false, pointerType: 'mouse' });
 		const menu = await screen.findByRole('menu');
 		const googleFilterItem = within(menu).getByRole('menuitem', { name: /Google/ });
 		expect(googleFilterItem.querySelector('svg title')?.textContent).toBe('Google');
@@ -879,7 +936,7 @@ describe('Model picker', () => {
 
 	it('collapses and restores the original effort slider without changing the level', async () => {
 		openPicker({ model: routed.id, reasoning: 'high' });
-		const options = await screen.findByRole('button', { name: 'Thinking effort: High' });
+		const options = await screen.findByRole('button', { name: 'Options' });
 		expect(options.getAttribute('aria-expanded')).toBe('true');
 		await userEvent.click(options);
 		expect(screen.queryByRole('slider')).toBeNull();
@@ -894,7 +951,7 @@ describe('Model picker', () => {
 		const ticks = () => [...effort.parentElement!.querySelectorAll<HTMLElement>('.model-effort-tick')].map((tick) => tick.style.left);
 		expect(effort.getAttribute('max')).toBe('4');
 		expect(ticks()).toEqual(['0%', '25%', '50%', '75%', '100%']);
-		expect(effort.getAttribute('aria-valuetext')).toBe('Med');
+		expect(effort.getAttribute('aria-valuetext')).toBe('Medium');
 		effort.focus();
 		expect(fireEvent.keyDown(effort, { key: 'ArrowUp' })).toBe(true);
 		expect(fireEvent.keyDown(effort, { key: 'ArrowDown' })).toBe(true);
@@ -928,7 +985,7 @@ describe('Model picker', () => {
 		await userEvent.click(screen.getByRole('option', { name: /GPT-6.1-Sol/ }));
 		const adjustable = screen.getByRole<HTMLInputElement>('slider', { name: 'Thinking' });
 		expect(adjustable.disabled).toBe(false);
-		expect(adjustable.getAttribute('aria-valuetext')).toBe('Med');
+		expect(adjustable.getAttribute('aria-valuetext')).toBe('Medium');
 	});
 
 	it('shows a plan model once, with its larger context and fast mode as controls beside its effort', async () => {
@@ -949,6 +1006,8 @@ describe('Model picker', () => {
 		fireEvent.click(within(context).getByRole('radio', { name: /1M/ }));
 		const trigger = screen.getByRole('button', { name: /^Model and reasoning/ });
 		expect(trigger.textContent).toContain('1M');
+		expect(within(list).getByRole('option', { selected: true }).textContent).toContain('1M');
+		expect(within(list).getByRole('option', { selected: true }).title).toContain('1M context');
 		// What the variant costs is not spelled out under the controls.
 		expect(screen.queryByText('Up to 1M of context.')).toBeNull();
 
@@ -1021,7 +1080,7 @@ describe('Model picker', () => {
 
 		// 1. Filter to vendor Alpha, then turn Alpha off leaving only Beta.
 		fireEvent.click(trigger());
-		const providerBtn = await screen.findByRole('button', { name: 'Filter by provider' });
+		const providerBtn = await screen.findByRole('button', { name: 'Filter by maker' });
 		fireEvent.pointerDown(providerBtn, { button: 0, ctrlKey: false, pointerType: 'mouse' });
 		fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /Alpha/ }));
 		await userEvent.keyboard('{Escape}');
@@ -1033,7 +1092,7 @@ describe('Model picker', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Sync models' }));
 		fireEvent.click(trigger());
 		list = await screen.findByRole('listbox', { name: 'Models' });
-		expect(screen.queryByRole('button', { name: 'Filter by provider' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Filter by maker' })).toBeNull();
 		expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Quasar')]);
 		fireEvent.click(trigger());
 

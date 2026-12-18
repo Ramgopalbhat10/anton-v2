@@ -95,9 +95,10 @@ export function tokens(count: number): string {
 	return String(count);
 }
 
+const priceFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 5 });
+
 export function dollars(perMillion: number): string {
-	if (perMillion === 0) return '$0';
-	return perMillion < 1 ? `$${+perMillion.toFixed(3)}` : `$${+perMillion.toFixed(2)}`;
+	return `$${priceFormat.format(perMillion)}`;
 }
 
 /** 0 for free through 4 for the most expensive tier, on output price per million tokens. */

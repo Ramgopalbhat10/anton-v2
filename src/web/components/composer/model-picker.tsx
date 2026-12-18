@@ -121,6 +121,7 @@ export const ModelPicker = memo(function ModelPicker({
 	}
 	const models = useModels();
 	const [open, setOpen] = useState(false);
+	const [keyboardOpen, setKeyboardOpen] = useState(false);
 	const [openCount, setOpenCount] = useState(0);
 	const [Body, setBody] = useState<BodyComponent>(() => LazyModelPickerBody);
 	const memoryRef = useRef<PickerMemory>({
@@ -166,6 +167,7 @@ export const ModelPicker = memo(function ModelPicker({
 					onMouseEnter={() => void loadModelPickerBody()}
 					onFocus={() => void loadModelPickerBody()}
 					onPointerDown={() => void loadModelPickerBody()}
+					onClick={(event) => setKeyboardOpen(event.detail === 0)}
 					className={cn(
 						'flex max-w-[260px] min-w-0 shrink items-center gap-1.5 rounded-control pr-1.5 pl-1.5 font-medium whitespace-nowrap text-(--text-2) transition-colors duration-(--t-fast) outline-none hover:bg-(--bg-hover) hover:text-(--text) focus-visible:shadow-(--focus) data-[state=open]:bg-(--bg-hover) data-[state=open]:text-(--text)',
 						height === 28 ? 'h-7' : 'h-6',
@@ -193,7 +195,7 @@ export const ModelPicker = memo(function ModelPicker({
 						<span className="flex items-center gap-1" title={`Reasoning effort: ${REASONING_LABEL[reasoning]}`}>
 							<ReasoningMeter strength={reasoningStrength(selected, reasoning)} />
 							{/* On a phone the meter says it alone, so the model keeps its name. */}
-							<span className="hidden text-small font-normal text-(--text-4) sm:inline">{REASONING_LABEL[reasoning]}</span>
+							<span className="hidden text-small font-normal text-(--text-3) sm:inline">{REASONING_LABEL[reasoning]}</span>
 						</span>
 					) : null}
 					<Icon icon={ChevronDown} size={12} className="text-(--text-3)" />
@@ -206,7 +208,8 @@ export const ModelPicker = memo(function ModelPicker({
 					sideOffset={6}
 					collisionPadding={12}
 					onKeyDown={(event) => onKeyDownRef.current?.(event)}
-					className="@container/picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(424px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
+					data-keyboard={keyboardOpen || undefined}
+					className="model-picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(424px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
 				>
 					{open || openCount > 0 ? (
 						<Suspense

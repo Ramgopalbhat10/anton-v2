@@ -33,7 +33,9 @@ async function checkDrag(page, slider, changes) {
 		const fill = slider.locator('..').locator('.model-effort-fill');
 		const fillPart = await fill.evaluate((node) => Number(node.style.getPropertyValue('--effort-drag-position')));
 		assert(Math.abs(at(fillPart) - at(part)) < 2, 'The fill moves with the thumb');
-		assert.equal(await slider.getAttribute('aria-valuetext'), 'Off');
+		const preview = part < 0.25 ? 'Off' : 'Low';
+		assert.equal(await slider.getAttribute('aria-valuetext'), preview);
+		assert((await slider.locator('../..').innerText()).includes(preview), 'Thinking previews the nearest level');
 		assert.equal(changes.length, 0, 'Dragging does not persist intermediate values');
 	}
 	const saved = page.waitForResponse((response) => response.request().method() === 'PATCH' && response.url().endsWith('/api/sessions/perf-task'));
