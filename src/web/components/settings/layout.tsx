@@ -122,10 +122,10 @@ function CrumbLink({ to, children }: { to: string; children: ReactNode }) {
 }
 
 export function SettingsLayout() {
-	// Skills and Connectors lay cards out side by side, and a page beside its facts, so they get more room.
+	// Skills, Connectors and Subscriptions lay cards or plan tabs out side by side, so they get more room.
 	const path = usePath();
 	const expanded = useSettingsExpanded();
-	const wide = path.startsWith('/settings/skills') || path.startsWith('/settings/connectors');
+	const wide = path.startsWith('/settings/skills') || path.startsWith('/settings/connectors') || path.startsWith('/settings/subscriptions');
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<header className="flex h-12 shrink-0 items-center gap-1 border-b border-(--line) pr-2 pl-4 text-body font-medium">

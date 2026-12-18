@@ -525,7 +525,7 @@ export function Tabs({ label, children, className }: { label: string; children: 
 			data-noscrollbar
 			role="tablist"
 			aria-label={label}
-			className={cn('flex min-w-0 gap-4 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--line)]', className)}
+			className={cn('sg-fade-x flex min-w-0 gap-4 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--line)]', className)}
 		>
 			{children}
 		</div>

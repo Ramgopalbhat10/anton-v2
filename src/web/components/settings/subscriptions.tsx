@@ -250,6 +250,12 @@ function Command({ text, label }: { text: string; label: string }) {
 	);
 }
 
+const SHORT_TAB_NAMES: Record<string, string> = {
+	'opencode-go': 'OpenCode',
+	vercel: 'Vercel',
+	fireworks: 'Fireworks',
+};
+
 function PlanTab({ subscription, on, onSelect }: { subscription: Subscription; on: boolean; onSelect: () => void }) {
 	const logo = logoFor({ id: `${subscription.gateway}/` });
 	const connected = subscription.state === 'connected';
@@ -259,7 +265,7 @@ function PlanTab({ subscription, on, onSelect }: { subscription: Subscription; o
 				// Monochrome logos take the text colour; multi-colour logos keep theirs.
 				<ProviderSvg svg={logo} className={cn('flex text-h3', on ? 'text-(--text)' : 'text-(--text-2)')} />
 			) : null}
-			{subscription.name}
+			{SHORT_TAB_NAMES[subscription.gateway] ?? subscription.name}
 			<StatusDot title={connected ? 'Connected' : STATUS[subscription.state].label} tone={connected ? 'success' : subscription.state === 'expired' ? 'danger' : 'off'} />
 		</Tab>
 	);
@@ -296,7 +302,7 @@ export function SubscriptionsPage() {
 				<p className="m-0 text-small text-(--bad)">{view.error.message}</p>
 			) : current ? (
 				<div className="flex min-w-0 flex-col gap-5">
-					<Tabs label="Plans">
+					<Tabs label="Plans" className="gap-3">
 						{plans.map((plan) => (
 							<PlanTab key={plan.id} subscription={plan} on={plan.id === current.id} onSelect={() => setPicked(plan.id)} />
 						))}

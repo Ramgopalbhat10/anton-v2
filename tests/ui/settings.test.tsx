@@ -98,6 +98,11 @@ describe('Settings', () => {
 		await waitFor(() => expect(document.activeElement === heading).toBe(true));
 	});
 
+	it('gives Subscriptions the wide settings column', async () => {
+		open('/settings/subscriptions');
+		await waitFor(() => expect(document.querySelector('[data-settings-scroll] > div')?.className).toContain('max-w-[1080px]'));
+	});
+
 	it('expands the settings card width from its header, then shrinks it back', async () => {
 		openModal();
 		const dialog = await screen.findByRole('dialog', { name: 'Settings' });
