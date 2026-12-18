@@ -78,6 +78,10 @@ function about(model: ModelInfo): string {
 	return [`${model.vendor}: ${model.name}`, `${tokens(model.contextLength)} context · ${billing}`, model.description].filter(Boolean).join('\n');
 }
 
+const ROW_ACTION = cn(PILL, 'pointer-coarse:size-9 pointer-coarse:border-0 pointer-coarse:bg-transparent');
+
+type RouteTarget = { id: string; trigger?: HTMLButtonElement };
+
 const ModelRow = memo(function ModelRow({
 	model, index, listId, selected, active, pinned, onPick, onHover, onPin, onRoute,
 }: {
@@ -90,21 +94,21 @@ const ModelRow = memo(function ModelRow({
 	onPick: (model: ModelInfo) => void;
 	onHover: (index: number) => void;
 	onPin: (model: ModelInfo) => void;
-	onRoute: (id: string) => void;
+	onRoute: (target: RouteTarget) => void;
 }) {
 	// The actions share the metadata's space, but are siblings of the option so they retain button semantics.
 	return (
 		<div
 			data-active={active || undefined}
 			onMouseMove={active ? undefined : () => onHover(index)}
-			className={cn('cv-row group/row relative rounded-control hover:bg-(--bg-hover) focus-within:bg-(--bg-hover) data-active:bg-(--bg-hover)', selected && 'bg-(--bg-active)')}
+			className={cn('cv-row group/row relative rounded-control hover:bg-(--bg-hover) focus-within:bg-(--bg-hover) data-active:bg-(--bg-hover) pointer-coarse:flex', selected && 'bg-(--bg-active)')}
 		>
 			<div
 				id={`${listId}-${index}`}
 				role="option"
 				aria-selected={selected}
 				onClick={() => onPick(model)}
-				className="flex h-[34px] cursor-pointer items-center gap-2 px-2 pointer-coarse:h-10 pointer-coarse:pr-9"
+				className="flex h-[34px] min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 pointer-coarse:h-10 pointer-coarse:pr-1"
 			>
 				<span className="inline-flex shrink-0" title={about(model)}><ModelMark model={model} /></span>
 				<span className={cn('min-w-0 flex-1 truncate text-body', selected && 'font-medium text-(--accent-text)')}>{shortName(model)}</span>
@@ -120,21 +124,27 @@ const ModelRow = memo(function ModelRow({
 					{selected ? <Icon icon={Check} size={12} className="text-(--accent-text)" /> : null}
 				</span>
 			</div>
-			<div className="pointer-events-none absolute inset-y-0 right-2 flex items-center gap-1 opacity-0 transition-opacity duration-(--t-fast) group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:right-0 pointer-coarse:opacity-100">
+			<div className="pointer-events-none absolute inset-y-0 right-2 flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-(--t-fast) group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:gap-0 pointer-coarse:opacity-100">
 				<button
 					type="button"
 					tabIndex={active ? 0 : -1}
 					aria-label={`${pinned ? 'Unpin' : 'Pin'} ${model.name}`}
 					aria-pressed={pinned}
 					onClick={() => onPin(model)}
-					className={cn(PILL, 'pointer-coarse:size-9 pointer-coarse:border-0 pointer-coarse:bg-transparent')}
+					className={ROW_ACTION}
 				>
 					<Icon icon={Pin} size={11} className={cn('rotate-45', pinned && '[&_path]:fill-current')} />
 					<span className="pointer-coarse:hidden">{pinned ? 'Unpin' : 'Pin'}</span>
 				</button>
 				{!model.subscription && routable(model.id) ? (
-					<button type="button" tabIndex={active ? 0 : -1} className={cn(PILL, 'pointer-coarse:hidden')} aria-label={`Route ${model.name}`} onClick={() => onRoute(model.id)}>
-						<Icon icon={GitBranch} size={11} /> Route
+					<button
+						type="button"
+						tabIndex={active ? 0 : -1}
+						className={ROW_ACTION}
+						aria-label={`Route ${model.name}`}
+						onClick={(event) => onRoute({ id: model.id, trigger: event.currentTarget })}
+					>
+						<Icon icon={GitBranch} size={12} /> <span className="pointer-coarse:hidden">Route</span>
 					</button>
 				) : null}
 			</div>
@@ -498,7 +508,7 @@ export function ModelPickerBody({
 	const [vendors, setVendors] = useState(() => memoryRef.current.vendors);
 	const [cursor, setCursor] = useState(0);
 	const [expanded, setExpanded] = useState(true);
-	const [routeTarget, setRouteTarget] = useState<string>();
+	const [routeTarget, setRouteTarget] = useState<RouteTarget>();
 	const pinScroll = useDragScroll();
 	const sourceScroll = useDragScroll();
 	const listId = useId();
@@ -672,10 +682,10 @@ export function ModelPickerBody({
 	let offset = 0;
 
 	// Opening another row's drawer is only a preview. Submit its model and route together on selection.
-	const target = routeTarget && routeTarget !== shown?.id ? all.find((model) => model.id === routeTarget) : undefined;
+	const target = routeTarget && routeTarget.id !== shown?.id ? all.find((model) => model.id === routeTarget.id) : undefined;
 	const drawerModel = target ?? shown;
 	const gateway = target ?? routed;
-	const routing = Boolean(gateway && routeTarget === drawerModel?.id);
+	const routing = Boolean(gateway && routeTarget?.id === drawerModel?.id);
 	const settingsOpen = !routing && expanded;
 	function toggleOptions() {
 		setRouteTarget(undefined);
@@ -863,7 +873,14 @@ export function ModelPickerBody({
 								route={target ? null : route}
 								open={routing}
 								preview={Boolean(target)}
-								onToggle={() => setRouteTarget(routing ? undefined : drawerModel.id)}
+								onToggle={() => {
+									// Cancel can remove the focused footer button when the selected model is on a plan.
+									if (routing && routeTarget?.trigger) {
+										const trigger = routeTarget.trigger;
+										(trigger.isConnected ? trigger : search.current)?.focus();
+									}
+									setRouteTarget(routing ? undefined : { id: drawerModel.id });
+								}}
 								onChange={(next) => {
 									if (target) rememberModel(target.id);
 									setRoute(next, target?.id);
