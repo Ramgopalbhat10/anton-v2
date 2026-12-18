@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createClient } from '@libsql/client';
 import { ModalClient } from 'modal';
 import { githubHost } from './github/host.ts';
+import { geminiDecisions } from './gemini/decisions.ts';
 import { openRouterDecisions } from './openrouter/decisions.ts';
 import { s3Store } from './s3/store.ts';
 
@@ -57,6 +58,12 @@ export async function checkLibsql(url: string, authToken: string): Promise<strin
 export async function checkDecisionModel(apiUrl: string, apiKey: () => string | null, model: string): Promise<string> {
 	const started = Date.now();
 	await openRouterDecisions({ apiUrl, apiKey, model }).decide({ check: 'connection' }, { ok: { type: 'yes-no', instructions: 'Is this a connection check?' } });
+	return `${model} answered a test question in ${((Date.now() - started) / 1000).toFixed(1)}s.`;
+}
+
+export async function checkGeminiDecisionModel(apiUrl: string, apiKey: () => string | null, model: string): Promise<string> {
+	const started = Date.now();
+	await geminiDecisions({ apiUrl, apiKey, model }).decide({ check: 'connection' }, { ok: { type: 'yes-no', instructions: 'Is this a connection check?' } });
 	return `${model} answered a test question in ${((Date.now() - started) / 1000).toFixed(1)}s.`;
 }
 

@@ -37,6 +37,8 @@ import { diskStore } from './disk/store.ts';
 import { githubHost } from './github/host.ts';
 import { geminiAccount } from './gemini/account.ts';
 import { geminiCatalog } from './gemini/catalog.ts';
+import { geminiDecisions } from './gemini/decisions.ts';
+import { geminiImages } from './gemini/images.ts';
 import { geminiKeySlot } from './gemini/key.ts';
 import { gmailMailbox } from './google/gmail.ts';
 import { googleSignIn } from './google/sign-in.ts';
@@ -53,6 +55,7 @@ import { openRouterText } from './openrouter/text.ts';
 import { eitherText, eitherVision } from '../flue/background-models.ts';
 import { openRouterVision } from './openrouter/vision.ts';
 import { openCodeGoPlan } from './opencode-go/plan.ts';
+import { combinedImages } from './combined-images.ts';
 import type { KeySlot } from './key-slot.ts';
 import { vercelAccount } from './vercel/account.ts';
 import { vercelCatalog } from './vercel/catalog.ts';
@@ -81,8 +84,8 @@ function pick<T>(kind: string, table: Record<string, () => T>, name: string): T 
 export type Gateway = { account: GatewayAccount; models: ModelCatalog; key: KeySlot };
 
 /**
- * Null ports degrade rather than fail: `decisions` without an OpenRouter key or with ANTON_DECISION_MODEL=off; `browsers`
- * without KERNEL_API_KEY; `vision`, `images` and `text` without an OpenRouter key. `push` and `apps` are absent in tests.
+ * Null ports degrade rather than fail: `decisions` without its gateway key or with ANTON_DECISION_MODEL=off; `browsers`
+ * without KERNEL_API_KEY; `vision`, `images` and `text` without a key their providers use. `push` and `apps` are absent in tests.
  */
 export type Providers = {
 	sandbox: SandboxProvider;
@@ -138,15 +141,19 @@ function savedOAuthClient(key: string): OAuthClientSlot {
 const acpOnModal = (agent: AcpAgent) =>
 	acpRuntime(agent, localAccount(agent), modalCompute(agent, config.acp.app, { isolation: () => getSetting<AcpIsolation>(acpIsolationKey(agent.id), 'sidecar'), owner: acpOwner }));
 
-const makeDecisions = (): DecisionModel | null =>
-	config.decisionModel !== 'off' ? openRouterDecisions({ apiUrl: config.openrouter.apiUrl, apiKey: openRouterKey, model: config.decisionModel }) : null;
+const makeDecisions = (): DecisionModel | null => {
+	if (config.decisionModel === 'off') return null;
+	if (config.decisionModel.startsWith('google/')) return geminiDecisions({ apiUrl: config.gemini.apiUrl, apiKey: geminiKeySlot.get, model: config.decisionModel });
+	return openRouterDecisions({ apiUrl: config.openrouter.apiUrl, apiKey: openRouterKey, model: config.decisionModel });
+};
 
-/** The decision, vision, image and text models call OpenRouter with the key in use at the time, so they exist only while there is one. */
+/** Provider keys are read on each call or getter, so a key pasted in Settings › Subscriptions needs no restart. */
 function production(): Providers {
 	const { apiUrl, ttlMs } = config.openrouter;
 	decisionModel = makeDecisions();
 	const vision = openRouterVision({ apiUrl, apiKey: openRouterKey });
 	const images = openRouterImages({ apiUrl, apiKey: openRouterKey, ttlMs });
+	const googleImages = geminiImages({ apiUrl: config.gemini.apiUrl, apiKey: geminiKeySlot.get, ttlMs: config.gemini.ttlMs });
 	const text = openRouterText({ apiUrl, apiKey: openRouterKey });
 	return {
 		sandbox: pick('sandbox', sandboxes, config.sandbox),
@@ -168,7 +175,8 @@ function production(): Providers {
 			},
 		],
 		get decisions() {
-			return openRouterKey() ? decisionModel : null;
+			if (!decisionModel) return null;
+			return decisionModel.name.startsWith('google/') ? (geminiKeySlot.get() ? decisionModel : null) : openRouterKey() ? decisionModel : null;
 		},
 		subscriptions: [chatGptSubscription()],
 		runtimes: [
@@ -194,7 +202,7 @@ function production(): Providers {
 			return eitherVision(openRouterKey() ? vision : null);
 		},
 		get images() {
-			return openRouterKey() ? images : null;
+			return combinedImages([openRouterKey() ? images : null, geminiKeySlot.get() ? googleImages : null]);
 		},
 		get text() {
 			return eitherText(openRouterKey() ? text : null);
