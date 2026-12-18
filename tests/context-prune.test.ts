@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
-import type { Context, Message } from '@earendil-works/pi-ai';
+import { normalizeContext, type Context, type Message, type TranscriptContext } from '@earendil-works/pi-ai';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-prune-'));
 process.env.ANTON_DATA_DIR = dir;
@@ -167,10 +167,10 @@ test('the compaction point follows Compact at, else the window less the runtime�
 
 test('a provider sends the pruned context for a call that names its conversation, and any other as it is', async () => {
 	const { withPruning } = await import('../src/flue/pruned-models.ts');
-	const sent: Context[] = [];
-	const provider = withPruning({ id: 'p', getModels: () => [], stream: (_m: unknown, context: Context) => sent.push(context), streamSimple: (_m: unknown, context: Context) => sent.push(context) } as never);
+	const sent: TranscriptContext[] = [];
+	const provider = withPruning({ id: 'p', getModels: () => [], stream: (_m: unknown, context: TranscriptContext) => sent.push(context), streamSimple: (_m: unknown, context: TranscriptContext) => sent.push(context) } as never);
 	const model = { contextWindow: 1_000_000, maxTokens: 64_000 } as never;
-	const context = conversation(30, 16_000);
+	const context = normalizeContext(conversation(30, 16_000));
 	provider.streamSimple(model, context, { sessionId: 'aff-1' });
 	provider.stream(model, context, {});
 	assert.notEqual(sent[0], context);
@@ -211,10 +211,10 @@ test('a coordinator is sent its latest project state in full and a line for each
 	assert.equal(latestStateOnly(quoted), quoted);
 
 	const { withPruning } = await import('../src/flue/pruned-models.ts');
-	const sent: Context[] = [];
-	const provider = withPruning({ id: 'p', getModels: () => [], stream: (_m: unknown, sending: Context) => sent.push(sending), streamSimple: (_m: unknown, sending: Context) => sent.push(sending) } as never);
-	provider.stream({ contextWindow: 1_000_000, maxTokens: 64_000 } as never, context(third), { sessionId: 'space-1' });
-	assert.deepEqual(sent[0].messages, three.messages, 'a provider sends it so');
+	const sent: TranscriptContext[] = [];
+	const provider = withPruning({ id: 'p', getModels: () => [], stream: (_m: unknown, sending: TranscriptContext) => sent.push(sending), streamSimple: (_m: unknown, sending: TranscriptContext) => sent.push(sending) } as never);
+	provider.stream({ contextWindow: 1_000_000, maxTokens: 64_000 } as never, normalizeContext(context(third)), { sessionId: 'space-1' });
+	assert.deepEqual(sent[0].messages.slice(1), three.messages, 'a provider sends it so');
 });
 
 const SONNET = { input: 3, cacheRead: 0.3, cacheWrite: 3.75 };
@@ -339,22 +339,22 @@ test('a count that matches the estimate sizes the next call as the estimate does
 
 test('a provider hands each call’s count of what it sent to the clearing of that conversation’s next call', async () => {
 	const { withPruning } = await import('../src/flue/pruned-models.ts');
-	const sent: Context[] = [];
+	const sent: TranscriptContext[] = [];
 	const counted = { input: 1_000, cacheRead: 169_000, cacheWrite: 0 };
 	const provider = withPruning({
 		id: 'p',
 		getModels: () => [],
 		stream: () => undefined,
-		streamSimple: (_m: unknown, context: Context) => {
+		streamSimple: (_m: unknown, context: TranscriptContext) => {
 			sent.push(context);
 			return { result: () => Promise.resolve({ usage: counted }) };
 		},
 	} as never);
 	const model = { provider: 'openrouter', id: 'anthropic/claude-sonnet-5.5', api: 'openai-completions', contextWindow: 1_000_000, maxTokens: 64_000 } as never;
-	provider.streamSimple(model, conversation(22, 16_000), { sessionId: 'aff-counted' });
+	provider.streamSimple(model, normalizeContext(conversation(22, 16_000)), { sessionId: 'aff-counted' });
 	await new Promise((resolve) => setImmediate(resolve));
 	// A warm cache and no price: only past 85% of the mark, which 96K by characters is far from, and 170K and two results counted is past.
-	provider.streamSimple(model, conversation(24, 16_000), { sessionId: 'aff-counted' });
+	provider.streamSimple(model, normalizeContext(conversation(24, 16_000)), { sessionId: 'aff-counted' });
 	assert.match(resultText(sent[1], 'c0'), /^\[Cleared/);
 	assert.equal(resultText(sent[0], 'c0'), '0'.repeat(16_000));
 });
@@ -458,7 +458,7 @@ test('withPruning forwards adaptive cacheRetention for Anthropic Claude and stri
 			id: 'openrouter',
 			getModels: () => [],
 			stream: () => undefined,
-			streamSimple: (_m: unknown, _c: Context, options?: Record<string, unknown>) => {
+			streamSimple: (_m: unknown, _c: TranscriptContext, options?: Record<string, unknown>) => {
 				calls.push({ options });
 				return {};
 			},
@@ -473,13 +473,14 @@ test('withPruning forwards adaptive cacheRetention for Anthropic Claude and stri
 		const old = Date.now() - 10 * MINUTE;
 		timed.messages.forEach((message) => (message.timestamp = old));
 		timed.messages.push({ role: 'user', content: 'Continue', timestamp: Date.now() });
+		const request = normalizeContext(timed);
 
 		// Respect explicit caller override (e.g. 'none') and leave cacheRetention untouched.
-		provider.streamSimple(claudeOpenRouter, timed, { sessionId: 'or-override', cacheRetention: 'none' } as never);
+		provider.streamSimple(claudeOpenRouter, request, { sessionId: 'or-override', cacheRetention: 'none' } as never);
 		assert.equal(calls[0].options?.cacheRetention, 'none');
 
 		// Promoted session gets cacheRetention: 'long' AND OpenRouter onPayload strips prompt_cache_retention + prompt_cache_key on non-OpenAI models.
-		provider.streamSimple(claudeOpenRouter, timed, { sessionId: 'or-auto' });
+		provider.streamSimple(claudeOpenRouter, request, { sessionId: 'or-auto' });
 		assert.equal(calls[1].options?.cacheRetention, 'long');
 		const onPayload = calls[1].options?.onPayload as (payload: unknown, model: unknown) => Promise<Record<string, unknown>>;
 		assert.equal(typeof onPayload, 'function');
@@ -489,7 +490,7 @@ test('withPruning forwards adaptive cacheRetention for Anthropic Claude and stri
 		assert.equal(sanitized.model, 'anthropic/claude-sonnet-5.5');
 
 		// Non-Claude model never gets long cache retention promoted.
-		provider.streamSimple(nonClaudeOpenRouter, timed, { sessionId: 'or-openai' });
+		provider.streamSimple(nonClaudeOpenRouter, request, { sessionId: 'or-openai' });
 		assert.equal(calls[2].options?.cacheRetention, undefined);
 	} finally {
 		config.cacheRetention = prevRetention;

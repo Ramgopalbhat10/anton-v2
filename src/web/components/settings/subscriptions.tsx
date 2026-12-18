@@ -277,13 +277,16 @@ export function SubscriptionPlan({ subscription }: { subscription: Subscription 
 export function SubscriptionsPage() {
 	const view = useQuery({ queryKey: ['subscriptions'], queryFn: api.subscriptions });
 	const [picked, setPicked] = useState<string | null>(null);
-	const plans = view.data?.subscriptions ?? [];
+	const all = view.data?.subscriptions ?? [];
+	const antigravity = all.some((plan) => plan.id === 'antigravity');
+	const gemini = all.find((plan) => plan.id === 'gemini');
+	const plans = all.filter((plan) => plan.id !== 'gemini' || !antigravity);
 	const current = plans.find((plan) => plan.id === picked) ?? plans[0];
 	return (
 		<>
 			<PageHeading
 				title="Subscriptions"
-				info="A connected plan gets its own tab in the model picker, its models are marked PLAN, and their calls count against the plan's own limits. The OpenRouter and Vercel AI Gateway tabs take your key for the models they bill per token."
+				info="A connected plan gets its own tab in the model picker, its models are marked PLAN, and their calls count against the plan's own limits. OpenRouter, Vercel AI Gateway and Gemini API take your key for the models they bill per token."
 			>
 				Run tasks on a plan you already pay for.
 			</PageHeading>
@@ -298,8 +301,9 @@ export function SubscriptionsPage() {
 							<PlanTab key={plan.id} subscription={plan} on={plan.id === current.id} onSelect={() => setPicked(plan.id)} />
 						))}
 					</Tabs>
-					<div role="tabpanel" id={`plan-panel-${current.id}`} aria-labelledby={`plan-tab-${current.id}`}>
+					<div role="tabpanel" id={`plan-panel-${current.id}`} aria-labelledby={`plan-tab-${current.id}`} className="flex flex-col gap-5">
 						<SubscriptionPlan key={current.id} subscription={current} />
+						{current.id === 'antigravity' && gemini ? <GatewayPlan key={gemini.id} subscription={gemini} /> : null}
 					</div>
 				</div>
 			) : null}

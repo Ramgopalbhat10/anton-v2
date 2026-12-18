@@ -585,7 +585,7 @@ test('a sign-in counts only when it bills a plan, and the models Claude Code off
 	assert.deepEqual(
 		models.map((model) => [model.id, model.name, model.description, model.contextLength, model.reasoning, model.defaultReasoning, model.listPrice?.input]),
 		[
-			['claude-code/claude-opus-5-5', 'Claude Opus 5.5', 'Most capable', 200_000, ['off', 'low', 'medium', 'high', 'max'], 'high', 5],
+			['claude-code/claude-opus-5-5', 'Claude Opus 5.5', 'Most capable', 200_000, ['off', 'low', 'medium', 'high', 'max'], 'high', 4],
 			['claude-code/claude-haiku-4-5', 'Claude Haiku 4.5', 'Fastest', 200_000, [], 'off', 1],
 			['claude-code/claude-fable-5-1', 'Claude Fable 5.1', 'For your toughest challenges', 200_000, [], 'off', 10],
 		],
@@ -609,8 +609,8 @@ test('a model Claude Code lists under its 1M name gets 1M of context, and one wi
 	assert.deepEqual(
 		models.map((model) => [model.id, model.name, model.contextLength, model.listPrice?.input]),
 		[
-			['claude-code/claude-opus-5-5[1m]', 'Claude Opus 5.5 · 1M', 1_000_000, 5],
-			['claude-code/claude-opus-5-5[1m][fast]', 'Claude Opus 5.5 · 1M · Fast', 1_000_000, 30],
+			['claude-code/claude-opus-5-5[1m]', 'Claude Opus 5.5 · 1M', 1_000_000, 4],
+			['claude-code/claude-opus-5-5[1m][fast]', 'Claude Opus 5.5 · 1M · Fast', 1_000_000, 24],
 			['claude-code/claude-sonnet-5', 'Claude Sonnet 5', 200_000, 2],
 		],
 	);

@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 
 /**
  * Fixes Flue runtime bugs Anton runs into. Run after every install
- * (`postinstall`). Through @flue/runtime 2.3.0; drop each once Flue fixes it.
+ * (`postinstall`). Through @flue/runtime 2.3.1; drop each once Flue fixes it.
  *
  * Skills on a sandbox started mid-reply. Before a task has a sandbox, Anton
  * mounts the repo's `.agents/skills` itself (read from the snapshot); with
@@ -60,14 +60,6 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
  * delta-only batches at 0.1 toward the 64-batch fold checkpoint keeps full
  * conversation checkpoint writes at the same ~64-second cadence instead of
  * triggering them 10x as often.
- *
- * Streaming tool-call JSON in @earendil-works/pi-ai (0.83.0). Every provider
- * adapter re-parses the full accumulated JSON string via `parseStreamingJson` on
- * every `toolcall_delta` chunk, turning large tool arguments (such as long file
- * writes) into O(N^2) work that stalls the event loop for seconds. Neither Flue
- * nor Anton reads `partial.content[i].arguments` mid-stream, and every adapter
- * parses the full string once at block end (`toolcall_end`), so per-delta
- * parses are removed.
  */
 
 type Patch = { name: string; dir: string; marker: string; fixes: Array<[string, string]> };
@@ -150,75 +142,6 @@ const PATCHES: Patch[] = [
 	},
 ];
 
-const PI_AI_PATCHES: Patch[] = [
-	{
-		name: 'anthropic deferred toolcall json parse',
-		dir: 'api/',
-		marker: 'event.delta.type === "input_json_delta"',
-		fixes: [
-			[
-				'block.partialJson += event.delta.partial_json;\n                            block.arguments = parseStreamingJson(block.partialJson);',
-				'block.partialJson += event.delta.partial_json;\n                            /* parseStreamingJson deferred to content_block_stop */',
-			],
-		],
-	},
-	{
-		name: 'openai-completions deferred toolcall json parse',
-		dir: 'api/',
-		marker: 'block.partialArgs = (block.partialArgs ?? "") + toolCall.function.arguments;',
-		fixes: [
-			[
-				'block.partialArgs = (block.partialArgs ?? "") + toolCall.function.arguments;\n                                block.arguments = parseStreamingJson(block.partialArgs);',
-				'block.partialArgs = (block.partialArgs ?? "") + toolCall.function.arguments;\n                                /* parseStreamingJson deferred to finishBlock */',
-			],
-		],
-	},
-	{
-		name: 'openai-responses deferred toolcall json parse',
-		dir: 'api/',
-		marker: 'event.type === "response.function_call_arguments.delta"',
-		fixes: [
-			[
-				'slot.block.partialJson += event.delta;\n            slot.block.arguments = parseStreamingJson(slot.block.partialJson);',
-				'slot.block.partialJson += event.delta;\n            /* parseStreamingJson deferred to function_call_arguments.done */',
-			],
-		],
-	},
-	{
-		name: 'bedrock deferred toolcall json parse',
-		dir: 'api/',
-		marker: 'delta?.toolUse && block?.type === "toolCall"',
-		fixes: [
-			[
-				'block.partialJson = (block.partialJson || "") + (delta.toolUse.input || "");\n        block.arguments = parseStreamingJson(block.partialJson);',
-				'block.partialJson = (block.partialJson || "") + (delta.toolUse.input || "");\n        /* parseStreamingJson deferred to handleContentBlockStop */',
-			],
-		],
-	},
-	{
-		name: 'mistral deferred toolcall json parse',
-		dir: 'api/',
-		marker: 'toolBlocksByKey.get(key)',
-		fixes: [
-			[
-				'block.partialArgs = (block.partialArgs || "") + argsDelta;\n            block.arguments = parseStreamingJson(block.partialArgs);',
-				'block.partialArgs = (block.partialArgs || "") + argsDelta;\n            /* parseStreamingJson deferred to end of stream */',
-			],
-		],
-	},
-	{
-		name: 'pi-messages deferred toolcall json parse',
-		dir: 'api/',
-		marker: 'toolJson.set(event.contentIndex, json);',
-		fixes: [
-			[
-				'toolJson.set(event.contentIndex, json);\n                partial.content[event.contentIndex].arguments =\n                    parseStreamingJson(json);',
-				'toolJson.set(event.contentIndex, json);\n                /* parseStreamingJson deferred to toolcall_end */',
-			],
-		],
-	},
-];
-
 type Result = 'patched' | 'already' | 'not-found';
 
 async function applyPatch(dist: URL, patch: Patch, extension = '.mjs'): Promise<Result> {
@@ -246,25 +169,11 @@ export async function patchFlueEach(dist: URL = DIST): Promise<Record<string, Re
 	return results;
 }
 
-/** Each @earendil-works/pi-ai patch's result, by name. */
-export async function patchPiAiEach(dist: URL = PI_AI_DIST): Promise<Record<string, Result>> {
-	const results: Record<string, Result> = {};
-	for (const patch of PI_AI_PATCHES) results[patch.name] = await applyPatch(dist, patch, '.js');
-	return results;
-}
-
 const DIST = new URL('../node_modules/@flue/runtime/dist/', import.meta.url);
-const PI_AI_DIST = new URL('../node_modules/@earendil-works/pi-ai/dist/', import.meta.url);
 
 /** Not found when any patch was not found, patched when any was applied, else already. */
 export async function patchFlue(dist: URL = DIST): Promise<Result> {
 	const results = Object.values(await patchFlueEach(dist));
-	return results.includes('not-found') ? 'not-found' : results.includes('patched') ? 'patched' : 'already';
-}
-
-/** Not found when any pi-ai patch was not found, patched when any was applied, else already. */
-export async function patchPiAi(dist: URL = PI_AI_DIST): Promise<Result> {
-	const results = Object.values(await patchPiAiEach(dist));
 	return results.includes('not-found') ? 'not-found' : results.includes('patched') ? 'patched' : 'already';
 }
 
@@ -277,5 +186,4 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 		}
 	};
 	report('@flue/runtime', await patchFlueEach());
-	report('@earendil-works/pi-ai', await patchPiAiEach());
 }

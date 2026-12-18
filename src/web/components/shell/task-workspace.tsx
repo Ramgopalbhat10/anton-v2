@@ -177,13 +177,14 @@ function useTaskAgent(sessionId: string): WindowedAgent {
 			clearStopped(queryClient, sessionId);
 			void showWorking(queryClient, sessionId);
 			try {
-				await flueSend(...args);
+				const result = await flueSend(...args);
+				// The server counts it working from here, so a fresh read agrees, and brings back what a dropped read carried.
+				readTaskAgain(queryClient, sessionId);
+				return result;
 			} catch (error) {
 				readTaskAgain(queryClient, sessionId);
 				throw error;
 			}
-			// The server counts it working from here, so a fresh read agrees, and brings back what a dropped read carried.
-			readTaskAgain(queryClient, sessionId);
 		},
 		[flueSend, queryClient, sessionId],
 	);
@@ -214,7 +215,14 @@ const TaskConversation = memo(function TaskConversation({
 	const session = useQuery(taskQueries.session(sessionId));
 	const agent = useTaskAgent(sessionId);
 	const status = statusFor(agent);
-	sendRef.current = agent.sendMessage;
+	const sendMessage = agent.sendMessage;
+	const sendText = useCallback(
+		async (text: string) => {
+			await sendMessage(text);
+		},
+		[sendMessage],
+	);
+	sendRef.current = sendText;
 
 	// When the agent hands work to its browser or computer subagent, show that panel so its work can be watched.
 	// On a phone it is only picked, so the conversation you are reading stays in view.
@@ -225,8 +233,8 @@ const TaskConversation = memo(function TaskConversation({
 
 	const sessionData = session.data;
 	const askForPullRequest = useCallback(() => {
-		if (sessionData) void agent.sendMessage(pullRequestAsk(sessionData));
-	}, [agent.sendMessage, sessionData]);
+		if (sessionData) void sendMessage(pullRequestAsk(sessionData));
+	}, [sendMessage, sessionData]);
 
 	return (
 		/* Hidden rather than unmounted while the workspace is expanded, so the conversation keeps its draft, scroll and stream. */

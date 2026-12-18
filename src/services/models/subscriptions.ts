@@ -19,6 +19,7 @@ import type {
 import { spendBy, tokensByMinute } from '../../db/sessions.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { type Gateway, getProviders } from '../../providers/index.ts';
+import { geminiKeySlot } from '../../providers/gemini/key.ts';
 import { openRouterKey, openRouterKeySlot } from '../../providers/openrouter/key.ts';
 import { vercelKeySlot } from '../../providers/vercel/key.ts';
 import { logProblem } from '../../core/log.ts';
@@ -52,7 +53,7 @@ export type SubscriptionView = {
 	name: string;
 	/**
 	 * `oauth`: Anton signs in and holds the token. `runtime`: the vendor's own program signs in on the server.
-	 * `key`: a key from the vendor's dashboard. `gateway`: OpenRouter or Vercel AI Gateway, billed per token.
+	 * `key`: a key from the vendor's dashboard. `gateway`: OpenRouter, Vercel AI Gateway or Gemini API, billed per token.
 	 */
 	kind: 'oauth' | 'runtime' | 'key' | 'gateway';
 	gateway: string;
@@ -1127,6 +1128,7 @@ export function resetSubscriptionsForTests(): void {
 	windowsCache.clear();
 	openRouterKeySlot.set(null);
 	vercelKeySlot.set(null);
+	geminiKeySlot.set(null);
 }
 
 export async function listingsSettledForTests(): Promise<void> {

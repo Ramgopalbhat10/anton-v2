@@ -111,7 +111,7 @@ test('the account lists its models; pi fills in what the list leaves out, and hi
 	assert.equal(toSubscriptionModel({ slug: 'gpt-5.5', visibility: 'hide' }, 'openai'), null);
 
 	const own = toSubscriptionModel(
-		{ slug: 'gpt-6.1-sol', context_window: 400_000, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }], default_reasoning_level: 'high' },
+		{ slug: 'gpt-7-test', context_window: 400_000, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }], default_reasoning_level: 'high' },
 		'openai',
 	)!;
 	assert.deepEqual(own.reasoning, ['low', 'high']);

@@ -1,4 +1,4 @@
-import type { Api, AssistantMessage, Context, Model, Provider, StreamOptions } from '@earendil-works/pi-ai';
+import type { Api, AssistantMessage, Model, Provider, StreamOptions, TranscriptContext } from '@earendil-works/pi-ai';
 import { config } from '../config.ts';
 import { parseRouted } from '../core/model-route.ts';
 import { cacheLifetime, type CacheRetentionMode, supportsAnthropicLongCache } from '../core/prompt-cache.ts';
@@ -16,8 +16,8 @@ export const pruneModel = (model: Model<Api>, retention: CacheRetentionMode = co
 
 /** Not for the plan runtimes (Claude Code, Cursor), which keep their own conversation and match what they are sent against it. */
 export function withPruning(provider: Provider): Provider {
-	const pruned = <T>(send: (model: Model<Api>, context: Context, options: StreamOptions | undefined) => T) =>
-		(model: Model<Api>, context: Context, options: StreamOptions | undefined): T => {
+	const pruned = <T>(send: (model: Model<Api>, context: TranscriptContext, options: StreamOptions | undefined) => T) =>
+		(model: Model<Api>, context: TranscriptContext, options: StreamOptions | undefined): T => {
 			const key = options?.sessionId;
 			if (!key) return send(model, context, options);
 			const { context: sent, call, cacheRetention } = pruneContext(key, latestStateOnly(context), compactionPoint(model), Date.now(), pruneModel(model));

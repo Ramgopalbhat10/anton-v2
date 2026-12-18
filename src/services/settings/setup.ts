@@ -221,7 +221,7 @@ function modelsView(): SlotView {
 				label: gateway.account.name,
 				fields: [
 					{
-						env: gateway.account.id === 'openrouter' ? 'OPENROUTER_API_KEY' : 'AI_GATEWAY_API_KEY',
+						env: gateway.account.envVar,
 						label: 'API key',
 						secret: true,
 						optional: false,
@@ -299,7 +299,7 @@ async function testGateway(id: string, typed: Values): Promise<string> {
 	const key = Object.values(typed)[0]?.trim() || gateway.key.get();
 	if (!key) throw new InvalidInputError('API key is needed.');
 	try {
-		await withTimeout(gateway.account.check(key), id === 'vercel' ? config.vercel.apiUrl : config.openrouter.apiUrl);
+		await withTimeout(gateway.account.check(key), id === 'vercel' ? config.vercel.apiUrl : id === 'gemini' ? config.gemini.apiUrl : config.openrouter.apiUrl);
 	} catch (error) {
 		throw failure(error);
 	}

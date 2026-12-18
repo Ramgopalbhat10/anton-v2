@@ -35,6 +35,9 @@ import { composioKeySlot } from './composio/key.ts';
 import { cursorPlan } from './cursor/plan.ts';
 import { diskStore } from './disk/store.ts';
 import { githubHost } from './github/host.ts';
+import { geminiAccount } from './gemini/account.ts';
+import { geminiCatalog } from './gemini/catalog.ts';
+import { geminiKeySlot } from './gemini/key.ts';
 import { gmailMailbox } from './google/gmail.ts';
 import { googleSignIn } from './google/sign-in.ts';
 import { kernelBrowsers } from './kernel/browsers.ts';
@@ -157,6 +160,11 @@ function production(): Providers {
 				account: vercelAccount({ apiUrl: config.vercel.apiUrl }),
 				models: vercelCatalog({ apiUrl: config.vercel.apiUrl, ttlMs: config.vercel.ttlMs, apiKey: vercelKeySlot.get }),
 				key: vercelKeySlot,
+			},
+			{
+				account: geminiAccount({ apiUrl: config.gemini.apiUrl }),
+				models: geminiCatalog({ apiUrl: config.gemini.apiUrl, ttlMs: config.gemini.ttlMs, apiKey: geminiKeySlot.get }),
+				key: geminiKeySlot,
 			},
 		],
 		get decisions() {

@@ -365,7 +365,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 				title="Background models"
 				icon={Workflow}
 				help="What Anton's own work behind the agents runs on."
-				info="Each call counts in its task's spend. Reply check, Pull request briefs and Second opinion run only once turned on. Each runs on its default, set on the server, until you pick another model: one on OpenRouter, Vercel, or a ChatGPT, OpenCode Go, Claude or Cursor plan."
+				info="Each call counts in its task's spend. Reply check, Pull request briefs and Second opinion run only once turned on. Each runs on its default, set on the server, until you pick another model: one on OpenRouter, Vercel, Gemini, or a ChatGPT, OpenCode Go, Claude or Cursor plan."
 			>
 				{BACKGROUND.map((row) => {
 					const fallback = background.data?.defaults[row.task] ?? null;

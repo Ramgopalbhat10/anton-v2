@@ -1,9 +1,8 @@
 import { config } from '../../config.ts';
 import { appDb } from '../../db/client.ts';
 import { getProviders } from '../../providers/index.ts';
-import { openRouterKeySource } from '../../providers/openrouter/key.ts';
 import { logProblem } from '../../core/log.ts';
-import { accessToken, agentRuntimes, loadGatewayKey, subscriptionProviders, subscriptionView } from '../models/subscriptions.ts';
+import { accessToken, agentRuntimes, gateways, loadGatewayKey, subscriptionProviders, subscriptionView } from '../models/subscriptions.ts';
 import { whyNoAnswer } from './why-no-answer.ts';
 
 /** `set`: set up but not checked from here. */
@@ -78,7 +77,10 @@ async function checks(): Promise<Check[]> {
 	await loadGatewayKey();
 	const { git, sandbox, store, models, decisions } = getProviders();
 	const plans = await subscriptionChecks();
-	const keySource = openRouterKeySource();
+	const keyedGateway = gateways().find((gateway) => gateway.key.source());
+	const keySource = keyedGateway?.key.source() ?? null;
+	const keyEnv = keyedGateway?.account.envVar ?? 'OPENROUTER_API_KEY';
+	const modelsUrl = keyedGateway?.account.id === 'vercel' ? config.vercel.apiUrl : keyedGateway?.account.id === 'gemini' ? config.gemini.apiUrl : config.openrouter.apiUrl;
 	const web = config.web.mcpUrl === 'off' ? null : new URL(config.web.mcpUrl);
 	return [
 		{
@@ -112,11 +114,13 @@ async function checks(): Promise<Check[]> {
 		{
 			id: 'models',
 			name: 'Models',
-			provider: models.name,
-			url: config.openrouter.apiUrl,
-			off: keySource ? undefined : 'No OpenRouter key, so the agent cannot answer on OpenRouter models. Add one under Settings › Subscriptions.',
-			run: async () =>
-				`${(await models.list()).length} models that can call tools, with ${keySource === 'settings' ? 'the key from Settings › Subscriptions' : 'OPENROUTER_API_KEY'}.`,
+			provider: keyedGateway?.account.id ?? models.name,
+			url: modelsUrl,
+			off: keySource ? undefined : 'No model key, so the agent cannot answer. Add one under Settings › Subscriptions.',
+			run: async () => {
+				const count = keyedGateway && keyedGateway.account.id !== 'openrouter' ? (await keyedGateway.models.list()).length : (await models.list()).length;
+				return `${count} models that can call tools, with ${keySource === 'settings' ? 'the key from Settings › Subscriptions' : keyEnv}.`;
+			},
 		},
 		...plans,
 		{

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Api, Context, Model, Provider, StreamOptions } from '@earendil-works/pi-ai';
+import { normalizeContext, type Api, type Context, type Model, type Provider, type StreamOptions } from '@earendil-works/pi-ai';
 import { asRoute, openRouterRouting, parseRouted, routedId, unrouted, vercelRouting } from '../src/core/model-route.ts';
 import { withRoutes } from '../src/flue/live-models.ts';
 import { toEndpoints as openRouterEndpoints } from '../src/providers/openrouter/catalog.ts';
@@ -146,8 +146,8 @@ test('a routed model resolves to its model, and its calls carry the route in the
 		['deepseek/deepseek-v3.2', 'deepseek/deepseek-v3.2#via=groq'],
 	);
 	const pick = routed.getModels().find((entry) => entry.id.endsWith('#via=groq'))!;
-	routed.streamSimple(pick, { messages: [] });
-	routed.streamSimple(model, { messages: [] });
+	routed.streamSimple(pick, normalizeContext({ messages: [] }));
+	routed.streamSimple(model, normalizeContext({ messages: [] }));
 	await new Promise((resolve) => setImmediate(resolve));
 	// The plain model goes out as it was; the routed one as the same model, with the route.
 	assert.deepEqual(

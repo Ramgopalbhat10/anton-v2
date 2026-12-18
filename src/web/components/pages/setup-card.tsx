@@ -6,7 +6,7 @@ import type { SetupSlot, SetupView } from '@/lib/api/settings';
 import { SERVICE_LOGOS } from '@/lib/service-logos';
 import { openSettings } from '@/lib/settings-modal';
 
-const LOGO: Record<string, string> = { openrouter: 'openrouter', vercel: 'vercel', github: 'github', modal: 'modal', docker: 'docker' };
+const LOGO: Record<string, string> = { openrouter: 'openrouter', vercel: 'vercel', gemini: 'google', github: 'github', modal: 'modal', docker: 'docker' };
 const GLYPH: Record<string, IconComponent> = { local: Monitor, s3: Cloud, disk: HardDrive };
 const SLOT_ICON: Record<string, IconComponent> = { models: Brain, git: GitBranch, sandbox: Box, store: HardDrive };
 
