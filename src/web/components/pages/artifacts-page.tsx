@@ -7,14 +7,14 @@ import { VideoPreview } from '@/components/content/file-previews';
 import { frameUrl } from '@/components/content/html-frame';
 import { LibraryArt } from '@/components/marks/illustrations';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
-import { kindOf } from '@/lib/library';
+import { ArtifactThumb } from '@/components/content/artifact-thumb';
 import { MenuButton } from '@/components/kit/nav';
-import { DeletedArtifact, OutputPreview, OutputThumb } from '@/components/content/output-viewer';
+import { DeletedArtifact, OutputPreview } from '@/components/content/output-viewer';
 import { TopBar } from '@/components/kit/page-frame';
 import { Btn, EmptyState, FilterChip, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField, Spinner } from '@/components/kit/signal';
 import { ADDED_FILES, type Artifact, outputUrl } from '@/lib/api/outputs';
 import { api, SAFETY_NET_MS } from '@/lib/api';
-import { CATEGORIES, type Category, categoryInfo, categoryOf, extensionOf, isMarkdown, isText, nameOf, zipFolder } from '@/lib/artifacts';
+import { CATEGORIES, type Category, categoryInfo, categoryOf, isMarkdown, isText, nameOf, zipFolder } from '@/lib/artifacts';
 import { useDragScroll } from '@/lib/drag-scroll';
 import { useDeletedOutput } from '@/lib/deleted-outputs';
 import { age, fileSize } from '@/lib/format';
@@ -86,80 +86,6 @@ function useDeleteArtifact(artifact: Artifact, onDeleted?: () => void) {
 			void queryClient.invalidateQueries({ queryKey: ['stored-outputs', artifact.sessionId] });
 		},
 	});
-}
-
-/** Mount heavy previews only near the viewport; scrolling away releases them again. */
-function useNearViewport<T extends Element>(): [React.RefObject<T | null>, boolean] {
-	const ref = useRef<T>(null);
-	const [near, setNear] = useState(false);
-	useEffect(() => {
-		const element = ref.current;
-		if (!element || typeof IntersectionObserver === 'undefined') return;
-		const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '200px' });
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, []);
-	return [ref, near];
-}
-
-const SNIPPET_MAX_BYTES = 4800;
-
-function Snippet({ artifact }: { artifact: Artifact }) {
-	const text = useQuery({
-		queryKey: ['artifact-snippet', artifact.sessionId, artifact.path],
-		queryFn: async () => (await api.outputText(artifact.sessionId, artifact.path, SNIPPET_MAX_BYTES)).slice(0, 1200),
-		staleTime: 60_000,
-		gcTime: 5 * 60_000,
-	});
-	return (
-		<pre className="m-0 h-full overflow-hidden px-3.5 pt-3 font-mono text-nano leading-[14px] whitespace-pre-wrap wrap-anywhere text-(--text-3) [mask-image:linear-gradient(180deg,#000_55%,transparent)]">
-			{(text.data ?? '').slice(0, 1200)}
-		</pre>
-	);
-}
-
-/** Drawn, since an app's page runs only when it is open. */
-function AppThumb() {
-	return (
-		<span data-preview="app" aria-hidden className="absolute inset-0 flex items-center justify-center bg-(--bg-app)">
-			<span className="flex h-[58%] w-[74%] flex-col overflow-hidden rounded-control shadow-[0_0_0_1px_var(--line-strong)]">
-				<span className="flex h-3 shrink-0 items-center gap-1 bg-(--bg-active) px-1.5">
-					{[0, 1, 2].map((dot) => (
-						<i key={dot} className="size-1 rounded-full bg-(--text-4)" />
-					))}
-				</span>
-				<span className="flex min-h-0 flex-1 items-end gap-1.5 p-2">
-					{[40, 70, 55, 90, 65, 80].map((height, bar) => (
-						<i key={bar} className="flex-1 rounded-mark bg-(--accent) opacity-70" style={{ height: `${height}%` }} />
-					))}
-				</span>
-			</span>
-		</span>
-	);
-}
-
-/** Apps never execute in the gallery. Only opening one mounts its live frame. */
-function Thumb({ artifact }: { artifact: Artifact }) {
-	const [ref, near] = useNearViewport<HTMLDivElement>();
-	const category = categoryOf(artifact.path);
-	const info = categoryInfo(category);
-	let body: ReactNode = category === 'app' ? (
-		<AppThumb />
-	) : (
-		<span className="flex h-full flex-col items-center justify-center gap-2">
-			<Icon icon={info.icon} size={22} className={info.tone} />
-			<span className="text-nano text-(--text-3)">{extensionOf(artifact.path)}</span>
-		</span>
-	);
-	// Large originals stay in the detail view; CSS resizing would still decode the full image here.
-	if (near && kindOf(artifact.path) === 'image' && artifact.size <= 2 * 1024 * 1024)
-		body = <span className="absolute inset-0"><OutputThumb item={artifact} /></span>;
-	else if (near && category !== 'app' && isText(artifact.path) && artifact.size < 256 * 1024) body = <Snippet artifact={artifact} />;
-	return (
-		<div ref={ref} className="relative aspect-[16/10] overflow-hidden border-b border-(--line) bg-(--bg-app)">
-			{body}
-		</div>
-	);
 }
 
 function useInstalledFrom(artifact: Artifact, enabled: boolean) {
@@ -285,7 +211,7 @@ const ArtifactCard = memo(function ArtifactCard({ artifact, selection, picking }
 				picked ? 'shadow-[inset_0_0_0_1px_var(--accent-line),0_0_0_3px_var(--accent-soft)]' : 'hover:shadow-[inset_0_0_0_1px_var(--line-strong)]',
 			)}
 		>
-			<Thumb artifact={artifact} />
+			<ArtifactThumb artifact={artifact} />
 			<div className="flex min-w-0 items-start gap-1.5 py-2.5 pr-1.5 pl-3">
 				<Icon icon={info.icon} size={13} className="mt-[3px] shrink-0 text-(--text-3)" />
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -379,7 +305,7 @@ function ArtifactSheet({ artifact, onClose }: { artifact: Artifact; onClose: () 
 					</div>
 				) : (
 					<Link {...view} tabIndex={-1} aria-hidden className="block outline-none">
-						<Thumb artifact={artifact} />
+						<ArtifactThumb artifact={artifact} />
 					</Link>
 				)}
 				<div className="flex flex-col gap-3 p-3.5">

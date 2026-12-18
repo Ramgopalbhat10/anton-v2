@@ -1,10 +1,14 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithQueries } from './render';
 
 const mocks = vi.hoisted(() => ({ mutate: vi.fn(), navigate: vi.fn() }));
 const api = vi.hoisted(() => ({
+	artifacts: vi.fn(async () => ({ artifacts: Array.from({ length: 5 }, (_, i) => ({
+		sessionId: 's1', path: i === 1 ? 'reports/summary.pdf' : `preview-${i}.html`, title: `Preview ${i}`, size: 1024, mtimeMs: Date.now() - i * 1000,
+	})) })),
 	projects: vi.fn(),
 	sessions: vi.fn(),
 	profile: vi.fn(async () => ({ name: 'Ada Lovelace' })),
@@ -29,6 +33,7 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/
 vi.mock('@tanstack/react-router', async (original) => ({ ...(await original<typeof import('@tanstack/react-router')>()), useNavigate: () => mocks.navigate }));
 vi.mock('@/lib/create-chat', () => ({ useCreateChat: () => mocks.mutate }));
 const { Launcher } = await import('@/components/pages/launcher');
+const viewer = await import('@/lib/viewer');
 
 function setup(empty = false) {
 	return renderWithQueries(<Launcher />, [
@@ -121,6 +126,84 @@ describe('new task composer', () => {
 		expect(button.className).toContain('sg-icon-btn');
 		await userEvent.click(button);
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: '/incognito' });
+	});
+	it('shares one draft, branch, attachment and sandbox across Home and Explore', async () => {
+		setup();
+		const box = screen.getByRole('textbox');
+		await userEvent.click(screen.getByRole('button', { name: 'Branch: main' }));
+		await userEvent.click(screen.getByRole('menuitem', { name: 'feature/ui' }));
+		fireEvent.drop(box.closest('form')!, { dataTransfer: { files: [new File(['notes'], 'notes.txt')], types: ['Files'] } });
+		await screen.findByText('notes.txt');
+		await userEvent.type(box, 'My changes');
+		expect(api.artifacts).not.toHaveBeenCalled();
+		await userEvent.click(await screen.findByRole('button', { name: 'Explore all' }));
+		await screen.findByText('Start from scratch', {}, { timeout: 5000 });
+		expect(screen.getByRole('tab', { name: 'Explore', selected: true })).toBeTruthy();
+		expect(screen.getByRole('textbox')).toBe(box);
+		expect(screen.getByText('notes.txt')).toBeTruthy();
+		await userEvent.click(screen.getByRole('button', { name: /^Map a codebase/ }));
+		await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(box.textContent).toBe('My changes');
+		await userEvent.click(screen.getByRole('button', { name: /^Release notes/ }));
+		await userEvent.click(screen.getByRole('button', { name: 'Add to draft' }));
+		await waitFor(() => expect(document.activeElement).toBe(box));
+		await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
+		expect(screen.getByRole('textbox')).toBe(box);
+		expect(api.wakeDraft).toHaveBeenCalledTimes(1);
+		expect(api.releaseDraft).not.toHaveBeenCalled();
+		expect(mocks.mutate).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: 'Start task' }));
+		expect(mocks.mutate).toHaveBeenCalledWith(expect.objectContaining({
+			prompt: expect.stringMatching(/^My changes\n\nDraft release notes/), branch: 'feature/ui', projectId: 'p1',
+			files: [expect.objectContaining({ name: 'notes.txt' })],
+		}));
+	});
+	it('fills a general task, protects an existing draft and leaves scratch prompts editable', async () => {
+		setup(true);
+		const box = await screen.findByRole('textbox');
+		await userEvent.click(await screen.findByRole('button', { name: /^Release notes/ }));
+		expect(box.textContent).toContain('Turn the changes below into release notes');
+		await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
+		await userEvent.keyboard('{ArrowRight}');
+		await userEvent.click(await screen.findByRole('button', { name: 'Diagram' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Replace draft' }));
+		await waitFor(() => expect(document.activeElement).toBe(box));
+		await userEvent.keyboard('checkout');
+		expect(box.textContent).toBe('Draw a diagram of checkout');
+		expect(mocks.mutate).not.toHaveBeenCalled();
+		expect(api.wakeDraft).not.toHaveBeenCalled();
+	});
+	it('moves focus into recent artifacts, lets the draft dialog handle Escape first, and restores the card on close', async () => {
+		const { OutputViewerHost } = await import('@/components/content/output-viewer');
+		const router = createRouter({ routeTree: createRootRoute({ component: OutputViewerHost }), history: createMemoryHistory({ initialEntries: ['/'] }) });
+		try {
+			setup();
+			renderWithQueries(<RouterProvider router={router} />);
+			await userEvent.click(screen.getByRole('tab', { name: 'Explore' }));
+			await screen.findByText('Preview 0');
+			expect(screen.queryByText('Preview 4')).toBeNull();
+			expect(document.querySelector('iframe')).toBeNull();
+			await userEvent.click(screen.getByRole('radio', { name: 'List' }));
+			expect(screen.getByRole('radio', { name: 'List', checked: true })).toBeTruthy();
+			const card = screen.getByRole('button', { name: /^Preview 1/ });
+			card.focus();
+			await userEvent.keyboard('{Enter}');
+			const sheet = await screen.findByRole('complementary', { name: 'Viewing summary.pdf' });
+			expect(within(sheet).getByText('2 of 4')).toBeTruthy();
+			expect(document.activeElement).toBe(within(sheet).getByRole('button', { name: 'Close' }));
+			await userEvent.type(screen.getByRole('textbox'), 'Keep this draft');
+			await userEvent.click(screen.getByRole('button', { name: 'Code' }));
+			await screen.findByRole('dialog', { name: 'Use this prompt?' });
+			await userEvent.keyboard('{ArrowRight}{Escape}');
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(screen.getByRole('complementary', { name: 'Viewing summary.pdf' })).toBe(sheet);
+			expect(screen.getByRole('textbox').textContent).toBe('Keep this draft');
+			await userEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+			await waitFor(() => expect(document.activeElement).toBe(card));
+			expect(mocks.navigate).not.toHaveBeenCalled();
+		} finally {
+			viewer.closeViewer();
+		}
 	});
 	it('uses command and file chips and submits the expanded command with the original file path', async () => {
 		setup();

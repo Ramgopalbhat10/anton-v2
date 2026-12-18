@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from '@/lib/icons';
-import { type ClipboardEvent, useCallback, useRef } from 'react';
+import { type ClipboardEvent, type RefObject, useCallback, useRef } from 'react';
 import { DraftInput, type DraftHandle } from '@/components/composer/draft-input';
 import { IconBtn } from '@/components/kit/signal';
 import { useSuggestions } from '@/components/composer/suggestions';
@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 const FOLD = { lines: 5, cap: 0.6 };
 
 export function ComposerInput({
+	inputRef,
 	value,
 	onChange,
 	sessionId,
@@ -22,6 +23,7 @@ export function ComposerInput({
 	suggestionsPosition = 'above',
 	onPaste,
 }: {
+	inputRef?: RefObject<DraftHandle | null>;
 	value: string;
 	onChange: (value: string) => void;
 	sessionId?: string;
@@ -34,7 +36,8 @@ export function ComposerInput({
 	suggestionsPosition?: 'above' | 'below';
 	onPaste?: (event: ClipboardEvent<HTMLDivElement>) => void;
 }) {
-	const box = useRef<DraftHandle>(null);
+	const localBox = useRef<DraftHandle>(null);
+	const box = inputRef ?? localBox;
 	const wrap = useRef<HTMLDivElement>(null);
 	const draft = useCallback(() => wrap.current?.querySelector<HTMLElement>('.sg-draft') ?? null, []);
 	const fold = useFold(draft, value, FOLD);

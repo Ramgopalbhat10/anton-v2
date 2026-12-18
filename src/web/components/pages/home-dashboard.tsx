@@ -101,7 +101,7 @@ export function homeSummary(sessions: Session[]): string {
 	return 'Nothing is waiting on you.';
 }
 
-export function HomeDashboard() {
+export function HomeDashboard({ templates }: { templates?: ReactNode }) {
 	const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchInterval: SAFETY_NET_MS });
 	const { needs, running, all } = useMemo(() => {
 		const all = sessions.data?.sessions ?? [];
@@ -115,13 +115,14 @@ export function HomeDashboard() {
 		return { needs, running, all };
 	}, [sessions.data]);
 	if (!sessions.data) return null;
-	if (all.length === 0) return <FirstRun />;
 	return (
 		<div className="flex flex-col gap-7">
+			{all.length === 0 ? <FirstRun /> : null}
 			{needs.length ? <YourTurnDeck sessions={needs} /> : null}
-			<Recap />
+			{templates}
+			{all.length ? <Recap /> : null}
 			{running.length ? <Running sessions={running} /> : null}
-			<Insights sessions={all} />
+			{all.length ? <Insights sessions={all} /> : null}
 		</div>
 	);
 }
