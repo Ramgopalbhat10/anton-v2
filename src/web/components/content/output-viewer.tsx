@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { closeViewer, openViewer, stepViewer, useViewer, useViewerDock, type ViewerItem, type ViewerState } from '@/lib/viewer';
 import { isImagePath } from '../../../core/outputs';
 
+const foregroundLayer = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 const keyOf = (item: ViewerItem) => `${item.sessionId}\n${item.path}\n${item.src ?? ''}`;
 const urlOf = (item: ViewerItem) => item.src ?? outputUrl(item.sessionId, item.path);
 /** Only pictures carry their own URL, whatever their name says. */
@@ -300,8 +301,22 @@ function ViewerPanel({ viewer, docked, phone = false }: { viewer: ViewerState; d
 		const becameFullScreen = phone && !wasPhone.current;
 		wasPhone.current = phone;
 		if (!becameFullScreen || panelRef.current?.contains(document.activeElement)) return;
-		if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
-		closeButton.current?.focus({ preventScroll: true });
+		if (!document.activeElement?.closest(foregroundLayer)) {
+			closeButton.current?.focus({ preventScroll: true });
+			return;
+		}
+
+		// Radix restores the dialog's opener before resuming the sheet's focus scope.
+		const controller = new AbortController();
+		function afterRestore() {
+			queueMicrotask(() => {
+				if (controller.signal.aborted || document.activeElement?.closest(foregroundLayer)) return;
+				controller.abort();
+				if (!panelRef.current?.contains(document.activeElement)) closeButton.current?.focus({ preventScroll: true });
+			});
+		}
+		document.addEventListener('focusin', afterRestore, { signal: controller.signal });
+		return () => controller.abort();
 	}, [phone]);
 
 	useEffect(() => {
@@ -316,7 +331,7 @@ function ViewerPanel({ viewer, docked, phone = false }: { viewer: ViewerState; d
 			// A foreground dialog gets first refusal even though this listener runs before Radix.
 			if (event.target instanceof Element) {
 				if (event.target.closest('input, textarea, [contenteditable="true"]')) return;
-				const layer = event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]');
+				const layer = event.target.closest(foregroundLayer);
 				if (layer && !panelRef.current?.contains(layer)) return;
 			}
 			if (event.key === 'Escape') {
