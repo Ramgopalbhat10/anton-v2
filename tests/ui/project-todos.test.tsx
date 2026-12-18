@@ -905,7 +905,7 @@ describe('the To do column on the project board', () => {
 			expect(within(dialog).getByText('openrouter/anthropic/claude-sonnet-4')).toBeTruthy();
 			expect(within(dialog).getByText('High')).toBeTruthy();
 			expect(within(dialog).getByText('200K')).toBeTruthy();
-			expect(within(dialog).getByText('$3 in · $15 out per 1M tokens')).toBeTruthy();
+			expect(within(dialog).getByText('$3.00 in · $15.00 out per 1M tokens')).toBeTruthy();
 			expect(within(dialog).getByText('via anthropic')).toBeTruthy();
 			expect(within(dialog).getByText('Balanced coding model.')).toBeTruthy();
 		});

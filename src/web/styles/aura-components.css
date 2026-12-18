@@ -746,6 +746,110 @@
 	contain-intrinsic-size: auto 220px;
 }
 
+.model-picker {
+	container: picker / size;
+}
+.model-picker[data-keyboard][data-state='open'].in-pop {
+	animation: none;
+}
+.model-search:has(input:focus-visible) {
+	box-shadow: inset 0 -2px var(--line-focus);
+}
+.model-picker button {
+	transition: background-color var(--t-fast), color var(--t-fast), scale 120ms var(--ease);
+}
+.model-picker button:active:not(:focus-visible) {
+	scale: .97;
+}
+.model-free {
+	color: color-mix(in srgb, var(--ok) 69%, var(--text));
+}
+.model-filters, .model-pins, .model-row {
+	display: flex;
+}
+.model-row {
+	transition: background-color var(--t-fast);
+}
+.model-row [role='option'] {
+	display: flex;
+	gap: 8px;
+	height: 34px;
+}
+@media (pointer: coarse) {
+	.model-row [role='option'] { height: 40px; }
+}
+[data-pointer] .model-row[data-active]:not(.in-chosen):hover {
+	background: var(--bg-hover);
+}
+.model-picker:has(input[role='combobox']:focus-visible) [role='listbox']:not([data-pointer]) .model-row[data-active] {
+	box-shadow: var(--focus-inset);
+}
+@media (pointer: fine) {
+	.model-actions {
+		position: absolute;
+		inset: 0 6px 0 auto;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity var(--t-fast), pointer-events 0s allow-discrete;
+	}
+	.model-meta {
+		min-width: 118px;
+		justify-content: end;
+		transition: opacity var(--t-fast);
+	}
+	/* The price must not become an invisible click target while the actions fade in. */
+	:is([data-pointer] .model-row[data-active]:hover, .model-row:focus-within) .model-actions {
+		opacity: 1;
+		pointer-events: auto;
+		transition-delay: 0s, 60ms;
+	}
+	:is([data-pointer] .model-row[data-active]:hover, .model-row:focus-within) .model-meta {
+		opacity: 0;
+	}
+}
+@container picker (width < 380px) {
+	.model-row [role='option'] {
+		display: grid;
+		grid-template-columns: 16px minmax(0, 1fr);
+		gap: 0 8px;
+		height: 46px;
+		padding-block: 4px;
+	}
+	.model-row [role='option'] > :first-child {
+		grid-row: span 2;
+	}
+	.model-meta {
+		min-width: 0;
+		justify-content: start;
+	}
+	.model-actions {
+		position: static;
+	}
+	.model-actions button span {
+		display: none;
+	}
+}
+.model-providers {
+	max-height: clamp(60px, 100cqh - 196px, 180px);
+}
+@container picker (height < 420px) {
+	.model-picker:has(.model-footer[data-routing]) :is(.model-pins, .model-filters) {
+		display: none;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	.model-drawer {
+		animation: model-drawer-in 150ms var(--ease);
+	}
+}
+@keyframes model-drawer-in {
+	from { opacity: 0; translate: 0 3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.model-picker button:active:not(:focus-visible) { scale: none; }
+	.model-actions, .model-meta { transition: none; }
+}
+
 .model-effort {
 	--effort-thumb-width: 14px;
 	--effort-thumb-color: var(--accent-fg);
@@ -791,7 +895,9 @@
 	transform: translate(-50%, -50%);
 	border-radius: var(--r-2);
 	background: var(--line-control);
-	box-shadow: 0 0 0 1px var(--bg-overlay);
+}
+.model-effort-tick[data-filled] {
+	background: var(--accent-fg);
 }
 .model-effort[data-fixed] {
 	--effort-thumb-color: var(--text-3);

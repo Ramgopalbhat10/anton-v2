@@ -45,17 +45,14 @@ function ProviderLine({ endpoint, selected, onClick }: { endpoint: ModelEndpoint
 		<button
 			type="button"
 			aria-pressed={selected}
-			className="flex h-7 w-full items-center gap-2 rounded-control px-1.5 text-left text-(--text-2) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset) aria-pressed:bg-(--accent-soft) aria-pressed:text-(--accent-text)"
+			className="flex h-8 w-full items-center gap-1.5 rounded-control px-1.5 text-left text-(--text-2) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset) aria-pressed:bg-(--bg-active) aria-pressed:text-(--text)"
 			title={title.filter(Boolean).join(' · ')}
 			onClick={onClick}
 		>
-			<HostMark slug={endpoint.slug} name={endpoint.name} />
+			{selected ? <Icon icon={Check} size={14} className="text-(--accent-text)" /> : <HostMark slug={endpoint.slug} name={endpoint.name} />}
 			<span className="min-w-0 flex-1 truncate">{endpoint.name}</span>
-			<span className="in-num shrink-0 text-micro text-(--text-3)">
-				{dollars(endpoint.price.input)}/{dollars(endpoint.price.output)}
-				{speed ? ` · ${speed}` : ''}
-			</span>
-			{selected ? <Icon icon={Check} size={12} /> : null}
+			<span className="in-num shrink-0 text-micro whitespace-nowrap text-(--text-3)">{dollars(endpoint.price.input)} / {dollars(endpoint.price.output)}</span>
+			<span className="in-num w-16 shrink-0 text-right text-micro whitespace-nowrap text-(--text-3)">{speed}</span>
 		</button>
 	);
 }
@@ -69,7 +66,7 @@ type RouteDrawerProps = {
 	onChange: (next: ModelRoute | null) => void;
 };
 
-const BUTTON = 'inline-flex h-6 items-center justify-center gap-1 rounded-control border border-(--line) bg-(--bg-overlay) px-1.5 text-micro font-medium text-(--text-2) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus) aria-pressed:bg-(--accent-soft) aria-pressed:text-(--accent-text)';
+const BUTTON = 'inline-flex h-6 items-center justify-center gap-1 rounded-control border border-(--line) bg-(--bg-overlay) px-1.5 text-micro font-medium text-(--text-2) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset) aria-pressed:bg-(--bg-active) aria-pressed:text-(--text)';
 
 export function RouteDrawer({ model, route, open, preview, onToggle, onChange }: RouteDrawerProps) {
 	// Share the trigger's cache. Merely passing over a row must not fetch its providers.
@@ -89,13 +86,13 @@ export function RouteDrawer({ model, route, open, preview, onToggle, onChange }:
 				aria-label={preview ? 'Cancel routing' : `Routing: ${label}`}
 				aria-expanded={open}
 				onClick={onToggle}
-				className={`${BUTTON} max-w-[40%] aria-expanded:bg-(--accent-soft) aria-expanded:text-(--accent-text)`}
+				className={`${BUTTON} max-w-[40%] aria-expanded:bg-(--bg-active) aria-expanded:text-(--text)`}
 			>
 				<Icon icon={preview ? X : GitBranch} size={12} />
-				<span className="truncate">{preview ? 'Cancel' : label}</span>
+				<span className="truncate">{preview ? 'Cancel' : open ? 'Routing' : label}</span>
 			</button>
 			{open ? (
-				<div role="group" aria-label={`Routing for ${model.name}`} className="mt-2 w-full min-w-0">
+				<div role="group" aria-label={`Routing for ${model.name}`} className="model-drawer mt-2 w-full min-w-0">
 					<div className="grid grid-cols-[1fr_1fr_auto_1fr] gap-1">
 						<button type="button" className={BUTTON} aria-pressed={!route && !preview} onClick={() => onChange(null)}>Auto</button>
 						{ROUTE_SORTS.map((sort) => (
@@ -111,7 +108,7 @@ export function RouteDrawer({ model, route, open, preview, onToggle, onChange }:
 							</button>
 						))}
 					</div>
-					<div className="mt-1 max-h-32 overflow-y-auto text-small text-(--text-3)">
+					<div className="model-providers mt-1 overflow-y-auto text-small text-(--text-3)">
 						{endpoints.isPending ? (
 							<div className="flex h-8 items-center gap-2"><Spinner size={11} /> Loading providers</div>
 						) : endpoints.isError ? (
@@ -120,7 +117,10 @@ export function RouteDrawer({ model, route, open, preview, onToggle, onChange }:
 							<div className="py-1.5">{sourceOf(model)} lists no providers for this model.</div>
 						) : (
 							<>
-								<p className="m-0 py-1 text-micro">If the provider you pick fails, {sourceOf(model)} falls back to its default routing.</p>
+								<div className="flex items-center justify-between py-1 text-micro">
+									<span className="font-medium">Prefer a provider</span>
+									<span>Input / Output per 1M</span>
+								</div>
 								{route?.provider && !chosen ? (
 									<div className="py-1 text-micro text-(--warn)">{route.provider} no longer serves this model; calls use the default routing.</div>
 								) : null}
@@ -132,6 +132,7 @@ export function RouteDrawer({ model, route, open, preview, onToggle, onChange }:
 										onClick={() => onChange(chosen === endpoint ? null : { provider: endpoint.slug })}
 									/>
 								))}
+								<p className="m-0 py-1 text-micro">If the provider you pick fails, {sourceOf(model)} falls back to its default routing.</p>
 							</>
 						)}
 					</div>
