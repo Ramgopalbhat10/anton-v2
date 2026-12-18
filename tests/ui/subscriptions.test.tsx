@@ -647,42 +647,33 @@ describe('Model picker', () => {
 		fireEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
 	}
 
-	/** Radix opens menus on pointer down, which fireEvent.click does not send. */
-	async function openMenu() {
-		const trigger = await screen.findByRole('button', { name: 'Source, filters and sort' });
-		fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
-		return screen.findByRole('menu');
-	}
-
 	it('persists a provider and clears it without losing effort', async () => {
 		api.modelEndpoints.mockResolvedValueOnce({ endpoints: [{ slug: 'groq', name: 'Groq', price: { input: 1, output: 2 }, contextLength: 128000, latency: null, throughput: null, uptime: 100 }] });
 		openPicker({ model: routed.id, reasoning: 'high' }, [], [routed]);
-		await userEvent.click(screen.getByRole('button', { name: 'Provider: any' }));
-		await userEvent.click(await screen.findByRole('menuitem', { name: /Groq/ }));
-		expect(screen.getByRole('button', { name: 'Provider: Groq' })).toBeTruthy();
-		expect(screen.queryByRole('button', { name: /^Sort providers:/ })).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Routing: Auto' }));
+		await userEvent.click(await screen.findByRole('button', { name: /Groq/ }));
+		expect(screen.getByRole('button', { name: 'Routing: Groq' })).toBeTruthy();
+		expect(screen.queryByRole('group', { name: /^Routing for/ })).toBeNull();
 		expect(screen.getByRole('slider', { name: 'Thinking' }).getAttribute('aria-valuetext')).toBe('High');
-		await userEvent.click(screen.getByRole('button', { name: 'Provider: Groq' }));
-		await userEvent.click(screen.getByRole('menuitem', { name: 'Any provider' }));
-		expect(screen.getByRole('button', { name: 'Sort providers: default' })).toBeTruthy();
+		await userEvent.click(screen.getByRole('button', { name: 'Routing: Groq' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Auto' }));
+		expect(screen.getByRole('button', { name: 'Routing: Auto' })).toBeTruthy();
 	});
 
 	it('reports provider errors while sort remains available', async () => {
 		api.modelEndpoints.mockRejectedValueOnce(new Error('Gateway unavailable'));
 		openPicker({ model: routed.id, reasoning: null }, [], [routed]);
-		await userEvent.click(screen.getByRole('button', { name: 'Provider: any' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Routing: Auto' }));
 		expect(await screen.findByText('Could not load providers: Gateway unavailable')).toBeTruthy();
-		await userEvent.keyboard('{Escape}');
-		await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
-		await userEvent.click(screen.getByRole('menuitem', { name: /Throughput/ }));
-		expect(screen.getByRole('button', { name: 'Sort providers: Throughput' })).toBeTruthy();
+		await userEvent.click(screen.getByRole('button', { name: /Throughput/ }));
+		expect(screen.getByRole('button', { name: 'Routing: Throughput' })).toBeTruthy();
 	});
 
 	it('keeps default routing available when the gateway lists no providers', async () => {
 		openPicker({ model: routed.id, reasoning: null }, [], [routed]);
-		await userEvent.click(screen.getByRole('button', { name: 'Provider: any' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Routing: Auto' }));
 		expect(await screen.findByText('OpenRouter lists no providers for this model.')).toBeTruthy();
-		expect(screen.getByRole('menuitem', { name: 'Any provider' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Auto' })).toBeTruthy();
 	});
 
 	it('decodes stored routing, carries sorts to gateways, drops providers on model changes and never routes a plan', async () => {
@@ -690,16 +681,13 @@ describe('Model picker', () => {
 		openPicker({ model: `${routed.id}#via=removed`, reasoning: 'high' }, [], [routed, other, gpt]);
 		expect(screen.getByRole('option', { name: /Fast/ }).getAttribute('aria-selected')).toBe('true');
 		await userEvent.click(screen.getByRole('option', { name: /Other/ }));
-		// Only the row under the pointer and the chosen one draw routing menus: here they are the same row.
-		expect(screen.getAllByRole('button', { name: 'Sort providers: default' })).toHaveLength(1);
-		const row = screen.getByRole('option', { name: /Other/ });
-		await userEvent.click(within(row).getByRole('button', { name: 'Sort providers: default' }));
-		await userEvent.click(screen.getByRole('menuitem', { name: /Price/ }));
+		await userEvent.click(screen.getByRole('button', { name: 'Routing: Auto' }));
+		await userEvent.click(screen.getByRole('button', { name: /Price/ }));
 		await userEvent.click(screen.getByRole('option', { name: /Fast/ }));
-		expect(screen.getByRole('button', { name: 'Sort providers: Price' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Routing: Price' })).toBeTruthy();
 		await userEvent.click(screen.getByRole('option', { name: /GPT-6.1-Sol/ }));
 		expect(within(screen.getByRole('button', { name: /^Model and reasoning/ })).queryByTitle('Sorted by price')).toBeNull();
-		expect(within(screen.getByRole('option', { name: /GPT-6.1-Sol/ })).queryByRole('button', { name: /^Provider:|^Sort providers:/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Routing:/ })).toBeNull();
 	});
 	it('shows each source as a section, the plan first, and marks the chosen plan model', async () => {
 		openPicker({ model: gpt.id, reasoning: null });
@@ -710,21 +698,20 @@ describe('Model picker', () => {
 		expect(screen.getByRole('button', { name: /^Model and reasoning/ }).textContent).not.toContain('PLAN');
 	});
 
-	it('narrows to one source, and filters, from one menu that stays open for filters', async () => {
+	it('combines inline source and capability filters and cycles the sort', async () => {
 		openPicker({ model: routed.id, reasoning: null });
 		const list = await screen.findByRole('listbox', { name: 'Models' });
-		let menu = await openMenu();
-		expect(within(menu).getByRole('menuitem', { name: /Reasoning/ }).textContent).toContain('2');
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /Vision/ }));
-		expect(screen.getByRole('menu')).toBeTruthy();
-		// The open menu hides the list behind it from assistive tech, as a menu should.
-		expect(within(list).getAllByRole('option', { hidden: true }).map((option) => option.textContent)).toEqual([expect.stringContaining('GPT-6.1-Sol')]);
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /Vision/ }));
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /OpenRouter/ }));
-		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		const filter = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+		filter('Reasoning');
+		filter('Vision');
+		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('GPT-6.1-Sol')]);
+		filter('Vision');
+		filter('OpenRouter');
 		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('Fast')]);
-		menu = await openMenu();
-		expect(within(menu).getByRole('menuitem', { name: /OpenRouter/ }).textContent).toContain('1');
+		filter('Sort: Newest');
+		filter('Sort: Cheapest');
+		filter('Sort: Context');
+		expect(screen.getByRole('button', { name: 'Sort: Newest' })).toBeTruthy();
 	});
 
 	it('marks each row with its vendor’s logo, and with initials when there is none', async () => {
@@ -767,19 +754,15 @@ describe('Model picker', () => {
 		expect(gateway.textContent).toContain('Ac');
 	});
 
-	it('shows what a million tokens cost in and out, Free for free models and nothing for a plan’s', async () => {
+	it('shows what a million tokens cost in and out, Free for free models and Plan for subscriptions', async () => {
 		const priced = model({ id: 'openrouter/anthropic/haiku', name: 'Haiku', vendor: 'Anthropic', price: { input: 0.1, output: 0.5 } });
 		openPicker({ model: gpt.id, reasoning: null }, [connected], [gpt, priced, routed]);
 		const list = await screen.findByRole('listbox', { name: 'Models' });
 		const [plan, ...gateway] = within(list).getAllByRole('option');
-		// A plan's section has no prices, so its context sits at the right edge, where Out would.
-		expect([...plan.children].slice(2, 4).map((cell) => cell.textContent)).toEqual(['', '1K']);
-		// Input and output prices sit in their own cells, so they line up under the In and Out headers.
-		expect([...gateway[0].children].slice(2, 5).map((cell) => cell.textContent)).toEqual(['1K', '$0.1', '$0.5']);
+		expect(plan.textContent).toContain('1KPlan');
+		expect(plan.textContent).not.toContain('$');
+		expect(within(gateway[0]).getByTitle('US dollars per million input / output tokens').textContent).toBe('$0.1 / $0.5');
 		expect(gateway[1].textContent).toContain('Free');
-		const header = (name: string) => within(list).getByRole('group', { name }).firstElementChild as HTMLElement;
-		expect(within(header('OpenRouter')).getByTitle('US dollars per million input tokens').textContent).toBe('In');
-		expect(within(header('ChatGPT plan')).queryByTitle('US dollars per million input tokens')).toBeNull();
 	});
 
 	it('pins a model to the top without picking it, and unpins it', async () => {
@@ -791,24 +774,39 @@ describe('Model picker', () => {
 
 		fireEvent.click(within(list).getByRole('button', { name: 'Pin Fast' }));
 		await waitFor(() => expect(api.setPinnedModels).toHaveBeenCalledWith([routed.id]));
-		await waitFor(() => expect(groups()).toEqual(['Pinned', 'ChatGPT plan']));
-		const pinned = within(list).getByRole('group', { name: 'Pinned' });
-		expect(within(pinned).getByRole('option').textContent).toContain('Fast');
-		expect(within(pinned).getByRole('button', { name: 'Unpin Fast' }).getAttribute('aria-pressed')).toBe('true');
+		const pinned = await screen.findByRole('toolbar', { name: 'Pinned models' });
+		expect(groups()).toEqual(['ChatGPT plan', 'OpenRouter']);
+		expect(within(list).getByRole('button', { name: 'Unpin Fast' }).getAttribute('aria-pressed')).toBe('true');
 		// Pinning is not picking: the task keeps its model, and the panel stays open.
 		expect(screen.getByRole('button', { name: /^Model and reasoning/ }).textContent).toContain('GPT-6.1-Sol');
 
-		fireEvent.click(within(pinned).getByRole('button', { name: 'Unpin Fast' }));
+		await userEvent.click(within(pinned).getByRole('button', { name: /Fast/ }));
+		expect(within(list).getByRole('option', { selected: true }).textContent).toContain('Fast');
+		fireEvent.click(within(list).getByRole('button', { name: 'Unpin Fast' }));
 		await waitFor(() => expect(api.setPinnedModels).toHaveBeenLastCalledWith([]));
-		await waitFor(() => expect(groups()).toEqual(['ChatGPT plan', 'OpenRouter']));
+		await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Pinned models' })).toBeNull());
 	});
 
 	it('puts pinned matches first while searching', async () => {
 		openPicker({ model: gpt.id, reasoning: null }, [connected], [gpt, routed, model({ id: 'openrouter/acme/fast-two', name: 'Fast Two' })], ['openrouter/acme/fast-two']);
 		fireEvent.change(await screen.findByLabelText('Search models'), { target: { value: 'fast' } });
 		const list = screen.getByRole('listbox', { name: 'Models' });
-		expect(within(list).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Pinned', 'Matches']);
+		expect(within(list).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Matches']);
 		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('Fast Two'), expect.stringContaining('Fast')]);
+	});
+
+	it('keeps the active match tied to the search input and clears the query without picking', async () => {
+		openPicker({ model: gpt.id, reasoning: null });
+		const search = await screen.findByRole('combobox', { name: 'Search models' });
+		await userEvent.type(search, 'fast');
+		const match = await screen.findByRole('option', { name: /Fast/ });
+		expect(search.getAttribute('aria-activedescendant')).toBe(match.id);
+		expect(within(match).queryByRole('button')).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+		expect(document.activeElement).toBe(search);
+		expect(screen.getByRole('option', { selected: true }).textContent).toContain(gpt.name);
+		await userEvent.keyboard('{ArrowDown}{Enter}');
+		expect(screen.getByRole('button', { name: /^Model and reasoning/ }).textContent).toContain('Fast');
 	});
 
 	it('tells you how to connect a plan that is not signed in', async () => {
@@ -858,6 +856,17 @@ describe('Model picker', () => {
 		const menu = await screen.findByRole('menu');
 		const googleFilterItem = within(menu).getByRole('menuitem', { name: /Google/ });
 		expect(googleFilterItem.querySelector('svg title')?.textContent).toBe('Google');
+	});
+
+	it('collapses and restores the original effort slider without changing the level', async () => {
+		openPicker({ model: routed.id, reasoning: 'high' });
+		const options = await screen.findByRole('button', { name: 'Thinking effort: High' });
+		expect(options.getAttribute('aria-expanded')).toBe('true');
+		await userEvent.click(options);
+		expect(screen.queryByRole('slider')).toBeNull();
+		expect(options.textContent).toContain('High');
+		await userEvent.click(options);
+		expect(screen.getByRole('slider', { name: 'Thinking' }).getAttribute('aria-valuetext')).toBe('High');
 	});
 
 	it('maps slider steps to the selected model’s effort levels and starts at its default', async () => {
@@ -949,6 +958,7 @@ describe('Model picker', () => {
 		expect(trigger.textContent).toContain('High');
 		const list = await screen.findByRole('listbox', { name: 'Models' });
 		expect(within(list).queryAllByRole('option')).toHaveLength(0);
+		expect(screen.queryByRole('toolbar', { name: 'Pinned models' })).toBeNull();
 		expect(within(list).getByText('No models enabled. Turn models on under Settings › Subscriptions.')).toBeTruthy();
 	});
 
@@ -1016,8 +1026,7 @@ describe('Model picker', () => {
 		expect(within(list).getAllByRole('option')).toHaveLength(3);
 
 		// 2. Filter Source to OpenRouter, then turn all OpenRouter models off leaving only ChatGPT.
-		const menu = await openMenu();
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /OpenRouter/ }));
+		fireEvent.click(screen.getByRole('button', { name: 'OpenRouter' }));
 		list = await screen.findByRole('listbox', { name: 'Models' });
 		expect(within(list).getAllByRole('option')).toHaveLength(2);
 		fireEvent.click(trigger());

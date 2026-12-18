@@ -66,7 +66,7 @@ describe('Composer', () => {
 		api.editSession.mockImplementation(async (_id: string, change: object) => session(change));
 	});
 
-	it('routes the task by a provider or a sort from the menus beside the pin, never both', async () => {
+	it('routes the task by a provider or a sort from the routing drawer, never both', async () => {
 		api.modelEndpoints.mockResolvedValue({
 			endpoints: [
 				{ slug: 'groq', name: 'Groq', price: { input: 1, output: 3 }, contextLength: 128000, latency: 0.2, throughput: 400, uptime: 100 },
@@ -75,27 +75,27 @@ describe('Composer', () => {
 		});
 		const { client } = setup();
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
-		expect(await screen.findByRole('button', { name: 'Provider: any' })).toBeTruthy();
-		await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
-		await userEvent.click(screen.getByRole('menuitem', { name: /Price/ }));
+		expect(api.modelEndpoints).not.toHaveBeenCalled();
+		await userEvent.click(await screen.findByRole('button', { name: 'Routing: Auto' }));
+		await userEvent.click(screen.getByRole('button', { name: /Price/ }));
 		await waitFor(() => expect(api.editSession).toHaveBeenCalledWith('s1', { route: { sort: 'price' } }));
 
-		// With a sort, only its icon stays: the provider menu goes, and the picker's button shows the sort.
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Sort providers: Price' })).toBeTruthy());
-		expect(screen.queryByRole('button', { name: /^Provider:/ })).toBeNull();
+		// The drawer closes and the trigger reflects the sort.
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Routing: Price' })).toBeTruthy());
+		expect(screen.queryByRole('group', { name: /^Routing for/ })).toBeNull();
 		expect(within(screen.getByRole('button', { name: /^Model and reasoning/ })).getByTitle('Sorted by price')).toBeTruthy();
 
-		// With a provider, only the provider's mark stays, and its menu says where calls fall back to.
+		// The same drawer can clear a preferred provider.
 		client.setQueryData(['session', 's1'], session({ route: { provider: 'groq' } }));
-		await userEvent.click(await screen.findByRole('button', { name: 'Provider: Groq' }));
-		expect(screen.queryByRole('button', { name: /^Sort providers:/ })).toBeNull();
-		expect(await screen.findByRole('menuitem', { name: /Groq/ })).toBeTruthy();
+		await userEvent.click(await screen.findByRole('button', { name: 'Routing: Groq' }));
+		expect(await screen.findByRole('button', { name: /Groq/, pressed: true })).toBeTruthy();
 		expect(screen.getByText(/If the provider you pick fails, OpenRouter falls back to its default routing/)).toBeTruthy();
-		await userEvent.click(screen.getByRole('menuitem', { name: 'Any provider' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Auto' }));
 		await waitFor(() => expect(api.editSession).toHaveBeenCalledWith('s1', { route: null }));
 	});
 
 	it('routes another gateway model from its own row, picking that model in the same change', async () => {
+		api.modelEndpoints.mockResolvedValue({ endpoints: [] });
 		const other = { ...model, id: 'openrouter/test/other', name: 'Other model' };
 		renderWithQueries(<Composer sessionId="s1" onSend={vi.fn()} onStop={vi.fn()} />, [
 			[['session', 's1'], session()],
@@ -105,13 +105,14 @@ describe('Composer', () => {
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
 		const row = await screen.findByRole('option', { name: /Other model/ });
-		// A row's routing menus show once the pointer is on it.
+		// Previewing the other model's routing does not commit a change.
 		await userEvent.hover(row);
-		await userEvent.click(within(row).getByRole('button', { name: 'Sort providers: default' }));
-		await userEvent.click(screen.getByRole('menuitem', { name: /Latency/ }));
-		await waitFor(() => expect(api.editSession).toHaveBeenCalledWith('s1', { model: 'openrouter/test/other', reasoning: null, route: { sort: 'latency' } }));
-		// The providers are asked for only when a provider menu opens.
 		expect(api.modelEndpoints).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: 'Route Other model' }));
+		expect(api.modelEndpoints).toHaveBeenCalledWith(other.id);
+		expect(api.editSession).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: /Latency/ }));
+		await waitFor(() => expect(api.editSession).toHaveBeenCalledWith('s1', { model: 'openrouter/test/other', reasoning: null, route: { sort: 'latency' } }));
 	});
 
 	it('offers no routing for a model on a plan', async () => {
@@ -123,7 +124,7 @@ describe('Composer', () => {
 		]);
 		await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
 		await screen.findByRole('listbox', { name: 'Models' });
-		expect(screen.queryByRole('button', { name: /^Provider:|^Sort providers:/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Routing:|^Route / })).toBeNull();
 	});
 
 	it("turns connectors on and off from the + menu, for every task, without touching the task", async () => {

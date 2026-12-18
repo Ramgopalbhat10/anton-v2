@@ -3,7 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { renderWithQueries } from './render';
 
-const api = vi.hoisted(() => ({ automations: vi.fn(async () => ({ automations: [] })), addAutomation: vi.fn(async () => ({})), subscriptions: vi.fn(async () => ({ subscriptions: [] })) }));
+const api = vi.hoisted(() => ({
+	modelEndpoints: vi.fn(async () => ({ endpoints: [] })),
+	automations: vi.fn(async () => ({ automations: [] })),
+	addAutomation: vi.fn(async () => ({})),
+	subscriptions: vi.fn(async () => ({ subscriptions: [] })),
+}));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 const { Automations } = await import('@/components/settings/automations');
 
@@ -13,8 +18,8 @@ it('uses the same routing controls in repository automation drafts and submits o
 	await userEvent.click(await screen.findByRole('button', { name: 'Add an automation' }));
 	await userEvent.click(screen.getByRole('button', { name: /^Model and reasoning/ }));
 	fireEvent.change(await screen.findByRole('slider', { name: 'Thinking' }), { target: { value: '0' } });
-	await userEvent.click(screen.getByRole('button', { name: 'Sort providers: default' }));
-	await userEvent.click(screen.getByRole('menuitem', { name: /Price/ }));
+	await userEvent.click(screen.getByRole('button', { name: 'Routing: Auto' }));
+	await userEvent.click(screen.getByRole('button', { name: /Price/ }));
 	await userEvent.keyboard('{Escape}');
 	expect(api.addAutomation).not.toHaveBeenCalled();
 	await userEvent.click(screen.getByRole('button', { name: 'Add automation' }));
