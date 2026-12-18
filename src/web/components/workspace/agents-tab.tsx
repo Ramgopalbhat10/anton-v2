@@ -1,277 +1,203 @@
-import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleStop } from '@/lib/icons';
-import { HoverCard } from 'radix-ui';
-import { memo, type ReactNode, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, ChevronDown, ChevronRight } from '@/lib/icons';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { AgentsArt } from '@/components/marks/illustrations';
 import { Markdown } from '@/components/content/markdown';
-import { EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
-import { Shimmer } from '@/components/kit/shimmer';
-import { Caption, SplitBar, Status, type Tone } from '@/components/kit/instrument';
+import { field } from '@/components/thread/tool-describe';
+import { CopyButton } from '@/components/content/code-block';
+import { Btn, EmptyLine, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { Caption, Card, Chip, Count, Segmented, SegmentedItem, Status, Tab, Tabs, type Tone } from '@/components/kit/instrument';
 import { AgentTile, runLine, StatusGlyph, stepBody, StopRunButton, stepTone, useNow, useSubagentRuns } from '@/components/thread/subagents';
-import { decisionsOf, lookOf, runElapsed, runEnd, spanOf, titleOf, WORK, type WorkKind, workKind } from '@/lib/subagents';
+import { decisionsOf, lookOf, runElapsed, runEnd, titleOf } from '@/lib/subagents';
+import { taskQueries } from '@/lib/task-queries';
+import { useQueuedFixes } from '@/lib/fix-queue';
+import type { Finding } from '@/lib/api/findings';
 import type { StepDetail, SubagentRun, SubagentStep } from '@/lib/api/sessions';
-import { age, elapsed, fineDollars, tokens } from '@/lib/format';
+import { elapsed, fineDollars, tokens } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useFollowLatest } from '@/lib/use-follow-latest';
 import { JumpToLatest } from '@/components/kit/jump-to-latest';
 import { focusRun, useFocusedRun } from '@/lib/workspace';
-import { RunFindings } from '@/components/workspace/bugs';
+import { findingSummary, needsDecision, RunFindings, SeverityBars, useFindings } from '@/components/workspace/bugs';
 
 const STATUS_LABEL: Record<SubagentRun['status'], string> = { running: 'Working', done: 'Finished', failed: 'Failed', stopped: 'Stopped' };
 
 const RESULT_LABEL: Record<SubagentRun['status'], string> = { running: 'Answer', done: 'Answer', failed: 'Why it failed', stopped: 'Stopped' };
-const RESULT_HEADING: Record<SubagentRun['status'], string> = { running: 'Answer to the agent', done: 'Answer to the agent', failed: 'Why it failed', stopped: 'Stopped' };
 
-/** Runs started within this long of the newest one are drawn together, as one burst of work. */
-const BATCH_MS = 10 * 60_000;
+type Filter = 'All' | 'Needs you' | 'Running';
+type Group = 'Needs you' | 'Running' | 'Finished';
+type RunItem = { run: SubagentRun; pending?: Finding; summary?: string };
+type View = 'Response' | 'Findings' | 'Activity';
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
-function peakOf(runs: SubagentRun[], now: number): number {
-	const edges = runs.flatMap((run) => [
-		{ at: Date.parse(run.startedAt), step: 1 },
-		{ at: runEnd(run, now), step: -1 },
-	]);
-	edges.sort((a, b) => a.at - b.at || a.step - b.step);
-	let open = 0;
-	let peak = 0;
-	for (const edge of edges) peak = Math.max(peak, (open += edge.step));
-	return peak;
+function RunTitle({ run, attention }: { run: SubagentRun; attention: boolean }) {
+	const look = lookOf(run.agent);
+	const tone = attention ? 'var(--warn)' : look.tone;
+	return (
+		<>
+			<AgentTile agent={run.agent} running={run.status === 'running'} size={26} color={tone} />
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="text-micro font-medium" style={{ color: tone }}>
+					{look.label}
+				</span>
+				<span className="line-clamp-2 text-body font-medium text-(--text) [overflow-wrap:anywhere]">{titleOf(run.prompt, run.description ?? undefined)}</span>
+			</span>
+		</>
+	);
 }
 
-const KIND_ORDER = Object.keys(WORK) as WorkKind[];
-
-export function workMix(runs: SubagentRun[]): Array<{ kind: WorkKind; count: number }> {
-	const counts = new Map<WorkKind, number>();
-	for (const run of runs) for (const step of run.steps) counts.set(workKind(step.tool), (counts.get(workKind(step.tool)) ?? 0) + 1);
-	return [...counts].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+function RunRow({ sessionId, item, now }: { sessionId: string; item: RunItem; now: number }) {
+	const { run, pending, summary } = item;
+	return (
+		<button type="button" onClick={() => focusRun(sessionId, run.id)} className="flex min-w-0 flex-col gap-1.5 p-3 text-left outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)">
+			<span className="flex w-full min-w-0 items-center gap-2">
+				<RunTitle run={run} attention={Boolean(pending)} />
+				<span className="in-num flex shrink-0 items-center gap-1.5 text-micro text-(--text-3)">
+					<StatusGlyph status={run.status} />
+					{run.status === 'failed' ? <span className="text-(--bad)">Failed</span> : null}
+					{elapsed(runElapsed(run, now))}
+				</span>
+				<Icon icon={ChevronRight} size={13} className="shrink-0 text-(--text-3)" />
+			</span>
+			<span className={cn('flex w-full items-center gap-1.5 pl-[34px] text-small text-(--text-2)', run.status === 'running' && 'text-(--accent-text)')}>
+				{pending ? (
+					<>
+						<SeverityBars severity={pending.severity} size={10} />
+						<span className="line-clamp-2 [overflow-wrap:anywhere]">{pending.title}</span>
+					</>
+				) : (
+					<span className="truncate">{summary || runLine(run) || STATUS_LABEL[run.status]}</span>
+				)}
+			</span>
+		</button>
+	);
 }
 
-export function burstLine(runs: SubagentRun[], now: number): { headline: string; work: string; failed: number } {
-	const agents = new Set(runs.map((run) => run.agent));
-	const noun = (count: number) => plural(count, agents.size === 1 ? lookOf(runs[0]?.agent ?? 'agent').label.toLowerCase() : 'agent');
-	const working = runs.filter((run) => run.status === 'running').length;
-	const failed = runs.filter((run) => run.status === 'failed').length;
-	const span = spanOf(runs, now);
-	const peak = peakOf(runs, now);
-	const together = runs.length < 2 ? '' : peak === runs.length ? ' side by side' : peak > 1 ? ` ${peak} at a time` : ' one after another';
-	const headline = working ? `${noun(working)} working${runs.length > working ? `, ${runs.length - working} finished` : ''}` : `${noun(runs.length)} ran${together} for ${elapsed(span.to - span.from)}`;
-	const mix = workMix(runs);
-	const total = mix.reduce((sum, item) => sum + item.count, 0);
-	const top = mix[0];
-	const kinds = mix
-		.slice(0, 3)
-		.map((item) => WORK[item.kind].doing)
-		.join(', ')
-		.replace(/, ([^,]*)$/, ' and $1');
-	let work = 'No steps yet.';
-	if (top && top.count === total) work = `All ${WORK[top.kind].doing}: ${plural(total, 'step')}.`;
-	else if (top && top.count / total > 0.5) work = `Mostly ${WORK[top.kind].doing}: ${top.count} of ${plural(total, 'step')}.`;
-	else if (top) work = `A mix of ${kinds} over ${plural(total, 'step')}.`;
-	return { headline, work, failed };
+function RunList({
+	sessionId,
+	runs,
+	now,
+	filter,
+	onFilter,
+	findings,
+}: {
+	sessionId: string;
+	runs: SubagentRun[];
+	now: number;
+	filter: Filter;
+	onFilter: (filter: Filter) => void;
+	findings: Finding[];
+}) {
+	const working = useQuery(taskQueries.session(sessionId)).data?.working ?? false;
+	const queue = useQueuedFixes(sessionId);
+	const byRun = new Map<string, Finding[]>();
+	for (const finding of findings) {
+		if (!finding.runId) continue;
+		const list = byRun.get(finding.runId) ?? [];
+		list.push(finding);
+		byRun.set(finding.runId, list);
+	}
+	const groups: Record<Group, RunItem[]> = { 'Needs you': [], Running: [], Finished: [] };
+	for (const run of runs) {
+		const linked = byRun.get(run.id) ?? [];
+		if (run.status === 'running') {
+			groups.Running.push({ run });
+			continue;
+		}
+		const pending = linked.find((finding) => needsDecision(finding, working, queue));
+		if (pending) groups['Needs you'].push({ run, pending });
+		else groups.Finished.push({ run, summary: findingSummary(linked, working, queue) });
+	}
+	return (
+		<div className="flex min-h-0 flex-1 flex-col gap-4 pt-1">
+			<Segmented label="Show runs" role="radiogroup" className="self-start">
+				{(['All', 'Needs you', 'Running'] as const).map((name) => (
+					<SegmentedItem key={name} role="radio" on={filter === name} onClick={() => onFilter(name)}>
+						{name}
+						<Count>{name === 'All' ? runs.length : groups[name].length}</Count>
+					</SegmentedItem>
+				))}
+			</Segmented>
+			<div key={filter} className="flex min-h-0 flex-col gap-4 overflow-y-auto pb-2">
+				{filter !== 'All' && !groups[filter].length ? <EmptyLine>{filter === 'Running' ? 'No agents running.' : 'Nothing needs you.'}</EmptyLine> : null}
+				{(['Needs you', 'Running', 'Finished'] as const).map((name) => {
+					const rows = groups[name];
+					if (!rows.length || (filter !== 'All' && filter !== name)) return null;
+					return (
+						<section key={name} aria-label={name} className="flex shrink-0 flex-col gap-1.5">
+							<div className="flex items-center justify-between">
+								<Status tone={name === 'Needs you' ? 'attention' : name === 'Running' ? 'accent' : 'neutral'} pulse={name === 'Running'}>
+									{name}
+								</Status>
+								<Caption>
+									{rows.length} {rows.length === 1 ? 'run' : 'runs'}
+								</Caption>
+							</div>
+							<Card className="divide-y divide-(--line) overflow-hidden">
+								{rows.map((item) => (
+									<RunRow key={item.run.id} sessionId={sessionId} item={item} now={now} />
+								))}
+							</Card>
+						</section>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
+
+function Response({ run }: { run: SubagentRun }) {
+	const live = run.status === 'running';
+	const text = live ? run.writing : run.result;
+	return (
+		<section aria-label={RESULT_LABEL[run.status]} className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
+			{text ? (
+				<>
+					<Markdown text={text} streaming={live} />
+					<CopyButton text={text} label="Copy response" className="self-start" />
+				</>
+			) : (
+				<EmptyLine>{live ? 'The response will appear when the agent starts writing.' : 'No written response.'}</EmptyLine>
+			)}
+		</section>
+	);
+}
+
+function RunDetail({ sessionId, run, now, count }: { sessionId: string; run: SubagentRun; now: number; count: number }) {
+	const live = run.status === 'running';
+	const [selected, select] = useState<View>(live ? 'Activity' : 'Response');
+	const view = selected === 'Findings' && !count ? 'Response' : selected;
+	const panelId = useId();
+	const views: View[] = count ? ['Response', 'Findings', 'Activity'] : ['Response', 'Activity'];
+	return (
+		<div className="flex min-h-0 flex-1 flex-col gap-3">
+			<div className="flex items-center gap-2">
+				<IconBtn icon={ArrowLeft} size="sm" label="All agents" onClick={() => focusRun(sessionId, null)} />
+				<RunTitle run={run} attention={false} />
+				<Chip tone={run.status === 'failed' ? 'danger' : live ? 'accent' : 'neutral'}>
+					<StatusGlyph status={run.status} />
+					{STATUS_LABEL[run.status]}
+				</Chip>
+				{live ? <StopRunButton sessionId={sessionId} run={run} /> : null}
+			</div>
+			<Tabs label="Agent run">
+				{views.map((name) => (
+					<Tab key={name} id={`${panelId}-${name}`} controls={panelId} on={view === name} onSelect={() => select(name)}>
+						{name}
+						{name === 'Findings' ? <Count>{count}</Count> : null}
+					</Tab>
+				))}
+			</Tabs>
+			<div key={view} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${view}`} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto pb-2 outline-none focus-visible:shadow-(--focus-inset)">
+				{view === 'Activity' ? <Activity run={run} now={now} /> : view === 'Findings' ? <RunFindings sessionId={sessionId} runId={run.id} inPanel /> : <Response run={run} />}
+			</div>
+		</div>
+	);
 }
 
 /** A duration, in milliseconds under a second so a quick step does not read "0s". */
 const took = (ms: number) => (ms < 1000 ? `${Math.round(ms)}ms` : elapsed(ms));
 
 const mark = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
-
-/** Drawn again only when its place or state changes; the lane's one hover card says what it was (`Lane`). */
-const PhaseBar = memo(function PhaseBar({ index, left, width, tone, running }: { index: number; left: number; width: number; tone: string; running: boolean }) {
-	return (
-		<span
-			data-step={index}
-			className={cn('absolute inset-y-0 rounded-mark hover:brightness-150', running && 'in-pulse')}
-			style={{ left: `${left}%`, width: `max(calc(${width}% - 1px), 2px)`, background: tone }}
-		/>
-	);
-});
-
-function PhaseCard({ step, run, next, from, now }: { step: SubagentStep; run: SubagentRun; next?: SubagentStep; from: number; now: number }) {
-	const start = Date.parse(step.at);
-	const end = next ? Date.parse(next.at) : runEnd(run, now);
-	const kind = WORK[workKind(step.tool)];
-	const { icon, body } = stepBody(step);
-	const tool = step.durationMs ?? (step.state === 'running' ? Math.max(0, now - start) : null);
-	return (
-		<>
-			<span className="flex items-center gap-1.5">
-				<span className="size-[7px] rounded-mark" style={{ background: stepTone(step) }} />
-				<span className={cn('in-caption', step.state === 'failed' ? 'text-(--bad)' : 'text-(--text-2)')}>{step.state === 'failed' ? 'Failed' : kind.label}</span>
-				<span className="in-caption ml-auto">at {mark(start - from)}</span>
-			</span>
-			<span className="flex min-w-0 items-start gap-2 text-body leading-[18px] text-(--text)">
-				<Icon icon={icon} size={13} className="mt-[2px] shrink-0 text-(--text-3)" />
-				<span className="line-clamp-3 min-w-0 break-words">{body}</span>
-			</span>
-			<span className="in-num text-micro text-(--text-3)">
-				{[tool === null ? null : `tool ${took(tool)}`, `phase ${took(Math.max(0, end - start))}`, lookOf(run.agent).label.toLowerCase()].filter(Boolean).join(' · ')}
-			</span>
-		</>
-	);
-}
-
-/** One hover card serves the whole lane and follows the phase under the pointer, so a lane of many steps is many plain bars, not a card each. */
-function Lane({ run, from, span, now }: { run: SubagentRun; from: number; span: number; now: number }) {
-	const [hover, setHover] = useState<{ index: number; left: number } | null>(null);
-	const step = hover ? run.steps[hover.index] : undefined;
-	const at = (ms: number) => ((ms - from) / span) * 100;
-	return (
-		<HoverCard.Root open={Boolean(step)} onOpenChange={(open) => (open ? undefined : setHover(null))}>
-			<HoverCard.Trigger asChild>
-				<span
-					className="relative ml-[26px] h-2.5 min-w-0 rounded-mark bg-(--bg-active)/60"
-					onPointerOver={(event) => {
-						const bar = (event.target as HTMLElement).closest<HTMLElement>('[data-step]');
-						if (bar && Number(bar.dataset.step) !== hover?.index) setHover({ index: Number(bar.dataset.step), left: bar.offsetLeft });
-					}}
-					onPointerLeave={() => setHover(null)}
-				>
-					<span
-						aria-hidden
-						className="absolute inset-y-[4px] rounded-full bg-(--line-strong)"
-						style={{ left: `${at(Date.parse(run.startedAt))}%`, width: `${((runEnd(run, now) - Date.parse(run.startedAt)) / span) * 100}%` }}
-					/>
-					{run.steps.map((entry, index) => {
-						const start = Date.parse(entry.at);
-						const next = run.steps[index + 1];
-						const end = next ? Date.parse(next.at) : runEnd(run, now);
-						return <PhaseBar key={entry.id} index={index} left={at(start)} width={((Math.max(end, start) - start) / span) * 100} tone={stepTone(entry)} running={entry.state === 'running'} />;
-					})}
-				</span>
-			</HoverCard.Trigger>
-			<HoverCard.Portal>
-				{step && hover ? (
-					<HoverCard.Content
-						side="top"
-						align="start"
-						alignOffset={hover.left}
-						sideOffset={8}
-						collisionPadding={12}
-						className="in-pop z-50 flex w-[280px] flex-col gap-1.5 px-3 py-2.5 outline-none"
-					>
-						<PhaseCard step={step} run={run} next={run.steps[hover.index + 1]} from={from} now={now} />
-					</HoverCard.Content>
-				) : null}
-			</HoverCard.Portal>
-		</HoverCard.Root>
-	);
-}
-
-type Stat = { label: string; value: string; title?: string };
-
-function StatWell({ stats, label }: { stats: Stat[]; label: string }) {
-	return (
-		<dl aria-label={label} className="in-well m-0 grid divide-x divide-(--line)" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
-			{stats.map((stat) => (
-				<div key={stat.label} className="flex min-w-0 flex-col gap-0.5 px-2.5 py-2">
-					<dt className="in-caption">{stat.label}</dt>
-					<dd className="in-num m-0 truncate text-small text-(--text)" title={stat.title ?? stat.value}>
-						{stat.value}
-					</dd>
-				</div>
-			))}
-		</dl>
-	);
-}
-
-function Overview({ runs, latest, now }: { runs: SubagentRun[]; latest: SubagentRun[]; now: number }) {
-	const line = burstLine(latest, now);
-	const mix = workMix(latest);
-	const jev = runs.map(decisionsOf).reduce((sum, item) => ({ decisions: sum.decisions + item.decisions, cost: sum.cost + item.cost }), { decisions: 0, cost: 0 });
-	const totals: Stat[] = [
-		{ label: 'Runs', value: String(runs.length) },
-		{ label: 'Steps', value: String(runs.reduce((sum, run) => sum + run.steps.length, 0)) },
-		{ label: 'Tokens', value: tokens(runs.reduce((sum, run) => sum + run.tokens, 0)) },
-		...(jev.decisions ? [{ label: 'Jev', value: fineDollars(jev.cost), title: `${jev.decisions} decisions by Jev, the decision model that drives the browser` }] : []),
-	];
-	return (
-		<section aria-label="Agents overview" className="flex flex-col gap-3 px-0.5">
-			<div className="flex items-start gap-3">
-				<span className="min-w-0 flex-1 text-body-lg leading-[20px] font-medium text-pretty text-(--text)">{line.headline}</span>
-				{line.failed ? (
-					<span className="pt-0.5">
-						<Status tone="danger">{line.failed} failed</Status>
-					</span>
-				) : null}
-			</div>
-			{mix.length ? (
-				<SplitBar label={line.work} parts={mix.map((item) => ({ key: item.kind, label: WORK[item.kind].label, value: item.count, color: WORK[item.kind].tone }))} />
-			) : (
-				<Caption className="tracking-normal normal-case">{line.work}</Caption>
-			)}
-			<StatWell stats={totals} label="Every run in this task" />
-		</section>
-	);
-}
-
-function RunRow({ run, from, span, now, onOpen }: { run: SubagentRun; from: number; span: number; now: number; onOpen: () => void }) {
-	const live = run.status === 'running';
-	const line = runLine(run);
-	return (
-		<div className="group/run flex min-w-0 flex-col gap-2 px-3 py-2.5 hover:bg-(--bg-hover)">
-			<button type="button" onClick={onOpen} className="flex min-w-0 items-center gap-2 text-left outline-none focus-visible:shadow-(--focus)">
-				<AgentTile agent={run.agent} running={live} size={18} />
-				<span className="min-w-0 flex-1 truncate text-body text-(--text) group-hover/run:underline">{titleOf(run.prompt, run.description ?? undefined)}</span>
-				<span className={cn('flex shrink-0 items-center gap-1.5 text-micro', run.status === 'failed' ? 'text-(--bad)' : 'text-(--text-3)')}>
-					<StatusGlyph status={run.status} />
-					<span className="in-num">{elapsed(runElapsed(run, now))}</span>
-				</span>
-			</button>
-			<Lane run={run} from={from} span={span} now={now} />
-			{line ? (
-				<button
-					type="button"
-					tabIndex={-1}
-					onClick={onOpen}
-					className={cn('ml-[26px] truncate text-left text-small outline-none', run.status === 'failed' ? 'text-(--bad)' : 'text-(--text-3)')}
-				>
-					{line}
-				</button>
-			) : null}
-		</div>
-	);
-}
-
-/** Runs come newest first; split into bursts, newest burst first, each listed in the order it started. */
-function bursts(runs: SubagentRun[]): SubagentRun[][] {
-	const out: SubagentRun[][] = [];
-	for (const run of runs) {
-		const burst = out.at(-1);
-		if (burst && Date.parse(burst[0].startedAt) - Date.parse(run.startedAt) <= BATCH_MS) burst.push(run);
-		else out.push([run]);
-	}
-	return out.map((burst) => burst.reverse());
-}
-
-function Burst({ sessionId, runs, label, now }: { sessionId: string; runs: SubagentRun[]; label: string; now: number }) {
-	const { from, to } = spanOf(runs, now);
-	return (
-		<section aria-label={label} className="flex flex-col gap-1.5">
-			<h3 className="in-caption m-0 flex items-center gap-2 px-0.5">
-				<span className="flex-1">{label}</span>
-				<span className="in-num">{elapsed(to - from)}</span>
-			</h3>
-			<div className="in-card flex flex-col divide-y divide-(--line) overflow-hidden">
-				{runs.map((run) => (
-					<RunRow key={run.id} run={run} from={from} span={to - from} now={now} onOpen={() => focusRun(sessionId, run.id)} />
-				))}
-			</div>
-		</section>
-	);
-}
-
-function RunList({ sessionId, runs, now }: { sessionId: string; runs: SubagentRun[]; now: number }) {
-	const groups = bursts(runs);
-	return (
-		<div className="flex flex-col gap-4 pt-1">
-			<Overview runs={runs} latest={groups[0] ?? []} now={now} />
-			{groups.map((burst, index) => {
-				const ago = age(burst[0].startedAt, now);
-				return <Burst key={burst[0].id} sessionId={sessionId} runs={burst} label={index === 0 ? 'Latest' : ago === 'now' ? 'Earlier' : `${ago} ago`} now={now} />;
-			})}
-		</div>
-	);
-}
 
 const OUTCOME: Record<string, { label: string; tone: Tone }> = {
 	done: { label: 'Done', tone: 'success' },
@@ -323,7 +249,13 @@ function Decisions({ detail, live }: { detail: StepDetail; live: boolean }) {
 				</span>
 			))}
 			<span className="flex min-w-0 items-center gap-2">
-				{outcome ? <Status tone={outcome.tone}>{outcome.label}</Status> : live ? <Status tone="accent" pulse>Driving</Status> : null}
+				{outcome ? (
+					<Status tone={outcome.tone}>{outcome.label}</Status>
+				) : live ? (
+					<Status tone="accent" pulse>
+						Driving
+					</Status>
+				) : null}
 				<Caption className="in-num ml-auto">
 					Jev {detail.decisions} · {fineDollars(detail.cost)}
 				</Caption>
@@ -331,9 +263,6 @@ function Decisions({ detail, live }: { detail: StepDetail; live: boolean }) {
 		</div>
 	);
 }
-
-/** A pause between steps shorter than this is not worth a line of its own. */
-const THOUGHT_MS = 2000;
 
 const SPINE_ROW = 'grid grid-cols-[36px_16px_minmax(0,1fr)] gap-x-2';
 
@@ -351,7 +280,23 @@ function Node({ tone, live, ring, children }: { tone: string; live?: boolean; ri
 	);
 }
 
-function Ribbon({ run, from, to, now, lit, onLight, onPick }: { run: SubagentRun; from: number; to: number; now: number; lit: number | null; onLight: (index: number | null) => void; onPick: (index: number) => void }) {
+function Ribbon({
+	run,
+	from,
+	to,
+	now,
+	lit,
+	onLight,
+	onPick,
+}: {
+	run: SubagentRun;
+	from: number;
+	to: number;
+	now: number;
+	lit: number | null;
+	onLight: (index: number | null) => void;
+	onPick: (index: number) => void;
+}) {
 	const span = to - from;
 	const at = (ms: number) => Math.max(0, Math.min(100, ((ms - from) / span) * 100));
 	return (
@@ -371,7 +316,11 @@ function Ribbon({ run, from, to, now, lit, onLight, onPick }: { run: SubagentRun
 							onPointerEnter={() => onLight(index)}
 							onClick={() => onPick(index)}
 							className={cn('absolute inset-y-0 cursor-pointer transition-opacity duration-(--t-fast)', lit !== null && lit !== index && 'opacity-40', step.state === 'running' && 'in-pulse')}
-							style={{ left: `${at(start)}%`, width: `max(calc(${width}% - 1px), 2px)`, background: `linear-gradient(to right, ${tone} ${solid}%, color-mix(in srgb, ${tone} 28%, transparent) ${solid}%)` }}
+							style={{
+								left: `${at(start)}%`,
+								width: `max(calc(${width}% - 1px), 2px)`,
+								background: `linear-gradient(to right, ${tone} ${solid}%, color-mix(in srgb, ${tone} 28%, transparent) ${solid}%)`,
+							}}
 						/>
 					);
 				})}
@@ -385,51 +334,71 @@ function Ribbon({ run, from, to, now, lit, onLight, onPick }: { run: SubagentRun
 	);
 }
 
-function SpineStep({ step, index, since, from, now, lit, onLight }: { step: SubagentStep; index: number; since: number; from: number; now: number; lit: boolean; onLight: (index: number | null) => void }) {
+function stepInput({ tool, input }: SubagentStep) {
+	if (typeof input === 'string') return input;
+	if (tool === 'bash') return field(input, 'command');
+	if (tool === 'apply_patch') return field(input, 'input');
+	if (tool === 'run_script' && field(input, 'code')) return field(input, 'code');
+	return JSON.stringify(input, null, 2);
+}
+
+function SpineStep({
+	step,
+	index,
+	from,
+	lit,
+	onLight,
+	open,
+	toggle,
+}: {
+	step: SubagentStep;
+	index: number;
+	from: number;
+	lit: boolean;
+	onLight: (index: number | null) => void;
+	open: boolean;
+	toggle: () => void;
+}) {
 	const { icon, body } = stepBody(step);
-	const start = Date.parse(step.at);
-	const spent = step.durationMs ?? (step.state === 'running' ? Math.max(0, now - start) : 0);
-	const thought = start - since;
-	const tone = stepTone(step);
-	const failed = step.state === 'failed';
+	const live = step.state === 'running';
 	return (
-		<li data-spine-step={index} className="flex min-w-0 flex-col" onPointerEnter={() => onLight(index)} onPointerLeave={() => onLight(null)}>
-			{thought >= THOUGHT_MS ? (
-				<span className={cn(SPINE_ROW, 'min-h-6 items-center')}>
-					<span />
-					<span />
-					<span className="in-num text-micro text-(--text-4)">thought {took(thought)}</span>
+		<li data-spine-step={index} onPointerEnter={() => onLight(index)} onPointerLeave={() => onLight(null)}>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={toggle}
+				className={cn(SPINE_ROW, 'w-full items-center rounded-control py-2 text-left outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)', lit && 'bg-(--bg-hover)')}
+			>
+				<span className="in-num text-right text-micro text-(--text-4)">{mark(Date.parse(step.at) - from)}</span>
+				<Node tone={stepTone(step)} live={live} />
+				<span className="flex min-w-0 items-center gap-2">
+					<Icon icon={icon} size={13} className="shrink-0 text-(--text-3)" />
+					<span className={cn('min-w-0 flex-1 truncate text-small', step.state === 'failed' && 'text-(--bad)')}>{body}</span>
+					<span className="in-num shrink-0 text-micro text-(--text-3)">{live ? <Spinner size={10} /> : step.durationMs !== null ? took(step.durationMs) : null}</span>
+					<Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-(--text-3)" />
 				</span>
+			</button>
+			{open ? (
+				<div className="flex min-w-0 flex-col gap-2 pb-2 pl-[68px]">
+					<pre className="in-well m-0 max-h-60 overflow-auto p-2 font-mono text-micro whitespace-pre-wrap text-(--text-2) [overflow-wrap:anywhere]">{stepInput(step)}</pre>
+					{step.detail ? step.detail.script ? <ScriptCalls detail={step.detail} /> : <Decisions detail={step.detail} live={live} /> : null}
+				</div>
 			) : null}
-			<span className={cn(SPINE_ROW, 'rounded-control py-1 transition-colors duration-(--t-fast)', lit && 'bg-(--bg-hover)')}>
-				<span className="in-num pt-0.5 text-right text-micro leading-4 text-(--text-4)">{mark(start - from)}</span>
-				<Node tone={tone} live={step.state === 'running'} />
-				<span className="flex min-w-0 flex-col gap-1">
-					<span className="flex min-w-0 items-start gap-2">
-						<Icon icon={icon} size={12} className={cn('mt-[3px] shrink-0', failed ? 'text-(--bad)' : 'text-(--text-4)')} />
-						<span className={cn('line-clamp-2 min-w-0 flex-1 text-small leading-[18px] break-words', failed ? 'text-(--bad)' : 'text-(--text-2)')}>{body}</span>
-						<span className="in-num shrink-0 pt-px text-micro leading-4 text-(--text-4)">
-							{step.state === 'running' ? <Spinner size={10} /> : step.durationMs !== null ? took(spent) : ''}
-						</span>
-					</span>
-					{step.detail ? step.detail.script ? <ScriptCalls detail={step.detail} /> : <Decisions detail={step.detail} live={step.state === 'running'} /> : null}
-				</span>
-			</span>
 		</li>
 	);
 }
 
-function Transcript({ sessionId, run, now }: { sessionId: string; run: SubagentRun; now: number }) {
+function Activity({ run, now }: { run: SubagentRun; now: number }) {
 	const live = run.status === 'running';
 	const [briefOpen, setBriefOpen] = useState(false);
+	const [expanded, setExpanded] = useState(new Set<string>());
+	const all = briefOpen && run.steps.every((step) => expanded.has(step.id));
 	const [lit, setLit] = useState<number | null>(null);
 	const root = useRef<HTMLDivElement>(null);
-	// While it works, keep the newest step in view, unless you scroll up to read.
-	const { following, follow } = useFollowLatest(root, { enabled: live, reset: run.id });
+	const { following, follow, release } = useFollowLatest(root, { enabled: live, reset: run.id });
 	const jev = decisionsOf(run);
 	const from = Date.parse(run.startedAt);
 	const to = Math.max(from + 1000, from + runElapsed(run, now));
-	const look = lookOf(run.agent);
 	const facts = [
 		{ label: 'Time', value: elapsed(runElapsed(run, now)) },
 		{ label: 'Steps', value: String(run.steps.length) },
@@ -437,32 +406,13 @@ function Transcript({ sessionId, run, now }: { sessionId: string; run: SubagentR
 		...(jev.decisions ? [{ label: 'Jev', value: fineDollars(jev.cost) }] : []),
 		{ label: 'Model', value: run.model?.split('/').pop() ?? '—' },
 	];
-	const pick = (index: number) => root.current?.querySelector(`[data-spine-step="${index}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-	const failed = run.status === 'failed';
-	const endTone = failed ? 'var(--bad)' : run.status === 'stopped' ? 'var(--text-4)' : 'var(--ok)';
+	const pick = (index: number) => {
+		release();
+		setExpanded(new Set(expanded).add(run.steps[index].id));
+		root.current?.querySelector(`[data-spine-step="${index}"]`)?.scrollIntoView({ block: 'center' });
+	};
 	return (
-		<div ref={root} className="flex min-h-0 flex-col gap-4">
-			<div className="flex items-center gap-2">
-				<IconBtn icon={ArrowLeft} size="sm" label="All agents" onClick={() => focusRun(sessionId, null)} />
-				<AgentTile agent={run.agent} running={live} size={26} />
-				<div className="flex min-w-0 flex-1 flex-col">
-					<span className="text-micro font-medium" style={{ color: look.tone }}>
-						{look.label}
-					</span>
-					<span className="truncate text-body font-medium text-(--text)">{titleOf(run.prompt, run.description ?? undefined)}</span>
-				</div>
-				<span
-					className={cn(
-						'flex h-[18px] shrink-0 items-center gap-1 rounded-inner px-1.5 text-micro font-medium',
-						failed ? 'bg-(--bad-soft) text-(--bad)' : live ? 'bg-(--accent-soft) text-(--accent-text)' : 'bg-(--bg-active) text-(--text-2)',
-					)}
-				>
-					<StatusGlyph status={run.status} />
-					{STATUS_LABEL[run.status]}
-				</span>
-				{live ? <StopRunButton sessionId={sessionId} run={run} /> : null}
-			</div>
-
+		<div ref={root} className="flex min-w-0 flex-col gap-3">
 			<section aria-label="This run" className="flex flex-col gap-2">
 				<dl className="m-0 flex flex-wrap items-baseline gap-x-4 gap-y-1">
 					{facts.map((fact) => (
@@ -476,67 +426,70 @@ function Transcript({ sessionId, run, now }: { sessionId: string; run: SubagentR
 				</dl>
 				{run.steps.length ? <Ribbon run={run} from={from} to={to} now={now} lit={lit} onLight={setLit} onPick={pick} /> : null}
 			</section>
-
+			<div className="flex items-center justify-between">
+				<Caption>Activity</Caption>
+				<Btn
+					variant="ghost"
+					size="xs"
+					onClick={() => {
+						release();
+						setBriefOpen(!all);
+						setExpanded(new Set(all ? [] : run.steps.map((step) => step.id)));
+					}}
+				>
+					{all ? 'Collapse all' : 'Expand all'}
+				</Btn>
+			</div>
 			<div className="relative flex min-w-0 flex-col gap-1">
 				<span aria-hidden className="absolute top-3 bottom-3 left-[51px] w-px bg-(--line-strong)" />
-
 				<section aria-label="Brief" className={SPINE_ROW}>
 					<span className="in-num pt-0.5 text-right text-micro leading-4 text-(--text-4)">0:00</span>
-					<Node tone={look.tone} ring />
+					<Node tone={lookOf(run.agent).tone} ring />
 					<div className="flex min-w-0 flex-col gap-1 pb-2">
-						<button type="button" aria-expanded={briefOpen} onClick={() => setBriefOpen(!briefOpen)} className="flex h-5 items-center gap-1.5 self-start rounded-inner text-left outline-none focus-visible:shadow-(--focus)">
-							<span className="in-caption">Brief from the agent</span>
-							<Icon icon={ChevronDown} size={12} className="text-(--text-3) transition-transform" style={{ transform: briefOpen ? 'rotate(180deg)' : undefined }} />
+						<button
+							type="button"
+							aria-expanded={briefOpen}
+							onClick={() => {
+								release();
+								setBriefOpen(!briefOpen);
+							}}
+							className="flex w-full items-center justify-between gap-1.5 rounded-inner text-left outline-none focus-visible:shadow-(--focus)"
+						>
+							<span className="text-small">Brief from the agent</span>
+							<Icon icon={briefOpen ? ChevronDown : ChevronRight} size={12} className="text-(--text-3)" />
 						</button>
-						<p className={cn('m-0 text-small leading-[18px] whitespace-pre-wrap text-(--text-2)', !briefOpen && 'line-clamp-3')}>{run.prompt}</p>
+						{briefOpen ? <p className="m-0 text-small leading-[18px] whitespace-pre-wrap text-(--text-2) [overflow-wrap:anywhere]">{run.prompt}</p> : null}
 					</div>
 				</section>
-
 				<section aria-label="Steps" className="flex min-w-0 flex-col">
 					{run.steps.length ? (
 						<ol className="m-0 flex list-none flex-col gap-0.5 p-0">
 							{run.steps.map((step, index) => {
-								const before = run.steps[index - 1];
-								const since = before ? Date.parse(before.at) + (before.durationMs ?? 0) : from;
-								return <SpineStep key={step.id} step={step} index={index} since={since} from={from} now={now} lit={lit === index} onLight={setLit} />;
+								const toggle = () => {
+									release();
+									const next = new Set(expanded);
+									if (!next.delete(step.id)) next.add(step.id);
+									setExpanded(next);
+								};
+								return <SpineStep key={step.id} step={step} index={index} from={from} lit={lit === index} onLight={setLit} open={expanded.has(step.id)} toggle={toggle} />;
 							})}
 						</ol>
 					) : (
 						<p className={cn(SPINE_ROW, 'm-0')}>
 							<span />
 							<span />
-							<span className="text-small text-(--text-3)">{live ? 'Reading the brief…' : 'No steps.'}</span>
+							<span className="in-caption">{live ? 'Reading the brief…' : 'No steps.'}</span>
 						</p>
 					)}
 				</section>
-
-				{live ? (
-					<div className={cn(SPINE_ROW, 'pt-1')}>
-						<span className="in-num pt-0.5 text-right text-micro leading-4 text-(--accent-text)">{mark(to - from)}</span>
-						<Node tone="var(--accent)" live />
-						{run.writing ? (
-							<p className="m-0 flex gap-1.5 text-small leading-[18px]">
-								<span className="in-caption shrink-0">Writing</span>
-								<Shimmer className="min-w-0 text-(--text-3)" textClassName="line-clamp-3">{run.writing}</Shimmer>
-							</p>
-						) : (
-							<Shimmer className="w-fit max-w-full text-small leading-5">Working</Shimmer>
-						)}
-					</div>
-				) : run.result ? (
-					<section aria-label={RESULT_LABEL[run.status]} className={cn(SPINE_ROW, 'pt-1')}>
-						<span className="in-num pt-0.5 text-right text-micro leading-4 text-(--text-4)">{mark(to - from)}</span>
-						<Node tone={endTone}>
-							<Icon icon={failed ? CircleAlert : run.status === 'stopped' ? CircleStop : Check} size={10} className="text-(--bg-panel)" />
-						</Node>
-						<div className={cn('in-card min-w-0 px-3.5 py-3', failed && 'shadow-[inset_0_0_0_1px_var(--bad-line)]')}>
-							<h3 className={cn('in-caption m-0 mb-2', failed && 'text-(--bad)')}>{RESULT_HEADING[run.status]}</h3>
-							<Markdown text={run.result} />
-						</div>
-					</section>
-				) : null}
+				<div className={cn(SPINE_ROW, 'items-center py-1')}>
+					<span className="in-num text-right text-micro text-(--text-4)">{mark(runElapsed(run, now))}</span>
+					<span className="relative flex items-center justify-center bg-(--bg-panel)">
+						<StatusGlyph status={run.status} />
+					</span>
+					<Caption>{live && run.writing ? 'Writing response' : STATUS_LABEL[run.status]}</Caption>
+				</div>
 			</div>
-			{run.agent === 'reviewer' && !live ? <RunFindings sessionId={sessionId} runId={run.id} className="in-card" /> : null}
 			<JumpToLatest show={!following} live onJump={follow} className="-mt-3" />
 		</div>
 	);
@@ -544,6 +497,8 @@ function Transcript({ sessionId, run, now }: { sessionId: string; run: SubagentR
 
 export function AgentsTab({ sessionId }: { sessionId: string }) {
 	const query = useSubagentRuns(sessionId);
+	const findings = useFindings(sessionId).data?.findings ?? [];
+	const [filter, setFilter] = useState<Filter>('All');
 	const focused = useFocusedRun(sessionId);
 	const runs = query.data?.runs ?? [];
 	const now = useNow(runs.some((run) => run.status === 'running'));
@@ -566,5 +521,9 @@ export function AgentsTab({ sessionId }: { sessionId: string }) {
 		);
 	}
 	const run = runs.find((entry) => entry.id === focused);
-	return <div className="flex min-h-0 flex-col pb-2">{run ? <Transcript sessionId={sessionId} run={run} now={now} /> : <RunList sessionId={sessionId} runs={runs} now={now} />}</div>;
+	return run ? (
+		<RunDetail key={run.id} sessionId={sessionId} run={run} now={now} count={findings.filter((f) => f.runId === run.id).length} />
+	) : (
+		<RunList sessionId={sessionId} runs={runs} now={now} findings={findings} filter={filter} onFilter={setFilter} />
+	);
 }

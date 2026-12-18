@@ -15,11 +15,11 @@ import { focusRun, ShowPanel } from '@/lib/workspace';
 import { taskQueries } from '@/lib/task-queries';
 import { type Delegation, lookOf, plainLine, runElapsed, runFor, titleOf, WORK, workKind } from '@/lib/subagents';
 
-export function AgentTile({ agent, running, size = 22 }: { agent: string; running?: boolean; size?: number }) {
+export function AgentTile({ agent, running, size = 22, color }: { agent: string; running?: boolean; size?: number; color?: string }) {
 	const look = lookOf(agent);
 	// Just the role's glyph in the role's colour, no tile behind it: the colour is what tells roles apart.
 	return (
-		<span aria-hidden className={cn('relative inline-flex shrink-0 items-center justify-center', running && 'agent-tile--running')} style={{ width: size, height: size, color: look.tone }}>
+		<span aria-hidden className={cn('relative inline-flex shrink-0 items-center justify-center', running && 'agent-tile--running')} style={{ width: size, height: size, color: color ?? look.tone }}>
 			<Icon icon={look.icon} size={Math.round(size * 0.72)} />
 		</span>
 	);
