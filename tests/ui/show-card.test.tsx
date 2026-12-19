@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReplyActions } from '@/components/thread/reply-cards';
 import { ShowCard } from '@/components/thread/show-card';
-import { clearShowStateForTest } from '@/lib/show-state';
+import { clearShowStateForTest, clearShowStateMemoryForTest, loadShowState, saveShowState } from '@/lib/show-state';
 import { renderWithQueries } from './render';
 
 const SAMPLE_PATCH = [
@@ -294,6 +294,171 @@ describe('show card declarative interactivity, streaming and persistence', () =>
 		fireEvent.click(screen.getByRole('tab', { name: 'Prod' }));
 		fireEvent.change(screen.getByRole('textbox', { name: 'Prod host' }), { target: { value: 'api.example.com' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-		expect(send).toHaveBeenCalledWith('Submitted "Target":\n- Prod host: api.example.com');
+		expect(send).toHaveBeenCalledWith('Submitted "Target":\n- Environment: Prod\n- Prod host: api.example.com');
+	});
+
+	it('skips closed details fields on form submit and includes them once opened', () => {
+		const send = vi.fn();
+		const spec = {
+			children: [
+				{
+					type: 'form',
+					title: 'Notes',
+					children: [
+						{
+							type: 'details',
+							summary: 'Optional note',
+							children: [{ type: 'text_input', name: 'note', label: 'Note', value: 'default note' }],
+						},
+					],
+				},
+			],
+		};
+		const first = renderWithQueries(
+			<ReplyActions.Provider value={{ send, busy: false }}>
+				<ShowCard key="details-closed" sessionId="s-details" cardId="d1" input={spec} place={{ latest: true, answer: null }} />
+			</ReplyActions.Provider>,
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(send).toHaveBeenCalledWith('Submitted "Notes"');
+		first.unmount();
+
+		send.mockClear();
+		renderWithQueries(
+			<ReplyActions.Provider value={{ send, busy: false }}>
+				<ShowCard key="details-open" sessionId="s-details" cardId="d2" input={spec} place={{ latest: true, answer: null }} />
+			</ReplyActions.Provider>,
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Optional note' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(send).toHaveBeenCalledWith('Submitted "Notes":\n- Note: default note');
+	});
+
+	it('includes named tabs and named chart selections when submitting a form', () => {
+		const send = vi.fn();
+		const spec = {
+			children: [
+				{
+					type: 'form',
+					title: 'Review',
+					children: [
+						{
+							type: 'tabs',
+							name: 'section',
+							tabs: [
+								{ label: 'A', children: [] },
+								{ label: 'B', children: [] },
+							],
+						},
+						{
+							type: 'chart',
+							kind: 'horizontal-bar',
+							name: 'picked',
+							x: 'item',
+							series: [{ key: 'val' }],
+							data: [
+								{ item: 'A', val: 10 },
+								{ item: 'B', val: 20 },
+							],
+						},
+					],
+				},
+			],
+		};
+		renderWithQueries(
+			<ReplyActions.Provider value={{ send, busy: false }}>
+				<ShowCard sessionId="s-named-inputs" cardId="ni1" input={spec} place={{ latest: true, answer: null }} />
+			</ReplyActions.Provider>,
+		);
+		fireEvent.click(screen.getByRole('tab', { name: 'B' }));
+		fireEvent.click(screen.getByRole('button', { name: /A/ }));
+		fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(send).toHaveBeenCalledWith('Submitted "Review":\n- section: B\n- picked: A');
+	});
+
+	it('renders horizontal-bar charts with negative values on a signed scale with a zero baseline', () => {
+		const spec = {
+			children: [
+				{
+					type: 'chart',
+					kind: 'horizontal-bar',
+					title: 'Changes',
+					x: 'label',
+					series: [{ key: 'delta', label: 'Delta' }],
+					data: [
+						{ label: 'Loss big', delta: -80 },
+						{ label: 'Loss small', delta: -10 },
+						{ label: 'Flat', delta: 0 },
+						{ label: 'Gain', delta: 20 },
+					],
+				},
+			],
+		};
+		const { container } = renderWithQueries(<ShowCard sessionId="s-neg" input={spec} place={{ latest: true, answer: null }} />);
+		const baselines = container.querySelectorAll('[data-baseline="zero"]');
+		expect(baselines.length).toBe(4);
+		expect((baselines[0] as HTMLElement).style.left).toBe('80%');
+		const bars = Array.from(container.querySelectorAll('[data-bar="delta"]')) as HTMLElement[];
+		expect(bars).toHaveLength(4);
+		expect(bars[0].style.left).toBe('0%');
+		expect(bars[0].style.width).toBe('80%');
+		expect(bars[1].style.left).toBe('70%');
+		expect(bars[1].style.width).toBe('10%');
+		expect(bars[2].style.width).toBe('0%');
+		expect(bars[3].style.left).toBe('80%');
+		expect(bars[3].style.width).toBe('20%');
+	});
+
+	it('removes superseded localStorage state when an update exceeds MAX_BYTES', () => {
+		saveShowState('s-big', 'card-1', { values: { note: 'short' }, tabs: {}, details: {} });
+		expect(localStorage.getItem('anton.show-state:s-big:card-1')).toContain('short');
+
+		saveShowState('s-big', 'card-1', { values: { note: 'x'.repeat(20_000) }, tabs: {}, details: {} });
+		expect(localStorage.getItem('anton.show-state:s-big:card-1')).toBeNull();
+		expect(loadShowState('s-big', 'card-1').values.note).toBe('x'.repeat(20_000));
+
+		// Simulate page reload (clears only in-memory cache).
+		clearShowStateMemoryForTest();
+		expect(loadShowState('s-big', 'card-1').values.note).toBeUndefined();
+	});
+
+	it('supports immediate keyboard selection and explicit live-region announcements on named Cartesian charts', () => {
+		const spec = {
+			children: [
+				{
+					type: 'chart',
+					kind: 'bar',
+					name: 'picked',
+					title: 'Latency',
+					x: 'item',
+					series: [{ key: 'ms', label: 'Latency' }],
+					data: [
+						{ item: 'A', ms: 10 },
+						{ item: 'B', ms: 20 },
+					],
+				},
+			],
+		};
+		renderWithQueries(<ShowCard sessionId="s-kb" cardId="kb1" input={spec} place={{ latest: true, answer: null }} />);
+		const figure = screen.getByRole('figure', { name: 'Latency' });
+		const describedBy = figure.getAttribute('aria-describedby');
+		expect(describedBy).toBeTruthy();
+		expect(document.getElementById(describedBy!)?.textContent).toMatch(/Enter or Space/i);
+		const live = figure.querySelector('[aria-live="polite"]')!;
+
+		// Initial focus without arrows: Enter selects first point immediately.
+		fireEvent.keyDown(figure, { key: 'Enter' });
+		expect(live.textContent).toBe('Selected A');
+		fireEvent.keyDown(figure, { key: 'Enter' });
+		expect(live.textContent).toBe('Cleared A selection');
+
+		// Reviewer repro: from a fresh focus, Right arrow inspects point A, then two Enter presses announce select and clear.
+		fireEvent.blur(figure);
+		fireEvent.keyDown(figure, { key: 'ArrowRight' });
+		expect(live.textContent).toContain('A:');
+		fireEvent.keyDown(figure, { key: 'Enter' });
+		expect(live.textContent).toBe('Selected A');
+		fireEvent.keyDown(figure, { key: 'Enter' });
+		expect(live.textContent).toBe('Cleared A selection');
 	});
 });

@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { AgentSendResult, FlueConversationMessage, UseFlueAgentResult } from '@flue/react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithQueries, session } from './render';
 
 const api = vi.hoisted(() => ({
@@ -47,6 +47,7 @@ const { forgetOpeningPrompt, openingPrompt } = await import('@/lib/starting');
 const { taskStatus } = await import('@/lib/working');
 const { clearStopped } = await import('@/lib/stopped');
 const { setShowPreview } = await import('@/lib/show-preview');
+const { useLiveUpdates } = await import('@/lib/live-updates');
 const { clearShowStateForTest } = await import('@/lib/show-state');
 const { applyTheme } = await import('@/lib/theme');
 const { frameUrl, HtmlFrame } = await import('@/components/content/html-frame');
@@ -1400,6 +1401,9 @@ describe('progressive show streaming, inline page preview, and light theme sync'
 		setShowPreview('s1', null);
 		applyTheme('dark');
 	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
 
 	it('renders a live show-preview mid-stream and preserves user slider state when the settled card lands', () => {
 		const liveMsg = { ...assistant('a1', [{ type: 'text', text: 'Here are the numbers:', state: 'streaming' }]), submissionId: 'sub-show' };
@@ -1519,5 +1523,76 @@ describe('progressive show streaming, inline page preview, and light theme sync'
 			window.location.origin,
 		);
 		act(() => applyTheme('dark'));
+	});
+
+	it('clears stale show-preview cards when the event stream drops and reconnects before a new reply', () => {
+		const sources: Array<{
+			url: string;
+			onmessage: ((event: MessageEvent) => void) | null;
+			onerror: ((event: Event) => void) | null;
+			onopen: ((event: Event) => void) | null;
+			close: ReturnType<typeof vi.fn>;
+		}> = [];
+		class MockEventSource {
+			url: string;
+			onmessage: ((event: MessageEvent) => void) | null = null;
+			onerror: ((event: Event) => void) | null = null;
+			onopen: ((event: Event) => void) | null = null;
+			close = vi.fn();
+			constructor(url: string) {
+				this.url = url;
+				sources.push(this);
+			}
+		}
+		vi.stubGlobal('EventSource', MockEventSource);
+
+		function LiveBridge() {
+			useLiveUpdates();
+			return null;
+		}
+
+		const firstLive = { ...assistant('a1', [{ type: 'text', text: 'Working on first', state: 'streaming' }]), submissionId: 'sub-1' };
+		const view = renderWithQueries(
+			<>
+				<LiveBridge />
+				<Thread sessionId="s1" agent={agent([user('u1', 'First'), firstLive], { status: 'streaming' })} />
+			</>,
+		);
+
+		const es = sources[0];
+		expect(es).toBeTruthy();
+		act(() => {
+			es.onopen?.(new Event('open'));
+			es.onmessage?.(
+				new MessageEvent('message', {
+					data: JSON.stringify({
+						kind: 'show-preview',
+						id: 's1',
+						preview: {
+							toolCallId: 'old-call',
+							spec: { title: 'Old preview', children: [{ type: 'text', text: 'stale' }] },
+						},
+					}),
+				}),
+			);
+		});
+		expect(screen.getByRole('heading', { name: 'Old preview' })).toBeTruthy();
+
+		// Stream drops before the null clear event, then reconnects.
+		act(() => {
+			es.onerror?.(new Event('error'));
+			es.onopen?.(new Event('open'));
+		});
+
+		// New streaming reply in the same session must not show the old preview.
+		const settledFirst = { ...assistant('a1', [{ type: 'text', text: 'First done' }]), submissionId: 'sub-1' };
+		const secondLive = { ...assistant('a2', [{ type: 'text', text: 'Second reply', state: 'streaming' }]), submissionId: 'sub-2' };
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<LiveBridge />
+				<Thread sessionId="s1" agent={agent([user('u1', 'First'), settledFirst, user('u2', 'Second'), secondLive], { status: 'streaming' })} />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByRole('heading', { name: 'Old preview' })).toBeNull();
 	});
 });

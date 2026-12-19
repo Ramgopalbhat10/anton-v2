@@ -517,9 +517,28 @@ export function inputText(node: UiNode, value: unknown): string {
 		const chosen = Array.isArray(value) ? value : value === undefined || value === '' ? [] : [value];
 		return chosen.map((item) => node.options.find((option) => optionValue(option) === item)?.label ?? String(item)).join(', ') || 'none';
 	}
+	if (node.type === 'tabs') {
+		const match =
+			value !== undefined && value !== null && value !== ''
+				? node.tabs.find((tab) => tabValue(tab) === String(value))
+				: node.tabs[0];
+		return match ? match.label : value === undefined || value === null || value === '' ? 'none' : String(value);
+	}
+	if (node.type === 'chart') return value === undefined || value === null || value === '' ? 'none' : String(value);
 	if (node.type === 'toggle') return value ? 'on' : 'off';
 	if (value === undefined || value === null || value === '') return 'blank';
 	return String(value);
+}
+
+export function isDetailsOpen(
+	node: Extract<UiNode, { type: 'details' }>,
+	details?: Record<string, boolean>,
+	path = '',
+): boolean {
+	if (details && path && Object.prototype.hasOwnProperty.call(details, path)) {
+		return Boolean(details[path]);
+	}
+	return Boolean(node.open);
 }
 
 export function activeTabIndex(
@@ -548,6 +567,7 @@ function walkVisible(
 	values: Record<string, unknown>,
 	visit: (node: UiNode) => void,
 	tabs?: Record<string, number>,
+	details?: Record<string, boolean>,
 	path = '',
 ): void {
 	for (let i = 0; i < nodes.length; i++) {
@@ -558,28 +578,38 @@ function walkVisible(
 		if (node.type === 'tabs') {
 			const active = activeTabIndex(node, values, tabs, nextPath);
 			const tab = active >= 0 ? node.tabs[active] : undefined;
-			if (tab) walkVisible(tab.children, values, visit, tabs, `${nextPath}.${active}`);
+			if (tab) walkVisible(tab.children, values, visit, tabs, details, `${nextPath}.${active}`);
 			continue;
 		}
-		walkVisible(childrenOf(node), values, visit, tabs, nextPath);
+		if (node.type === 'details') {
+			if (isDetailsOpen(node, details, nextPath)) {
+				walkVisible(node.children, values, visit, tabs, details, nextPath);
+			}
+			continue;
+		}
+		walkVisible(childrenOf(node), values, visit, tabs, details, nextPath);
 	}
 }
 
 export function formMessage(
 	node: Extract<UiNode, { type: 'form' }>,
 	values: Record<string, unknown>,
-	options?: { tabs?: Record<string, number>; path?: string },
+	options?: { tabs?: Record<string, number>; details?: Record<string, boolean>; path?: string },
 ): string {
 	const lines: string[] = [];
 	walkVisible(
 		node.children,
 		values,
 		(child) => {
-			if (!INPUT_TYPES.has(child.type) || !('name' in child) || typeof child.name !== 'string') return;
-			const label = ('label' in child && child.label) || child.name;
-			lines.push(`- ${label}: ${inputText(child, rawLookup(values, child.name))}`);
+			const name = nodeInputName(child);
+			if (!name) return;
+			const label = ('label' in child && child.label) || ('title' in child && child.title) || name;
+			const raw = rawLookup(values, name);
+			const resolved = child.type === 'chart' && raw === undefined ? child.selected : raw;
+			lines.push(`- ${label}: ${inputText(child, resolved)}`);
 		},
 		options?.tabs,
+		options?.details,
 		options?.path ?? '',
 	);
 	return `Submitted "${node.title}"${lines.length ? `:\n${lines.join('\n')}` : ''}`;

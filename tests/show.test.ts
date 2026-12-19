@@ -225,8 +225,8 @@ test('formMessage includes only active-tab fields for named, unnamed, and nested
 			},
 		],
 	};
-	assert.equal(formMessage(namedForm, { tab: 'A', a: 'yes', b: 'hidden' }), 'Submitted "F":\n- a: yes');
-	assert.equal(formMessage(namedForm, { tab: 'B', a: 'yes', b: 'hidden' }), 'Submitted "F":\n- b: hidden');
+	assert.equal(formMessage(namedForm, { tab: 'A', a: 'yes', b: 'hidden' }), 'Submitted "F":\n- tab: A\n- a: yes');
+	assert.equal(formMessage(namedForm, { tab: 'B', a: 'yes', b: 'hidden' }), 'Submitted "F":\n- tab: B\n- b: hidden');
 
 	const unnamedForm: Extract<UiNode, { type: 'form' }> = {
 		type: 'form',
@@ -275,4 +275,95 @@ test('callToolName and extractCallToolShowRaw ignore nested names, truncated str
 	const spoofed = '{"note":"\\"name\\":\\"other\\", \\"arguments\\":{","arguments":{"title":"Real","children":[{"type":"badge","label":"OK"}]},"name":"show"}';
 	assert.equal(callToolName(spoofed), 'show');
 	assert.equal(parsePartialShowSpec(extractCallToolShowRaw(spoofed)!)?.title, 'Real');
+});
+
+test('formMessage skips closed details disclosures and respects open overrides', () => {
+	const closedSpec = checkSpec({
+		children: [
+			{
+				type: 'form',
+				title: 'F',
+				children: [{ type: 'details', summary: 'More', children: [{ type: 'text_input', name: 'note', value: 'default note' }] }],
+			},
+		],
+	});
+	const closedForm = closedSpec.children[0] as Extract<UiNode, { type: 'form' }>;
+	assert.equal(formMessage(closedForm, { note: 'default note' }), 'Submitted "F"');
+	assert.equal(
+		formMessage(closedForm, { note: 'default note' }, { details: { '0.0': true }, path: '0' }),
+		'Submitted "F":\n- note: default note',
+	);
+
+	const openSpec = checkSpec({
+		children: [
+			{
+				type: 'form',
+				title: 'F',
+				children: [{ type: 'details', summary: 'More', open: true, children: [{ type: 'text_input', name: 'note', value: 'default note' }] }],
+			},
+		],
+	});
+	const openForm = openSpec.children[0] as Extract<UiNode, { type: 'form' }>;
+	assert.equal(formMessage(openForm, { note: 'default note' }), 'Submitted "F":\n- note: default note');
+	assert.equal(
+		formMessage(openForm, { note: 'default note' }, { details: { '0.0': false }, path: '0' }),
+		'Submitted "F"',
+	);
+});
+
+test('formMessage includes named tabs and named charts alongside visible fields', () => {
+	const spec = checkSpec({
+		children: [
+			{
+				type: 'form',
+				title: 'Choice',
+				children: [
+					{
+						type: 'tabs',
+						name: 'section',
+						tabs: [
+							{ label: 'A', children: [] },
+							{ label: 'B', children: [] },
+						],
+					},
+					{
+						type: 'chart',
+						kind: 'bar',
+						name: 'picked',
+						x: 'item',
+						series: [{ key: 'val' }],
+						data: [
+							{ item: 'A', val: 1 },
+							{ item: 'B', val: 2 },
+						],
+					},
+				],
+			},
+		],
+	});
+	const form = spec.children[0] as Extract<UiNode, { type: 'form' }>;
+	assert.equal(formMessage(form, { section: 'B', picked: 'A' }), 'Submitted "Choice":\n- section: B\n- picked: A');
+	assert.equal(formMessage(form, { section: 'A', picked: '' }), 'Submitted "Choice":\n- section: A\n- picked: none');
+
+	const titledSpec = checkSpec({
+		children: [
+			{
+				type: 'form',
+				title: 'Pick',
+				children: [
+					{
+						type: 'chart',
+						kind: 'bar',
+						name: 'picked',
+						title: 'Latency',
+						x: 'item',
+						series: [{ key: 'val' }],
+						data: [{ item: 'A', val: 1 }],
+					},
+				],
+			},
+		],
+	});
+	const titledForm = titledSpec.children[0] as Extract<UiNode, { type: 'form' }>;
+	assert.equal(formMessage(titledForm, { picked: 'A' }), 'Submitted "Pick":\n- Latency: A');
 });

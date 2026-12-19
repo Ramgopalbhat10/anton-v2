@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useMemo, useState } from "react";
+import { type KeyboardEvent, useId, useMemo, useState } from "react";
 import {
   formatValue,
   type UiCell,
@@ -126,11 +126,16 @@ function HorizontalBarChart({
       })),
     [node.data, node.x, series],
   );
-  const maxValue = useMemo(() => {
-    const positive = rows.flatMap((row) =>
-      row.values.filter((value): value is number => value !== null && value > 0),
+  const scale = useMemo(() => {
+    const all = rows.flatMap((row) =>
+      row.values.filter((value): value is number => value !== null),
     );
-    return positive.length ? Math.max(...positive) : 1;
+    const min = Math.min(0, ...all);
+    const max = Math.max(0, ...all);
+    const hasNegative = min < 0;
+    const span = max - min || 1;
+    const zeroPct = hasNegative ? (-min / span) * 100 : 0;
+    return { hasNegative, span, zeroPct };
   }, [rows]);
   const selectedIndex = selected
     ? rows.findIndex((row) => row.label === selected)
@@ -163,23 +168,56 @@ function HorizontalBarChart({
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 {row.values.map((value, at) => {
-                  const pct =
-                    value !== null && value > 0
-                      ? Math.max(2, Math.min(100, (value / maxValue) * 100))
+                  const positive = value !== null && value > 0;
+                  const negative = value !== null && value < 0;
+                  const width = positive
+                    ? Math.min(
+                        100 - scale.zeroPct,
+                        Math.max(2, (value / scale.span) * 100),
+                      )
+                    : negative
+                      ? Math.min(
+                          scale.zeroPct,
+                          Math.max(2, (-value / scale.span) * 100),
+                        )
                       : 0;
+                  const left = negative ? scale.zeroPct - width : scale.zeroPct;
                   return (
                     <span
                       key={series[at].key}
                       className="flex items-center gap-2"
                     >
-                      <span className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-(--bg-active)">
+                      <span className="relative h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-(--bg-active)">
                         <span
-                          className="block h-full rounded-full"
+                          data-bar={series[at].key}
+                          className={cn(
+                            "absolute inset-y-0 block",
+                            scale.hasNegative
+                              ? negative
+                                ? "rounded-l-full"
+                                : "rounded-r-full"
+                              : "rounded-full",
+                          )}
                           style={{
-                            width: `${pct}%`,
+                            left: `${left}%`,
+                            width: `${width}%`,
                             background: SERIES[at],
                           }}
                         />
+                        {scale.hasNegative ? (
+                          <span
+                            aria-hidden
+                            data-baseline="zero"
+                            className="pointer-events-none absolute inset-y-0 w-px bg-(--line-strong)"
+                            style={{
+                              left: `${scale.zeroPct}%`,
+                              transform:
+                                scale.zeroPct >= 100
+                                  ? "translateX(-1px)"
+                                  : undefined,
+                            }}
+                          />
+                        ) : null}
                       </span>
                       <span className="in-num w-16 shrink-0 text-right text-micro text-(--text)">
                         {value === null
@@ -243,6 +281,11 @@ function CartesianChart({
 }: { node: ChartNode } & ChartSelectProps) {
   const [box, { width }] = useElementSize<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
+  const [lastAction, setLastAction] = useState<{
+    label: string;
+    action: "selected" | "cleared";
+  } | null>(null);
+  const hintId = useId();
   const stacked = node.kind === "stacked-bar";
   const bars = node.kind === "bar" || stacked;
   const series = node.series.slice(0, SERIES.length);
@@ -298,45 +341,101 @@ function CartesianChart({
   const selectedIndex = selected ? labels.indexOf(selected) : -1;
   const highlight = active ?? (selectedIndex >= 0 ? selectedIndex : null);
 
+  const hoverIndex = (index: number) => {
+    if (index !== active) setLastAction(null);
+    setActive(index);
+  };
+
   const pickIndex = (index: number) => {
     if (!onSelect || index < 0 || index >= labels.length) return;
     const label = labels[index];
-    onSelect(selected === label ? null : label);
+    const clearing = selected === label;
+    setLastAction({ label, action: clearing ? "cleared" : "selected" });
+    onSelect(clearing ? null : label);
   };
 
   function onKeyDown(event: KeyboardEvent) {
     if (onSelect && (event.key === "Enter" || event.key === " ")) {
-      if (highlight !== null) {
+      if (count > 0) {
         event.preventDefault();
-        pickIndex(highlight);
+        const target = highlight ?? 0;
+        setActive(target);
+        pickIndex(target);
       }
+      return;
+    }
+    if (event.key === "Escape") {
+      setActive(null);
+      setLastAction(null);
+      return;
+    }
+    if (event.key === "Home" && count > 0) {
+      event.preventDefault();
+      setLastAction(null);
+      setActive(0);
+      return;
+    }
+    if (event.key === "End" && count > 0) {
+      event.preventDefault();
+      setLastAction(null);
+      setActive(count - 1);
       return;
     }
     const step =
       event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (event.key === "Escape") setActive(null);
-    if (!step) return;
+    if (!step || count === 0) return;
     event.preventDefault();
-    setActive((index) =>
-      Math.min(count - 1, Math.max(0, index === null ? 0 : index + step)),
-    );
+    setLastAction(null);
+    setActive((index) => {
+      const base = index ?? (selectedIndex >= 0 ? selectedIndex : null);
+      if (base === null) return step > 0 ? 0 : count - 1;
+      return Math.min(count - 1, Math.max(0, base + step));
+    });
   }
 
   const current =
     active === null ? null : { label: labels[active], values: values[active] };
+  const liveText =
+    lastAction &&
+    lastAction.action === "selected" &&
+    selected === lastAction.label
+      ? `Selected ${lastAction.label}`
+      : lastAction &&
+          lastAction.action === "cleared" &&
+          selected !== lastAction.label
+        ? `Cleared ${lastAction.label} selection`
+        : current
+          ? `${current.label}: ${series.map((item, at) => `${item.label ?? item.key} ${formatValue(current.values[at], node.format || "number")}`).join(", ")}${selected === current.label ? ", selected" : ""}`
+          : selected
+            ? `Selected ${selected}`
+            : "";
   return (
     <div className="flex flex-col gap-2">
       <div
         ref={box}
         role="figure"
         aria-label={node.title ?? `${node.kind} chart`}
+        aria-roledescription={onSelect ? "interactive chart" : undefined}
+        aria-describedby={onSelect ? hintId : undefined}
         tabIndex={0}
         onKeyDown={onKeyDown}
-        onBlur={() => setActive(null)}
-        onPointerLeave={() => setActive(null)}
+        onBlur={() => {
+          setActive(null);
+          setLastAction(null);
+        }}
+        onPointerLeave={() => {
+          setActive(null);
+          setLastAction(null);
+        }}
         className="in-chart relative outline-none focus-visible:rounded-control focus-visible:shadow-(--focus)"
         style={{ height: HEIGHT }}
       >
+        {onSelect ? (
+          <span id={hintId} className="sr-only">
+            Use Left and Right arrow keys to inspect points, Enter or Space to
+            select or clear a point.
+          </span>
+        ) : null}
         {width > 0 ? (
           <svg
             width={width}
@@ -383,7 +482,7 @@ function CartesianChart({
                         height={plotH}
                         fill="transparent"
                         className={onSelect ? "cursor-pointer" : undefined}
-                        onPointerEnter={() => setActive(index)}
+                        onPointerEnter={() => hoverIndex(index)}
                         onClick={() => pickIndex(index)}
                       />
                       {row.map((value, at) => {
@@ -513,7 +612,7 @@ function CartesianChart({
                     height={plotH}
                     fill="transparent"
                     className={onSelect ? "cursor-pointer" : undefined}
-                    onPointerEnter={() => setActive(index)}
+                    onPointerEnter={() => hoverIndex(index)}
                     onClick={() => pickIndex(index)}
                   />
                 ))
@@ -554,11 +653,7 @@ function CartesianChart({
           </svg>
         ) : null}
         <div aria-live="polite" className="sr-only">
-          {current
-            ? `${current.label}: ${series.map((item, at) => `${item.label ?? item.key} ${formatValue(current.values[at], node.format || "number")}`).join(", ")}`
-            : selected
-              ? `Selected ${selected}`
-              : ""}
+          {liveText}
         </div>
         {current && active !== null ? (
           <div

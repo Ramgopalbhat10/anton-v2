@@ -91,6 +91,17 @@ export function loadShowState(sessionId: string, cardId?: string): SavedShowStat
 	}
 }
 
+function removeStored(key: string): void {
+	try {
+		localStorage.removeItem(key);
+		const next = readIndex().filter((entry) => entry !== key);
+		if (next.length) localStorage.setItem(INDEX_KEY, JSON.stringify(next));
+		else localStorage.removeItem(INDEX_KEY);
+	} catch {
+		// Ignore unavailable storage.
+	}
+}
+
 export function saveShowState(sessionId: string, cardId: string | undefined, state: SavedShowState): void {
 	if (!cardId) return;
 	const key = keyOf(sessionId, cardId);
@@ -98,12 +109,20 @@ export function saveShowState(sessionId: string, cardId: string | undefined, sta
 	memory.set(key, clean);
 	try {
 		const encoded = JSON.stringify(clean);
-		if (encoded.length > MAX_BYTES) return;
+		if (encoded.length > MAX_BYTES) {
+			removeStored(key);
+			return;
+		}
 		localStorage.setItem(key, encoded);
 		touchIndex(key);
 	} catch {
-		// Private windows or full quotas still keep state in memory.
+		// Remove any superseded snapshot so reloads never silently restore stale input.
+		removeStored(key);
 	}
+}
+
+export function clearShowStateMemoryForTest(): void {
+	memory.clear();
 }
 
 export function clearShowStateForTest(): void {

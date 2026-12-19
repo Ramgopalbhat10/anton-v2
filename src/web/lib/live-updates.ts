@@ -1,7 +1,7 @@
 import { focusManager, type Query, type QueryClient, type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type { AgentNow, Join, Session } from '@/lib/api/sessions';
-import { setShowPreview, type ShowPreview } from '@/lib/show-preview';
+import { clearAllShowPreviews, setShowPreview, type ShowPreview } from '@/lib/show-preview';
 import { taskQueries } from '@/lib/task-queries';
 
 type Change =
@@ -252,6 +252,7 @@ export function useLiveUpdates() {
 			const change = JSON.parse(event.data) as Change;
 			if (change.kind === 'now') {
 				queryClient.setQueryData(['now', change.id], { now: change.now });
+				if (change.now === null) setShowPreview(change.id, null);
 				return;
 			}
 			if (change.kind === 'join') {
@@ -268,9 +269,13 @@ export function useLiveUpdates() {
 		events.onerror = () => {
 			dropped = true;
 			stream.open = false;
+			clearAllShowPreviews();
 		};
 		events.onopen = () => {
-			if (dropped) void queryClient.invalidateQueries();
+			if (dropped) {
+				clearAllShowPreviews();
+				void queryClient.invalidateQueries();
+			}
 			dropped = false;
 			stream.open = true;
 			// Reads from before now may predate the events this stream will carry, so they are not kept on its word.
@@ -278,6 +283,7 @@ export function useLiveUpdates() {
 		};
 		return () => {
 			stream.open = false;
+			clearAllShowPreviews();
 			refetch.cancel();
 			events.close();
 		};

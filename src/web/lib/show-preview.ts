@@ -16,6 +16,12 @@ export function setShowPreview(sessionId: string, preview: ShowPreview | null): 
 	for (const listener of listeners) listener();
 }
 
+export function clearAllShowPreviews(): void {
+	if (previews.size === 0) return;
+	previews.clear();
+	for (const listener of listeners) listener();
+}
+
 function subscribe(listener: () => void) {
 	listeners.add(listener);
 	return () => {

@@ -28,6 +28,7 @@ import {
   evaluateAny,
   formatValue,
   formMessage,
+  isDetailsOpen,
   isNodeVisible,
   libraryPath,
   numberOf,
@@ -71,6 +72,7 @@ type ShowState = {
   tabs: Record<string, number>;
   tabOf: (key: string, fallback: number) => number;
   setTab: (key: string, index: number) => void;
+  details: Record<string, boolean>;
   detailOpen: (key: string, fallback: boolean) => boolean;
   setDetailOpen: (key: string, open: boolean) => void;
   /** Buttons and forms can send: the card is settled, in the latest reply, nothing has followed it, and the agent is not working. */
@@ -278,7 +280,7 @@ function Chart({ node }: { node: Extract<UiNode, { type: "chart" }> }) {
       ? String(state.values[node.name])
       : null;
   const onSelect =
-    node.name && state
+    node.name && state && !state.sent
       ? (picked: string | null) => state.set(node.name!, picked ?? "")
       : undefined;
   const table: Extract<UiNode, { type: "table" }> = {
@@ -421,9 +423,7 @@ function DetailsNode({
 }) {
   const state = useContext(ShowState);
   const panelId = useId();
-  const open = state
-    ? state.detailOpen(path, Boolean(node.open))
-    : Boolean(node.open);
+  const open = isDetailsOpen(node, state?.details, path);
   return (
     <div className="min-w-0 rounded-control border border-(--line)">
       <button
@@ -777,7 +777,7 @@ function Form({
       aria-label={node.title}
       onSubmit={(event) => {
         event.preventDefault();
-        if (state.canSend) state.send(formMessage(node, state.values, { tabs: state.tabs, path }));
+        if (state.canSend) state.send(formMessage(node, state.values, { tabs: state.tabs, details: state.details, path }));
       }}
     >
       <span className="text-body font-medium text-(--text)">{node.title}</span>
@@ -1145,6 +1145,7 @@ export const ShowCard = memo(function ShowCard({
           ...current,
           tabs: { ...current.tabs, [key]: index },
         })),
+      details: saved.details,
       detailOpen: (key, fallback) =>
         Object.prototype.hasOwnProperty.call(saved.details, key)
           ? saved.details[key]
