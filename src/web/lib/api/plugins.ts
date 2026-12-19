@@ -127,6 +127,33 @@ export type SkillDetail = {
 	problems: Array<{ text: string; at: string; sessionId: string }>;
 };
 
+export type EvalVerdict = 'with' | 'without' | 'tie';
+export type EvalSummary = { judged: number; withWins: number; withoutWins: number; ties: number; activated: number; finished: number; costWith: number; costWithout: number; weak: boolean };
+/** One pair of replays; which change had the skill (`isWith`) is told only once the pair is decided. */
+export type EvalRunView = {
+	id: string;
+	position: number;
+	caseKind: 'golden' | 'real';
+	grader: 'model' | 'you';
+	status: 'queued' | 'running' | 'judging' | 'waiting_you' | 'done' | 'failed';
+	prompt: string;
+	verdict: EvalVerdict | null;
+	reason: string | null;
+	error: string | null;
+	a: { patch: string | null; cost: number | null; isWith: boolean | null };
+	b: { patch: string | null; cost: number | null; isWith: boolean | null };
+	withActivated: boolean | null;
+};
+export type GoldenCase = { id: string; projectId: string; prompt: string; expectation: string | null; createdAt: string };
+export type SkillEvalView = {
+	skill: string;
+	judge: string | null;
+	candidates: number;
+	pairCost: number | null;
+	golden: GoldenCase[];
+	evals: Array<{ id: string; status: 'running' | 'done' | 'stopped'; createdAt: string; finishedAt: string | null; draftFix: string | null; summary: EvalSummary; runs: EvalRunView[] }>;
+};
+
 export const pluginsApi = {
 	plugins: () => json<{ plugins: Plugin[]; marketplaces: string[] }>('/api/plugins'),
 	saveMarketplaces: (marketplaces: string[]) =>
@@ -144,6 +171,14 @@ export const pluginsApi = {
 	skillUsage: (id: string) => json<{ skills: TaskSkillUsage[] }>(`/api/sessions/${id}/skill-usage`),
 	skillInsights: (days: number) => json<SkillInsights>(`/api/insights/skills?days=${days}`),
 	skillDetail: (name: string, days: number) => json<SkillDetail>(`/api/insights/skills/${encodeURIComponent(name)}?days=${days}`),
+	skillEvals: (name: string) => json<SkillEvalView>(`/api/insights/skills/${encodeURIComponent(name)}/evals`),
+	startSkillEval: (name: string, size: number) => post<{ id: string }>(`/api/insights/skills/${encodeURIComponent(name)}/evals`, { size }),
+	stopSkillEval: (id: string) => post<{ ok: true }>(`/api/skill-evals/${id}/stop`, {}),
+	judgeEvalRun: (id: string, pick: 'A' | 'B' | 'tie') => post<{ ok: true }>(`/api/skill-evals/runs/${id}/judge`, { pick }),
+	draftSkillFix: (id: string) => post<{ draft: string }>(`/api/skill-evals/${id}/draft-fix`, {}),
+	addGoldenCase: (name: string, input: { projectId: string; prompt: string; expectation: string }) =>
+		post<GoldenCase>(`/api/insights/skills/${encodeURIComponent(name)}/golden`, input),
+	removeGoldenCase: (name: string, id: string) => json<{ ok: true }>(`/api/insights/skills/${encodeURIComponent(name)}/golden/${id}`, { method: 'DELETE' }),
 	commands: () => json<{ commands: Command[] }>('/api/settings/commands'),
 	saveCommands: (commands: Command[]) =>
 		json<{ commands: Command[] }>('/api/settings/commands', { method: 'PUT', body: JSON.stringify({ commands }) }),

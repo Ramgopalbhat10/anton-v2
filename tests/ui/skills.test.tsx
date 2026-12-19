@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { shadowCodeText } from './render';
 import anatomyReadme from '../fixtures/skills/anatomy-readme.md?raw';
 import anatomySkill from '../fixtures/skills/SKILL.md?raw';
-import type { CatalogItem, Plugin, PluginPreview, SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
+import type { CatalogItem, EvalRunView, Plugin, PluginPreview, SkillDetail, SkillEvalView, SkillInsights, SkillRow } from '@/lib/api/plugins';
 import { skillArt } from '@/components/settings/skill-art';
 import { sectionSearch, skillViewSearch } from '@/components/settings/routes';
 
@@ -78,6 +78,14 @@ const api = vi.hoisted(() => ({
 	previewPlugin: vi.fn(async () => preview),
 	skillInsights: vi.fn(),
 	skillDetail: vi.fn(),
+	skillEvals: vi.fn(async (): Promise<SkillEvalView> => ({ skill: 'tdd', judge: null, candidates: 0, pairCost: null, golden: [], evals: [] })),
+	startSkillEval: vi.fn(async () => ({ id: 'eval_2' })),
+	stopSkillEval: vi.fn(async () => ({ ok: true as const })),
+	judgeEvalRun: vi.fn(async () => ({ ok: true as const })),
+	draftSkillFix: vi.fn(async () => ({ draft: '---\nname: tdd\n---\nWrite the failing test first.' })),
+	addGoldenCase: vi.fn(),
+	removeGoldenCase: vi.fn(async () => ({ ok: true as const })),
+	projects: vi.fn(async () => ({ projects: [{ id: 'project_1', repoFullName: 'acme/api' }] })),
 	pluginFile: vi.fn(async (_repo: string, _sha: string, path: string) => text(path.endsWith('README.md') ? '# Brand kit\n\nEverything on brand.' : '---\nname: colors\n---\nUse the palette.')),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -290,6 +298,44 @@ describe('Skills › Usage', () => {
 		await waitFor(() => expect(api.skillInsights).toHaveBeenCalledWith(90));
 		await userEvent.click(screen.getByRole('button', { name: 'Find in Installed' }));
 		await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: 'installed', q: 'xlsx' }));
+	});
+
+	it('replays a skill with and without it, keeps the pair blind until picked, and drafts a fix when it loses', async () => {
+		const pair = (id: string, fields: Partial<EvalRunView>): EvalRunView => ({
+			id, position: 0, caseKind: 'real', grader: 'model', status: 'done', prompt: 'Add retries', verdict: null, reason: null, error: null,
+			a: { patch: '+retry()', cost: 0.4, isWith: null }, b: { patch: '+loop()', cost: 0.3, isWith: null }, withActivated: true, ...fields,
+		});
+		api.skillEvals.mockResolvedValue({
+			skill: 'tdd', judge: 'claude-sonnet-5-5', candidates: 3, pairCost: 0.7,
+			golden: [{ id: 'case_1', projectId: 'project_1', prompt: 'Fix the flaky clock test', expectation: 'Fake timers', createdAt: '2026-12-10T00:00:00Z' }],
+			evals: [{
+				id: 'eval_1', status: 'done', createdAt: '2026-12-10T00:00:00Z', finishedAt: '2026-12-11T00:00:00Z', draftFix: null,
+				summary: { judged: 2, withWins: 0, withoutWins: 1, ties: 1, activated: 2, finished: 3, costWith: 1.2, costWithout: 0.9, weak: true },
+				runs: [
+					pair('run_1', { verdict: 'without', reason: 'B handles the timeout.', a: { patch: '+retry()', cost: 0.4, isWith: true }, b: { patch: '+loop()', cost: 0.3, isWith: false } }),
+					pair('run_2', { position: 1, grader: 'you', status: 'waiting_you', prompt: 'Cache the plan list' }),
+				],
+			}],
+		} satisfies SkillEvalView);
+		open('/settings/skills?tab=usage');
+		await userEvent.click(await screen.findByRole('button', { name: /tdd/ }));
+		const section = await screen.findByRole('region', { name: 'Prove it' });
+		expect(api.skillEvals).toHaveBeenCalledWith('tdd');
+		expect(within(section).getByText('With it won 0 of 2, without it 1 · 1 tie')).toBeTruthy();
+		expect(within(section).getByText('Without it was better')).toBeTruthy();
+		expect(within(section).getByText('Your pick')).toBeTruthy();
+		expect(within(section).getByText('A')).toBeTruthy();
+		expect(within(section).queryByText(/with it\)/)).toBeNull();
+		await userEvent.click(within(section).getByRole('button', { name: 'B' }));
+		expect(api.judgeEvalRun).toHaveBeenCalledWith('run_2', 'B');
+		await userEvent.click(within(section).getByRole('button', { name: 'Draft a fix' }));
+		expect(api.draftSkillFix).toHaveBeenCalledWith('eval_1');
+		expect(await within(section).findByText(/Write the failing test first/)).toBeTruthy();
+		expect(within(section).getByText('Fix the flaky clock test')).toBeTruthy();
+		expect(within(section).getByText('About $2.80: two runs per pair')).toBeTruthy();
+		await userEvent.click(within(section).getByRole('radio', { name: '10 pairs' }));
+		await userEvent.click(within(section).getByRole('button', { name: 'Replay 4 pairs' }));
+		expect(api.startSkillEval).toHaveBeenCalledWith('tdd', 10);
 	});
 });
 

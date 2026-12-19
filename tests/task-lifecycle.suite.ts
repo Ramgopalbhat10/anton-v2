@@ -331,6 +331,16 @@ test('a task runs, checkpoints, stops, stays viewable, and opens a pull request'
 	const url = await openPullRequest(session.id, { title: 'Fix the readme', body: 'Fixes the title.\n' }).finally(async () => setGeneralSettings({ ...(await generalSettings()), skillsFooter: false }));
 	assert.equal(pullBodies.at(-1), 'Fixes the title.\n\n---\nSkills used: tdd', 'Anton, not the agent, lists the skills the task used');
 	assert.equal(url, 'https://example.test/pull/1');
+
+	// A replay that tests a skill (skill-evals.ts) leaves its change in the sandbox and never opens a pull request.
+	const replay = await sessions.createSession({ projectId: project.id, title: 'Replay of tdd · 1A' });
+	const { saveEval } = await import('../src/db/skill-evals.ts');
+	await saveEval({ id: 'eval-1', skill: 'tdd', status: 'running', createdAt: new Date().toISOString(), finishedAt: null, draftFix: null, draftAt: null }, [], [
+		{ id: 'run-1', evalId: 'eval-1', position: 0, caseId: 'case-1', caseKind: 'golden', grader: 'model', withSession: replay.id, withoutSession: 'other', aIsWith: true, status: 'running', verdict: null, reason: null, withPatch: null, withoutPatch: null, withCost: null, withoutCost: null, withActivated: null, judgeCost: null, error: null, startedAt: null, decidedAt: null },
+	]);
+	const opened = pullBodies.length;
+	await assert.rejects(() => openPullRequest(replay.id, { title: 'Replay', body: '' }), /replays an earlier one to test a skill/);
+	assert.equal(pullBodies.length, opened);
 	assert.deepEqual(pullRequests, [session.branch]);
 	assert.equal(git(remote, 'show', `${session.branch}:README.md`), '# demo, fixed');
 	assert.equal((await sessions.getSession(session.id)).prUrl, url);

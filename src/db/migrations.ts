@@ -319,6 +319,17 @@ export const migrations: string[][] = [
 		`ALTER TABLE skill_versions ADD COLUMN listing_tokens INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE skill_versions ADD COLUMN body_tokens INTEGER NOT NULL DEFAULT 0`,
 	],
+	// 71: replays that prove a skill helps: the same prompt run with and without it, judged blind. Golden cases are written by hand.
+	[
+		`CREATE TABLE IF NOT EXISTS skill_eval_cases (id TEXT PRIMARY KEY, skill TEXT NOT NULL, kind TEXT NOT NULL, project_id TEXT NOT NULL, prompt TEXT NOT NULL, expectation TEXT, base_sha TEXT, source_session_id TEXT, source_pr_url TEXT, created_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS skill_eval_cases_skill ON skill_eval_cases (skill, kind)`,
+		`CREATE TABLE IF NOT EXISTS skill_evals (id TEXT PRIMARY KEY, skill TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT, draft_fix TEXT, draft_at TEXT)`,
+		`CREATE INDEX IF NOT EXISTS skill_evals_skill ON skill_evals (skill, created_at)`,
+		`CREATE TABLE IF NOT EXISTS skill_eval_runs (id TEXT PRIMARY KEY, eval_id TEXT NOT NULL, position INTEGER NOT NULL, case_id TEXT NOT NULL, case_kind TEXT NOT NULL, grader TEXT NOT NULL, with_session TEXT NOT NULL, without_session TEXT NOT NULL, a_is_with INTEGER NOT NULL, status TEXT NOT NULL, verdict TEXT, reason TEXT, with_patch TEXT, without_patch TEXT, with_cost REAL, without_cost REAL, with_activated INTEGER, judge_cost REAL, error TEXT, started_at TEXT, decided_at TEXT)`,
+		`CREATE INDEX IF NOT EXISTS skill_eval_runs_eval ON skill_eval_runs (eval_id, position)`,
+		`CREATE INDEX IF NOT EXISTS skill_eval_runs_with ON skill_eval_runs (with_session)`,
+		`CREATE INDEX IF NOT EXISTS skill_eval_runs_without ON skill_eval_runs (without_session)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {
