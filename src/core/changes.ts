@@ -12,6 +12,8 @@ export type Change =
 	| { kind: 'subscriptions' }
 	/** A pull request's skill credits were written (Settings › Skills › Usage). */
 	| { kind: 'skill-insights' }
+	/** A skill's with-and-without replays moved on. */
+	| { kind: 'skill-evals'; skill: string }
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
 	| { kind: 'models' }

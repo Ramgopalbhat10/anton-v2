@@ -1,3 +1,4 @@
+import { isEvalArm } from '../../db/skill-evals.ts';
 import { attributeSkillsSoon } from '../insights/skill-attribution.ts';
 import { skillsUsedLine } from '../insights/skill-usage.ts';
 import { generalSettings } from '../models/general.ts';
@@ -30,6 +31,7 @@ export async function preparePullRequest(id: string, input: { title: string }): 
 	if (session && !session.projectId) throw new InvalidInputError('A chat has no repository to open a pull request on.');
 	if (!session) throw new NotFoundError('Session not found');
 	if (session.review) throw new InvalidInputError("This task reviews someone else's pull request; Anton does not push to it. Describe fixes in the review instead.");
+	if (await isEvalArm(id)) throw new InvalidInputError('This task replays an earlier one to test a skill; it never opens a pull request. Leave the change in the working tree.');
 	const machine = await machineFor(id);
 	const conflicted = await conflictedFiles(machine);
 	if (conflicted.length) throw new InvalidInputError(`Resolve the merge conflicts first, then git add the files: ${conflicted.join(', ')}`);
@@ -44,6 +46,7 @@ export async function openPullRequest(id: string, input: { title: string; body: 
 	const project = session && (await getProject(session.projectId));
 	if (!session || !project) throw new NotFoundError('Session not found');
 	if (session.review) throw new InvalidInputError("This task reviews someone else's pull request; Anton does not push to it. Describe fixes in the review instead.");
+	if (await isEvalArm(id)) throw new InvalidInputError('This task replays an earlier one to test a skill; it never opens a pull request. Leave the change in the working tree.');
 	const { git } = getProviders();
 	const repo = project.repoFullName;
 	const machine = await machineFor(id);

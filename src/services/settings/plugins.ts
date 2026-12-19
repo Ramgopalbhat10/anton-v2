@@ -18,6 +18,7 @@ import {
 import { deletePlugin, getPlugin, type InstalledPlugin, listPlugins, savePlugin, setPluginEnabled } from '../../db/plugins.ts';
 import { getProject } from '../../db/projects.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
+import { withheldSkillsFor } from '../../db/skill-evals.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import type { FileHit } from '../../core/ports.ts';
 import type { SessionRecord } from '../../core/types.ts';
@@ -586,7 +587,14 @@ export async function primeSkills(id: string, preloaded?: SessionRecord | null):
 				logProblem('warn', "Could not read the repository's skills", error, id);
 				return NO_CONTEXT;
 			});
-	primed.set(id, { repo, plugins: await mountedPluginSkills() });
+	// A with-and-without replay's arm without a skill is never offered it, by the repository or a plugin (`skill-evals.ts`); fixed before its first reply.
+	const [plugins, withheld] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id)]);
+	primed.set(id, withheld.length ? { repo: without(repo, new Set(withheld)), plugins: plugins.filter((skill) => !withheld.includes(skill.name)) } : { repo, plugins });
+}
+
+function without(repo: RepoContext, names: Set<string>): RepoContext {
+	const keep = (list: MountedSkill[]) => list.filter((skill) => !names.has(skill.name));
+	return { ...repo, agents: keep(repo.agents), claude: keep(repo.claude) };
 }
 
 /** The repo's own come first and win a name. `.agents/skills` is read by Flue itself once there is a sandbox, so only `.claude/skills` is mounted then. */
@@ -614,8 +622,11 @@ export function skillFolder(id: string, name: string): string | null {
 	return installed && Object.keys(installed.files).length > 0 ? `../skills/${name}` : null;
 }
 
-/** A skill as a task is offered it, with a version that changes whenever its instructions or files do. */
-/** `listingTokens`: its line in the prompt's skill list, sent on every model call; `bodyTokens`: its instructions, added once activated. Both estimated at four characters a token. */
+/**
+ * A skill as a task is offered it, with a version that changes whenever its instructions or files do. `listingTokens`:
+ * its line in the prompt's skill list, sent on every model call; `bodyTokens`: its instructions, added once activated.
+ * Both estimated at four characters a token.
+ */
 export type OfferedSkill = { name: string; version: string; source: 'repo' | 'installed'; origin: string; listingTokens: number; bodyTokens: number };
 
 const tokensOf = (text: string) => Math.ceil(text.length / 4);
@@ -651,6 +662,13 @@ export function offeredSkills(id: string): OfferedSkill[] {
 /** For a task without a sandbox; one with a sandbox reads them from its files. */
 export function repoInstructionsFor(id: string): string {
 	return primed.get(id)?.repo.instructions ?? '';
+}
+
+/** A skill's name, description and instructions as this task is offered it; null when it is not. */
+export async function sessionSkill(id: string, name: string): Promise<{ name: string; description: string; instructions: string } | null> {
+	if (!primed.has(id)) await primeSkills(id);
+	const skill = skillsFor(id, false).find((item) => item.name === name);
+	return skill ? { name: skill.name, description: skill.description, instructions: skill.instructions } : null;
 }
 
 export async function sessionSkills(id: string): Promise<Array<{ name: string; description: string }>> {
