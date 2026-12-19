@@ -1,3 +1,4 @@
+import { attributeSkillsSoon } from '../insights/skill-attribution.ts';
 import { announce } from '../../core/changes.ts';
 import type { CheckResult, PullRequestActivity } from '../../core/ports.ts';
 import type { PullRequestStatus, SessionRecord } from '../../core/types.ts';
@@ -24,7 +25,10 @@ export async function savePullRequestStatus(session: SessionRecord, status: Pull
 	await updateSession(session.id, { pullRequestJson: JSON.stringify({ url: session.prUrl, ...status }) });
 	// A pull request read for the first time is not news: only a change seen here is.
 	if (session.pullRequest) notifyPullRequest(session, session.pullRequest, status);
-	if (status.state !== session.pullRequest?.state) await setPullRequestState(session.prUrl, status.state);
+	if (status.state !== session.pullRequest?.state) {
+		await setPullRequestState(session.prUrl, status.state);
+		attributeSkillsSoon(session.prUrl);
+	}
 	// A task is done when its pull request merges or closes, once: a message later reopens it for good, even with the pull request still merged.
 	const finishedNow = (status.state === 'merged' || status.state === 'closed') && status.state !== session.pullRequest?.state;
 	if (finishedNow && !session.resolvedAt) await updateSession(session.id, { resolvedAt: new Date().toISOString() });

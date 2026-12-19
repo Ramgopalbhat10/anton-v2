@@ -768,6 +768,10 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === `${task}/context`) return json(res, { model: session.model, window: 200_000, used: 64_000, autocompactAt: 180_000, parts: [{ key: 'messages', tokens: 50_000 }, { key: 'tools', tokens: 14_000 }], at: null });
 		if (path === `${task}/browser`) return json(res, { available: false, browser: null });
 		if (path === `${task}/skills`) return json(res, { skills: [] });
+		if (path === `${task}/skill-usage`) {
+			const usage = (skill: string, fields: Record<string, unknown>) => ({ skill, named: false, activated: true, trigger: 'agent_chose', activations: 1, resourceReads: 0, scriptRuns: 0, failedScripts: 0, files: 0, linesAdded: 0, problems: 0, mergedShare: null, ...fields });
+			return json(res, { skills: [usage('tdd', { named: true, trigger: 'user_named', files: 3, linesAdded: 120, resourceReads: 2 }), usage('frontend-design', { files: 1, linesAdded: 40 })] });
+		}
 		if (path === '/api/budget') return json(res, { limits: { dailyUsd: 20, taskUsd: null }, today: 1.2, task: 0.4, blocked: null });
 		if (path === '/api/usage') return json(res, { since: session.createdAt, today: 1.2, month: 20, byRepo: [], byModel: [], daily: [], plans: [] });
 		if (path === '/api/models') return json(res, { models, default: session.model, pinned: [], enabled: enabledPickerList() });
@@ -1025,6 +1029,40 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				byReviewer: [row('openrouter/anthropic/claude-sonnet-5.5', 29, 47, 30, 6, 11.3, 18), row('openrouter/openai/gpt-5.5-codex', 12, 16, 8, 3, 3.32, 23)],
 				shadow: { verdicts: 18, wouldApprove: 11, mergedAsIs: 8, changedAfter: 3, heldBack: 2 },
 				...insightSeries(),
+			});
+		}
+		if (path === '/api/insights/skills') {
+			const row = (skill: string, source: string, credit: number, mergedShaped: number, tasksUsing: number, tasksOffered: number, named: number, fields: Record<string, unknown> = {}) => ({
+				skill, source, versions: 1, tasksOffered, tasksUsing, tasksPutToWork: Math.max(0, tasksUsing - 1), activations: tasksUsing + 2, named, subagent: 1,
+				requests: { hits: named, of: named }, repos: 2, weeksActive: 3, weeks: 4, coUsed: [], credit, mergedShaped, closedShaped: 0, linesMerged: Math.round(credit * 180),
+				byFile: false, mergeRate: { hits: mergedShaped, of: tasksUsing }, lift: { used: { hits: mergedShaped, of: tasksUsing }, unused: { hits: 3, of: 9 }, value: null },
+				severeFindings: 0, scriptRuns: 0, failedScripts: 0, problems: 0, ...fields,
+			});
+			return json(res, {
+				days: 30,
+				totals: { tasks: 46, tasksWithSkills: 29, mergedPrs: 21, mergedWithSkills: 14, credit: 7.3 },
+				skills: [
+					row('tdd', 'repo', 3.4, 9, 14, 30, 6, { lift: { used: { hits: 11, of: 14 }, unused: { hits: 6, of: 12 }, value: 0.29 }, severeFindings: 1, coUsed: ['frontend-design'] }),
+					row('frontend-design', 'installed', 2.1, 6, 11, 30, 2, { problems: 2 }),
+					row('db-migrations', 'repo', 1.2, 3, 4, 12, 0),
+					row('pdf', 'installed', 0.6, 1, 3, 30, 3, { scriptRuns: 4, failedScripts: 1 }),
+					row('changelog', 'installed', 0, 0, 2, 30, 0),
+				],
+				dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 30 }, { skill: 'brand-voice', source: 'repo', tasksOffered: 18 }],
+			});
+		}
+		if (path.startsWith('/api/insights/skills/')) {
+			const skill = decodeURIComponent(path.slice('/api/insights/skills/'.length));
+			return json(res, {
+				skill, days: 30, row: null,
+				funnel: { offered: 30, requested: 6, invoked: 14, used: 12, shaped: 9 },
+				weekly: [],
+				versions: [{ version: 'a1b2c3d4e5f60718', firstSeen: ago(60 * 24 * 6), tasks: 6, activations: 8, credit: 2.2, mergedShaped: 5 }, { version: '0f1e2d3c4b5a6978', firstSeen: ago(60 * 24 * 25), tasks: 8, activations: 9, credit: 1.2, mergedShaped: 4 }],
+				pulls: [
+					{ url: 'https://github.com/acme/billing-api/pull/412', title: 'Retry failed invoice webhooks with backoff', repo: 'acme/billing-api', outcome: 'merged', share: 0.82, lines: 164, byFile: false, decidedAt: ago(60 * 24 * 2) },
+					{ url: 'https://github.com/acme/web/pull/88', title: 'Cover the plan picker with tests', repo: 'acme/web', outcome: 'merged', share: 0.47, lines: 61, byFile: false, decidedAt: ago(60 * 24 * 5) },
+				],
+				problems: [{ text: 'The test runner needs a database that the sandbox does not have', at: ago(60 * 24 * 3), sessionId: 'perf-task' }],
 			});
 		}
 		if (path === '/api/reviews') return json(res, reviewQueue);

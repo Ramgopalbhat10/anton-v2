@@ -1,3 +1,4 @@
+import { attributeSkillsSoon } from '../insights/skill-attribution.ts';
 import { getProject } from '../../db/projects.ts';
 import { getPullRequestRecord, listPullRequestRecords, type PullRequestRecord, recordPullRequest, setPullRequestState } from '../../db/pull-requests.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
@@ -49,6 +50,7 @@ export async function openPullRequest(id: string, input: { title: string; body: 
 	let [isMerged, conflicted, remoteHead] = await Promise.all([merged, conflictedFiles(machine), git.branchHead(repo, session.branch), settleFetchedBase(id, machine)]);
 	if (isMerged) {
 		await setPullRequestState(session.prUrl!, 'merged');
+		attributeSkillsSoon(session.prUrl!);
 		await branchAfterMerge(id, machine);
 		// The branch and its base moved: what was read above was of the merged pull request's branch.
 		clearCachedChangesView();
@@ -136,7 +138,10 @@ export async function pullRequestMetadata(id: string, number: number) {
 export async function pullRequestDetail(id: string, number: number): Promise<PullRequestDetail> {
 	const { record, url } = await detailRecord(id, number);
 	const detail = await getProviders().git.pullRequestDetail(url);
-	if (record && (detail.state !== record.state || detail.mergedAt !== record.mergedAt)) await setPullRequestState(url, detail.state, detail.mergedAt);
+	if (record && (detail.state !== record.state || detail.mergedAt !== record.mergedAt)) {
+		await setPullRequestState(url, detail.state, detail.mergedAt);
+		attributeSkillsSoon(url);
+	}
 	return detail;
 }
 
@@ -178,6 +183,7 @@ export async function mergePullRequest(id: string, number: number, input: { meth
 	});
 	const detail = await git.pullRequestDetail(record.url).catch(() => null);
 	await setPullRequestState(record.url, 'merged', detail?.mergedAt ?? new Date().toISOString());
+	attributeSkillsSoon(record.url);
 	if (record.url === session.prUrl) {
 		if (!session.pushedSha && detail) await updateSession(id, { pushedSha: detail.headSha });
 		await savePullRequestStatus(session, { state: 'merged', checks: null, runs: [] });

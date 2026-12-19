@@ -57,3 +57,16 @@ export async function getPullRequestRecord(sessionId: string, number: number): P
 	const result = await db.execute({ sql: 'SELECT * FROM pull_requests WHERE session_id = ? AND number = ? ORDER BY opened_at DESC LIMIT 1', args: [sessionId, number] });
 	return result.rows[0] ? toRecord(result.rows[0] as Row) : null;
 }
+
+export async function getPullRequestByUrl(url: string): Promise<PullRequestRecord | null> {
+	const db = await appDb();
+	const result = await db.execute({ sql: 'SELECT * FROM pull_requests WHERE url = ? LIMIT 1', args: [url] });
+	return result.rows[0] ? toRecord(result.rows[0] as Row) : null;
+}
+
+/** Every pull request that merged or closed, with the task it came from. */
+export async function decidedPullRequests(): Promise<PullRequestRecord[]> {
+	const db = await appDb();
+	const result = await db.execute("SELECT * FROM pull_requests WHERE state IN ('merged', 'closed')");
+	return result.rows.map((row) => toRecord(row as Row));
+}

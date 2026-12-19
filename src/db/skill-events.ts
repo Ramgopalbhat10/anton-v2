@@ -128,3 +128,104 @@ export async function hasSkillEvents(sessionId: string): Promise<boolean> {
 	const result = await db.execute({ sql: 'SELECT 1 FROM skill_events WHERE session_id = ? LIMIT 1', args: [sessionId] });
 	return result.rows.length > 0;
 }
+
+/** One skill's credit in a pull request; `skill` '' holds the added lines no skill wrote. `byFile`: some lines were credited by file, without line hashes. */
+export type SkillPrLink = {
+	prUrl: string;
+	skill: string;
+	version: string | null;
+	sessionId: string;
+	repo: string;
+	outcome: 'merged' | 'closed';
+	lines: number;
+	share: number;
+	files: number;
+	byFile: boolean;
+	spend: number;
+	decidedAt: string;
+};
+
+function toLink(row: Row): SkillPrLink {
+	return {
+		prUrl: String(row.pr_url),
+		skill: String(row.skill),
+		version: text(row.version),
+		sessionId: String(row.session_id),
+		repo: String(row.repo),
+		outcome: String(row.outcome) === 'merged' ? 'merged' : 'closed',
+		lines: Number(row.lines ?? 0),
+		share: Number(row.share ?? 0),
+		files: Number(row.files ?? 0),
+		byFile: Number(row.by_file ?? 0) === 1,
+		spend: Number(row.spend_usd ?? 0),
+		decidedAt: String(row.decided_at),
+	};
+}
+
+/** A pull request's links are replaced whole, so attributing it again (a reopened one merging later) leaves no stale rows. */
+export async function replaceSkillPrLinks(prUrl: string, links: SkillPrLink[]): Promise<void> {
+	const db = await appDb();
+	await db.batch(
+		[
+			{ sql: 'DELETE FROM skill_pr_links WHERE pr_url = ?', args: [prUrl] },
+			...links.map((link) => ({
+				sql: `INSERT INTO skill_pr_links (pr_url, skill, version, session_id, repo, outcome, lines, share, files, by_file, spend_usd, decided_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				args: [link.prUrl, link.skill, link.version, link.sessionId, link.repo, link.outcome, link.lines, link.share, link.files, link.byFile ? 1 : 0, link.spend, link.decidedAt],
+			})),
+		],
+		'write',
+	);
+}
+
+export async function listSkillPrLinks(since: string): Promise<SkillPrLink[]> {
+	const db = await appDb();
+	const result = await db.execute({ sql: 'SELECT * FROM skill_pr_links WHERE decided_at >= ? ORDER BY decided_at DESC', args: [since] });
+	return result.rows.map((row) => toLink(row as Row));
+}
+
+export async function skillPrLinksFor(prUrl: string): Promise<SkillPrLink[]> {
+	const db = await appDb();
+	const result = await db.execute({ sql: 'SELECT * FROM skill_pr_links WHERE pr_url = ? ORDER BY lines DESC', args: [prUrl] });
+	return result.rows.map((row) => toLink(row as Row));
+}
+
+/** Every event since a time, for the insights; file contents are never stored, so this stays small. */
+export async function skillEventsSince(since: string): Promise<SkillEvent[]> {
+	const db = await appDb();
+	const result = await db.execute({ sql: "SELECT * FROM skill_events WHERE at >= ? AND kind != 'window_closed' ORDER BY at, rowid", args: [since] });
+	return result.rows.map((row) => toEvent(row as Row));
+}
+
+export async function listSkillVersions(): Promise<Array<SkillVersion & { firstSeen: string }>> {
+	const db = await appDb();
+	const result = await db.execute('SELECT * FROM skill_versions ORDER BY first_seen');
+	return result.rows.map((row) => {
+		const r = row as Row;
+		return { hash: String(r.hash), name: String(r.name), source: String(r.source) === 'repo' ? 'repo' : 'installed', origin: String(r.origin), firstSeen: String(r.first_seen) };
+	});
+}
+
+/** High and critical review findings by pull request. */
+export async function severeFindingsByPr(): Promise<Map<string, number>> {
+	const db = await appDb();
+	const result = await db.execute("SELECT pr_url, COUNT(*) AS n FROM review_findings WHERE pr_url IS NOT NULL AND severity IN ('critical', 'high') GROUP BY pr_url");
+	return new Map(result.rows.map((row) => [String((row as Row).pr_url), Number((row as Row).n)]));
+}
+
+/** The repository of each task that recorded a skill event since then; a chat has none. */
+export async function sessionReposSince(since: string): Promise<Map<string, string>> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT s.id AS id, p.repo_full_name AS repo FROM sessions s JOIN projects p ON p.id = s.project_id
+			WHERE s.id IN (SELECT DISTINCT session_id FROM skill_events WHERE at >= ?)`,
+		args: [since],
+	});
+	return new Map(result.rows.map((row) => [String((row as Row).id), String((row as Row).repo)]));
+}
+
+export async function skillPrLinksForSession(sessionId: string): Promise<SkillPrLink[]> {
+	const db = await appDb();
+	const result = await db.execute({ sql: 'SELECT * FROM skill_pr_links WHERE session_id = ? ORDER BY decided_at DESC', args: [sessionId] });
+	return result.rows.map((row) => toLink(row as Row));
+}
