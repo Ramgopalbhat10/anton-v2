@@ -184,3 +184,17 @@ test('repeated thinking_delta and text_delta bursts do not emit redundant announ
 	await wait(300);
 	stop();
 });
+
+test('streaming call_tool deltas report the inner tool name as soon as it is written', () => {
+	recordAgentNow({ type: 'toolcall_delta', instanceId: 'task-inner', toolCallId: 'ct1', toolName: 'call_tool', argumentTextDelta: '{"name":"show","arguments":{"title":"A"' });
+	assert.equal(agentNow('task-inner')?.what, 'writing');
+	assert.equal(agentNow('task-inner')?.tool, 'show');
+	recordAgentNow({ type: 'toolcall_delta', instanceId: 'task-inner', toolCallId: 'ct2', toolName: 'call_tool', argumentTextDelta: '{"name":"save_page","arguments":{"title":"App"' });
+	assert.equal(agentNow('task-inner')?.tool, 'save_page');
+	// Nested "name" inside arguments-first payload must not be mistaken for the inner tool name.
+	recordAgentNow({ type: 'toolcall_delta', instanceId: 'task-inner', toolCallId: 'ct3', toolName: 'call_tool', argumentTextDelta: '{"arguments":{"children":[{"type":"text_input","name":"email"}' });
+	assert.equal(agentNow('task-inner')?.tool, 'call_tool');
+	recordAgentNow({ type: 'toolcall_delta', instanceId: 'task-inner', toolCallId: 'ct3', toolName: 'call_tool', argumentTextDelta: ']},"name":"show"}' });
+	assert.equal(agentNow('task-inner')?.tool, 'show');
+	recordAgentNow({ type: 'submission_settled', instanceId: 'task-inner' });
+});

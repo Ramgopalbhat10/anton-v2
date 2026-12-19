@@ -193,6 +193,117 @@ function bugsTurn(): Pick<Conversation, 'messages' | 'settlements'> {
 	};
 }
 
+/** With `?show-rich`, an interactive `show` card exercising tabs, details, conditional `when`, interactive horizontal-bar chart, and string/numeric formulas. */
+function showRichTurn(): Pick<Conversation, 'messages' | 'settlements'> {
+	return {
+		messages: [
+			{ id: 'show-rich-u', role: 'user', purpose: 'user', display: 'visible', submissionId: 'show-rich', parts: [text('Compare model latencies and estimate cost.')] },
+			{
+				id: 'show-rich-a',
+				role: 'assistant',
+				purpose: 'assistant',
+				display: 'visible',
+				submissionId: 'show-rich',
+				parts: [
+					{
+						type: 'dynamic-tool',
+						toolName: 'show',
+						toolCallId: 'fixture-show-rich',
+						state: 'output-available',
+						input: {
+							title: 'Model comparison',
+							children: [
+								{
+									type: 'row',
+									columns: 2,
+									children: [
+										{ type: 'number', name: 'seats', label: 'Team seats', value: 5, min: 1, max: 30, slider: true },
+										{ type: 'toggle', name: 'annual', label: 'Annual billing (20% off)', value: false },
+									],
+								},
+								{
+									type: 'row',
+									columns: 2,
+									children: [
+										{ type: 'value', label: 'Monthly estimate', formula: 'round(seats * (annual ? 16 : 20), 2)', format: 'currency', tone: 'accent' },
+										{ type: 'value', label: 'Recommended tier', formula: 'seats >= 15 ? "Enterprise" : "Team"' },
+									],
+								},
+								{
+									type: 'badge',
+									label: 'Volume discount unlocked',
+									tone: 'success',
+									when: 'seats >= 15 || annual',
+								},
+								{
+									type: 'tabs',
+									name: 'view',
+									label: 'Comparison view',
+									tabs: [
+										{
+											label: 'Latency',
+											value: 'latency',
+											children: [
+												{
+													type: 'chart',
+													kind: 'horizontal-bar',
+													name: 'picked_model',
+													title: 'Median response time',
+													x: 'model',
+													series: [{ key: 'ms', label: 'Latency' }],
+													data: [
+														{ model: 'Claude Sonnet', ms: 840 },
+														{ model: 'GPT-5', ms: 1120 },
+														{ model: 'Gemini Flash', ms: 420 },
+													],
+													format: 'duration',
+												},
+												{
+													type: 'text',
+													text: 'Selected model details shown below.',
+													muted: true,
+													when: 'picked_model != ""',
+												},
+												{
+													type: 'value',
+													label: 'Picked model',
+													formula: 'picked_model != "" ? picked_model : "None selected"',
+												},
+											],
+										},
+										{
+											label: 'Breakdown',
+											value: 'breakdown',
+											children: [
+												{
+													type: 'table',
+													columns: [{ key: 'model', label: 'Model' }, { key: 'ms', label: 'Median', format: 'duration' }],
+													rows: [
+														{ model: 'Gemini Flash', ms: 420 },
+														{ model: 'Claude Sonnet', ms: 840 },
+														{ model: 'GPT-5', ms: 1120 },
+													],
+												},
+											],
+										},
+									],
+								},
+								{
+									type: 'details',
+									summary: 'Methodology notes',
+									children: [{ type: 'text', text: 'Measured over 100 cached prompt turns at 8K context.', muted: true }],
+								},
+							],
+						},
+						output: 'Shown',
+					},
+				],
+			},
+		],
+		settlements: [{ submissionId: 'show-rich', outcome: 'completed' }],
+	};
+}
+
 /** With `?show-diff`, one finished `show` card whose diff exercises the thread's diff renderer. */
 function showDiffTurn(): Pick<Conversation, 'messages' | 'settlements'> {
 	const patch = [
@@ -296,7 +407,7 @@ export function createFlueClient({ url }: { url: string }) {
 	const coordinator = url.includes('/coordinator/');
 	const channel = url.includes('/coordinator/ch-');
 	const todos = coordinator && params.has('joined-todos') ? joinedTodos(params.get('joined-todos') === 'inferred') : { messages: [], settlements: [] };
-	const fixtureTurn = params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : params.has('video') ? videoTurn() : { messages: [], settlements: [] };
+	const fixtureTurn = params.has('show-rich') ? showRichTurn() : params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : params.has('video') ? videoTurn() : { messages: [], settlements: [] };
 	if (params.has('bugs')) void fetch('/__fixture/bugs', { method: 'POST' });
 	let conversation: Conversation = {
 		conversationId: url,

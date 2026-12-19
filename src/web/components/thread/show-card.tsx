@@ -5,28 +5,36 @@ import {
   ArrowUp,
   Check,
   ChartColumn,
+  ChevronRight,
   FileText,
   Send,
   Table2,
+  X,
 } from "@/lib/icons";
 import {
   createContext,
   Fragment,
   memo,
   type ReactNode,
+  useCallback,
   useContext,
+  useId,
   useMemo,
   useState,
 } from "react";
 import {
+  activeTabIndex,
   buttonMessage,
-  evaluate,
+  evaluateAny,
   formatValue,
   formMessage,
+  isNodeVisible,
   libraryPath,
   numberOf,
   optionValue,
   parseFormula,
+  sanitizeShowSpec,
+  tabValue,
   type UiCell,
   type UiNode,
   type UiSpec,
@@ -35,8 +43,10 @@ import {
 } from "../../../core/ui-spec";
 import { CodeBlock } from "@/components/content/code-block";
 import { Markdown, FileLinks } from "@/components/content/markdown";
+import { Disclosure } from "@/components/kit/disclosure";
+import { Tab, Tabs } from "@/components/kit/instrument";
 import { type ReplyPlace, ReplyActions } from "@/components/thread/reply-cards";
-import { Badge, Btn, Icon, Switch } from "@/components/kit/signal";
+import { Badge, Btn, Icon, Spinner, Switch } from "@/components/kit/signal";
 import { UiChart } from "@/components/thread/ui-chart";
 import { DeletedArtifact } from "@/components/content/output-viewer";
 import { outputUrl } from "@/lib/api/outputs";
@@ -46,6 +56,7 @@ import {
   AURA_DIFF_THEMES,
   DiffWorkerProvider,
 } from "@/lib/pierre-diffs";
+import { loadShowState, saveShowState, type SavedShowState } from "@/lib/show-state";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -57,8 +68,14 @@ type ShowState = {
   sessionId: string;
   values: Values;
   set: (name: string, value: unknown) => void;
-  /** Buttons and forms can send: the card is in the latest reply, nothing has followed it, and the agent is not working. */
+  tabs: Record<string, number>;
+  tabOf: (key: string, fallback: number) => number;
+  setTab: (key: string, index: number) => void;
+  detailOpen: (key: string, fallback: boolean) => boolean;
+  setDetailOpen: (key: string, open: boolean) => void;
+  /** Buttons and forms can send: the card is settled, in the latest reply, nothing has followed it, and the agent is not working. */
   canSend: boolean;
+  streaming: boolean;
   answer: string | null;
   send: (text: string) => void;
   sent: boolean;
@@ -74,18 +91,23 @@ const TONE_TEXT: Record<UiTone, string> = {
   danger: "text-(--bad)",
 };
 
-const FIELD =
-  "sg-field h-7 w-full min-w-0 px-2 text-body";
+const FIELD = "sg-field h-7 w-full min-w-0 px-2 text-body";
 
 function startingValues(spec: UiSpec): Values {
   const values: Values = {};
   walk(spec.children, (node) => {
     switch (node.type) {
       case "choice":
-        values[node.name] = node.multiple ? [] : undefined;
+        values[node.name] = node.multiple
+          ? Array.isArray(node.value)
+            ? node.value
+            : []
+          : typeof node.value === "string"
+            ? node.value
+            : undefined;
         break;
       case "select":
-        values[node.name] = optionValue(node.options[0]);
+        values[node.name] = node.value ?? optionValue(node.options[0]);
         break;
       case "number":
         values[node.name] = node.value ?? node.min ?? 0;
@@ -94,7 +116,13 @@ function startingValues(spec: UiSpec): Values {
         values[node.name] = node.value ?? false;
         break;
       case "text_input":
-        values[node.name] = "";
+        values[node.name] = node.value ?? "";
+        break;
+      case "tabs":
+        if (node.name && node.tabs[0]) values[node.name] = tabValue(node.tabs[0]);
+        break;
+      case "chart":
+        if (node.name) values[node.name] = node.selected ?? "";
         break;
     }
   });
@@ -243,7 +271,16 @@ function Table({ node }: { node: Extract<UiNode, { type: "table" }> }) {
 }
 
 function Chart({ node }: { node: Extract<UiNode, { type: "chart" }> }) {
+  const state = useContext(ShowState);
   const [asTable, setAsTable] = useState(false);
+  const selected =
+    node.name && state && typeof state.values[node.name] === "string" && state.values[node.name]
+      ? String(state.values[node.name])
+      : null;
+  const onSelect =
+    node.name && state
+      ? (picked: string | null) => state.set(node.name!, picked ?? "")
+      : undefined;
   const table: Extract<UiNode, { type: "table" }> = {
     type: "table",
     columns: [
@@ -266,6 +303,17 @@ function Chart({ node }: { node: Extract<UiNode, { type: "chart" }> }) {
         ) : (
           <span className="flex-1" />
         )}
+        {selected && onSelect ? (
+          <button
+            type="button"
+            onClick={() => onSelect(null)}
+            aria-label={`Clear ${selected} selection`}
+            className="inline-flex h-5 items-center gap-1 rounded-inner bg-(--accent-soft) px-1.5 text-micro font-medium text-(--accent-text) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+          >
+            <span className="max-w-[120px] truncate">{selected}</span>
+            <Icon icon={X} size={10} />
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => setAsTable((current) => !current)}
@@ -276,7 +324,11 @@ function Chart({ node }: { node: Extract<UiNode, { type: "chart" }> }) {
           <Icon icon={asTable ? ChartColumn : Table2} size={13} />
         </button>
       </div>
-      {asTable ? <Table node={table} /> : <UiChart node={node} />}
+      {asTable ? (
+        <Table node={table} />
+      ) : (
+        <UiChart node={node} selected={selected} onSelect={onSelect} />
+      )}
     </div>
   );
 }
@@ -291,7 +343,112 @@ const WIDE = new Set<UiNode["type"]>([
   "diff",
   "code",
   "col",
+  "tabs",
+  "details",
 ]);
+
+const ROW_GAP = {
+  sm: "gap-x-3 gap-y-2",
+  md: "gap-x-6 gap-y-3",
+  lg: "gap-x-8 gap-y-4",
+} as const;
+
+const ROW_ALIGN = {
+  start: "items-start",
+  center: "items-center",
+  end: "items-end",
+  stretch: "items-stretch",
+} as const;
+
+const ROW_GRID = {
+  2: "grid-cols-1 @min-[360px]/row:grid-cols-2",
+  3: "grid-cols-1 @min-[360px]/row:grid-cols-2 @min-[520px]/row:grid-cols-3",
+  4: "grid-cols-1 @min-[360px]/row:grid-cols-2 @min-[560px]/row:grid-cols-4",
+} as const;
+
+function TabsNode({
+  node,
+  path,
+}: {
+  node: Extract<UiNode, { type: "tabs" }>;
+  path: string;
+}) {
+  const state = useContext(ShowState);
+  const baseId = useId();
+  const active = activeTabIndex(node, state?.values ?? {}, state?.tabs, path);
+  if (active < 0) return null;
+  const current = node.tabs[active];
+  if (!current) return null;
+  const select = (index: number) => {
+    const tab = node.tabs[index];
+    if (!tab || !state) return;
+    if (node.name) state.set(node.name, tabValue(tab));
+    else state.setTab(path, index);
+  };
+  return (
+    <div className="flex min-w-0 flex-col">
+      <Tabs label={node.label ?? node.name ?? "Tabs"}>
+        {node.tabs.map((tab, index) => (
+          <Tab
+            key={`${tab.label}-${index}`}
+            id={`${baseId}-tab-${index}`}
+            controls={`${baseId}-panel-${index}`}
+            on={index === active}
+            onSelect={() => select(index)}
+          >
+            {tab.label}
+          </Tab>
+        ))}
+      </Tabs>
+      <div
+        role="tabpanel"
+        id={`${baseId}-panel-${active}`}
+        aria-labelledby={`${baseId}-tab-${active}`}
+        className="flex min-w-0 flex-col gap-3 pt-3"
+      >
+        <Nodes nodes={current.children} path={`${path}.${active}`} />
+      </div>
+    </div>
+  );
+}
+
+function DetailsNode({
+  node,
+  path,
+}: {
+  node: Extract<UiNode, { type: "details" }>;
+  path: string;
+}) {
+  const state = useContext(ShowState);
+  const panelId = useId();
+  const open = state
+    ? state.detailOpen(path, Boolean(node.open))
+    : Boolean(node.open);
+  return (
+    <div className="min-w-0 rounded-control border border-(--line)">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => state?.setDetailOpen(path, !open)}
+        className="flex min-h-8 w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-body font-medium text-(--text-2) outline-none hover:bg-(--bg-hover) hover:text-(--text) focus-visible:shadow-(--focus-inset)"
+      >
+        <Icon
+          icon={ChevronRight}
+          size={13}
+          className="shrink-0 text-(--text-3) transition-transform duration-(--t) ease-(--ease)"
+          style={{ transform: open ? "rotate(90deg)" : "rotate(0)" }}
+        />
+        <span className="min-w-0 flex-1 truncate">{node.summary}</span>
+      </button>
+      <Disclosure open={open} id={panelId}>
+        <div className="flex min-w-0 flex-col gap-3 border-t border-(--line) px-3 py-2.5">
+          <Nodes nodes={node.children} path={path} />
+        </div>
+      </Disclosure>
+    </div>
+  );
+}
 
 function Timeline({ node }: { node: Extract<UiNode, { type: "timeline" }> }) {
   const DOT = {
@@ -438,20 +595,25 @@ function Formula({ node }: { node: Extract<UiNode, { type: "value" }> }) {
       return null;
     }
   }, [node.formula]);
-  const numbers = Object.fromEntries(
-    Object.entries(state?.values ?? {}).map(([name, value]) => [
-      name,
-      numberOf(value),
-    ]),
-  );
-  const result = expr ? evaluate(expr, numbers) : Number.NaN;
+  const result = expr ? evaluateAny(expr, state?.values ?? {}) : undefined;
+  const formatted =
+    typeof result === "string"
+      ? result || "–"
+      : typeof result === "boolean"
+        ? formatValue(result, node.format)
+        : typeof result === "number" && Number.isFinite(result)
+          ? formatValue(result, node.format ?? "number")
+          : "–";
   return (
     <div className="flex min-w-0 flex-col gap-1" aria-live="polite">
       <span className="in-caption truncate">{node.label}</span>
-      <span className="in-num text-h2 leading-[24px] font-medium tracking-[-0.01em] text-(--text)">
-        {Number.isFinite(result)
-          ? formatValue(result, node.format ?? "number")
-          : "–"}
+      <span
+        className={cn(
+          "in-num text-h2 leading-[24px] font-medium tracking-[-0.01em]",
+          node.tone ? TONE_TEXT[node.tone] : "text-(--text)",
+        )}
+      >
+        {formatted}
       </span>
     </div>
   );
@@ -536,9 +698,7 @@ function NumberInput({ node }: { node: Extract<UiNode, { type: "number" }> }) {
       <span className="flex items-baseline justify-between gap-2">
         <Label>{node.label ?? node.name}</Label>
         {node.slider ? (
-          <span className="in-num text-small text-(--text)">
-            {shown}
-          </span>
+          <span className="in-num text-small text-(--text)">{shown}</span>
         ) : null}
       </span>
       {node.slider ? (
@@ -594,7 +754,13 @@ function SendButton({ node }: { node: Extract<UiNode, { type: "button" }> }) {
   );
 }
 
-function Form({ node }: { node: Extract<UiNode, { type: "form" }> }) {
+function Form({
+  node,
+  path,
+}: {
+  node: Extract<UiNode, { type: "form" }>;
+  path: string;
+}) {
   const state = useContext(ShowState);
   const sent =
     state !== null &&
@@ -611,14 +777,12 @@ function Form({ node }: { node: Extract<UiNode, { type: "form" }> }) {
       aria-label={node.title}
       onSubmit={(event) => {
         event.preventDefault();
-        if (state.canSend) state.send(formMessage(node, state.values));
+        if (state.canSend) state.send(formMessage(node, state.values, { tabs: state.tabs, path }));
       }}
     >
-      <span className="text-body font-medium text-(--text)">
-        {node.title}
-      </span>
+      <span className="text-body font-medium text-(--text)">{node.title}</span>
       <ShowState.Provider value={formState}>
-        <Nodes nodes={node.children} />
+        <Nodes nodes={node.children} path={path} />
       </ShowState.Provider>
       <div className="flex items-center gap-2">
         <Btn
@@ -662,8 +826,9 @@ function LibraryImage({
   );
 }
 
-function NodeView({ node }: { node: UiNode }) {
+function NodeView({ node, path }: { node: UiNode; path: string }) {
   const state = useContext(ShowState);
+  if (state && !isNodeVisible(node, state.values)) return null;
   switch (node.type) {
     case "card":
       return (
@@ -682,13 +847,38 @@ function NodeView({ node }: { node: UiNode }) {
               ) : null}
             </header>
           ) : null}
-          <Nodes nodes={node.children} />
+          <Nodes nodes={node.children} path={path} />
         </section>
       );
-    case "row":
+    case "row": {
+      const visible = node.children
+        .map((child, index) => ({ child, index }))
+        .filter(({ child }) => !state || isNodeVisible(child, state.values));
+      if (visible.length === 0) return null;
+      const gap = ROW_GAP[node.gap ?? "md"];
+      const align = node.align ? ROW_ALIGN[node.align] : undefined;
+      if (node.columns) {
+        return (
+          <div className="@container/row min-w-0">
+            <div className={cn("grid min-w-0", ROW_GRID[node.columns], gap, align)}>
+              {visible.map(({ child, index }) => (
+                <div
+                  key={index}
+                  className={cn(
+                    "flex min-w-0 flex-col",
+                    child.type === "card" && "*:flex-1",
+                  )}
+                >
+                  <NodeView node={child} path={`${path}.${index}`} />
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
       return (
-        <div className="flex min-w-0 flex-wrap gap-x-6 gap-y-3">
-          {node.children.map((child, index) => (
+        <div className={cn("flex min-w-0 flex-wrap", gap, align)}>
+          {visible.map(({ child, index }) => (
             // Panels wrap under each other on a narrow reply rather than squeezing; small pieces sit side by side.
             <div
               key={index}
@@ -698,17 +888,22 @@ function NodeView({ node }: { node: UiNode }) {
                 child.type === "card" && "*:flex-1",
               )}
             >
-              <NodeView node={child} />
+              <NodeView node={child} path={`${path}.${index}`} />
             </div>
           ))}
         </div>
       );
+    }
     case "col":
       return (
         <div className="flex min-w-0 flex-col gap-3">
-          <Nodes nodes={node.children} />
+          <Nodes nodes={node.children} path={path} />
         </div>
       );
+    case "tabs":
+      return <TabsNode node={node} path={path} />;
+    case "details":
+      return <DetailsNode node={node} path={path} />;
     case "divider":
       return <hr className="m-0 border-0 border-t border-(--line)" />;
     case "text":
@@ -750,13 +945,25 @@ function NodeView({ node }: { node: UiNode }) {
     case "file":
       return <FileRef node={node} />;
     case "image":
-      return state ? (
+      if (!state) return null;
+      if (state.streaming) {
+        return (
+          <div
+            role="status"
+            className="flex h-28 items-center justify-center gap-2 rounded-control border border-dashed border-(--line) bg-(--bg-app) text-small text-(--text-3)"
+          >
+            <Spinner size={12} />
+            Loading image…
+          </div>
+        );
+      }
+      return (
         <LibraryImage
           sessionId={state.sessionId}
           path={libraryPath(node.path)}
           alt={node.alt ?? node.path}
         />
-      ) : null;
+      );
     case "table":
       return <Table node={node} />;
     case "chart":
@@ -858,78 +1065,113 @@ function NodeView({ node }: { node: UiNode }) {
         />
       ) : null;
     case "form":
-      return <Form node={node} />;
+      return <Form node={node} path={path} />;
     default:
       // A component from a newer catalog than this page knows draws nothing.
       return null;
   }
 }
 
-function Nodes({ nodes }: { nodes: UiNode[] }) {
+function Nodes({ nodes, path = "" }: { nodes: UiNode[]; path?: string }) {
   return (
     <>
-      {nodes.map((node, index) => (
-        <Fragment key={index}>
-          <NodeView node={node} />
-        </Fragment>
-      ))}
+      {nodes.map((node, index) => {
+        const nextPath = path ? `${path}.${index}` : String(index);
+        return (
+          <Fragment key={index}>
+            <NodeView node={node} path={nextPath} />
+          </Fragment>
+        );
+      })}
     </>
   );
 }
 
-/** True when a tool's input looks like a card's tree; the server checked it, but history can hold anything. */
-function asSpec(input: unknown): UiSpec | null {
-  if (!input || typeof input !== "object") return null;
-  const record = input as Record<string, unknown>;
-  if (!Array.isArray(record.children)) return null;
-  const title = typeof record.title === "string" ? record.title : undefined;
-  const children = record.children.filter(
-    (child): child is UiNode =>
-      Boolean(child) &&
-      typeof child === "object" &&
-      typeof (child as UiNode).type === "string",
-  );
-  // A card holding one card would draw a frame in a frame: the inner one becomes the card.
-  const only =
-    children.length === 1 && children[0].type === "card" ? children[0] : null;
-  if (only && !(title && only.title)) {
-    const caption: UiNode[] = only.caption
-      ? [{ type: "text", text: only.caption, muted: true }]
-      : [];
-    return {
-      title: title ?? only.title,
-      children: [...caption, ...only.children],
-    };
-  }
-  return { title, children };
-}
-
 export const ShowCard = memo(function ShowCard({
   sessionId,
+  cardId,
   input,
   place,
+  streaming = false,
 }: {
   sessionId: string;
+  cardId?: string;
   input: unknown;
   place: ReplyPlace;
+  streaming?: boolean;
 }) {
-  const spec = useMemo(() => asSpec(input), [input]);
+  const spec = useMemo(
+    () => sanitizeShowSpec(input, { streaming }),
+    [input, streaming],
+  );
   const { send, busy } = useContext(ReplyActions);
-  const [values, setValues] = useState<Values>(() =>
-    spec ? startingValues(spec) : {},
+  const defaults = useMemo(
+    () => (spec ? startingValues(spec) : {}),
+    [spec],
+  );
+  const [saved, setSaved] = useState<SavedShowState>(() =>
+    loadShowState(sessionId, cardId),
+  );
+  const updateSaved = useCallback(
+    (mutate: (current: SavedShowState) => SavedShowState) => {
+      setSaved((current) => {
+        const next = mutate(current);
+        saveShowState(sessionId, cardId, next);
+        return next;
+      });
+    },
+    [sessionId, cardId],
+  );
+  const values = useMemo<Values>(
+    () => ({ ...defaults, ...saved.values }),
+    [defaults, saved.values],
   );
   const state = useMemo<ShowState>(
     () => ({
       sessionId,
       values,
       set: (name, value) =>
-        setValues((current) => ({ ...current, [name]: value })),
-      canSend: place.latest && place.answer === null && !busy,
+        updateSaved((current) => ({
+          ...current,
+          values: { ...current.values, [name]: value },
+        })),
+      tabs: saved.tabs,
+      tabOf: (key, fallback) =>
+        Object.prototype.hasOwnProperty.call(saved.tabs, key)
+          ? saved.tabs[key]
+          : fallback,
+      setTab: (key, index) =>
+        updateSaved((current) => ({
+          ...current,
+          tabs: { ...current.tabs, [key]: index },
+        })),
+      detailOpen: (key, fallback) =>
+        Object.prototype.hasOwnProperty.call(saved.details, key)
+          ? saved.details[key]
+          : fallback,
+      setDetailOpen: (key, open) =>
+        updateSaved((current) => ({
+          ...current,
+          details: { ...current.details, [key]: open },
+        })),
+      canSend: !streaming && place.latest && place.answer === null && !busy,
+      streaming,
       answer: place.answer,
       send,
       sent: false,
     }),
-    [sessionId, values, place.latest, place.answer, busy, send],
+    [
+      sessionId,
+      values,
+      saved.tabs,
+      saved.details,
+      updateSaved,
+      streaming,
+      place.latest,
+      place.answer,
+      busy,
+      send,
+    ],
   );
   if (!spec || spec.children.length === 0) return null;
   // Inputs outside any form only feed formulas, so they stay live after the reply, like a calculator.
@@ -945,6 +1187,15 @@ export const ShowCard = memo(function ShowCard({
           </h3>
         ) : null}
         <Nodes nodes={spec.children} />
+        {streaming ? (
+          <div
+            role="status"
+            className="flex items-center gap-1.5 text-micro text-(--text-3)"
+          >
+            <Spinner size={11} />
+            Drawing…
+          </div>
+        ) : null}
       </section>
     </ShowState.Provider>
   );

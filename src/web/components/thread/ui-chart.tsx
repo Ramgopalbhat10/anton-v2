@@ -12,6 +12,11 @@ import { cn } from "@/lib/utils";
 
 type ChartNode = Extract<UiNode, { type: "chart" }>;
 
+type ChartSelectProps = {
+  selected?: string | null;
+  onSelect?: (xValue: string | null) => void;
+};
+
 /** Series colours in their fixed order; the sixth data colour is grey and stays for "Other". */
 const SERIES = [
   "var(--data-1)",
@@ -106,7 +111,136 @@ function barPath(
     : `M${x},${top}H${x + width}V${bottom - r}Q${x + width},${bottom} ${x + width - r},${bottom}H${x + r}Q${x},${bottom} ${x},${bottom - r}Z`;
 }
 
-function CartesianChart({ node }: { node: ChartNode }) {
+function HorizontalBarChart({
+  node,
+  selected,
+  onSelect,
+}: { node: ChartNode } & ChartSelectProps) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const series = node.series.slice(0, SERIES.length);
+  const rows = useMemo(
+    () =>
+      node.data.map((row) => ({
+        label: String(row[node.x] ?? ""),
+        values: series.map((item) => num(row[item.key])),
+      })),
+    [node.data, node.x, series],
+  );
+  const maxValue = useMemo(() => {
+    const positive = rows.flatMap((row) =>
+      row.values.filter((value): value is number => value !== null && value > 0),
+    );
+    return positive.length ? Math.max(...positive) : 1;
+  }, [rows]);
+  const selectedIndex = selected
+    ? rows.findIndex((row) => row.label === selected)
+    : -1;
+  const highlight = hovered ?? (selectedIndex >= 0 ? selectedIndex : null);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div
+        role="figure"
+        aria-label={node.title ?? "horizontal-bar chart"}
+        className="flex min-w-0 flex-col gap-1"
+        onPointerLeave={() => setHovered(null)}
+      >
+        {rows.map((row, index) => {
+          const isSelected = Boolean(selected && row.label === selected);
+          const dim = highlight !== null && highlight !== index;
+          const toggle = () =>
+            onSelect?.(isSelected ? null : row.label);
+          const content = (
+            <>
+              <span
+                className={cn(
+                  "min-w-0 truncate text-left text-small",
+                  isSelected ? "font-medium text-(--text)" : "text-(--text-2)",
+                )}
+                title={row.label}
+              >
+                {row.label}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                {row.values.map((value, at) => {
+                  const pct =
+                    value !== null && value > 0
+                      ? Math.max(2, Math.min(100, (value / maxValue) * 100))
+                      : 0;
+                  return (
+                    <span
+                      key={series[at].key}
+                      className="flex items-center gap-2"
+                    >
+                      <span className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-(--bg-active)">
+                        <span
+                          className="block h-full rounded-full"
+                          style={{
+                            width: `${pct}%`,
+                            background: SERIES[at],
+                          }}
+                        />
+                      </span>
+                      <span className="in-num w-16 shrink-0 text-right text-micro text-(--text)">
+                        {value === null
+                          ? "–"
+                          : formatValue(value, node.format || "number")}
+                      </span>
+                    </span>
+                  );
+                })}
+              </span>
+            </>
+          );
+          const rowClass = cn(
+            "grid w-full min-w-0 grid-cols-[minmax(88px,36%)_minmax(0,1fr)] items-center gap-3 rounded-control px-2 py-1.5 text-left transition-opacity duration-(--t-fast)",
+            dim && "opacity-45",
+            isSelected
+              ? "bg-(--accent-soft) shadow-[inset_0_0_0_1px_var(--accent-line)]"
+              : "hover:bg-(--bg-hover)",
+          );
+          return onSelect ? (
+            <button
+              key={`${row.label}-${index}`}
+              type="button"
+              aria-pressed={isSelected}
+              onPointerEnter={() => setHovered(index)}
+              onClick={toggle}
+              className={cn(
+                rowClass,
+                "cursor-pointer outline-none focus-visible:shadow-(--focus)",
+              )}
+            >
+              {content}
+            </button>
+          ) : (
+            <div
+              key={`${row.label}-${index}`}
+              onPointerEnter={() => setHovered(index)}
+              className={rowClass}
+            >
+              {content}
+            </div>
+          );
+        })}
+      </div>
+      {series.length > 1 ? (
+        <Legend
+          items={series.map((item, at) => ({
+            label: item.label ?? item.key,
+            color: SERIES[at],
+          }))}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function CartesianChart({
+  node,
+  selected,
+  onSelect,
+}: { node: ChartNode } & ChartSelectProps) {
   const [box, { width }] = useElementSize<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const stacked = node.kind === "stacked-bar";
@@ -161,7 +295,23 @@ function CartesianChart({ node }: { node: ChartNode }) {
   // Labels along the bottom thin out so they never collide.
   const every = Math.max(1, Math.ceil((count * 64) / Math.max(1, plotW)));
 
+  const selectedIndex = selected ? labels.indexOf(selected) : -1;
+  const highlight = active ?? (selectedIndex >= 0 ? selectedIndex : null);
+
+  const pickIndex = (index: number) => {
+    if (!onSelect || index < 0 || index >= labels.length) return;
+    const label = labels[index];
+    onSelect(selected === label ? null : label);
+  };
+
   function onKeyDown(event: KeyboardEvent) {
+    if (onSelect && (event.key === "Enter" || event.key === " ")) {
+      if (highlight !== null) {
+        event.preventDefault();
+        pickIndex(highlight);
+      }
+      return;
+    }
     const step =
       event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (event.key === "Escape") setActive(null);
@@ -219,7 +369,7 @@ function CartesianChart({ node }: { node: ChartNode }) {
               ? values.map((row, index) => {
                   let up = 0;
                   let down = 0;
-                  const dim = active !== null && active !== index;
+                  const dim = highlight !== null && highlight !== index;
                   return (
                     <g
                       key={index}
@@ -232,7 +382,9 @@ function CartesianChart({ node }: { node: ChartNode }) {
                         width={band}
                         height={plotH}
                         fill="transparent"
+                        className={onSelect ? "cursor-pointer" : undefined}
                         onPointerEnter={() => setActive(index)}
+                        onClick={() => pickIndex(index)}
                       />
                       {row.map((value, at) => {
                         if (value === null || value === 0) return null;
@@ -335,10 +487,10 @@ function CartesianChart({ node }: { node: ChartNode }) {
                           strokeWidth={2}
                         />
                       ) : null}
-                      {active !== null && points[active] ? (
+                      {highlight !== null && points[highlight] ? (
                         <circle
-                          cx={points[active][0]}
-                          cy={points[active][1]}
+                          cx={points[highlight][0]}
+                          cy={points[highlight][1]}
                           r={4}
                           fill={SERIES[at]}
                           stroke="var(--bg-surface)"
@@ -360,14 +512,16 @@ function CartesianChart({ node }: { node: ChartNode }) {
                     width={Math.max(band, plotW / Math.max(1, count - 1))}
                     height={plotH}
                     fill="transparent"
+                    className={onSelect ? "cursor-pointer" : undefined}
                     onPointerEnter={() => setActive(index)}
+                    onClick={() => pickIndex(index)}
                   />
                 ))
               : null}
-            {!bars && active !== null ? (
+            {!bars && highlight !== null ? (
               <line
-                x1={x(active)}
-                x2={x(active)}
+                x1={x(highlight)}
+                x2={x(highlight)}
                 y1={GUTTER.top}
                 y2={GUTTER.top + plotH}
                 stroke="currentColor"
@@ -390,7 +544,7 @@ function CartesianChart({ node }: { node: ChartNode }) {
                         : "middle"
                   }
                   fill={
-                    active === index ? "var(--text-2)" : "currentColor"
+                    highlight === index ? "var(--text-2)" : "currentColor"
                   }
                 >
                   {label.length > 12 ? `${label.slice(0, 11)}…` : label}
@@ -402,7 +556,9 @@ function CartesianChart({ node }: { node: ChartNode }) {
         <div aria-live="polite" className="sr-only">
           {current
             ? `${current.label}: ${series.map((item, at) => `${item.label ?? item.key} ${formatValue(current.values[at], node.format || "number")}`).join(", ")}`
-            : ""}
+            : selected
+              ? `Selected ${selected}`
+              : ""}
         </div>
         {current && active !== null ? (
           <div
@@ -445,7 +601,11 @@ function CartesianChart({ node }: { node: ChartNode }) {
   );
 }
 
-function DonutChart({ node }: { node: ChartNode }) {
+function DonutChart({
+  node,
+  selected,
+  onSelect,
+}: { node: ChartNode } & ChartSelectProps) {
   const [active, setActive] = useState<number | null>(null);
   const key = node.series[0].key;
   const slices = useMemo(() => {
@@ -491,7 +651,13 @@ function DonutChart({ node }: { node: ChartNode }) {
         : `M${x1},${y1}A${radius},${radius} 0 ${large},1 ${x2},${y2}`;
     return { ...slice, d };
   });
-  const shown = active === null ? null : slices[active];
+  const selectedIndex = selected
+    ? slices.findIndex((slice) => slice.label === selected)
+    : -1;
+  const highlight = active ?? (selectedIndex >= 0 ? selectedIndex : null);
+  const shown = highlight === null ? null : slices[highlight];
+  const pickSlice = (label: string) =>
+    onSelect?.(selected === label ? null : label);
   return (
     <div className="flex flex-wrap items-center gap-5">
       <div
@@ -509,8 +675,10 @@ function DonutChart({ node }: { node: ChartNode }) {
               fill="none"
               stroke={arc.color}
               strokeWidth={thickness}
-              opacity={active !== null && active !== index ? 0.4 : 1}
+              opacity={highlight !== null && highlight !== index ? 0.4 : 1}
+              className={onSelect ? "cursor-pointer" : undefined}
               onPointerEnter={() => setActive(index)}
+              onClick={() => pickSlice(arc.label)}
               style={{ transition: "opacity 120ms" }}
             />
           ))}
@@ -525,40 +693,74 @@ function DonutChart({ node }: { node: ChartNode }) {
         </div>
       </div>
       <div className="flex min-w-[160px] flex-1 flex-col gap-1">
-        {slices.map((slice, index) => (
-          <div
-            key={slice.label}
-            onPointerEnter={() => setActive(index)}
-            onPointerLeave={() => setActive(null)}
-            className={cn(
-              "flex items-center gap-2 rounded-control px-1.5 py-0.5 text-small",
-              active === index && "bg-(--bg-hover)",
-            )}
-          >
-            <span
-              className="size-2 shrink-0 rounded-mark"
-              style={{ background: slice.color }}
-            />
-            <span className="min-w-0 flex-1 truncate text-(--text-2)">
-              {slice.label}
-            </span>
-            <span className="in-num text-(--text)">
-              {formatValue(slice.value, node.format || "number")}
-            </span>
-            <span className="in-num w-10 text-right text-(--text-3)">
-              {Math.round((slice.value / total) * 100)}%
-            </span>
-          </div>
-        ))}
+        {slices.map((slice, index) => {
+          const isSelected = Boolean(selected && slice.label === selected);
+          const rowContent = (
+            <>
+              <span
+                className="size-2 shrink-0 rounded-mark"
+                style={{ background: slice.color }}
+              />
+              <span className="min-w-0 flex-1 truncate text-left text-(--text-2)">
+                {slice.label}
+              </span>
+              <span className="in-num text-(--text)">
+                {formatValue(slice.value, node.format || "number")}
+              </span>
+              <span className="in-num w-10 text-right text-(--text-3)">
+                {Math.round((slice.value / total) * 100)}%
+              </span>
+            </>
+          );
+          const rowClass = cn(
+            "flex w-full items-center gap-2 rounded-control px-1.5 py-0.5 text-small",
+            isSelected
+              ? "bg-(--accent-soft) shadow-[inset_0_0_0_1px_var(--accent-line)]"
+              : highlight === index && "bg-(--bg-hover)",
+          );
+          return onSelect ? (
+            <button
+              key={slice.label}
+              type="button"
+              aria-pressed={isSelected}
+              onPointerEnter={() => setActive(index)}
+              onPointerLeave={() => setActive(null)}
+              onClick={() => pickSlice(slice.label)}
+              className={cn(
+                rowClass,
+                "cursor-pointer outline-none focus-visible:shadow-(--focus)",
+              )}
+            >
+              {rowContent}
+            </button>
+          ) : (
+            <div
+              key={slice.label}
+              onPointerEnter={() => setActive(index)}
+              onPointerLeave={() => setActive(null)}
+              className={rowClass}
+            >
+              {rowContent}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-export function UiChart({ node }: { node: ChartNode }) {
-  return node.kind === "donut" ? (
-    <DonutChart node={node} />
-  ) : (
-    <CartesianChart node={node} />
-  );
+export function UiChart({
+  node,
+  selected,
+  onSelect,
+}: { node: ChartNode } & ChartSelectProps) {
+  if (node.kind === "donut") {
+    return <DonutChart node={node} selected={selected} onSelect={onSelect} />;
+  }
+  if (node.kind === "horizontal-bar") {
+    return (
+      <HorizontalBarChart node={node} selected={selected} onSelect={onSelect} />
+    );
+  }
+  return <CartesianChart node={node} selected={selected} onSelect={onSelect} />;
 }

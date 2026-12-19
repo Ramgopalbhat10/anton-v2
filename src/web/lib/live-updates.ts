@@ -1,6 +1,7 @@
 import { focusManager, type Query, type QueryClient, type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type { AgentNow, Join, Session } from '@/lib/api/sessions';
+import { setShowPreview, type ShowPreview } from '@/lib/show-preview';
 import { taskQueries } from '@/lib/task-queries';
 
 type Change =
@@ -21,7 +22,9 @@ type Change =
 	/** What a task's agent is doing this moment, sent whole as it changes too often to refetch. */
 	| { kind: 'now'; id: string; now: AgentNow | null }
 	/** Where a mid-reply message was read, pushed at once so the page places it before the continuation streams. */
-	| { kind: 'join'; id: string; join: Join };
+	| { kind: 'join'; id: string; join: Join }
+	/** Live streaming components of a `show` card while the model is still writing its tool call. */
+	| { kind: 'show-preview'; id: string; preview: ShowPreview | null };
 
 export type PageChange = { kind: 'page'; id: string; path: string; version: number; from: string };
 
@@ -33,7 +36,7 @@ export function onPageChange(listener: (change: PageChange) => void): () => void
 }
 
 /** The queries each change makes stale. Keys match by prefix, so ['file', id] covers every open file. */
-export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' }>): QueryKey[] {
+export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-preview' }>): QueryKey[] {
 	// The pages themselves fetch their state; only the Artifacts page's edited times move.
 	if (change.kind === 'page') return [['artifacts']];
 	// A sign-in finishing, or a plan's models changing, changes what the model picker offers.
@@ -100,7 +103,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' }>): Que
 }
 
 /** Tasks whose row in the list a change moves, read alone and written into the list rather than reading the whole list again. */
-export function rowsFor(change: Exclude<Change, { kind: 'now' | 'join' }>): string[] {
+export function rowsFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-preview' }>): string[] {
 	return change.kind === 'task' && (change.what === 'usage' || change.what === 'meta') ? [change.id] : [];
 }
 
@@ -253,6 +256,10 @@ export function useLiveUpdates() {
 			}
 			if (change.kind === 'join') {
 				applyJoinUpdate(queryClient, change.id, change.join);
+				return;
+			}
+			if (change.kind === 'show-preview') {
+				setShowPreview(change.id, change.preview);
 				return;
 			}
 			if (change.kind === 'page') for (const listener of pageListeners) listener(change);

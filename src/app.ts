@@ -22,6 +22,7 @@ import { noteTodoStep } from './services/replies/todos.ts';
 import { noteRepoCheckEvent } from './services/sandbox/repo-check.ts';
 import { recordJoinEvent } from './services/tasks/joins.ts';
 import { recordAgentNow } from './services/tasks/agent-now.ts';
+import { recordShowPreview } from './services/tasks/show-preview.ts';
 import { recordReplyText } from './services/replies/reply-check.ts';
 import { backfillLatestInputs } from './services/tasks/latest-input.ts';
 import { loadPruneStates } from './services/context/context-prune.ts';
@@ -78,6 +79,7 @@ observeRuntime((event) => {
 	recordReplyText(event as Parameters<typeof recordReplyText>[0]);
 	recordJoinEvent(event as Parameters<typeof recordJoinEvent>[0]);
 	recordAgentNow(event as Parameters<typeof recordAgentNow>[0]);
+	recordShowPreview(event as Parameters<typeof recordShowPreview>[0]);
 	void recordContext(event as Parameters<typeof recordContext>[0]).catch((error: unknown) => logProblem('warn', 'Context usage not recorded', error));
 	void recordPlanLimit(event as Parameters<typeof recordPlanLimit>[0]).catch((error: unknown) => logProblem('warn', 'Plan limit not recorded', error));
 	logRuntimeEvent(event as Parameters<typeof logRuntimeEvent>[0]);

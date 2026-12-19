@@ -239,3 +239,20 @@ test('a page without a head still gets the bootstrap at its start', () => {
 	assert.match(injectBootstrap('<div>x</div>'), /^<head><meta charset="utf-8">.*<\/head><div>x<\/div>$/);
 	assert.match(injectBootstrap('<!DOCTYPE html><body>x</body>'), /^<!DOCTYPE html><head>/);
 });
+
+test('light theme frames and pages use light color-scheme and palette, sync theme changes live, and allowlist parent postMessages', () => {
+	const lightFrame = renderFrame('r1', 'renders/chart-ab12cd.html', 'Chart', 'light');
+	assert.match(lightFrame.html, /<style>:root\{color-scheme:light\}/);
+	assert.match(lightFrame.html, /body\{background:#ffffff\}/);
+	assert.match(lightFrame.html, /iframe\{display:block;border:0;width:100%;height:100%;color-scheme:light\}/);
+	assert.match(lightFrame.html, /src="\/api\/sessions\/r1\/render\?path=renders%2Fchart-ab12cd\.html&theme=light"/);
+	// Wrapper syncs colorScheme on live theme changes and only forwards allowlisted ui/ methods to location.origin.
+	assert.match(lightFrame.html, /document\.documentElement\.style\.colorScheme=d\.params\.theme/);
+	assert.match(lightFrame.html, /UI_METHODS=\{"ui\/notifications\/initialized":1,"ui\/notifications\/size-changed":1,"ui\/open-link":1,"ui\/message":1\}/);
+	assert.match(lightFrame.html, /window\.parent\.postMessage\(d,location\.origin\)/);
+	assert.doesNotMatch(lightFrame.html, /window\.parent\.postMessage\(d,"\*"\)/);
+
+	const lightPage = injectBootstrap('<html><head></head><body><p>hi</p></body></html>', undefined, 'light');
+	assert.match(lightPage, /:root\{color-scheme:light!important;.*--text-primary:#18181b/);
+	assert.match(lightPage, /color-scheme:"\+mode\+"!important;/);
+});

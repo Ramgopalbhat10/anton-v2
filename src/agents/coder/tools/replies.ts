@@ -38,29 +38,29 @@ export function useAsk(id: string) {
 }
 
 const SHOW_DESCRIPTION = [
-	'Render structured UI in thread (prefer one grouped card; do not repeat in prose). children: {type, ...}[] ("?"=optional).',
-	'Layout: card {title?,caption?,children} · row {children} · col {children} · divider.',
+	'Render structured UI in thread (prefer one grouped card; do not repeat in prose). children: {type, ...}[] ("?"=optional; any node takes when? formula to show/hide).',
+	'Layout: card {title?,caption?,children} · row {columns?:2|3|4,align?:start|center|end|stretch,gap?:sm|md|lg,children} · col {children} · tabs {name?,label?,tabs:[{label,value?,children}]} · details {summary,open?,children} · divider.',
 	'Content: text {text (Markdown),muted?} · stat {label,value,change? ("+12%"),tone?,format?} · badge {label,tone?} · list {items,ordered?} · code {code,language?} · diff {patch,path?} · file {path,line?,label?} · image {path (Library),alt?}.',
-	`Data: table {columns:[{key,label?,format?,align?}],rows:[{k:val}]} (<=${UI_LIMITS.rows}) · chart {kind:bar|stacked-bar|line|area|donut,title?,x,series:[{key,label?}] (<=${UI_LIMITS.series}),data,format?} · progress {label,value,max? (100)} · timeline {items:[{title,time?,detail?,state?:done|active|pending|failed}]}.`,
-	'Inputs (unique name): choice {name,label?,options:[{label,value?,detail?}],multiple?} · select {name,label?,options} · text_input {name,label?,placeholder?,multiline?} · number {name,label?,value?,min?,max?,step?,slider?} · toggle {name,label,value?}.',
-	'Computed: value {label,formula,format?} (+-*/%**() comparisons ?: min max round floor ceil abs sqrt pow over input names).',
-	'Actions: button {label,message?,primary?} sends message · form {title,submit?,children} submits inputs. Sorts/sliders/formulas run locally.',
+	`Data: table {columns:[{key,label?,format?,align?}],rows:[{k:val}]} (<=${UI_LIMITS.rows}) · chart {kind:bar|stacked-bar|horizontal-bar|line|area|donut,title?,x,series:[{key,label?}] (<=${UI_LIMITS.series}),data,format?,name?,selected?} · progress {label,value,max? (100)} · timeline {items:[{title,time?,detail?,state?:done|active|pending|failed}]}.`,
+	'Inputs (unique name): choice {name,label?,options:[{label,value?,detail?}],multiple?,value?} · select {name,label?,options,value?} · text_input {name,label?,placeholder?,multiline?,value?} · number {name,label?,value?,min?,max?,step?,slider?} · toggle {name,label,value?}. Named tabs and charts also act as inputs.',
+	'Computed: value {label,formula,format?,tone?} (+-*/%**() comparisons && || ! ?: strings/booleans min max round floor ceil abs sqrt pow clamp includes count over input names).',
+	'Actions: button {label,message?,primary?} sends message · form {title,submit?,children} submits visible inputs. Sorts/tabs/sliders/charts/formulas run locally.',
 	'tone: neutral|accent|success|warning|danger · format: text|number|percent|currency|duration (ms).',
 ].join('\n');
 
-export function useShow(id: string) {
-	mountTool(
-		defineTool({
-			name: 'show',
-			description: SHOW_DESCRIPTION,
-			input: SHOW_INPUT,
-			run: async ({ data }) => {
-				const spec = checkSpec(data);
-				await checkImages(spec, async (path) => (await readOutputFile(id, path)) !== null);
-				return { output: shownNote(spec) };
-			},
-		}),
-	);
+export function useShow(id: string, direct = false) {
+	const tool = defineTool({
+		name: 'show',
+		description: SHOW_DESCRIPTION,
+		input: SHOW_INPUT,
+		run: async ({ data }) => {
+			const spec = checkSpec(data);
+			await checkImages(spec, async (path) => (await readOutputFile(id, path)) !== null);
+			return { output: shownNote(spec) };
+		},
+	});
+	if (direct) useTool(tool);
+	else mountTool(tool);
 }
 
 const PAGE_TOOL = 'save_page';

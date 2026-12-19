@@ -37,6 +37,8 @@ import { focusFile, ShowPanel } from '@/lib/workspace';
 import { openViewer, type ViewerItem } from '@/lib/viewer';
 import { messageText, placeJoined, type ThreadRow } from '@/lib/joined';
 import { outputLinkPath } from '../../../core/outputs';
+import { sanitizeShowSpec } from '../../../core/ui-spec';
+import { useShowPreview } from '@/lib/show-preview';
 import { taskQueries } from '@/lib/task-queries';
 import { useStopCatchUp } from '@/lib/stop-catch-up';
 import { afterStop, useStopped, useStoppedReply } from '@/lib/stopped';
@@ -89,6 +91,7 @@ function Reply({ message, live, working, last, answer, segment, enter, unfinishe
 	const place = useMemo<ReplyPlace>(() => ({ latest: last, answer }), [last, answer]);
 	const pull = useMemo(() => (live ? null : openedPullRequest(message.parts, message.metadata)), [live, message.parts, message.metadata]);
 	const sessionId = useContext(SessionId);
+	const liveShow = useShowPreview(sessionId);
 	const { kept, deleted } = useContext(TaskOutputs);
 	const made = useMemo<ViewerItem[]>(
 		() => (live ? [] : replyOutputs(message.parts, kept, deleted).map((path) => ({ sessionId, path }))),
@@ -144,7 +147,9 @@ function Reply({ message, live, working, last, answer, segment, enter, unfinishe
 					<AskCard key={block.part.toolCallId} input={block.part.input} place={place} />
 				) : block.kind === 'show' ? (
 					block.part.state === 'output-available' ? (
-						<ShowCard key={block.part.toolCallId} sessionId={sessionId} input={block.part.input} place={place} />
+						<ShowCard key={block.part.toolCallId} sessionId={sessionId} cardId={block.part.toolCallId} input={block.part.input} place={place} />
+					) : sanitizeShowSpec(block.part.input, { streaming: true }) ? (
+						<ShowCard key={block.part.toolCallId} sessionId={sessionId} cardId={block.part.toolCallId} input={block.part.input} place={place} streaming />
 					) : (
 						<Drawing key={block.part.toolCallId} what="Drawing a card" />
 					)
@@ -168,6 +173,9 @@ function Reply({ message, live, working, last, answer, segment, enter, unfinishe
 					<StepsCard key={index} steps={block.steps} live={live && foot && index === blocks.length - 1} duration={head && index === firstTrace ? duration : undefined} />
 				),
 			)}
+			{live && foot && liveShow && !blocks.some((block) => block.kind === 'show' && block.part.toolCallId === liveShow.toolCallId) ? (
+				<ShowCard key={liveShow.toolCallId} sessionId={sessionId} cardId={liveShow.toolCallId} input={liveShow.spec} place={place} streaming />
+			) : null}
 			{foot ? <OutputCards items={made} composer={sessionId} /> : null}
 			{foot && pull ? <PullRequestCard sessionId={sessionId} url={pull.url} title={pull.title} /> : null}
 			{foot && !live ? (

@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect } from 'react';
-import { AppWindow, ExternalLink, PanelRight } from '@/lib/icons';
-import { frameUrl } from '@/components/content/html-frame';
+import { type ReactNode, useEffect, useState } from 'react';
+import { AppWindow, ExternalLink, Eye, EyeOff, PanelRight } from '@/lib/icons';
+import { frameUrl, HtmlFrame } from '@/components/content/html-frame';
 import { Btn, Icon, Spinner } from '@/components/kit/signal';
 import { notePageRevision, usePageRevision } from '@/lib/page-revisions';
+import { useTheme } from '@/lib/theme';
 import { openViewer, sameItem, useViewer } from '@/lib/viewer';
 import { cn } from '@/lib/utils';
 
@@ -45,17 +46,22 @@ function PageSketch({ title }: { title: string }) {
 
 /**
  * A page the agent saved, as a card rather than the page itself: a sketch and its name, opened beside the chat
- * (the output viewer) or in a new tab. A later save of the same page reloads every frame showing it.
+ * (the output viewer), expanded inline on demand, or opened in a new tab. A later save of the same page reloads every frame showing it.
  */
 export function PageCard({ sessionId, path, title, version }: { sessionId: string; path: string; title: string; version: number }) {
 	useEffect(() => notePageRevision(sessionId, path, version), [sessionId, path, version]);
 	const revision = usePageRevision(sessionId, path);
+	const currentTheme = useTheme();
 	const viewer = useViewer();
+	const [inline, setInline] = useState(false);
 	const item = { sessionId, path };
 	const showing = Boolean(viewer && sameItem(viewer.items[viewer.index], item));
-	const open = () => openViewer(item, [item], sessionId);
+	const open = () => {
+		setInline(false);
+		openViewer(item, [item], sessionId);
+	};
 	return (
-		<div className={cn(shell, 'transition-shadow duration-(--t-fast)', showing && 'shadow-[inset_0_0_0_1px_var(--accent)]')}>
+		<div className={cn(shell, 'overflow-hidden transition-shadow duration-(--t-fast)', inline && 'max-w-full', showing && 'shadow-[inset_0_0_0_1px_var(--accent)]')}>
 			<div className={row}>
 				<button
 					type="button"
@@ -89,13 +95,21 @@ export function PageCard({ sessionId, path, title, version }: { sessionId: strin
 						<Btn size="sm" variant="secondary" icon={PanelRight} onClick={open}>
 							Open
 						</Btn>
-						<a href={frameUrl(sessionId, path, revision)} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} className="sg-btn sg-btn--ghost sg-btn--sm no-underline">
+						<Btn size="sm" variant="ghost" icon={inline ? EyeOff : Eye} aria-expanded={inline} onClick={() => setInline((current) => !current)}>
+							{inline ? 'Hide' : 'Preview'}
+						</Btn>
+						<a href={frameUrl(sessionId, path, revision, currentTheme)} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} className="sg-btn sg-btn--ghost sg-btn--sm no-underline">
 							<Icon icon={ExternalLink} size={13} />
 							New tab
 						</a>
 					</span>
 				</div>
 			</div>
+			{inline ? (
+				<div className="max-h-[640px] overflow-auto border-t border-(--line) bg-(--bg-app)">
+					<HtmlFrame sessionId={sessionId} path={path} title={title} actions={false} />
+				</div>
+			) : null}
 		</div>
 	);
 }

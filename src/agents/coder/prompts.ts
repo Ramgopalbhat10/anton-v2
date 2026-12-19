@@ -401,6 +401,14 @@ export const LEAN_TODO_HINT =
 	'For work of three or more steps, keep a todo list with update_todos (the user follows it as your progress): create it in your first tool step, then update only the items that changed, by number, alongside your next tool calls, never as a step of its own.';
 export const LEAN_ASK_HINT = 'For a decision only the user can make, call ask with 2–4 options rather than ending on a question.';
 
+export function leanVisualHint(level: 'off' | 'some' | 'more'): string {
+	if (level === 'off') return '';
+	if (level === 'more') {
+		return 'Prefer show for figures, comparisons, tables, charts, timelines, or user inputs, keeping surrounding prose brief; use save_page only for apps show cannot build.';
+	}
+	return 'Use show (via call_tool) for structured figures, tables, charts, timelines, or interactive inputs when clearer than prose; use save_page only for apps show cannot build.';
+}
+
 /** What load_tools shows beside a held-back tool: the full prompt's how-to for it. */
 export function leanToolNotes(visual: 'off' | 'some' | 'more'): Record<string, string> {
 	return {

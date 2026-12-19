@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evaluate, formMessage, libraryPath, parseFormula, specText, type UiNode } from '../src/core/ui-spec.ts';
+import {
+	callToolName,
+	evaluate,
+	evaluateAny,
+	evaluateCondition,
+	extractCallToolShowRaw,
+	formMessage,
+	libraryPath,
+	parseFormula,
+	parsePartialShowSpec,
+	specText,
+	type UiNode,
+} from '../src/core/ui-spec.ts';
 import { checkImages, checkSpec, SHOW_INPUT, shownNote } from '../src/services/artifacts/show.ts';
 
 const card = {
@@ -84,4 +96,183 @@ test('the tool’s schema leaves each component open to its fields, so a provide
 	// An object with a rest is what the runtime's JSON schema gives additionalProperties; a loose object gets none.
 	const [children] = SHOW_INPUT.entries.children.pipe;
 	assert.equal(children.item.type, 'object_with_rest');
+});
+
+test('formulas support logical ops, string/boolean literals, safe helpers, and reject prototype access or deep nesting', () => {
+	assert.equal(evaluateCondition(parseFormula('plan == "pro" && seats >= 5'), { plan: 'pro', seats: 6 }), true);
+	assert.equal(evaluateCondition(parseFormula('plan == "pro" && seats >= 5'), { plan: 'free', seats: 10 }), false);
+	assert.equal(evaluateCondition(parseFormula('!archived && (seats > 10 || annual)'), { archived: false, seats: 2, annual: true }), true);
+	assert.equal(evaluateAny(parseFormula('seats >= 10 ? "Enterprise" : "Team"'), { seats: 12 }), 'Enterprise');
+	assert.equal(evaluateAny(parseFormula('seats >= 10 ? "Enterprise" : "Team"'), { seats: 3 }), 'Team');
+	assert.equal(evaluate(parseFormula('clamp(qty, 1, 10)'), { qty: 25 }), 10);
+	assert.equal(evaluateCondition(parseFormula('includes(checks, "Load")'), { checks: ['Smoke', 'Load'] }), true);
+	assert.equal(evaluateCondition(parseFormula('includes(checks, "Security")'), { checks: ['Smoke', 'Load'] }), false);
+	assert.equal(evaluate(parseFormula('count(checks) * 5'), { checks: ['Smoke', 'Load'] }), 10);
+	assert.equal(evaluateCondition(parseFormula('flag == true'), { flag: true }), true);
+	// Prototype properties are never exposed as variables or functions.
+	assert.equal(evaluateAny(parseFormula('toString'), {}), undefined);
+	assert.equal(evaluateAny(parseFormula('constructor'), {}), undefined);
+	assert.throws(() => parseFormula('toString(1)'), /Unknown function toString/);
+	assert.throws(() => parseFormula('('.repeat(40) + '1' + ')'.repeat(40)), /nests too deeply/);
+});
+
+test('expanded show catalog validates tabs, details, when conditions, row columns, horizontal-bar charts, and skips hidden form fields', () => {
+	const spec = checkSpec({
+		title: 'Comparison',
+		children: [
+			{
+				type: 'row',
+				columns: 2,
+				align: 'center',
+				gap: 'sm',
+				children: [
+					{ type: 'choice', name: 'tier', label: 'Tier', value: 'pro', options: [{ label: 'Team', value: 'team' }, { label: 'Pro', value: 'pro' }] },
+					{ type: 'toggle', name: 'extra', label: 'Extra', value: true },
+				],
+			},
+			{ type: 'badge', label: 'Pro active', tone: 'accent', when: 'tier == "pro" && extra' },
+			{
+				type: 'tabs',
+				name: 'tab',
+				label: 'Views',
+				tabs: [
+					{
+						label: 'Chart',
+						value: 'chart',
+						children: [
+							{
+								type: 'chart',
+								kind: 'horizontal-bar',
+								name: 'picked',
+								x: 'model',
+								series: [{ key: 'ms', label: 'Latency' }],
+								data: [{ model: 'A', ms: 120 }, { model: 'B', ms: 240 }],
+								format: 'duration',
+							},
+							{ type: 'value', label: 'Selected', formula: 'picked != "" ? picked : "None"', tone: 'accent' },
+						],
+					},
+					{
+						label: 'Notes',
+						value: 'notes',
+						children: [{ type: 'details', summary: 'More', open: false, children: [{ type: 'text', text: 'Details here' }] }],
+					},
+				],
+			},
+		],
+	});
+	assert.match(specText(spec), /\[Tab: Chart\]/);
+	assert.match(specText(spec), /Details "More":/);
+
+	// Invalid `when` references and reserved input names are rejected.
+	assert.throws(() => checkSpec({ children: [{ type: 'badge', label: 'X', when: 'unknown_var' }] }), /condition \(when\).*unknown_var/);
+	assert.throws(() => checkSpec({ children: [{ type: 'toggle', name: 'constructor', label: 'Bad' }] }), /reserved/i);
+	assert.throws(() => checkSpec({ children: [{ type: 'toggle', name: '__proto__', label: 'Bad' }] }), /reserved/i);
+
+	// Form message skips fields inside hidden `when` branches.
+	const form: Extract<UiNode, { type: 'form' }> = {
+		type: 'form',
+		title: 'Setup',
+		children: [
+			{ type: 'toggle', name: 'custom', label: 'Custom endpoint', value: false },
+			{ type: 'text_input', name: 'url', label: 'URL', when: 'custom' },
+		],
+	};
+	assert.equal(formMessage(form, { custom: false, url: 'https://ignored' }), 'Submitted "Setup":\n- Custom endpoint: off');
+	assert.equal(formMessage(form, { custom: true, url: 'https://ok' }), 'Submitted "Setup":\n- Custom endpoint: on\n- URL: https://ok');
+});
+
+test('partial-JSON streaming extracts completed show children and unwraps call_tool payloads without flashing truncated numbers', () => {
+	// Partial stat number is withheld until closed; completed stat + streaming text render immediately.
+	assert.equal(parsePartialShowSpec('{"title":"Metrics","children":[{"type":"stat","label":"Rev","value":12'), null);
+	const partial = parsePartialShowSpec('{"title":"Metrics","children":[{"type":"stat","label":"Rev","value":1200},{"type":"text","text":"Growing fast');
+	assert.equal(partial?.title, 'Metrics');
+	assert.equal(partial?.children.length, 2);
+	assert.deepEqual(partial?.children[0], { type: 'stat', label: 'Rev', value: 1200 });
+	assert.deepEqual(partial?.children[1], { type: 'text', text: 'Growing fast' });
+
+	// Partial trailing chart datum without completed value is dropped while earlier rows render.
+	const chartPartial = parsePartialShowSpec(
+		'{"children":[{"type":"chart","kind":"bar","x":"day","series":[{"key":"v"}],"data":[{"day":"Mon","v":10},{"day":"Tue","v":2',
+	);
+	assert.equal(chartPartial?.children.length, 1);
+	const chart = chartPartial?.children[0] as Extract<UiNode, { type: 'chart' }>;
+	assert.equal(chart.data.length, 1);
+	assert.deepEqual(chart.data[0], { day: 'Mon', v: 10 });
+
+	// call_tool extraction works in either key order and ignores non-show tools.
+	assert.equal(extractCallToolShowRaw('{"name":"save_page","arguments":{"title":"X"}}'), null);
+	const unwrapped = extractCallToolShowRaw('{"name":"show","arguments":{"title":"Live","children":[{"type":"badge","label":"OK"}]');
+	assert.ok(unwrapped);
+	assert.equal(parsePartialShowSpec(unwrapped!)?.title, 'Live');
+	const reversed = extractCallToolShowRaw('{"arguments":{"title":"Rev","children":[{"type":"badge","label":"OK"}]},"name":"show"}');
+	assert.ok(reversed);
+	assert.equal(parsePartialShowSpec(reversed!)?.title, 'Rev');
+});
+
+test('formMessage includes only active-tab fields for named, unnamed, and nested tabs', () => {
+	const namedForm: Extract<UiNode, { type: 'form' }> = {
+		type: 'form',
+		title: 'F',
+		children: [
+			{
+				type: 'tabs',
+				name: 'tab',
+				tabs: [
+					{ label: 'A', children: [{ type: 'text_input', name: 'a' }] },
+					{ label: 'B', children: [{ type: 'text_input', name: 'b' }] },
+				],
+			},
+		],
+	};
+	assert.equal(formMessage(namedForm, { tab: 'A', a: 'yes', b: 'hidden' }), 'Submitted "F":\n- a: yes');
+	assert.equal(formMessage(namedForm, { tab: 'B', a: 'yes', b: 'hidden' }), 'Submitted "F":\n- b: hidden');
+
+	const unnamedForm: Extract<UiNode, { type: 'form' }> = {
+		type: 'form',
+		title: 'G',
+		children: [
+			{
+				type: 'tabs',
+				tabs: [
+					{ label: 'First', children: [{ type: 'text_input', name: 'one', label: 'One' }] },
+					{
+						label: 'Second',
+						children: [
+							{
+								type: 'tabs',
+								tabs: [
+									{ label: 'Inner A', children: [{ type: 'text_input', name: 'innerA', label: 'Inner A' }] },
+									{ label: 'Inner B', children: [{ type: 'text_input', name: 'innerB', label: 'Inner B' }] },
+								],
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+	assert.equal(formMessage(unnamedForm, { one: 'v1', innerA: 'a', innerB: 'b' }), 'Submitted "G":\n- One: v1');
+	assert.equal(
+		formMessage(unnamedForm, { one: 'v1', innerA: 'a', innerB: 'b' }, { tabs: { '0.0': 1, '0.0.1.0': 1 }, path: '0' }),
+		'Submitted "G":\n- Inner B: b',
+	);
+});
+
+test('callToolName and extractCallToolShowRaw ignore nested names, truncated strings, and spoofed string values', () => {
+	const repro = '{"arguments":{"children":[{"type":"text_input","name":"email"}]},"name":"show"}';
+	assert.equal(callToolName(repro), 'show');
+	assert.equal(extractCallToolShowRaw(repro), '{"children":[{"type":"text_input","name":"email"}]}');
+
+	// Truncated arguments-first payload must not return nested "name":"email".
+	assert.equal(callToolName('{"arguments":{"children":[{"type":"text_input","name":"email"}]'), null);
+	assert.equal(extractCallToolShowRaw('{"arguments":{"children":[{"type":"text_input","name":"email"}]'), null);
+
+	// Truncated top-level "name" string must not be treated as a complete non-show tool.
+	assert.equal(callToolName('{"name":"sh'), null);
+
+	// String values containing JSON-like substrings must not fool top-level scanning.
+	const spoofed = '{"note":"\\"name\\":\\"other\\", \\"arguments\\":{","arguments":{"title":"Real","children":[{"type":"badge","label":"OK"}]},"name":"show"}';
+	assert.equal(callToolName(spoofed), 'show');
+	assert.equal(parsePartialShowSpec(extractCallToolShowRaw(spoofed)!)?.title, 'Real');
 });

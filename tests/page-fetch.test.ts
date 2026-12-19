@@ -55,6 +55,18 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
 			res.writeHead(200, { 'content-type': 'text/plain' });
 			res.end('x'.repeat(2048));
 			return;
+		case '/bomb':
+			res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' });
+			res.end(gzipSync('a'.repeat(16 * 1024)));
+			return;
+		case '/to-file':
+			res.writeHead(302, { location: 'file:///etc/passwd' });
+			res.end();
+			return;
+		case '/to-cred':
+			res.writeHead(302, { location: `http://user:pass@127.0.0.1:${port}/echo` });
+			res.end();
+			return;
 		case '/loop':
 			res.writeHead(302, { location: `${here}/loop` });
 			res.end();
@@ -79,7 +91,7 @@ const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 test('only addresses on the public internet count as public', () => {
 	for (const address of ['8.8.8.8', '104.16.1.1', '2606:4700:4700::1111', '::ffff:8.8.8.8']) assert.equal(isPublicAddress(address), true, address);
-	for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.100.1.1', '0.0.0.0', '::1', '::', '::ffff:127.0.0.1', 'fd00::1', 'fe80::1', '64:ff9b::7f00:1', 'localhost', ''])
+	for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.100.1.1', '0.0.0.0', '::1', '::', '::ffff:127.0.0.1', 'fd00::1', 'fe80::1', '64:ff9b::7f00:1', '64:ff9b:1::7f00:1', 'localhost', ''])
 		assert.equal(isPublicAddress(address), false, address);
 });
 
@@ -119,7 +131,25 @@ test('this machine and its network are out of reach, by name, by address and by 
 		/::1 is not on the public internet/,
 	);
 	await assert.rejects(fetchForPage({ url: 'file:///etc/passwd', method: 'GET', headers: [], body: null }), /http and https addresses only/);
+	await assert.rejects(fetchForPage({ url: `http://127.0.0.1:${port}/to-file`, method: 'GET', headers: [], body: null }, local), /http and https addresses only/);
+	await assert.rejects(fetchForPage({ url: `http://127.0.0.1:${port}/to-cred`, method: 'GET', headers: [], body: null }, local), /credentials in a header/);
 	await assert.rejects(fetchForPage({ url: `http://127.0.0.1:${port}/big`, method: 'GET', headers: [], body: null }, { ...local, maxBytes: 1024 }), /larger than/);
+	// A tiny gzip payload that expands past the byte limit is still cut off.
+	await assert.rejects(fetchForPage({ url: `http://127.0.0.1:${port}/bomb`, method: 'GET', headers: [], body: null }, { ...local, maxBytes: 1024 }), /larger than/);
+	// Proxy, forwarding, and Sec-* headers are stripped before leaving Anton.
+	await fetchForPage(
+		{
+			url: `http://127.0.0.1:${port}/echo`,
+			method: 'GET',
+			headers: [['X-Forwarded-For', '1.2.3.4'], ['Sec-Fetch-Site', 'same-origin'], ['Proxy-Authorization', 'Basic abc'], ['X-Safe', 'ok']],
+			body: null,
+		},
+		local,
+	);
+	assert.equal(seen.headers['x-forwarded-for'], undefined);
+	assert.equal(seen.headers['sec-fetch-site'], undefined);
+	assert.equal(seen.headers['proxy-authorization'], undefined);
+	assert.equal(seen.headers['x-safe'], 'ok');
 });
 
 test('a page reaches the web only from a task, with the setting on, and with a request that holds together', async () => {

@@ -19,6 +19,7 @@ import { useDragScroll } from '@/lib/drag-scroll';
 import { useDeletedOutput } from '@/lib/deleted-outputs';
 import { age, fileSize } from '@/lib/format';
 import { useOnePane } from '@/lib/one-pane';
+import { theme, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { taskQueries } from '@/lib/task-queries';
 
@@ -152,7 +153,7 @@ function ArtifactMenu({ artifact }: { artifact: Artifact }) {
 			</MenuTrigger>
 			<MenuContent align="end" sideOffset={4}>
 				{app ? (
-					<MenuItem icon={ExternalLink} onSelect={() => window.open(frameUrl(artifact.sessionId, artifact.path), '_blank', 'noopener')}>
+					<MenuItem icon={ExternalLink} onSelect={() => window.open(frameUrl(artifact.sessionId, artifact.path, 0, theme()), '_blank', 'noopener')}>
 						Open in a new tab
 					</MenuItem>
 				) : null}
@@ -707,6 +708,7 @@ export function ArtifactView() {
 	const navigate = useNavigate();
 	const deleted = useDeletedOutput(sessionId, path);
 	const [confirming, setConfirming] = useState(false);
+	const currentTheme = useTheme();
 	const remove = useDeleteArtifact(artifact, () => void navigate({ to: '/artifacts' }));
 	useEffect(() => {
 		if (!confirming) return;
@@ -750,7 +752,7 @@ export function ArtifactView() {
 						{text ? <CopiedText sessionId={sessionId} path={path} /> : null}
 						<IconBtn icon={Download} size="sm" label="Download" onClick={() => download(artifact)} />
 						{app ? (
-							<a href={frameUrl(sessionId, path)} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--sm">
+							<a href={frameUrl(sessionId, path, 0, currentTheme)} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--sm">
 								<Icon icon={ExternalLink} size={14} />
 							</a>
 						) : null}

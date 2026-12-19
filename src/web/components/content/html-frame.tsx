@@ -5,7 +5,7 @@ import { Icon } from '@/components/kit/signal';
 import { addToComposer } from '@/lib/composer-inbox';
 import { onPageChange } from '@/lib/live-updates';
 import { usePageRevision } from '@/lib/page-revisions';
-import { theme, useTheme } from '@/lib/theme';
+import { type Theme, theme, useTheme } from '@/lib/theme';
 
 /* A Library HTML page (save_page) in a sandboxed frame (renders.ts), reaching the web only through Anton (page-fetch.ts); the two speak the MCP Apps protocol over postMessage. */
 
@@ -44,9 +44,9 @@ function themeVariables(): Record<string, string> {
 	return variables;
 }
 
-/** `revision` only changes the address, so a frame reloads when the agent saves the page again. */
-export const frameUrl = (sessionId: string, path: string, revision = 0) =>
-	`/api/sessions/${encodeURIComponent(sessionId)}/render-frame?path=${encodeURIComponent(path)}${revision ? `&v=${revision}` : ''}`;
+/** `revision` only changes the address, so a frame reloads when the agent saves the page again; `mode` only sets `&theme=light` so dark URLs stay compact. */
+export const frameUrl = (sessionId: string, path: string, revision = 0, mode?: Theme) =>
+	`/api/sessions/${encodeURIComponent(sessionId)}/render-frame?path=${encodeURIComponent(path)}${revision ? `&v=${revision}` : ''}${mode === 'light' ? '&theme=light' : ''}`;
 
 const chrome =
 	'inline-flex size-7 items-center justify-center rounded-card border border-(--line) bg-(--bg-overlay) text-(--text-2) outline-none hover:text-(--text) focus-visible:shadow-(--focus)';
@@ -69,8 +69,16 @@ export const HtmlFrame = memo(function HtmlFrame({
 }) {
 	const frame = useRef<HTMLIFrameElement>(null);
 	const current = useTheme();
+	const [initialTheme] = useState(current);
 	const revision = usePageRevision(sessionId, path);
 	const [height, setHeight] = useState(() => Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, initial)));
+	// Push live theme switches to the frame without reloading it and losing page state.
+	useEffect(() => {
+		frame.current?.contentWindow?.postMessage(
+			{ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: current, styles: { variables: themeVariables() } } },
+			window.location.origin,
+		);
+	}, [current]);
 	// Another copy saved the page's state: the frame page fetches it, unless the save was its own.
 	useEffect(
 		() =>
@@ -118,7 +126,8 @@ export const HtmlFrame = memo(function HtmlFrame({
 		window.addEventListener('message', onMessage);
 		return () => window.removeEventListener('message', onMessage);
 	}, [sessionId, title]);
-	const url = frameUrl(sessionId, path, revision);
+	const url = frameUrl(sessionId, path, revision, initialTheme);
+	const tabUrl = frameUrl(sessionId, path, revision, current);
 	if (fill) {
 		return <iframe ref={frame} src={url} title={title} className="block size-full border-0 bg-transparent" style={{ colorScheme: current }} />;
 	}
@@ -130,7 +139,7 @@ export const HtmlFrame = memo(function HtmlFrame({
 				<Link to="/artifacts/$taskId" params={{ taskId: sessionId }} search={{ path }} aria-label={`Open ${title} in Artifacts`} title="Open in Artifacts" className={chrome}>
 					<Icon icon={Maximize2} size={13} />
 				</Link>
-				<a href={url} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} title="Open in a new tab" className={chrome}>
+				<a href={tabUrl} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} title="Open in a new tab" className={chrome}>
 					<Icon icon={ExternalLink} size={13} />
 				</a>
 			</div>
@@ -163,7 +172,7 @@ export function PageThumbnail({ sessionId, path }: { sessionId: string; path: st
 		<div ref={box} aria-hidden className="pointer-events-none absolute inset-x-3 top-3 bottom-0 overflow-hidden">
 			{size ? (
 				<iframe
-					src={frameUrl(sessionId, path, revision)}
+					src={frameUrl(sessionId, path, revision, current)}
 					title=""
 					tabIndex={-1}
 					loading="lazy"
