@@ -107,6 +107,7 @@ export function antigravityAgent(opts: { credentialFile: string; client?: OAuthC
 		command: ['agy', 'acp'],
 		mcpServerName: 'anton',
 		mcpToolName: (tool) => `mcp_anton_${tool}`,
+		callsOneAtATime: true,
 		modelConfigId: 'model',
 		// thought_level is agy's effort dial (low/medium/high/xhigh); Anton's 'minimal'/'max' clamp onto its ends.
 		// 'off' maps to nothing: no agy level is 'off', so it only arrives for a model with no levels (the

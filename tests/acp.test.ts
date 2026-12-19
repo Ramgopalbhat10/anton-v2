@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { RuntimeConversationOptions, RuntimeEvent, RuntimeTool, RuntimeToolOutput, SubscriptionModel } from '../src/core/ports.ts';
 import type { AcpTransport } from '../src/providers/acp/client.ts';
 import { devinAgent } from '../src/providers/acp/devin.ts';
-import { acpRuntime, steerTiming, toolCatalog, type AcpAccount, type AcpProcess } from '../src/providers/acp/runtime.ts';
+import { acpNotes, acpRuntime, steerTiming, toolCatalog, type AcpAccount, type AcpProcess } from '../src/providers/acp/runtime.ts';
 import { cut } from '../src/providers/acp/mcp.ts';
 
 function queue<T>() {
@@ -981,6 +981,25 @@ test('the tool list names each tool as the agent calls it, with its arguments an
 	);
 	// agy sees each MCP tool by its own name.
 	assert.equal(toolCatalog(tools.slice(1), { mcpServerName: 'anton', mcpToolName: (tool) => `mcp_anton_${tool}` }), 'Anton\'s tools (MCP server "anton"; ? marks an optional argument):\n- mcp_anton_check_job(job, wait?): A job status');
+	// A list or object argument shows its fields: told only `more?`, agy sent read's more as a list of paths.
+	const read = {
+		name: 'read',
+		description: 'Read a file.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				path: { type: 'string' },
+				more: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] } },
+				tags: { type: 'array', items: { type: 'string' } },
+				where: { type: 'object', properties: { repo: { type: 'string' } } },
+			},
+			required: ['path'],
+		},
+	};
+	assert.equal(
+		toolCatalog([read], { mcpServerName: 'anton', mcpToolName: (tool) => `mcp_anton_${tool}` }),
+		'Anton\'s tools (MCP server "anton"; ? marks an optional argument):\n- mcp_anton_read(path, more?: [{path, offset?, limit?}], tags?, where?: {repo?}): Read a file.',
+	);
 	assert.equal(cut('First sentence here. Second sentence runs on.', 30), 'First sentence here.');
 	assert.equal(cut('No stop anywhere in this long text', 10), 'No stop a…');
 	assert.equal(cut('short', 20), 'short');
@@ -1107,4 +1126,17 @@ test('concurrent MCP tool calls batch into a single assistant step before runnin
 	delivered.set((toolUses[1]!.block as { id: string }).id, { content: [{ type: 'text', text: 'B' }], isError: false });
 	await until(() => parse(mcp.sent).some((m) => m.id === 1) && parse(mcp.sent).some((m) => m.id === 2), 'both MCP results returned');
 	conv.close();
+});
+
+test('an agent that runs tool calls one at a time is asked to gather reads and searches into one call', () => {
+	const tools: RuntimeTool[] = [
+		{ name: 'read', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' }, more: { type: 'array' } }, required: ['path'] } },
+		{ name: 'grep', description: 'Search', inputSchema: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] } },
+	];
+	const agent = { mcpServerName: 'anton', workdir: '/work' };
+	assert.doesNotMatch(acpNotes(agent, tools), /one at a time/);
+	const notes = acpNotes({ ...agent, callsOneAtATime: true }, tools);
+	assert.match(notes, /run one at a time[^\n]*one read call[^\n]*more list[^\n]*one grep with a pattern such as a\|b\|c/);
+	// A read without more is not told to use it.
+	assert.doesNotMatch(acpNotes({ ...agent, callsOneAtATime: true }, [{ ...tools[0], inputSchema: { type: 'object', properties: { path: {} } } }]), /more list/);
 });
