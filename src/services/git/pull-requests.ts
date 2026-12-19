@@ -1,4 +1,6 @@
 import { attributeSkillsSoon } from '../insights/skill-attribution.ts';
+import { skillsUsedLine } from '../insights/skill-usage.ts';
+import { generalSettings } from '../models/general.ts';
 import { getProject } from '../../db/projects.ts';
 import { getPullRequestRecord, listPullRequestRecords, type PullRequestRecord, recordPullRequest, setPullRequestState } from '../../db/pull-requests.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
@@ -67,13 +69,14 @@ export async function openPullRequest(id: string, input: { title: string; body: 
 		remoteHead,
 	});
 	if (!pushed) throw new InvalidInputError('There are no changes to open a pull request with.');
+	const skills = (await generalSettings()).skillsFooter ? await skillsUsedLine(id) : '';
 	const [url] = await Promise.all([
 		git.openPullRequest({
 			repo,
 			head: session.branch,
 			base: session.baseBranch,
 			title: input.title,
-			body: input.body,
+			body: skills ? `${input.body.trimEnd()}\n\n---\n${skills}` : input.body,
 		}),
 		updateSession(id, { pushedSha: pushed }),
 		settleMergedBase(id, machine),

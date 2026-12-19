@@ -870,6 +870,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				codeMode: true,
 				visualReplies: 'some',
 				pageNetwork: true,
+				skillsFooter: false,
 				imageModel: null,
 				titleModel: null,
 				titleModelDefault: session.model,
@@ -1036,11 +1037,12 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				skill, source, versions: 1, tasksOffered, tasksUsing, tasksPutToWork: Math.max(0, tasksUsing - 1), activations: tasksUsing + 2, named, subagent: 1,
 				requests: { hits: named, of: named }, repos: 2, weeksActive: 3, weeks: 4, coUsed: [], credit, mergedShaped, closedShaped: 0, linesMerged: Math.round(credit * 180),
 				byFile: false, mergeRate: { hits: mergedShaped, of: tasksUsing }, lift: { used: { hits: mergedShaped, of: tasksUsing }, unused: { hits: 3, of: 9 }, value: null },
-				severeFindings: 0, scriptRuns: 0, failedScripts: 0, problems: 0, ...fields,
+				severeFindings: 0, scriptRuns: 0, failedScripts: 0, problems: 0,
+				spend: credit * 2.4 + 0.3, costPerCredit: credit ? 2.4 + 0.3 / credit : null, windowMinutes: 9, loadTokens: 1800, idleListingTokens: 0, ...fields,
 			});
 			return json(res, {
 				days: 30,
-				totals: { tasks: 46, tasksWithSkills: 29, mergedPrs: 21, mergedWithSkills: 14, credit: 7.3 },
+				totals: { tasks: 46, tasksWithSkills: 29, mergedPrs: 21, mergedWithSkills: 14, credit: 7.3, spend: 19.02, idleListingTokens: 412_000 },
 				skills: [
 					row('tdd', 'repo', 3.4, 9, 14, 30, 6, { lift: { used: { hits: 11, of: 14 }, unused: { hits: 6, of: 12 }, value: 0.29 }, severeFindings: 1, coUsed: ['frontend-design'] }),
 					row('frontend-design', 'installed', 2.1, 6, 11, 30, 2, { problems: 2 }),
@@ -1048,7 +1050,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 					row('pdf', 'installed', 0.6, 1, 3, 30, 3, { scriptRuns: 4, failedScripts: 1 }),
 					row('changelog', 'installed', 0, 0, 2, 30, 0),
 				],
-				dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 30 }, { skill: 'brand-voice', source: 'repo', tasksOffered: 18 }],
+				dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 30, listingTokens: 52, idleListingTokens: 238_000 }, { skill: 'brand-voice', source: 'repo', tasksOffered: 18, listingTokens: 38, idleListingTokens: 104_000 }],
 			});
 		}
 		if (path.startsWith('/api/insights/skills/')) {

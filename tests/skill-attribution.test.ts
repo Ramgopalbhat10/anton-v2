@@ -115,7 +115,7 @@ test('insights rank by build credit, count requests followed, hold lift back on 
 		{ url: 'pr1', sessionId: 't1', repo: 'acme/api', number: 1, title: 'One', head: 'h', base: 'main', state: 'merged' as const, openedAt: at, mergedAt: at },
 		{ url: 'pr2', sessionId: 't2', repo: 'acme/api', number: 2, title: 'Two', head: 'h', base: 'main', state: 'closed' as const, openedAt: at, mergedAt: null },
 	];
-	const { insights, detail } = buildSkillInsights({ events, links, pulls, findings: new Map([['pr1', 2]]), repos: new Map([['t1', 'acme/api'], ['t2', 'acme/web']]), versions: [{ hash: 'v1', name: 'tdd', source: 'repo', origin: 'x', firstSeen: at }], now, days: 30 });
+	const { insights, detail } = buildSkillInsights({ events, links, pulls, findings: new Map([['pr1', 2]]), repos: new Map([['t1', 'acme/api'], ['t2', 'acme/web']]), versions: [{ hash: 'v1', name: 'tdd', source: 'repo', origin: 'x', firstSeen: at, listingTokens: 25, bodyTokens: 800 }, { hash: 's1', name: 'sleepy', source: 'installed', origin: 'installed', firstSeen: at, listingTokens: 40, bodyTokens: 300 }], usage: [], calls: new Map([['t1', 4], ['t2', 2], ['t3', 5]]), now, days: 30 });
 	assert.deepEqual(insights.skills.map((row) => [row.skill, row.credit, row.mergedShaped, row.tasksUsing, row.tasksOffered]), [
 		['tdd', 0.6, 1, 1, 3],
 		['design', 0.3, 1, 2, 3],
@@ -131,8 +131,10 @@ test('insights rank by build credit, count requests followed, hold lift back on 
 	assert.deepEqual(design.coUsed, ['tdd']);
 	assert.equal(design.closedShaped, 1);
 	assert.equal(design.problems, 1);
-	assert.deepEqual(insights.dormant, [{ skill: 'sleepy', source: null, tasksOffered: 3 }]);
-	assert.deepEqual({ ...insights.totals, credit: Math.round(insights.totals.credit * 10) / 10 }, { tasks: 3, tasksWithSkills: 2, mergedPrs: 1, mergedWithSkills: 1, credit: 0.9 });
+	assert.equal(tdd.loadTokens, 800);
+	assert.equal(tdd.idleListingTokens, 25 * (2 + 5), 'its line rode along on every call of the tasks that never used it');
+	assert.deepEqual(insights.dormant, [{ skill: 'sleepy', source: 'installed', tasksOffered: 3, listingTokens: 40, idleListingTokens: 40 * 11 }]);
+	assert.deepEqual({ ...insights.totals, credit: Math.round(insights.totals.credit * 10) / 10 }, { tasks: 3, tasksWithSkills: 2, mergedPrs: 1, mergedWithSkills: 1, credit: 0.9, spend: 0, idleListingTokens: 25 * 7 + 40 * 11 });
 	const one = detail('design');
 	assert.deepEqual(one.funnel, { offered: 3, requested: 0, invoked: 2, used: 0, shaped: 1 });
 	assert.deepEqual(one.pulls.map((pull) => [pull.title, pull.outcome]), [['One', 'merged'], ['Two', 'closed']]);

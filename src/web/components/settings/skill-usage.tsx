@@ -5,6 +5,7 @@ import { Caption, Card, CardSection, Segmented, SegmentedItem } from '@/componen
 import { Badge, EmptyState, Icon, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
+import { creditText, dollars, tokens } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const DAYS = [7, 30, 90] as const;
@@ -15,11 +16,10 @@ type Ratio = { hits: number; of: number };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const percent = (ratio: Ratio) => (ratio.of ? `${Math.round((100 * ratio.hits) / ratio.of)}%` : '–');
 
-/** PR-equivalents: whole pull requests' worth of surviving lines. */
-export function creditText(credit: number): string {
-	if (credit <= 0) return '0';
-	if (credit < 0.05) return '<0.1';
-	return credit.toFixed(1);
+/** What a skill's windows cost, and per whole pull request it built. */
+export function costText(row: SkillRow): { text: string; title: string } {
+	const per = row.costPerCredit === null ? 'no merged pull request yet' : `${dollars(row.costPerCredit)} per pull request it built`;
+	return { text: dollars(row.spend), title: `Model calls while it was active, shared with the skills active beside it: ${per}` };
 }
 
 export function liftText(row: SkillRow): { text: string; title: string } {
@@ -69,6 +69,13 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 					{row.requests.of ? `, activated after ${percent(row.requests)}` : ''} · chosen by a subagent {plural(row.subagent, 'time')} · used in {plural(row.repos, 'repository', 'repositories')} · active {row.weeksActive} of {plural(row.weeks, 'week')}
 					{row.coUsed.length ? ` · often with ${row.coUsed.join(', ')}` : ''}
 					{row.scriptRuns ? ` · ${plural(row.scriptRuns, 'script run')}, ${row.failedScripts} failed` : ''}
+				</p>
+			) : null}
+			{row ? (
+				<p className="m-0 text-small text-(--text-2)">
+					Costs {dollars(row.spend)} while active
+					{row.costPerCredit !== null ? `, ${dollars(row.costPerCredit)} per pull request it built` : ''} · stays active {row.windowMinutes < 1 ? 'under a minute' : `${Math.round(row.windowMinutes)} min`} on average · loads about {tokens(row.loadTokens)} tokens
+					{row.idleListingTokens ? ` · its listing sent ${tokens(row.idleListingTokens)} tokens to tasks that did not use it` : ''}
 				</p>
 			) : null}
 			{data.pulls.length ? (
@@ -138,7 +145,7 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 		<Card icon={Trophy} title="Skills that built the most" sub={`build credit, last ${days} days`}>
 			<CardSection ruled={false} className="pt-1">
 				<div className="-mx-4 overflow-x-auto">
-					<table className="w-full min-w-[720px] border-collapse text-small">
+					<table className="w-full min-w-[800px] border-collapse text-small">
 						<thead>
 							<tr className="in-caption text-left">
 								<th className="px-4 pb-1.5 font-medium">Skill</th>
@@ -150,13 +157,15 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 								<th className="px-2 pb-1.5 text-right font-medium" title="Tasks that activated it, out of tasks it was offered to">Picked</th>
 								<th className="px-2 pb-1.5 text-right font-medium" title="Activations you asked for with /name">Asked</th>
 								<th className="px-2 pb-1.5 text-right font-medium" title="Merge rate when used, minus when offered and not used">Lift</th>
-								<th className="px-4 pb-1.5 text-right font-medium" title="High and critical review findings on merged pull requests it shaped">Findings</th>
+								<th className="px-2 pb-1.5 text-right font-medium" title="High and critical review findings on merged pull requests it shaped">Findings</th>
+								<th className="px-4 pb-1.5 text-right font-medium" title="Model calls while it was active, shared with the skills active beside it">Spend</th>
 							</tr>
 						</thead>
 						<tbody>
 							{data.skills.map((row) => {
 								const expanded = open === row.skill;
 								const lift = liftText(row);
+								const cost = costText(row);
 								return (
 									<Fragment key={row.skill}>
 										<tr className={cn('border-t border-(--line)', expanded && 'bg-(--bg-hover)')}>
@@ -191,14 +200,17 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 											<td className="in-num px-2 py-2 text-right text-(--text-2)" title={lift.title}>
 												{lift.text}
 											</td>
-											<td className="in-num px-4 py-2 text-right text-(--text-2)">
+											<td className="in-num px-2 py-2 text-right text-(--text-2)">
 												{row.severeFindings}
 												{row.problems ? <span className="ml-1.5 text-(--warn)" title={`${plural(row.problems, 'problem')} reported while active`}>· {row.problems}</span> : null}
+											</td>
+											<td className="in-num px-4 py-2 text-right text-(--text-2)" title={cost.title}>
+												{cost.text}
 											</td>
 										</tr>
 										{expanded ? (
 											<tr className="bg-(--bg-hover)">
-												<td colSpan={8} className="px-4 pt-1 pb-4">
+												<td colSpan={9} className="px-4 pt-1 pb-4">
 													<Detail skill={row.skill} days={days} />
 												</td>
 											</tr>
@@ -219,12 +231,17 @@ function Dormant({ data, onFind }: { data: SkillInsights; onFind: (name: string)
 	return (
 		<Card icon={Moon} title="Offered but never used" sub={plural(data.dormant.length, 'skill')}>
 			<CardSection ruled={false} className="pt-1">
-				<p className="m-0 text-small text-(--text-3)">Each one's name and description ride along with every reply. Turn off the ones you no longer want.</p>
+				<p className="m-0 text-small text-(--text-3)">
+					Each one's name and description ride along with every model call{data.totals.idleListingTokens ? `: ${tokens(data.dormant.reduce((sum, item) => sum + item.idleListingTokens, 0))} tokens in the last ${data.days} days` : ''}. Turn off the ones you no longer want.
+				</p>
 				<ul className="m-0 flex list-none flex-col p-0">
 					{data.dormant.map((item) => (
 						<li key={item.skill} className="flex min-w-0 items-center gap-2 border-t border-(--line) py-2 text-small">
 							<span className="min-w-0 flex-1 truncate text-(--text)">{item.skill}</span>
-							<span className="shrink-0 text-(--text-3)">offered in {plural(item.tasksOffered, 'task')}</span>
+							<span className="shrink-0 text-(--text-3)" title={`About ${tokens(item.listingTokens)} tokens on each model call`}>
+								offered in {plural(item.tasksOffered, 'task')}
+								{item.idleListingTokens ? ` · ${tokens(item.idleListingTokens)} tokens` : ''}
+							</span>
 							{item.source === 'installed' ? (
 								<button type="button" className="shrink-0 rounded-inner text-(--accent-text) outline-none hover:underline focus-visible:shadow-(--focus)" onClick={() => onFind(item.skill)}>
 									Find in Installed
@@ -250,7 +267,7 @@ export function SkillUsageTab({ onFind }: { onFind: (name: string) => void }) {
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				{data ? (
 					<p className="m-0 text-small text-(--text-2)">
-						{plural(data.totals.tasks, 'task')}, {data.totals.tasksWithSkills} used a skill. {data.totals.mergedWithSkills} of {plural(data.totals.mergedPrs, 'merged pull request')} were shaped by skills, worth {creditText(data.totals.credit)} in build credit.
+						{plural(data.totals.tasks, 'task')}, {data.totals.tasksWithSkills} used a skill. {data.totals.mergedWithSkills} of {plural(data.totals.mergedPrs, 'merged pull request')} were shaped by skills, worth {creditText(data.totals.credit)} in build credit{data.totals.spend ? ` for ${dollars(data.totals.spend)} of model calls while they were active` : ''}.
 					</p>
 				) : (
 					<span />

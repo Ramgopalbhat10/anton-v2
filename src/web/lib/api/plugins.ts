@@ -99,13 +99,21 @@ export type SkillRow = {
 	scriptRuns: number;
 	failedScripts: number;
 	problems: number;
+	/** Dollars spent on model calls while it was active, split with the skills active beside it. */
+	spend: number;
+	costPerCredit: number | null;
+	windowMinutes: number;
+	/** Its instructions, added to the context at each activation. */
+	loadTokens: number;
+	/** Its listing line, times the model calls of tasks that were offered it and never used it. */
+	idleListingTokens: number;
 };
 
 export type SkillInsights = {
 	days: number;
-	totals: { tasks: number; tasksWithSkills: number; mergedPrs: number; mergedWithSkills: number; credit: number };
+	totals: { tasks: number; tasksWithSkills: number; mergedPrs: number; mergedWithSkills: number; credit: number; spend: number; idleListingTokens: number };
 	skills: SkillRow[];
-	dormant: Array<{ skill: string; source: 'repo' | 'installed' | null; tasksOffered: number }>;
+	dormant: Array<{ skill: string; source: 'repo' | 'installed' | null; tasksOffered: number; listingTokens: number; idleListingTokens: number }>;
 };
 
 export type SkillDetail = {

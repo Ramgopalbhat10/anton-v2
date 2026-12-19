@@ -94,6 +94,7 @@ app.put('/api/settings/general', async (c) => {
 			codeMode: v.boolean(),
 			visualReplies: v.optional(v.picklist(VISUAL_REPLIES), 'some'),
 			pageNetwork: v.optional(v.boolean(), true),
+			skillsFooter: v.optional(v.boolean(), false),
 			imageModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1))), null),
 			titleModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1))), null),
 			compactAt: v.optional(v.nullable(v.picklist(COMPACT_AT)), DEFAULT_COMPACT_AT),

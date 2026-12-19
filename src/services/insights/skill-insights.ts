@@ -2,6 +2,9 @@ import type { PullRequestRecord } from '../../db/pull-requests.ts';
 import { decidedPullRequests } from '../../db/pull-requests.ts';
 import {
 	listSkillPrLinks,
+	modelCallsSince,
+	skillTaskUsageSince,
+	type UsageTick,
 	listSkillVersions,
 	sessionReposSince,
 	severeFindingsByPr,
@@ -10,6 +13,7 @@ import {
 	type SkillPrLink,
 	type SkillVersion,
 } from '../../db/skill-events.ts';
+import { windowSpend } from './skill-spend.ts';
 import { settleSkillEvents } from './skill-usage.ts';
 
 /*
@@ -55,13 +59,23 @@ export type SkillRow = {
 	scriptRuns: number;
 	failedScripts: number;
 	problems: number;
+	/** Dollars spent on model calls while it was active, split with the skills active beside it. */
+	spend: number;
+	/** Spend per pull request equivalent; null before it has credit. */
+	costPerCredit: number | null;
+	/** Average time a window stayed open. */
+	windowMinutes: number;
+	/** Its latest version's instructions, added to the context at each activation. */
+	loadTokens: number;
+	/** Its line in the skill list, times the model calls of tasks that were offered it and never used it. */
+	idleListingTokens: number;
 };
 
-export type DormantSkill = { skill: string; source: 'repo' | 'installed' | null; tasksOffered: number };
+export type DormantSkill = { skill: string; source: 'repo' | 'installed' | null; tasksOffered: number; listingTokens: number; idleListingTokens: number };
 
 export type SkillInsights = {
 	days: number;
-	totals: { tasks: number; tasksWithSkills: number; mergedPrs: number; mergedWithSkills: number; credit: number };
+	totals: { tasks: number; tasksWithSkills: number; mergedPrs: number; mergedWithSkills: number; credit: number; spend: number; idleListingTokens: number };
 	skills: SkillRow[];
 	dormant: DormantSkill[];
 };
@@ -86,6 +100,9 @@ export type InsightInputs = {
 	findings: Map<string, number>;
 	repos: Map<string, string>;
 	versions: Array<SkillVersion & { firstSeen: string }>;
+	usage: UsageTick[];
+	/** Model calls per task offered a skill. */
+	calls: Map<string, number>;
 	now: Date;
 	days: number;
 };
@@ -114,7 +131,12 @@ function outcomes(pulls: PullRequestRecord[]): Map<string, boolean> {
 }
 
 export function buildSkillInsights(input: InsightInputs): { insights: SkillInsights; detail: (skill: string) => SkillDetail } {
-	const { events, links, pulls, findings, repos, versions, now, days } = input;
+	const { events, links, pulls, findings, repos, versions, usage, calls, now, days } = input;
+	const spent = windowSpend(events, usage);
+	const latest = new Map<string, SkillVersion & { firstSeen: string }>();
+	for (const version of versions) latest.set(version.name, version);
+	const idleListing = (skill: string, offeredTo: Set<string>, used: Set<string>) =>
+		(latest.get(skill)?.listingTokens ?? 0) * [...offeredTo].filter((session) => !used.has(session)).reduce((sum, session) => sum + (calls.get(session) ?? 0), 0);
 	const offered = new Map<string, Set<string>>();
 	const using = new Map<string, Set<string>>();
 	const putToWork = new Map<string, Set<string>>();
@@ -175,6 +197,8 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 		const coUse = new Map<string, number>();
 		for (const session of used) for (const other of skillsOf.get(session) ?? []) if (other !== skill) coUse.set(other, (coUse.get(other) ?? 0) + 1);
 		const first = firstActivation.get(skill);
+		const credit = merged.reduce((sum, link) => sum + link.share, 0);
+		const cost = spent.get(skill);
 		rows.push({
 			skill,
 			source: sourceOf.get(skill) ?? null,
@@ -190,7 +214,7 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			weeksActive: weeksActive.get(skill)?.size ?? 0,
 			weeks: first ? Math.max(1, Math.ceil((now.getTime() - Date.parse(weekOf(first))) / (7 * DAY_MS))) : 0,
 			coUsed: [...coUse].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name),
-			credit: merged.reduce((sum, link) => sum + link.share, 0),
+			credit,
 			mergedShaped: merged.length,
 			closedShaped: mine.filter((link) => link.outcome === 'closed' && link.lines > 0).length,
 			linesMerged: merged.reduce((sum, link) => sum + link.lines, 0),
@@ -201,13 +225,24 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			scriptRuns: scripts.get(skill)?.runs ?? 0,
 			failedScripts: scripts.get(skill)?.failed ?? 0,
 			problems: problems.get(skill)?.length ?? 0,
+			spend: cost?.spend ?? 0,
+			costPerCredit: credit > 0 ? (cost?.spend ?? 0) / credit : null,
+			windowMinutes: cost?.windows ? cost.ms / cost.windows / 60_000 : 0,
+			loadTokens: latest.get(skill)?.bodyTokens ?? 0,
+			idleListingTokens: idleListing(skill, offeredTo, used),
 		});
 	}
 	rows.sort((a, b) => b.credit - a.credit || b.tasksUsing - a.tasksUsing || a.skill.localeCompare(b.skill));
 	const dormant = [...offered]
 		.filter(([skill, sessions]) => !using.has(skill) && sessions.size >= DORMANT_MIN_TASKS)
-		.map(([skill, sessions]) => ({ skill, source: sourceOf.get(skill) ?? null, tasksOffered: sessions.size }))
-		.sort((a, b) => b.tasksOffered - a.tasksOffered || a.skill.localeCompare(b.skill));
+		.map(([skill, sessions]) => ({
+			skill,
+			source: sourceOf.get(skill) ?? null,
+			tasksOffered: sessions.size,
+			listingTokens: latest.get(skill)?.listingTokens ?? 0,
+			idleListingTokens: idleListing(skill, sessions, new Set()),
+		}))
+		.sort((a, b) => b.idleListingTokens - a.idleListingTokens || b.tasksOffered - a.tasksOffered || a.skill.localeCompare(b.skill));
 	const tasks = new Set(events.map((event) => event.sessionId));
 	const mergedUrls = new Set(links.filter((link) => link.outcome === 'merged').map((link) => link.prUrl));
 	const mergedWithSkills = new Set(links.filter((link) => link.outcome === 'merged' && link.skill && link.lines > 0).map((link) => link.prUrl));
@@ -219,6 +254,8 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			mergedPrs: mergedUrls.size,
 			mergedWithSkills: mergedWithSkills.size,
 			credit: rows.reduce((sum, row) => sum + row.credit, 0),
+			spend: rows.reduce((sum, row) => sum + row.spend, 0),
+			idleListingTokens: rows.reduce((sum, row) => sum + row.idleListingTokens, 0) + dormant.reduce((sum, row) => sum + row.idleListingTokens, 0),
 		},
 		skills: rows,
 		dormant,
@@ -282,8 +319,17 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 async function inputs(days: number, now: Date): Promise<InsightInputs> {
 	await settleSkillEvents();
 	const since = new Date(now.getTime() - days * DAY_MS).toISOString();
-	const [events, links, pulls, findings, repos, versions] = await Promise.all([skillEventsSince(since), listSkillPrLinks(since), decidedPullRequests(), severeFindingsByPr(), sessionReposSince(since), listSkillVersions()]);
-	return { events, links, pulls, findings, repos, versions, now, days };
+	const [events, links, pulls, findings, repos, versions, usage, calls] = await Promise.all([
+		skillEventsSince(since),
+		listSkillPrLinks(since),
+		decidedPullRequests(),
+		severeFindingsByPr(),
+		sessionReposSince(since),
+		listSkillVersions(),
+		skillTaskUsageSince(since),
+		modelCallsSince(since),
+	]);
+	return { events, links, pulls, findings, repos, versions, usage, calls, now, days };
 }
 
 export async function skillInsights(days: number, now = new Date()): Promise<SkillInsights> {

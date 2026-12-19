@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
 	recap: vi.fn(),
 	spaces: vi.fn(async () => ({ spaces: [] })),
 	editSession: vi.fn(),
+	skillInsights: vi.fn(),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 const { HomeDashboard } = await import('@/components/pages/home-dashboard');
@@ -34,6 +35,7 @@ function mount(sessions: Session[]) {
 	const tree = root.addChildren([
 		createRoute({ getParentRoute: () => root, path: '/', component: HomeDashboard }),
 		createRoute({ getParentRoute: () => root, path: '/tasks', component: () => <div>Tasks</div> }),
+		createRoute({ getParentRoute: () => root, path: '/settings/$section', component: () => <div>Settings</div> }),
 		createRoute({ getParentRoute: () => root, path: '/agents/$sessionId', component: () => <div>Task page</div> }),
 		createRoute({ getParentRoute: () => root, path: '/projects/$spaceId/threads/$threadId', component: () => <div>Thread page</div> }),
 	]);
@@ -53,6 +55,7 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 450)
 beforeEach(() => {
 	api.recap.mockReset();
 	api.recap.mockResolvedValue({ events: [] });
+	api.skillInsights.mockResolvedValue({ days: 30, totals: { tasks: 0, tasksWithSkills: 0, mergedPrs: 0, mergedWithSkills: 0, credit: 0, spend: 0, idleListingTokens: 0 }, skills: [], dormant: [] });
 });
 
 describe('home: your turn deck', () => {
@@ -313,5 +316,17 @@ describe('home: activity and outcomes', () => {
 		mount([asking]);
 		expect(await screen.findByRole('region', { name: 'Activity' })).toBeTruthy();
 		expect(screen.getByRole('img', { name: /1 task in 30 days: 1 waiting/ })).toBeTruthy();
+		expect(screen.queryByRole('region', { name: 'Skills that shipped' })).toBeNull();
+	});
+
+	it('ranks the skills that wrote the most of what merged, linking to their usage', async () => {
+		const row = (skill: string, credit: number) => ({ skill, credit, mergedShaped: Math.ceil(credit), linesMerged: 100 });
+		api.skillInsights.mockResolvedValue({ days: 30, totals: {}, skills: [row('tdd', 2.4), row('pdf', 0.5), row('unused', 0)], dormant: [] });
+		const router = mount([asking]);
+		const card = within(await screen.findByRole('region', { name: 'Skills that shipped' }));
+		expect(card.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['tdd2.4 PRs', 'pdf0.5 PRs']);
+		await userEvent.click(card.getByRole('link', { name: /All skills/ }));
+		await waitFor(() => expect(router.state.location.pathname).toBe('/settings/skills'));
+		expect(router.state.location.search).toMatchObject({ tab: 'usage' });
 	});
 });
