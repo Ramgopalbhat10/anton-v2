@@ -14,6 +14,11 @@ test('a reference names a file in the Library beside the page, never the web or 
 	assert.equal(resolveAsset('dist/assets/a.css', '/assets/font.woff2', 'dist/index.html'), 'dist/assets/font.woff2');
 	for (const ref of ['https://x.com/a.js', '//cdn.com/a.js', 'data:image/png;base64,AA', '#top', '', 'mailto:a@b.c']) assert.equal(resolveAsset('site/index.html', ref), null, ref);
 	assert.equal(resolveAsset('index.html', '../secrets.txt'), null);
+	// Encoded traversal, encoded path separators, and NUL bytes are rejected after decoding.
+	for (const bad of ['%2e%2e/secrets.txt', 'site/%2e%2e/%2e%2e/secrets.txt', '%2e%2e%2fsecrets.txt', '..%5csecrets.txt', 'img/a%00.png']) {
+		assert.equal(resolveAsset('index.html', bad), null, bad);
+	}
+	assert.equal(resolveAsset('site/index.html', '%2e%2e/%2e%2e/secrets.txt'), null);
 });
 
 test('scripts keep their place, order and type; anything missing is left as it was', async () => {

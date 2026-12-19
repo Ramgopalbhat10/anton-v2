@@ -1,11 +1,23 @@
 import * as v from 'valibot';
 import { InvalidInputError } from '../../core/errors.ts';
-import { formulaNames, INPUT_TYPES, isInteractive, libraryPath, parseFormula, specText, UI_LIMITS, type UiNode, type UiSpec, walk } from '../../core/ui-spec.ts';
+import {
+	formulaNames,
+	isInteractive,
+	libraryPath,
+	nodeInputName,
+	parseFormula,
+	RESERVED_NAMES,
+	specText,
+	UI_LIMITS,
+	type UiNode,
+	type UiSpec,
+	walk,
+} from '../../core/ui-spec.ts';
 
 // The tool's input schema stays shallow, since some providers refuse nested schemas; this check is the deep one.
 
 const SHOW_TYPES = [
-	'card', 'row', 'col', 'divider', 'text', 'stat', 'badge', 'list', 'code', 'diff', 'file', 'image', 'table', 'chart', 'progress', 'timeline', 'value',
+	'card', 'row', 'col', 'tabs', 'details', 'divider', 'text', 'stat', 'badge', 'list', 'code', 'diff', 'file', 'image', 'table', 'chart', 'progress', 'timeline', 'value',
 	'button', 'choice', 'select', 'text_input', 'number', 'toggle', 'form',
 ] as const;
 
@@ -18,9 +30,14 @@ export const SHOW_INPUT = v.object({
 
 const text = (max: number = UI_LIMITS.text) => v.pipe(v.string(), v.maxLength(max));
 const label = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
-const name = v.pipe(v.string(), v.regex(/^[A-Za-z_]\w{0,39}$/, 'Input names are letters, digits and _, starting with a letter'));
+const name = v.pipe(
+	v.string(),
+	v.regex(/^[A-Za-z_]\w{0,39}$/, 'Input names are letters, digits and _, starting with a letter'),
+	v.check((value) => !RESERVED_NAMES.has(value), 'Input name cannot be a reserved JavaScript property name'),
+);
 const tone = v.optional(v.picklist(['neutral', 'accent', 'success', 'warning', 'danger']));
 const format = v.optional(v.picklist(['text', 'number', 'percent', 'currency', 'duration']));
+const when = v.optional(text(500));
 const cell = v.nullable(v.union([v.string(), v.number(), v.boolean()]));
 const option = v.object({ label, value: v.optional(text(200)), detail: v.optional(text(300)) });
 const options = v.pipe(v.array(option), v.minLength(1), v.maxLength(UI_LIMITS.options));
@@ -35,33 +52,56 @@ const imagePath = v.pipe(
 
 const node: v.GenericSchema<UiNode> = v.lazy(() =>
 	v.variant('type', [
-		v.object({ type: v.literal('card'), title: v.optional(label), caption: v.optional(text(300)), children: v.array(node) }),
-		v.object({ type: v.literal('row'), children: v.array(node) }),
-		v.object({ type: v.literal('col'), children: v.array(node) }),
-		v.object({ type: v.literal('divider') }),
-		v.object({ type: v.literal('text'), text: text(), muted: v.optional(v.boolean()) }),
-		v.object({ type: v.literal('stat'), label, value: v.union([v.string(), v.number()]), change: v.optional(text(60)), tone, format }),
-		v.object({ type: v.literal('badge'), label, tone }),
-		v.object({ type: v.literal('list'), items: v.pipe(v.array(text(1000)), v.maxLength(50)), ordered: v.optional(v.boolean()) }),
-		v.object({ type: v.literal('code'), code: text(), language: v.optional(text(30)) }),
-		v.object({ type: v.literal('diff'), patch: text(), path: v.optional(path) }),
-		v.object({ type: v.literal('file'), path, line: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))), label: v.optional(label) }),
-		v.object({ type: v.literal('image'), path: imagePath, alt: v.optional(text(300)) }),
+		v.object({ type: v.literal('card'), title: v.optional(label), caption: v.optional(text(300)), children: v.array(node), when }),
+		v.object({
+			type: v.literal('row'),
+			columns: v.optional(v.picklist([2, 3, 4])),
+			align: v.optional(v.picklist(['start', 'center', 'end', 'stretch'])),
+			gap: v.optional(v.picklist(['sm', 'md', 'lg'])),
+			children: v.array(node),
+			when,
+		}),
+		v.object({ type: v.literal('col'), children: v.array(node), when }),
+		v.object({
+			type: v.literal('tabs'),
+			name: v.optional(name),
+			label: v.optional(label),
+			tabs: v.pipe(
+				v.array(v.object({ label, value: v.optional(text(200)), children: v.array(node) })),
+				v.minLength(1),
+				v.maxLength(UI_LIMITS.tabs),
+			),
+			when,
+		}),
+		v.object({ type: v.literal('details'), summary: label, open: v.optional(v.boolean()), children: v.array(node), when }),
+		v.object({ type: v.literal('divider'), when }),
+		v.object({ type: v.literal('text'), text: text(), muted: v.optional(v.boolean()), when }),
+		v.object({ type: v.literal('stat'), label, value: v.union([v.string(), v.number()]), change: v.optional(text(60)), tone, format, when }),
+		v.object({ type: v.literal('badge'), label, tone, when }),
+		v.object({ type: v.literal('list'), items: v.pipe(v.array(text(1000)), v.maxLength(50)), ordered: v.optional(v.boolean()), when }),
+		v.object({ type: v.literal('code'), code: text(), language: v.optional(text(30)), when }),
+		v.object({ type: v.literal('diff'), patch: text(), path: v.optional(path), when }),
+		v.object({ type: v.literal('file'), path, line: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))), label: v.optional(label), when }),
+		v.object({ type: v.literal('image'), path: imagePath, alt: v.optional(text(300)), when }),
 		v.object({
 			type: v.literal('table'),
 			columns: v.pipe(v.array(v.object({ key: label, label: v.optional(label), format, align: v.optional(v.picklist(['left', 'right'])) })), v.minLength(1), v.maxLength(12)),
 			rows: v.pipe(v.array(v.record(v.string(), cell)), v.maxLength(UI_LIMITS.rows)),
+			when,
 		}),
 		v.object({
 			type: v.literal('chart'),
-			kind: v.picklist(['bar', 'stacked-bar', 'line', 'area', 'donut']),
+			kind: v.picklist(['bar', 'stacked-bar', 'horizontal-bar', 'line', 'area', 'donut']),
 			title: v.optional(label),
 			x: label,
 			series: v.pipe(v.array(v.object({ key: label, label: v.optional(label) })), v.minLength(1), v.maxLength(UI_LIMITS.series)),
 			data: v.pipe(v.array(v.record(v.string(), cell)), v.minLength(1), v.maxLength(UI_LIMITS.points)),
 			format,
+			name: v.optional(name),
+			selected: v.optional(text(200)),
+			when,
 		}),
-		v.object({ type: v.literal('progress'), label, value: v.number(), max: v.optional(v.pipe(v.number(), v.gtValue(0))), tone }),
+		v.object({ type: v.literal('progress'), label, value: v.number(), max: v.optional(v.pipe(v.number(), v.gtValue(0))), tone, when }),
 		v.object({
 			type: v.literal('timeline'),
 			items: v.pipe(
@@ -69,12 +109,21 @@ const node: v.GenericSchema<UiNode> = v.lazy(() =>
 				v.minLength(1),
 				v.maxLength(30),
 			),
+			when,
 		}),
-		v.object({ type: v.literal('value'), label, formula: text(500), format }),
-		v.object({ type: v.literal('button'), label: v.pipe(label, v.maxLength(60)), message: v.optional(text(2000)), primary: v.optional(v.boolean()) }),
-		v.object({ type: v.literal('choice'), name, label: v.optional(label), options, multiple: v.optional(v.boolean()) }),
-		v.object({ type: v.literal('select'), name, label: v.optional(label), options }),
-		v.object({ type: v.literal('text_input'), name, label: v.optional(label), placeholder: v.optional(text(200)), multiline: v.optional(v.boolean()) }),
+		v.object({ type: v.literal('value'), label, formula: text(500), format, tone, when }),
+		v.object({ type: v.literal('button'), label: v.pipe(label, v.maxLength(60)), message: v.optional(text(2000)), primary: v.optional(v.boolean()), when }),
+		v.object({
+			type: v.literal('choice'),
+			name,
+			label: v.optional(label),
+			options,
+			multiple: v.optional(v.boolean()),
+			value: v.optional(v.union([text(200), v.pipe(v.array(text(200)), v.maxLength(UI_LIMITS.options))])),
+			when,
+		}),
+		v.object({ type: v.literal('select'), name, label: v.optional(label), options, value: v.optional(text(200)), when }),
+		v.object({ type: v.literal('text_input'), name, label: v.optional(label), placeholder: v.optional(text(200)), multiline: v.optional(v.boolean()), value: v.optional(text()), when }),
 		v.object({
 			type: v.literal('number'),
 			name,
@@ -84,9 +133,10 @@ const node: v.GenericSchema<UiNode> = v.lazy(() =>
 			max: v.optional(v.number()),
 			step: v.optional(v.pipe(v.number(), v.gtValue(0))),
 			slider: v.optional(v.boolean()),
+			when,
 		}),
-		v.object({ type: v.literal('toggle'), name, label, value: v.optional(v.boolean()) }),
-		v.object({ type: v.literal('form'), title: label, submit: v.optional(v.pipe(label, v.maxLength(40))), children: v.array(node) }),
+		v.object({ type: v.literal('toggle'), name, label, value: v.optional(v.boolean()), when }),
+		v.object({ type: v.literal('form'), title: label, submit: v.optional(v.pipe(label, v.maxLength(40))), children: v.array(node), when }),
 	]),
 );
 
@@ -107,9 +157,10 @@ function problems(spec: UiSpec): string[] {
 	walk(spec.children, (item, depth) => {
 		count++;
 		deepest = Math.max(deepest, depth);
-		if (INPUT_TYPES.has(item.type) && 'name' in item) {
-			if (inputs.has(item.name)) found.push(`Two inputs are named "${item.name}"; each needs its own name.`);
-			inputs.add(item.name);
+		const inputName = nodeInputName(item);
+		if (inputName) {
+			if (inputs.has(inputName)) found.push(`Two inputs are named "${inputName}"; each needs its own name.`);
+			inputs.add(inputName);
 		}
 		if (item.type === 'number' && item.min !== undefined && item.max !== undefined && item.min > item.max) found.push(`"${item.name}" has min above max.`);
 		if (item.type === 'form') {
@@ -131,6 +182,15 @@ function problems(spec: UiSpec): string[] {
 		}
 	});
 	walk(spec.children, (item) => {
+		if (item.when) {
+			try {
+				for (const used of formulaNames(parseFormula(item.when))) {
+					if (!inputs.has(used)) found.push(`The condition (when) on ${item.type} reads "${used}", which is not an input's name.`);
+				}
+			} catch (error) {
+				found.push(`The condition (when) on ${item.type}: ${(error as Error).message}.`);
+			}
+		}
 		if (item.type !== 'value') return;
 		try {
 			for (const used of formulaNames(parseFormula(item.formula))) {

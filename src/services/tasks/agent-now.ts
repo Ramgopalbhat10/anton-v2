@@ -1,6 +1,8 @@
 import type { AgentNow } from '../../core/agent-now.ts';
 import { announce } from '../../core/changes.ts';
-import { innerCall } from '../../core/deferred-calls.ts';
+import { CALL_TOOL, innerCall } from '../../core/deferred-calls.ts';
+import { callToolName } from '../../core/ui-spec.ts';
+import { clearShowPreview } from './show-preview.ts';
 
 // The runtime's live events (model calls, thinking, streaming tool input) are never replayed, so the latest is kept in memory and announced whole.
 
@@ -148,6 +150,7 @@ const STOPPING_MS = 60_000;
  * ("Waiting on the browser agent") until the runtime's last events about the abandoned steps had come and gone.
  */
 export function noteAgentStopping(id: string): void {
+	clearShowPreview(id);
 	const live = liveOf(id, 'coder');
 	live.stoppingUntil = Date.now() + STOPPING_MS;
 	live.running.clear();
@@ -197,9 +200,10 @@ export function recordAgentNow(event: NowEvent): void {
 			const grew = call.head.length < HEAD_CHARS && delta.length > 0;
 			if (grew) call.head += delta.slice(0, HEAD_CHARS - call.head.length);
 			call.chars += delta.length;
-			if (grew || call.detail === undefined) call.detail = detailOf(call.tool, undefined, call.head);
+			const effectiveTool = (call.tool === CALL_TOOL ? callToolName(call.head) : null) ?? call.tool;
+			if (grew || call.detail === undefined) call.detail = detailOf(effectiveTool, undefined, call.head);
 			live.writing.set(event.toolCallId, call);
-			set(live, { what: 'writing', tool: call.tool, detail: call.detail, chars: call.chars }, at);
+			set(live, { what: 'writing', tool: effectiveTool, detail: call.detail, chars: call.chars }, at);
 			break;
 		}
 		case 'tool_start':

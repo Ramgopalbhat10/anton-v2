@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { AgentSendResult, FlueConversationMessage, UseFlueAgentResult } from '@flue/react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithQueries, session } from './render';
 
 const api = vi.hoisted(() => ({
@@ -46,6 +46,11 @@ const { addToComposer } = await import('@/lib/composer-inbox');
 const { forgetOpeningPrompt, openingPrompt } = await import('@/lib/starting');
 const { taskStatus } = await import('@/lib/working');
 const { clearStopped } = await import('@/lib/stopped');
+const { setShowPreview } = await import('@/lib/show-preview');
+const { useLiveUpdates } = await import('@/lib/live-updates');
+const { clearShowStateForTest } = await import('@/lib/show-state');
+const { applyTheme } = await import('@/lib/theme');
+const { frameUrl, HtmlFrame } = await import('@/components/content/html-frame');
 
 const user = (id: string, text: string) => ({ id, role: 'user', purpose: 'user', display: 'visible', parts: [{ type: 'text', text }] });
 const assistant = (id: string, parts: unknown[]) => ({ id, role: 'assistant', purpose: 'assistant', display: 'visible', parts });
@@ -1387,5 +1392,207 @@ describe('chat navigation scrolling', () => {
 		expect(settled('First')).toBe(true);
 		expect(settled('Old reply')).toBe(true);
 		expect(settled('Writing')).toBe(false);
+	});
+});
+
+describe('progressive show streaming, inline page preview, and light theme sync', () => {
+	beforeEach(() => {
+		clearShowStateForTest();
+		setShowPreview('s1', null);
+		applyTheme('dark');
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('renders a live show-preview mid-stream and preserves user slider state when the settled card lands', () => {
+		const liveMsg = { ...assistant('a1', [{ type: 'text', text: 'Here are the numbers:', state: 'streaming' }]), submissionId: 'sub-show' };
+		const view = show(agent([user('u1', 'Estimate cost'), liveMsg], { status: 'streaming' }));
+
+		act(() => {
+			setShowPreview('s1', {
+				toolCallId: 'show-live-1',
+				spec: {
+					title: 'Cost estimate',
+					children: [
+						{ type: 'number', name: 'seats', label: 'Seats', value: 2, min: 1, max: 10, slider: true },
+						{ type: 'value', label: 'Total', formula: 'seats * 15', format: 'currency' },
+					],
+				},
+			});
+		});
+
+		expect(screen.getByRole('heading', { name: 'Cost estimate' })).toBeTruthy();
+		expect(screen.getByText('Drawing…')).toBeTruthy();
+		expect(screen.getByText('$30.00')).toBeTruthy();
+
+		// Drag slider while the card is still streaming.
+		fireEvent.change(screen.getByRole('slider'), { target: { value: '5' } });
+		expect(screen.getByText('$75.00')).toBeTruthy();
+
+		// Handover to settled tool output with the same toolCallId keeps the slider value.
+		const settledCard = {
+			type: 'dynamic-tool',
+			toolName: 'show',
+			toolCallId: 'show-live-1',
+			state: 'output-available',
+			input: {
+				title: 'Cost estimate',
+				children: [
+					{ type: 'number', name: 'seats', label: 'Seats', value: 2, min: 1, max: 10, slider: true },
+					{ type: 'value', label: 'Total', formula: 'seats * 15', format: 'currency' },
+				],
+			},
+			output: 'Shown',
+		};
+		act(() => setShowPreview('s1', null));
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<Thread
+					sessionId="s1"
+					agent={agent([user('u1', 'Estimate cost'), { ...assistant('a1', [{ type: 'text', text: 'Here are the numbers:' }, settledCard]), submissionId: 'sub-show' }])}
+				/>
+			</QueryClientProvider>,
+		);
+
+		expect(screen.queryByText('Drawing…')).toBeNull();
+		expect(screen.getByText('$75.00')).toBeTruthy();
+	});
+
+	it('toggles an opt-in inline preview on PageCard and collapses it when opening beside the chat', async () => {
+		closeViewer();
+		const page = tool('save_page', { title: 'Dashboard', html: '<div>ok</div>' }, { output: { path: 'renders/dashboard-abc123.html', title: 'Dashboard', version: 1 } });
+		renderWithQueries(
+			<>
+				<Thread sessionId="s1" agent={agent([user('u1', 'Build dashboard'), assistant('a1', [page])])} />
+				<OutputViewerHost />
+			</>,
+			[
+				[['session', 's1'], session()],
+				[['health'], { ok: true, openRouter: true }],
+				[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
+				[['models'], { models: [], default: '' }],
+				[['outputs', 's1'], { source: 'saved', at: null, outputs: [{ path: 'renders/dashboard-abc123.html', size: 1, mtimeMs: 1 }] }],
+			],
+		);
+
+		// No iframe mounts until the user clicks Preview.
+		expect(document.querySelector('iframe')).toBeNull();
+		const previewBtn = screen.getByRole('button', { name: 'Preview' });
+		expect(previewBtn.getAttribute('aria-expanded')).toBe('false');
+
+		fireEvent.click(previewBtn);
+		expect(screen.getByRole('button', { name: 'Hide' }).getAttribute('aria-expanded')).toBe('true');
+		const frame = document.querySelector('iframe[title="Dashboard"]') as HTMLIFrameElement;
+		expect(frame).toBeTruthy();
+		expect(frame.getAttribute('src')).toBe('/api/sessions/s1/render-frame?path=renders%2Fdashboard-abc123.html&v=1');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+		expect(document.querySelector('iframe')).toBeNull();
+
+		// Opening beside the chat also collapses any open inline preview.
+		fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		expect(document.querySelectorAll('iframe')).toHaveLength(1);
+		fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+		expect(await screen.findByRole('complementary', { name: 'Viewing dashboard-abc123.html' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Preview' }).getAttribute('aria-expanded')).toBe('false');
+		fireEvent.keyDown(window, { key: 'Escape' });
+	});
+
+	it('syncs dark and light theme changes to HtmlFrame without reloading the iframe src', () => {
+		expect(frameUrl('s1', 'renders/a.html', 0, 'dark')).toBe('/api/sessions/s1/render-frame?path=renders%2Fa.html');
+		expect(frameUrl('s1', 'renders/a.html', 2, 'light')).toBe('/api/sessions/s1/render-frame?path=renders%2Fa.html&v=2&theme=light');
+
+		const view = renderWithQueries(<HtmlFrame sessionId="s1" path="renders/a.html" title="Demo" />);
+		const frame = view.container.querySelector('iframe') as HTMLIFrameElement;
+		const initialSrc = frame.getAttribute('src');
+		expect(initialSrc).toBe('/api/sessions/s1/render-frame?path=renders%2Fa.html');
+
+		const postMessage = vi.fn();
+		Object.defineProperty(frame, 'contentWindow', { value: { postMessage }, configurable: true });
+
+		act(() => applyTheme('light'));
+		expect(frame.getAttribute('src')).toBe(initialSrc);
+		expect(frame.style.colorScheme).toBe('light');
+		expect(postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				jsonrpc: '2.0',
+				method: 'ui/notifications/host-context-changed',
+				params: expect.objectContaining({ theme: 'light' }),
+			}),
+			window.location.origin,
+		);
+		act(() => applyTheme('dark'));
+	});
+
+	it('clears stale show-preview cards when the event stream drops and reconnects before a new reply', () => {
+		const sources: Array<{
+			url: string;
+			onmessage: ((event: MessageEvent) => void) | null;
+			onerror: ((event: Event) => void) | null;
+			onopen: ((event: Event) => void) | null;
+			close: ReturnType<typeof vi.fn>;
+		}> = [];
+		class MockEventSource {
+			url: string;
+			onmessage: ((event: MessageEvent) => void) | null = null;
+			onerror: ((event: Event) => void) | null = null;
+			onopen: ((event: Event) => void) | null = null;
+			close = vi.fn();
+			constructor(url: string) {
+				this.url = url;
+				sources.push(this);
+			}
+		}
+		vi.stubGlobal('EventSource', MockEventSource);
+
+		function LiveBridge() {
+			useLiveUpdates();
+			return null;
+		}
+
+		const firstLive = { ...assistant('a1', [{ type: 'text', text: 'Working on first', state: 'streaming' }]), submissionId: 'sub-1' };
+		const view = renderWithQueries(
+			<>
+				<LiveBridge />
+				<Thread sessionId="s1" agent={agent([user('u1', 'First'), firstLive], { status: 'streaming' })} />
+			</>,
+		);
+
+		const es = sources[0];
+		expect(es).toBeTruthy();
+		act(() => {
+			es.onopen?.(new Event('open'));
+			es.onmessage?.(
+				new MessageEvent('message', {
+					data: JSON.stringify({
+						kind: 'show-preview',
+						id: 's1',
+						preview: {
+							toolCallId: 'old-call',
+							spec: { title: 'Old preview', children: [{ type: 'text', text: 'stale' }] },
+						},
+					}),
+				}),
+			);
+		});
+		expect(screen.getByRole('heading', { name: 'Old preview' })).toBeTruthy();
+
+		// Stream drops before the null clear event, then reconnects.
+		act(() => {
+			es.onerror?.(new Event('error'));
+			es.onopen?.(new Event('open'));
+		});
+
+		// New streaming reply in the same session must not show the old preview.
+		const settledFirst = { ...assistant('a1', [{ type: 'text', text: 'First done' }]), submissionId: 'sub-1' };
+		const secondLive = { ...assistant('a2', [{ type: 'text', text: 'Second reply', state: 'streaming' }]), submissionId: 'sub-2' };
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<LiveBridge />
+				<Thread sessionId="s1" agent={agent([user('u1', 'First'), settledFirst, user('u2', 'Second'), secondLive], { status: 'streaming' })} />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByRole('heading', { name: 'Old preview' })).toBeNull();
 	});
 });

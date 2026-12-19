@@ -342,11 +342,13 @@ app.get('/api/sessions/:id/output', async (c) => {
 	return bytes(c, sliced, type);
 });
 app.get('/api/sessions/:id/render-frame', async (c) => {
-	const { html, csp } = await pageFrame(c.req.param('id'), c.req.query('path') ?? '');
+	const mode = c.req.query('theme') === 'light' ? 'light' : 'dark';
+	const { html, csp } = await pageFrame(c.req.param('id'), c.req.query('path') ?? '', mode);
 	return c.html(html, 200, { 'Content-Security-Policy': csp, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
 });
 app.get('/api/sessions/:id/render', async (c) => {
-	const html = await renderPage(c.req.param('id'), c.req.query('path') ?? '');
+	const mode = c.req.query('theme') === 'light' ? 'light' : 'dark';
+	const html = await renderPage(c.req.param('id'), c.req.query('path') ?? '', mode);
 	return c.html(html, 200, { 'Content-Security-Policy': PAGE_CSP, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
 });
 app.get('/api/sessions/:id/page-state', async (c) => c.json(await pageState(c.req.param('id'), c.req.query('path') ?? ''), 200, { 'Cache-Control': 'no-store' }));

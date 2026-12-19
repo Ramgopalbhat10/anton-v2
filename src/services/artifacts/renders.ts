@@ -57,6 +57,8 @@ export const pageGuide = (network: boolean) => [
   'External links confirm in new tab. window.anton.send("text") prefills input. Share state via window.anton.setState(json) (read window.anton.state ?? null; subscribe window.anton.onStateChange(fn)) or localStorage; form inputs auto-sync.',
 ].join(" ");
 
+export type PageTheme = "dark" | "light";
+
 const FALLBACK_THEME: Record<string, string> = {
   "--text-primary": "#ededef",
   "--text-secondary": "#a1a1aa",
@@ -81,22 +83,50 @@ const FALLBACK_THEME: Record<string, string> = {
     "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
 };
 
-// Both documents are dark like the frames that hold them: a browser paints a frame whose document's
-// color scheme differs from its <iframe>'s on an opaque canvas, white for a light one, under the page.
-const BASE_CSS =
-  `:root{color-scheme:dark!important;${Object.entries(FALLBACK_THEME)
-    .map(([key, value]) => `${key}:${value}`)
-    .join(
-      ";",
-    )}}html,body{margin:0;background:transparent;color:var(--text-primary);font:13px/1.55 var(--font-sans)}` +
-  // Plain controls look like Anton's until the page styles them; :where keeps these weaker than any rule of its own.
-  ":where(button,input,select,textarea){font:inherit;color:inherit}" +
-  ":where(button){background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 11px;cursor:pointer}:where(button:hover){border-color:var(--text-tertiary)}" +
-  ":where(input:not([type=range],[type=checkbox],[type=radio]),select,textarea){background:var(--surface-inset);border:1px solid var(--border);border-radius:6px;padding:5px 8px}" +
-  ":where(input,progress){accent-color:var(--accent)}:where(a){color:var(--accent-text)}" +
-  ":where(table){border-collapse:collapse}:where(th,td){padding:6px 10px;border-bottom:1px solid var(--border);text-align:left}:where(th){color:var(--text-secondary);font-weight:500}";
+const LIGHT_FALLBACK_THEME: Record<string, string> = {
+  "--text-primary": "#18181b",
+  "--text-secondary": "#52525b",
+  "--text-tertiary": "#61616a",
+  "--accent": "#5a5de0",
+  "--accent-text": "#4547b8",
+  "--border": "rgba(0,0,0,0.12)",
+  "--surface": "#fafafa",
+  "--surface-inset": "#f4f4f5",
+  "--success": "#16a36a",
+  "--warning": "#9a6200",
+  "--danger": "#dc3a40",
+  "--data-1": "#5a5de0",
+  "--data-2": "#3f3f46",
+  "--data-3": "#4547b8",
+  "--data-4": "#71717a",
+  "--data-5": "#8a8eff",
+  "--radius": "8px",
+  "--font-sans":
+    "'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+  "--font-mono":
+    "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+};
 
-const BOOTSTRAP = `(function(){var p=window.parent,s=document.getElementById("anton-theme"),n=0,h=-1;function post(m,q){p.postMessage({jsonrpc:"2.0",method:m,params:q},"*")}function theme(v){if(!v||typeof v!=="object")return;var c=":root{";for(var k in v){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(v[k]).replace(/[;{}<>]/g,"")+";"}s.textContent=c+"}"}window.addEventListener("message",function(e){if(e.source!==p)return;var d=e.data;if(d&&d.jsonrpc==="2.0"&&d.method==="ui/notifications/host-context-changed"&&d.params&&d.params.styles)theme(d.params.styles.variables)});function size(){var r=document.documentElement,v=Math.ceil(Math.max(r.scrollHeight,document.body?document.body.scrollHeight:0));if(v===h)return;h=v;post("ui/notifications/size-changed",{height:v})}if(window.ResizeObserver){var o=new ResizeObserver(size);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body)})}window.addEventListener("load",size);document.addEventListener("DOMContentLoaded",size);document.addEventListener("click",function(e){if(!e.isTrusted)return;var a=e.target&&e.target.closest?e.target.closest("a[href]"):null,u;if(!a)return;try{u=new URL(a.getAttribute("href"),document.baseURI)}catch(x){return}if(u.href.split("#")[0]===location.href.split("#")[0])return;e.preventDefault();if(/^https?:$/.test(u.protocol))post("ui/open-link",{url:u.href})},true);window.anton={send:function(t){if(typeof t==="string"&&t.trim())post("ui/message",{role:"user",content:[{type:"text",text:t.slice(0,4000)}]})}};post("ui/notifications/initialized",{})})();`;
+// Both documents match the color-scheme of the frames that hold them: a browser paints a frame whose document's
+// color scheme differs from its <iframe>'s on an opaque canvas under the page.
+function baseCss(mode: PageTheme): string {
+  const vars = mode === "light" ? LIGHT_FALLBACK_THEME : FALLBACK_THEME;
+  return (
+    `:root{color-scheme:${mode}!important;${Object.entries(vars)
+      .map(([key, value]) => `${key}:${value}`)
+      .join(
+        ";",
+      )}}html,body{margin:0;background:transparent;color:var(--text-primary);font:13px/1.55 var(--font-sans)}` +
+    // Plain controls look like Anton's until the page styles them; :where keeps these weaker than any rule of its own.
+    ":where(button,input,select,textarea){font:inherit;color:inherit}" +
+    ":where(button){background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 11px;cursor:pointer}:where(button:hover){border-color:var(--text-tertiary)}" +
+    ":where(input:not([type=range],[type=checkbox],[type=radio]),select,textarea){background:var(--surface-inset);border:1px solid var(--border);border-radius:6px;padding:5px 8px}" +
+    ":where(input,progress){accent-color:var(--accent)}:where(a){color:var(--accent-text)}" +
+    ":where(table){border-collapse:collapse}:where(th,td){padding:6px 10px;border-bottom:1px solid var(--border);text-align:left}:where(th){color:var(--text-secondary);font-weight:500}"
+  );
+}
+
+const BOOTSTRAP = `(function(){var p=window.parent,s=document.getElementById("anton-theme"),n=0,h=-1;function post(m,q){p.postMessage({jsonrpc:"2.0",method:m,params:q},"*")}function theme(v,mode){var c=":root{";if(mode==="light"||mode==="dark")c+="color-scheme:"+mode+"!important;";if(v&&typeof v==="object"){for(var k in v){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(v[k]).replace(/[;{}<>]/g,"")+";"}}s.textContent=c+"}"}window.addEventListener("message",function(e){if(e.source!==p)return;var d=e.data;if(d&&d.jsonrpc==="2.0"&&d.method==="ui/notifications/host-context-changed"&&d.params)theme(d.params.styles&&d.params.styles.variables,d.params.theme)});function size(){var r=document.documentElement,v=Math.ceil(Math.max(r.scrollHeight,document.body?document.body.scrollHeight:0));if(v===h)return;h=v;post("ui/notifications/size-changed",{height:v})}if(window.ResizeObserver){var o=new ResizeObserver(size);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body)})}window.addEventListener("load",size);document.addEventListener("DOMContentLoaded",size);document.addEventListener("click",function(e){if(!e.isTrusted)return;var a=e.target&&e.target.closest?e.target.closest("a[href]"):null,u;if(!a)return;try{u=new URL(a.getAttribute("href"),document.baseURI)}catch(x){return}if(u.href.split("#")[0]===location.href.split("#")[0])return;e.preventDefault();if(/^https?:$/.test(u.protocol))post("ui/open-link",{url:u.href})},true);window.anton={send:function(t){if(typeof t==="string"&&t.trim())post("ui/message",{role:"user",content:[{type:"text",text:t.slice(0,4000)}]})}};post("ui/notifications/initialized",{})})();`;
 
 /** A page that never uses `window.anton.state` has its form fields kept instead. A sandboxed page's localStorage throws, so it gets one kept with its state. */
 const STATE_BOOTSTRAP = `(function(){
@@ -142,8 +172,9 @@ function seedScript(seed: Seed): string {
 }
 
 /** Ahead of anything the page has, so its own styles still win. */
-export function injectBootstrap(html: string, seed: Seed = { state: null, fields: {}, storage: {}, version: 0 }): string {
-  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${BASE_CSS}</style><style id="anton-theme"></style>${seedScript(seed)}<script>${BOOTSTRAP}</script><script>${STATE_BOOTSTRAP}</script><script>${NET_BOOTSTRAP}</script>`;
+export function injectBootstrap(html: string, seed: Seed = { state: null, fields: {}, storage: {}, version: 0 }, theme: PageTheme = "dark"): string {
+  const mode: PageTheme = theme === "light" ? "light" : "dark";
+  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${baseCss(mode)}</style><style id="anton-theme"></style>${seedScript(seed)}<script>${BOOTSTRAP}</script><script>${STATE_BOOTSTRAP}</script><script>${NET_BOOTSTRAP}</script>`;
   const opening = /<head(\s[^>]*)?>/i.exec(html);
   if (opening)
     return (
@@ -282,14 +313,14 @@ export function pageTitle(path: string): string {
   return name ? name[0].toUpperCase() + name.slice(1) : "Page";
 }
 
-export async function renderPage(id: string, path: string): Promise<string> {
+export async function renderPage(id: string, path: string, theme: PageTheme = "dark"): Promise<string> {
   if (!isRenderPath(path)) throw new NotFoundError("Not a page");
   // A page or asset written this reply is still only in the sandbox.
   const read = outputReader(id, { current: true });
   const [bytes, saved] = await Promise.all([read(path), getPageState(id, path)]);
   if (!bytes) throw new NotFoundError("Page not found");
   const html = await inlineAssets(new TextDecoder().decode(bytes), path, (file) => read(file).catch(() => null));
-  return injectBootstrap(html, saved);
+  return injectBootstrap(html, saved, theme);
 }
 
 export async function pageState(id: string, path: string) {
@@ -345,7 +376,8 @@ function b64(b){var a=new Uint8Array(b),s="";for(var i=0;i<a.length;i+=32768)s+=
 function bytes(t){var s=atob(t||""),a=new Uint8Array(s.length);for(var i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a.buffer}
 function relay(q){var id=q.id;function done(r){r.id=id;toPage("anton/fetch/result",r)}var u;try{u=new URL(String(q.url))}catch(x){done({error:"not a URL"});return}if(u.origin===location.origin){done({error:"a page can't call Anton itself"});return}fetch(furl,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:u.href,method:q.method,headers:q.headers,body:q.body instanceof ArrayBuffer?b64(q.body):null})}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok)throw new Error(j.error||"Anton answered "+r.status);done({status:j.status,statusText:j.statusText,url:j.url,headers:j.headers,body:bytes(j.body)})})}).catch(function(e){done({error:String(e&&e.message||e)})})}
 window.addEventListener("pagehide",function(){flush(true)});
-window.addEventListener("message",function(e){var d=e.data;if(e.source===f.contentWindow){if(d&&d.jsonrpc==="2.0"&&typeof d.method==="string"&&d.method.indexOf("anton/state/")===0){var q=d.params||{};if(d.method==="anton/state/set")queue(q);else if(d.method==="anton/state/ready"){if(known<0)known=Number(q.version)||0;pull()}return}if(d&&d.jsonrpc==="2.0"&&d.method==="anton/fetch"&&d.params){relay(d.params);return}if(!alone)window.parent.postMessage(d,"*");else if(d&&d.method==="ui/open-link"&&d.params&&/^https?:/.test(d.params.url))window.open(d.params.url,"_blank","noopener")}else if(e.source===window.parent&&e.origin===location.origin){if(d&&d.method==="anton/page-changed"){changed(d.params);return}if(f.contentWindow)f.contentWindow.postMessage(d,"*")}});
+var UI_METHODS={"ui/notifications/initialized":1,"ui/notifications/size-changed":1,"ui/open-link":1,"ui/message":1};
+window.addEventListener("message",function(e){var d=e.data;if(e.source===f.contentWindow){if(d&&d.jsonrpc==="2.0"&&typeof d.method==="string"&&d.method.indexOf("anton/state/")===0){var q=d.params||{};if(d.method==="anton/state/set")queue(q);else if(d.method==="anton/state/ready"){if(known<0)known=Number(q.version)||0;pull()}return}if(d&&d.jsonrpc==="2.0"&&d.method==="anton/fetch"&&d.params){relay(d.params);return}if(!alone){if(d&&d.jsonrpc==="2.0"&&typeof d.method==="string"&&Object.prototype.hasOwnProperty.call(UI_METHODS,d.method))window.parent.postMessage(d,location.origin)}else if(d&&d.method==="ui/open-link"&&d.params&&/^https?:/.test(d.params.url))window.open(d.params.url,"_blank","noopener")}else if(e.source===window.parent&&e.origin===location.origin){if(d&&d.method==="anton/page-changed"){changed(d.params);return}if(d&&d.jsonrpc==="2.0"&&d.method==="ui/notifications/host-context-changed"&&d.params&&(d.params.theme==="light"||d.params.theme==="dark")){document.documentElement.style.colorScheme=d.params.theme;f.style.colorScheme=d.params.theme}if(f.contentWindow)f.contentWindow.postMessage(d,"*")}});
 if(alone&&window.EventSource){var events=new EventSource("/api/events"),dropped=false;events.onmessage=function(e){var c;try{c=JSON.parse(e.data)}catch(x){return}if(c&&c.kind==="page"&&c.id===PAGE.id&&c.path===PAGE.path)changed(c)};events.onerror=function(){dropped=true};events.onopen=function(){if(dropped){dropped=false;pull()}}}`;
 
 const escapeHtml = (value: string) => value.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -354,16 +386,19 @@ export function renderFrame(
   id: string,
   path: string,
   title = pageTitle(path),
+  theme: PageTheme = "dark",
 ): { html: string; csp: string } {
   if (!isRenderPath(path)) throw new NotFoundError("Not a page");
+  const mode: PageTheme = theme === "light" ? "light" : "dark";
   const nonce = randomBytes(16).toString("base64");
-  const src = `/api/sessions/${encodeURIComponent(id)}/render?path=${encodeURIComponent(path)}`;
+  const src = `/api/sessions/${encodeURIComponent(id)}/render?path=${encodeURIComponent(path)}${mode === "light" ? "&theme=light" : ""}`;
   const page = JSON.stringify({ id, path }).replace(/</g, "\\u003c");
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>:root{color-scheme:dark}html,body{margin:0;height:100%;background:transparent}body{background:#0b0b0b}html.framed body{background:transparent}iframe{display:block;border:0;width:100%;height:100%;color-scheme:dark}html:not(.framed) body{box-sizing:border-box;padding:28px 0}</style><script nonce="${nonce}">if(window.parent!==window)document.documentElement.className="framed"</script></head><body><iframe id="page" title="Page" sandbox="allow-scripts allow-forms" src="${src}"></iframe><script nonce="${nonce}">(function(){var PAGE=${page};${FRAME_SCRIPT}})();</script></body></html>`;
+  const bg = mode === "light" ? "#ffffff" : "#0b0b0b";
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>:root{color-scheme:${mode}}html,body{margin:0;height:100%;background:transparent}body{background:${bg}}html.framed body{background:transparent}iframe{display:block;border:0;width:100%;height:100%;color-scheme:${mode}}html:not(.framed) body{box-sizing:border-box;padding:28px 0}</style><script nonce="${nonce}">if(window.parent!==window)document.documentElement.className="framed"</script></head><body><iframe id="page" title="Page" sandbox="allow-scripts allow-forms" src="${src}"></iframe><script nonce="${nonce}">(function(){var PAGE=${page};${FRAME_SCRIPT}})();</script></body></html>`;
   return { html, csp: frameCsp(nonce) };
 }
 
-export async function pageFrame(id: string, path: string): Promise<{ html: string; csp: string }> {
+export async function pageFrame(id: string, path: string, theme: PageTheme = "dark"): Promise<{ html: string; csp: string }> {
   if (!isRenderPath(path)) throw new NotFoundError("Not a page");
-  return renderFrame(id, path, (await getPageTitle(id, path)) ?? pageTitle(path));
+  return renderFrame(id, path, (await getPageTitle(id, path)) ?? pageTitle(path), theme);
 }

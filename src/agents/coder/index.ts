@@ -97,6 +97,7 @@ import {
 	LEAN_PROMPTS,
 	LEAN_TODO_HINT,
 	LEAN_ASK_HINT,
+	leanVisualHint,
 	leanToolNotes,
 } from './prompts.ts';
 import { useSnapshotExplorer } from './subagents.ts';
@@ -228,7 +229,7 @@ export function Coder({ id }: AgentProps) {
 	const drawing = imagesAvailable() && !incognito;
 	if (drawing) useGenerateImage(id);
 	if (visual !== 'off' && !incognito) {
-		useShow(id);
+		useShow(id, visual === 'more');
 		useSavePage(id);
 	}
 	if (project) useProjectFiles(id);
@@ -442,7 +443,8 @@ export function Coder({ id }: AgentProps) {
 
 	if (lean) {
 		const leanPrompt = LEAN_PROMPTS[profile];
-		const common = `${scriptHint}${LEAN_TODO_HINT} ${WHILE_WORKING_HINT} ${LEAN_ASK_HINT} ${skillHint(id, sandboxed || workspace)} `;
+		const leanVisual = leanVisualHint(visual);
+		const common = `${scriptHint}${LEAN_TODO_HINT} ${WHILE_WORKING_HINT} ${LEAN_ASK_HINT} ${leanVisual ? `${leanVisual} ` : ''}${skillHint(id, sandboxed || workspace)} `;
 		const facts = `${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(chat ? workspace : sandboxed, Boolean(project))}`;
 		if (chat) return `${workspace ? leanPrompt.chatWorkspace : CHAT_PROMPT} ${common}${workspace && runsOnHost(id) ? hostHint() : ''}${facts}${projectPrompt(project, workspace, true)}`;
 		const prompt = repoTask ? leanPrompt.task : workspace ? leanPrompt.workspace : READ_ONLY_PROMPT;

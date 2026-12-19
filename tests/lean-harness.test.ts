@@ -13,7 +13,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { callHeld, catalogText, mountTool, startDeferring, stopDeferring, summaryOf, toolSpec } = await import('../src/agents/coder/tools/deferred.ts');
 const { innerCall, withInnerCalls } = await import('../src/core/deferred-calls.ts');
 const { listedDescription } = await import('../src/agents/coder/tools/files.ts');
-const { LEAN_PROMPTS, PROMPTS, leanToolNotes } = await import('../src/agents/coder/prompts.ts');
+const { LEAN_PROMPTS, PROMPTS, leanToolNotes, leanVisualHint } = await import('../src/agents/coder/prompts.ts');
 
 const runs: unknown[] = [];
 const echo = defineTool({
@@ -134,4 +134,15 @@ test('a held-back tool’s how-to comes with its arguments', () => {
 	assert.match(notes.save_page ?? '', /window\.anton\.setState/);
 	assert.match(notes.generate_image ?? '', /generate_image/);
 	assert.match(leanToolNotes('more').show ?? '', /^Prefer show/);
+});
+
+test('lean visual hints match each setting and Coder mounts show directly when visualReplies is more', () => {
+	assert.equal(leanVisualHint('off'), '');
+	assert.match(leanVisualHint('some'), /Use show \(via call_tool\)/);
+	assert.match(leanVisualHint('more'), /^Prefer show/);
+	const coderSource = readFileSync(new URL('../src/agents/coder/index.ts', import.meta.url), 'utf8');
+	assert.match(coderSource, /useShow\(id, visual === 'more'\)/);
+	assert.match(coderSource, /leanVisualHint\(visual\)/);
+	const repliesSource = readFileSync(new URL('../src/agents/coder/tools/replies.ts', import.meta.url), 'utf8');
+	assert.match(repliesSource, /if \(direct\) useTool\(tool\);\n\telse mountTool\(tool\);/);
 });

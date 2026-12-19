@@ -11,6 +11,7 @@ import { useStoredState } from '@/components/kit/split-pane';
 import { api } from '@/lib/api';
 import type { Output } from '@/lib/api/outputs';
 import { age, fileSize } from '@/lib/format';
+import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { refreshBySource, taskQueries } from '@/lib/task-queries';
 import { PdfPreview, plain, PREVIEWS, SourceAt, Table, TextAt, VideoPreview } from '@/components/content/file-previews';
@@ -33,6 +34,7 @@ function PreviewAt({ place, code }: { place: Place; code: boolean }) {
 
 function Preview({ library, output, onBack }: { library: LibrarySource; output: Output; onBack: () => void }) {
 	const kind = kindOf(output.path);
+	const currentTheme = useTheme();
 	const [code, setCode] = useState(false);
 	const place = library.place(output.path);
 	const live = kind === 'page' && Boolean(place.sessionId);
@@ -59,7 +61,7 @@ function Preview({ library, output, onBack }: { library: LibrarySource; output: 
 									Code
 								</SegmentedItem>
 							</Segmented>
-							<a href={frameUrl(place.sessionId!, place.path)} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--xs">
+							<a href={frameUrl(place.sessionId!, place.path, 0, currentTheme)} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--xs">
 								<Icon icon={ExternalLink} size={12} />
 							</a>
 						</>

@@ -31,12 +31,14 @@ export function resolveAsset(from: string, ref: string, root = from): string | n
 	const href = trimmed.replace(/[?#].*$/, '');
 	if (!href || /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(trimmed)) return null;
 	const parts = (href.startsWith('/') ? root : from).split('/').slice(0, -1);
-	for (const part of href.split('/')) {
+	for (const rawPart of href.split('/')) {
+		const part = decodeURIComponentSafe(rawPart);
 		if (part === '' || part === '.') continue;
+		if (part.includes('/') || part.includes('\\') || part.includes('\0')) return null;
 		if (part === '..') {
 			if (!parts.length) return null;
 			parts.pop();
-		} else parts.push(decodeURIComponentSafe(part));
+		} else parts.push(part);
 	}
 	return parts.length ? parts.join('/') : null;
 }
