@@ -461,4 +461,35 @@ describe('show card declarative interactivity, streaming and persistence', () =>
 		fireEvent.keyDown(figure, { key: 'Enter' });
 		expect(live.textContent).toBe('Cleared A selection');
 	});
+
+	it('serializes the active tab label even when the selected tab uses an explicit empty string value', () => {
+		const send = vi.fn();
+		const spec = {
+			children: [
+				{
+					type: 'form',
+					title: 'Review',
+					children: [
+						{
+							type: 'tabs',
+							name: 'section',
+							tabs: [
+								{ label: 'Full', value: 'full', children: [{ type: 'text_input', name: 'summary', value: 'All changes' }] },
+								{ label: 'No changes', value: '', children: [{ type: 'text_input', name: 'reason', value: 'No edits needed' }] },
+							],
+						},
+					],
+				},
+			],
+		};
+		renderWithQueries(
+			<ReplyActions.Provider value={{ send, busy: false }}>
+				<ShowCard sessionId="s-empty-tab" cardId="et1" input={spec} place={{ latest: true, answer: null }} />
+			</ReplyActions.Provider>,
+		);
+
+		fireEvent.click(screen.getByRole('tab', { name: 'No changes' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(send).toHaveBeenCalledWith('Submitted "Review":\n- section: No changes\n- reason: No edits needed');
+	});
 });

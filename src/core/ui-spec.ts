@@ -514,15 +514,20 @@ export function buttonMessage(node: Extract<UiNode, { type: 'button' }>): string
 
 export function inputText(node: UiNode, value: unknown): string {
 	if (node.type === 'choice' || node.type === 'select') {
-		const chosen = Array.isArray(value) ? value : value === undefined || value === '' ? [] : [value];
+		const hasEmpty = node.options.some((option) => optionValue(option) === '');
+		const chosen = Array.isArray(value)
+			? value
+			: value === undefined || value === null || (value === '' && !hasEmpty)
+				? []
+				: [value];
 		return chosen.map((item) => node.options.find((option) => optionValue(option) === item)?.label ?? String(item)).join(', ') || 'none';
 	}
 	if (node.type === 'tabs') {
 		const match =
-			value !== undefined && value !== null && value !== ''
+			value !== undefined && value !== null
 				? node.tabs.find((tab) => tabValue(tab) === String(value))
-				: node.tabs[0];
-		return match ? match.label : value === undefined || value === null || value === '' ? 'none' : String(value);
+				: undefined;
+		return (match ?? node.tabs[0])?.label ?? 'none';
 	}
 	if (node.type === 'chart') return value === undefined || value === null || value === '' ? 'none' : String(value);
 	if (node.type === 'toggle') return value ? 'on' : 'off';
@@ -565,7 +570,7 @@ export function activeTabIndex(
 function walkVisible(
 	nodes: UiNode[],
 	values: Record<string, unknown>,
-	visit: (node: UiNode) => void,
+	visit: (node: UiNode, activeTab?: UiTab) => void,
 	tabs?: Record<string, number>,
 	details?: Record<string, boolean>,
 	path = '',
@@ -574,13 +579,14 @@ function walkVisible(
 		const node = nodes[i];
 		if (!isNodeVisible(node, values)) continue;
 		const nextPath = path ? `${path}.${i}` : String(i);
-		visit(node);
 		if (node.type === 'tabs') {
 			const active = activeTabIndex(node, values, tabs, nextPath);
 			const tab = active >= 0 ? node.tabs[active] : undefined;
+			visit(node, tab);
 			if (tab) walkVisible(tab.children, values, visit, tabs, details, `${nextPath}.${active}`);
 			continue;
 		}
+		visit(node);
 		if (node.type === 'details') {
 			if (isDetailsOpen(node, details, nextPath)) {
 				walkVisible(node.children, values, visit, tabs, details, nextPath);
@@ -600,10 +606,14 @@ export function formMessage(
 	walkVisible(
 		node.children,
 		values,
-		(child) => {
+		(child, activeTab) => {
 			const name = nodeInputName(child);
 			if (!name) return;
 			const label = ('label' in child && child.label) || ('title' in child && child.title) || name;
+			if (child.type === 'tabs') {
+				lines.push(`- ${label}: ${activeTab?.label ?? 'none'}`);
+				return;
+			}
 			const raw = rawLookup(values, name);
 			const resolved = child.type === 'chart' && raw === undefined ? child.selected : raw;
 			lines.push(`- ${label}: ${inputText(child, resolved)}`);

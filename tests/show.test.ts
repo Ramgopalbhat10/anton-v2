@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+	activeTabIndex,
 	callToolName,
 	evaluate,
 	evaluateAny,
 	evaluateCondition,
 	extractCallToolShowRaw,
 	formMessage,
+	inputText,
 	libraryPath,
 	parseFormula,
 	parsePartialShowSpec,
@@ -366,4 +368,49 @@ test('formMessage includes named tabs and named charts alongside visible fields'
 	});
 	const titledForm = titledSpec.children[0] as Extract<UiNode, { type: 'form' }>;
 	assert.equal(formMessage(titledForm, { picked: 'A' }), 'Submitted "Pick":\n- Latency: A');
+});
+
+test('formMessage and inputText preserve explicit empty-string tab and option values and stay consistent with walkVisible', () => {
+	const spec = checkSpec({
+		children: [
+			{
+				type: 'form',
+				title: 'Review',
+				children: [
+					{
+						type: 'tabs',
+						name: 'section',
+						tabs: [
+							{ label: 'Full', value: 'full', children: [{ type: 'text_input', name: 'summary', value: 'All changes' }] },
+							{ label: 'No changes', value: '', children: [{ type: 'text_input', name: 'reason', value: 'No edits needed' }] },
+						],
+					},
+				],
+			},
+		],
+	});
+	const form = spec.children[0] as Extract<UiNode, { type: 'form' }>;
+	const tabsNode = form.children[0] as Extract<UiNode, { type: 'tabs' }>;
+	assert.equal(activeTabIndex(tabsNode, { section: '' }), 1);
+	assert.equal(inputText(tabsNode, ''), 'No changes');
+	assert.equal(
+		formMessage(form, { section: '', summary: 'All changes', reason: 'No edits needed' }),
+		'Submitted "Review":\n- section: No changes\n- reason: No edits needed',
+	);
+	// Stale value falls back to saved tab index; formMessage serializes the same active tab walkVisible traverses.
+	assert.equal(
+		formMessage(form, { section: 'stale', summary: 'All changes', reason: 'No edits needed' }, { tabs: { '0.0': 1 }, path: '0' }),
+		'Submitted "Review":\n- section: No changes\n- reason: No edits needed',
+	);
+
+	// Select and choice options with explicit empty-string value serialize their label, while options without one serialize 'none'.
+	const emptySelect: UiNode = { type: 'select', name: 's', options: [{ label: 'Full', value: 'full' }, { label: 'No changes', value: '' }] };
+	const nonEmptySelect: UiNode = { type: 'select', name: 's', options: [{ label: 'Full', value: 'full' }] };
+	assert.equal(inputText(emptySelect, ''), 'No changes');
+	assert.equal(inputText(nonEmptySelect, ''), 'none');
+
+	const emptyChoice: UiNode = { type: 'choice', name: 'c', options: [{ label: 'Full', value: 'full' }, { label: 'No changes', value: '' }] };
+	const nonEmptyChoice: UiNode = { type: 'choice', name: 'c', options: [{ label: 'Full', value: 'full' }] };
+	assert.equal(inputText(emptyChoice, ''), 'No changes');
+	assert.equal(inputText(nonEmptyChoice, ''), 'none');
 });
