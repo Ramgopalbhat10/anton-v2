@@ -1,4 +1,5 @@
 import { SKILL_INSIGHT_DAYS, skillDetail, skillInsights } from '../services/insights/skill-insights.ts';
+import { addGoldenCase, draftSkillFix, EVAL_SIZES, judgeRunYourself, removeGoldenCase, skillEvalView, startSkillEval, stopSkillEval } from '../services/insights/skill-evals.ts';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import * as v from 'valibot';
@@ -122,5 +123,33 @@ const skillDays = (raw: string | undefined) => {
 };
 app.get('/api/insights/skills', async (c) => c.json(await skillInsights(skillDays(c.req.query('days')))));
 app.get('/api/insights/skills/:name', async (c) => c.json(await skillDetail(c.req.param('name'), skillDays(c.req.query('days')))));
+
+// Phase 4: a skill's with-and-without replays, judged blind.
+app.get('/api/insights/skills/:name/evals', async (c) => c.json(await skillEvalView(c.req.param('name'))));
+app.post('/api/insights/skills/:name/evals', async (c) => {
+	const { size } = await body(c, v.object({ size: v.picklist(EVAL_SIZES) }));
+	return c.json(await startSkillEval(c.req.param('name'), size), 201);
+});
+app.post('/api/insights/skills/:name/golden', async (c) => {
+	const input = await body(
+		c,
+		v.object({ projectId: v.pipe(v.string(), v.minLength(1), v.maxLength(200)), prompt: v.pipe(v.string(), v.maxLength(20_000)), expectation: v.pipe(v.string(), v.maxLength(8_000)) }),
+	);
+	return c.json(await addGoldenCase(c.req.param('name'), input), 201);
+});
+app.delete('/api/insights/skills/:name/golden/:id', async (c) => {
+	await removeGoldenCase(c.req.param('name'), c.req.param('id'));
+	return c.json({ ok: true });
+});
+app.post('/api/skill-evals/:id/stop', async (c) => {
+	await stopSkillEval(c.req.param('id'));
+	return c.json({ ok: true });
+});
+app.post('/api/skill-evals/:id/draft-fix', async (c) => c.json({ draft: await draftSkillFix(c.req.param('id')) }));
+app.post('/api/skill-evals/runs/:id/judge', async (c) => {
+	const { pick } = await body(c, v.object({ pick: v.picklist(['A', 'B', 'tie']) }));
+	await judgeRunYourself(c.req.param('id'), pick);
+	return c.json({ ok: true });
+});
 
 export const miscRoutes = app;

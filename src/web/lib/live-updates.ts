@@ -9,6 +9,7 @@ type Change =
 	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' | 'skills' }
 	| { kind: 'subscriptions' }
 	| { kind: 'skill-insights' }
+	| { kind: 'skill-evals'; skill: string }
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
 	| { kind: 'models' }
@@ -72,6 +73,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'task' && change.what === 'settled') return [['settled', change.id]];
 	if (change.kind === 'task' && change.what === 'skills') return [['skill-usage', change.id]];
 	if (change.kind === 'skill-insights') return [['skill-insights'], ['skill-detail']];
+	if (change.kind === 'skill-evals') return [['skill-evals', change.skill]];
 	// Reviews counts each pull request's open findings.
 	if (change.kind === 'task' && change.what === 'findings') return [['findings', change.id], ['reviews']];
 	// A title or pin shows on the project board too, which reads its threads with the project (`['space', id]`).

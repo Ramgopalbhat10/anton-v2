@@ -1053,6 +1053,26 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 30, listingTokens: 52, idleListingTokens: 238_000 }, { skill: 'brand-voice', source: 'repo', tasksOffered: 18, listingTokens: 38, idleListingTokens: 104_000 }],
 			});
 		}
+		if (path.startsWith('/api/insights/skills/') && path.endsWith('/evals')) {
+			const skill = decodeURIComponent(path.slice('/api/insights/skills/'.length, -'/evals'.length));
+			const side = (patch: string, cost: number, isWith: boolean | null) => ({ patch, cost, isWith });
+			return json(res, {
+				skill, judge: 'claude-sonnet-5-5', candidates: 7, pairCost: 0.84,
+				golden: [{ id: 'case_1', projectId: 'p-billing', prompt: 'Make the invoice clock test stop flaking', expectation: 'Fake timers, no sleeps', createdAt: ago(60 * 24 * 9) }],
+				evals: [{
+					id: 'eval_1', status: 'running', createdAt: ago(90), finishedAt: null, draftFix: null,
+					summary: { judged: 3, withWins: 2, withoutWins: 0, ties: 1, activated: 4, finished: 4, costWith: 3.1, costWithout: 2.4, weak: false },
+					runs: [
+						{ id: 'run_1', position: 0, caseKind: 'golden', grader: 'model', status: 'done', prompt: 'Make the invoice clock test stop flaking', verdict: 'with', reason: 'A replaces the sleep with fake timers and covers the retry; B only raises the timeout.', error: null, a: side('@@ tests/invoice.test.ts\n-await sleep(500)\n+vi.useFakeTimers()\n+vi.advanceTimersByTime(500)', 0.71, true), b: side('@@ tests/invoice.test.ts\n-}, 2000)\n+}, 8000)', 0.52, false), withActivated: true },
+						{ id: 'run_2', position: 1, caseKind: 'real', grader: 'model', status: 'done', prompt: 'Retry failed invoice webhooks with backoff', verdict: 'with', reason: 'Both retry; only A tests the backoff.', error: null, a: side('+retry(send, { backoff })', 0.88, false), b: side('+retry(send, { backoff })\n+it(\'backs off\')', 0.97, true), withActivated: true },
+						{ id: 'run_3', position: 2, caseKind: 'real', grader: 'model', status: 'done', prompt: 'Cover the plan picker with tests', verdict: 'tie', reason: 'Same tests, different names.', error: null, a: side('+it(\'picks a plan\')', 0.6, true), b: side('+it(\'chooses the plan\')', 0.55, false), withActivated: true },
+						{ id: 'run_4', position: 3, caseKind: 'real', grader: 'you', status: 'waiting_you', prompt: 'Stop double-charging when the card retries', verdict: null, reason: null, error: null, a: side('@@ src/billing/charge.ts\n+if (await seen(key)) return\n+await remember(key)', 0.81, null), b: side('@@ src/billing/charge.ts\n+const key = idempotencyKey(card)\n+if (await seen(key)) return\n+it(\'charges once\')', 0.93, null), withActivated: true },
+						{ id: 'run_5', position: 4, caseKind: 'real', grader: 'model', status: 'running', prompt: 'Paginate the invoices export', verdict: null, reason: null, error: null, a: side('', 0, null), b: side('', 0, null), withActivated: null },
+						{ id: 'run_6', position: 5, caseKind: 'real', grader: 'model', status: 'queued', prompt: 'Show refunds on the receipt', verdict: null, reason: null, error: null, a: side('', 0, null), b: side('', 0, null), withActivated: null },
+					],
+				}],
+			});
+		}
 		if (path.startsWith('/api/insights/skills/')) {
 			const skill = decodeURIComponent(path.slice('/api/insights/skills/'.length));
 			return json(res, {
