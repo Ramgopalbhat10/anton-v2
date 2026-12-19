@@ -6,6 +6,7 @@ import { Badge, EmptyState, Icon, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
 import { creditText, dollars, tokens } from '@/lib/format';
+import { SkillEvals } from './skill-evals';
 import { cn } from '@/lib/utils';
 
 const DAYS = [7, 30, 90] as const;
@@ -134,6 +135,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 					</ul>
 				</div>
 			) : null}
+			<SkillEvals skill={skill} />
 		</div>
 	);
 }

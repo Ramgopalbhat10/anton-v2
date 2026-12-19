@@ -13,6 +13,7 @@ import {
 	type SkillPrLink,
 	type SkillVersion,
 } from '../../db/skill-events.ts';
+import { evalArmSessions } from '../../db/skill-evals.ts';
 import { windowSpend } from './skill-spend.ts';
 import { settleSkillEvents } from './skill-usage.ts';
 
@@ -319,7 +320,7 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 async function inputs(days: number, now: Date): Promise<InsightInputs> {
 	await settleSkillEvents();
 	const since = new Date(now.getTime() - days * DAY_MS).toISOString();
-	const [events, links, pulls, findings, repos, versions, usage, calls] = await Promise.all([
+	const [events, links, pulls, findings, repos, versions, usage, calls, arms] = await Promise.all([
 		skillEventsSince(since),
 		listSkillPrLinks(since),
 		decidedPullRequests(),
@@ -328,8 +329,12 @@ async function inputs(days: number, now: Date): Promise<InsightInputs> {
 		listSkillVersions(),
 		skillTaskUsageSince(since),
 		modelCallsSince(since),
+		evalArmSessions(),
 	]);
-	return { events, links, pulls, findings, repos, versions, usage, calls, now, days };
+	// Replays (skill-evals.ts) are tests of a skill, not work it did.
+	const real = <T extends { sessionId: string }>(list: T[]) => list.filter((item) => !arms.has(item.sessionId));
+	for (const id of arms) calls.delete(id);
+	return { events: real(events), links: real(links), pulls: real(pulls), findings, repos, versions, usage: real(usage), calls, now, days };
 }
 
 export async function skillInsights(days: number, now = new Date()): Promise<SkillInsights> {

@@ -56,3 +56,23 @@ export async function backfillLatestInputs(file = path.join(config.dataDir, 'flu
 		flue.close();
 	}
 }
+
+/** The first message a task was given, from the runtime's own record of what it accepted; null when it holds none. */
+export async function firstInput(id: string, file = path.join(config.dataDir, 'flue.db')): Promise<string | null> {
+	if (!existsSync(file)) return null;
+	const flue = createClient({ url: `file:${file}` });
+	try {
+		const key = `agent-session:${JSON.stringify(['Coder', id, 'default', 'default'])}`;
+		const rows = (await flue.execute({ sql: 'SELECT payload FROM flue_agent_submissions WHERE session_key = ? ORDER BY sequence LIMIT 5', args: [key] })).rows;
+		for (const row of rows) {
+			const text = bodyOf(String(row.payload));
+			if (text?.trim()) return splitAttachments(text).text.trim() || null;
+		}
+		return null;
+	} catch (error) {
+		logProblem('warn', 'Could not read the first message', error, id);
+		return null;
+	} finally {
+		flue.close();
+	}
+}

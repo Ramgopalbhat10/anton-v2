@@ -1,6 +1,6 @@
 # Skill metrics
 
-Linked from [AGENTS.md](../../AGENTS.md). Which skills a task was offered, asked for, activated and put to work, so skills can later be credited with the merged pull requests they shaped. Phase 1 records, phase 2 credits merged pull requests and shows the Usage tab, phase 3 adds what skills cost; evals come later.
+Linked from [AGENTS.md](../../AGENTS.md). Which skills a task was offered, asked for, activated and put to work, so skills can later be credited with the merged pull requests they shaped. Phase 1 records, phase 2 credits merged pull requests and shows the Usage tab, phase 3 adds what skills cost, phase 4 replays tasks with and without a skill.
 
 ## Recording (phase 1)
 
@@ -28,3 +28,13 @@ Linked from [AGENTS.md](../../AGENTS.md). Which skills a task was offered, asked
 - Skill versions keep `listing_tokens` (Flue's `- **name** — description` line) and `body_tokens` (the instructions), estimated at four characters a token (migration 70, `offeredSkills`). Idle listing cost is the listing line times the model calls of tasks that were offered the skill and never used it, since every call sends the whole skill list.
 - The Usage tab adds a Spend column, the window length, load size and idle listing cost in each skill's detail, and each dormant skill's idle listing cost. Home shows "Skills that shipped": the top five by build credit over 30 days (`src/web/components/home/top-skills.tsx`), hidden until one has credit.
 - Settings › General › List skills in pull requests (`skillsFooter`, off by default): `openPullRequest` ends the body with `Skills used: …` (`skillsUsedLine`). Anton writes it, so no prompt changes.
+
+## Proving a skill helps (phase 4)
+
+- Build credit says a skill shaped merged work, not that the work would have been worse without it. `src/services/insights/skill-evals.ts` replays tasks in pairs from the same commit: one task offered the skill, one with it withheld (`withheldSkillsFor`, read by `primeSkills` for repo and plugin skills, so the listing really changes; plan-mode, chat and review sandboxes are never replay arms).
+- The mix follows Uber's: one golden case (a prompt and what good looks like, written in the Usage detail) per replay, the rest real prompts from merged pull requests the skill shaped (`realCandidates`: the most severe review findings first, then by share, one per task), about one pair in six left for the user to judge (`evalMix`). Sizes are 4, 6 or 10 pairs.
+- Tables (migration 71, `src/db/skill-evals.ts`): `skill_eval_cases` (golden), `skill_evals` (one replay of a skill) and `skill_eval_runs` (one pair: arm sessions, which side had the skill, patches, costs, verdict).
+- `advanceSkillEvals` runs on the automations timer, one step per pair per tick: start both arms at the pull request's base commit with the first prompt and `REPLAY_NOTE`, wait until both settle (60-minute limit), keep each arm's patch and cost, stop and resolve both tasks, then judge. The judge is the Second opinion background model (`judgePrompt`): it sees A and B in a random order, the expectation and the merged diff as a reference, never which had the skill; its calls are logged under `skill-evals`.
+- Replays never open a pull request (`isEvalArm` in `src/services/git/pull-requests.ts`), and their events, links and spend are left out of every insight (`evalArmSessions`).
+- A replay is weak when, with at least `WEAK_MIN_JUDGED` pairs judged, the skill did not win more than it lost. Draft a fix asks the text model for a revised SKILL.md from the pairs it did not win; the user copies it, Anton never writes skills.
+- `GET|POST /api/insights/skills/:name/evals`, golden cases at `/golden`, and `/api/skill-evals/:id/stop|draft-fix`, `/api/skill-evals/runs/:id/judge`; `announce({ kind: 'skill-evals', skill })` refreshes the section (`src/web/components/settings/skill-evals.tsx`, "Prove it" in each skill's detail).

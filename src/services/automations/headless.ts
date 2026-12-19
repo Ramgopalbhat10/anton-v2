@@ -7,6 +7,7 @@ import { releaseClaimsWhenIdle } from '../git/findings.ts';
 import { runAutomaticReviews } from '../git/review-tasks.ts';
 import { resolveIdleThreads } from '../projects/thread-reports.ts';
 import { runDueDigests } from '../projects/digests.ts';
+import { advanceSkillEvals } from '../insights/skill-evals.ts';
 
 /** The safety net under `pr-watch.ts` and a GitHub webhook, which read a pull request sooner. */
 const POLL_MS = 5 * 60_000;
@@ -53,4 +54,6 @@ export function scheduleHeadlessWork(): void {
 	};
 	setTimeout(() => void digests(), 30_000).unref();
 	setInterval(() => void digests(), SCHEDULE_MS).unref();
+	// A skill's with-and-without replays: start the next pair, or judge one whose two runs settled. One round at a time.
+	setInterval(() => void advanceSkillEvals().catch((error: unknown) => logProblem('warn', 'Skill replays could not move on', error)), SCHEDULE_MS).unref();
 }
