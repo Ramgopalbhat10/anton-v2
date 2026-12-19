@@ -4,7 +4,7 @@ import type { SkillsTab, ViewSearch } from './skills';
 
 /** Keep the catalog view on the memory history entry so Back from a plugin or connector restores it. */
 export const sectionSearch = (search: Record<string, unknown>): { tab?: SkillsTab; q?: string; collection?: string; connected?: string; problem?: string } => ({
-	tab: search.tab === 'installed' || search.tab === 'discover' ? search.tab : undefined,
+	tab: search.tab === 'installed' || search.tab === 'discover' || search.tab === 'usage' ? search.tab : undefined,
 	q: typeof search.q === 'string' && search.q ? search.q : undefined,
 	collection: typeof search.collection === 'string' ? search.collection : undefined,
 	connected: typeof search.connected === 'string' && search.connected ? search.connected : undefined,

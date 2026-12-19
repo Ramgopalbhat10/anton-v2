@@ -66,6 +66,57 @@ export type TaskSkillUsage = {
 	files: number;
 	linesAdded: number;
 	problems: number;
+	/** Its share of the task's latest merged pull request's added lines, once that merged. */
+	mergedShare: number | null;
+};
+
+type Ratio = { hits: number; of: number };
+
+/** One skill's row in Settings › Skills › Usage; see src/services/insights/skill-insights.ts. */
+export type SkillRow = {
+	skill: string;
+	source: 'repo' | 'installed' | null;
+	versions: number;
+	tasksOffered: number;
+	tasksUsing: number;
+	tasksPutToWork: number;
+	activations: number;
+	named: number;
+	subagent: number;
+	requests: Ratio;
+	repos: number;
+	weeksActive: number;
+	weeks: number;
+	coUsed: string[];
+	credit: number;
+	mergedShaped: number;
+	closedShaped: number;
+	linesMerged: number;
+	byFile: boolean;
+	mergeRate: Ratio;
+	lift: { used: Ratio; unused: Ratio; value: number | null };
+	severeFindings: number;
+	scriptRuns: number;
+	failedScripts: number;
+	problems: number;
+};
+
+export type SkillInsights = {
+	days: number;
+	totals: { tasks: number; tasksWithSkills: number; mergedPrs: number; mergedWithSkills: number; credit: number };
+	skills: SkillRow[];
+	dormant: Array<{ skill: string; source: 'repo' | 'installed' | null; tasksOffered: number }>;
+};
+
+export type SkillDetail = {
+	skill: string;
+	days: number;
+	row: SkillRow | null;
+	funnel: { offered: number; requested: number; invoked: number; used: number; shaped: number };
+	weekly: Array<{ week: string; activations: number; credit: number }>;
+	versions: Array<{ version: string; firstSeen: string | null; tasks: number; activations: number; credit: number; mergedShaped: number }>;
+	pulls: Array<{ url: string; title: string; repo: string; outcome: 'merged' | 'closed'; share: number; lines: number; byFile: boolean; decidedAt: string }>;
+	problems: Array<{ text: string; at: string; sessionId: string }>;
 };
 
 export const pluginsApi = {
@@ -83,6 +134,8 @@ export const pluginsApi = {
 	removePlugin: (id: string) => json<{ plugins: Plugin[] }>(`/api/plugins/${id}`, { method: 'DELETE' }),
 	sessionSkills: (id: string) => json<{ skills: SkillSummary[] }>(`/api/sessions/${id}/skills`),
 	skillUsage: (id: string) => json<{ skills: TaskSkillUsage[] }>(`/api/sessions/${id}/skill-usage`),
+	skillInsights: (days: number) => json<SkillInsights>(`/api/insights/skills?days=${days}`),
+	skillDetail: (name: string, days: number) => json<SkillDetail>(`/api/insights/skills/${encodeURIComponent(name)}?days=${days}`),
 	commands: () => json<{ commands: Command[] }>('/api/settings/commands'),
 	saveCommands: (commands: Command[]) =>
 		json<{ commands: Command[] }>('/api/settings/commands', { method: 'PUT', body: JSON.stringify({ commands }) }),

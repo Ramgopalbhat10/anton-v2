@@ -4,7 +4,7 @@ import { announce } from '../../core/changes.ts';
 import { innerCall } from '../../core/deferred-calls.ts';
 import { isIncognitoId } from '../../core/incognito.ts';
 import { logProblem } from '../../core/log.ts';
-import { openMainSkills, saveSkillEvents, saveSkillVersions, type SkillEvent, type SkillEventDetail, type SkillTrigger, type SkillVersion } from '../../db/skill-events.ts';
+import { openMainSkills, saveSkillEvents, saveSkillVersions, type SkillEvent, type SkillEventDetail, type SkillPrLink, type SkillTrigger, type SkillVersion } from '../../db/skill-events.ts';
 import { onMainCoder } from '../context/context-usage.ts';
 import { type OfferedSkill, offeredSkills as primedOffered, skillFolder as primedFolder } from '../settings/plugins.ts';
 
@@ -375,14 +375,18 @@ export type TaskSkillUsage = {
 	files: number;
 	linesAdded: number;
 	problems: number;
+	/** Its share of the task's latest merged pull request's added lines, once that merged. */
+	mergedShare: number | null;
 };
 
-export function summarizeSkillUsage(events: SkillEvent[]): TaskSkillUsage[] {
+export function summarizeSkillUsage(events: SkillEvent[], links: Array<Pick<SkillPrLink, 'skill' | 'share' | 'outcome' | 'decidedAt'>> = []): TaskSkillUsage[] {
+	const latest = links.filter((link) => link.outcome === 'merged').sort((a, b) => b.decidedAt.localeCompare(a.decidedAt))[0]?.decidedAt;
+	const shares = new Map(links.filter((link) => link.outcome === 'merged' && link.decidedAt === latest && link.skill).map((link) => [link.skill, link.share]));
 	const bySkill = new Map<string, TaskSkillUsage & { paths: Set<string> }>();
 	const entry = (skill: string) => {
 		let item = bySkill.get(skill);
 		if (!item) {
-			item = { skill, named: false, activated: false, trigger: null, activations: 0, resourceReads: 0, scriptRuns: 0, failedScripts: 0, files: 0, linesAdded: 0, problems: 0, paths: new Set() };
+			item = { skill, named: false, activated: false, trigger: null, activations: 0, resourceReads: 0, scriptRuns: 0, failedScripts: 0, files: 0, linesAdded: 0, problems: 0, mergedShare: latest ? (shares.get(skill) ?? 0) : null, paths: new Set() };
 			bySkill.set(skill, item);
 		}
 		return item;

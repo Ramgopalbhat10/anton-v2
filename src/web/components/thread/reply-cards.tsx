@@ -216,6 +216,7 @@ function ChatMerge({ sessionId, url }: { sessionId: string; url: string }) {
 export function skillUsageTitle(item: TaskSkillUsage): string {
   const how = !item.activated ? 'Asked for, never activated' : item.trigger === 'user_named' ? 'Asked for with /' + item.skill : item.trigger === 'subagent' ? 'Chosen by a subagent' : 'Chosen by the agent';
   const parts = [how];
+  if (item.mergedShare !== null && item.activated) parts.push(`wrote ${Math.round(item.mergedShare * 100)}% of the merged pull request`);
   if (item.linesAdded) parts.push(`${item.linesAdded} line${item.linesAdded === 1 ? '' : 's'} written in ${item.files} file${item.files === 1 ? '' : 's'} while active`);
   if (item.resourceReads) parts.push(`${item.resourceReads} file${item.resourceReads === 1 ? '' : 's'} read`);
   if (item.scriptRuns) parts.push(`${item.scriptRuns} script run${item.scriptRuns === 1 ? '' : 's'}${item.failedScripts ? `, ${item.failedScripts} failed` : ''}`);

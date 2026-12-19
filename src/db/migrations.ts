@@ -308,6 +308,12 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS skill_events_session ON skill_events (session_id, at)`,
 		`CREATE INDEX IF NOT EXISTS skill_events_skill ON skill_events (skill, kind, at)`,
 	],
+	// 69: each skill's credit in a pull request that merged or closed: the surviving added lines written while it was active. Skill '' holds the rest.
+	[
+		`CREATE TABLE IF NOT EXISTS skill_pr_links (pr_url TEXT NOT NULL, skill TEXT NOT NULL, version TEXT, session_id TEXT NOT NULL, repo TEXT NOT NULL, outcome TEXT NOT NULL, lines INTEGER NOT NULL, share REAL NOT NULL, files INTEGER NOT NULL, by_file INTEGER NOT NULL DEFAULT 0, spend_usd REAL NOT NULL DEFAULT 0, decided_at TEXT NOT NULL, PRIMARY KEY (pr_url, skill))`,
+		`CREATE INDEX IF NOT EXISTS skill_pr_links_decided ON skill_pr_links (decided_at)`,
+		`CREATE INDEX IF NOT EXISTS skill_pr_links_session ON skill_pr_links (session_id)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {
