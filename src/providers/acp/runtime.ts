@@ -86,6 +86,12 @@ export type AcpAgent = {
 	 * so a full listing of Anton's tools hid most of them from it.
 	 */
 	mcpDescriptionChars?: number;
+	/**
+	 * The agent runs Anton's tool calls one at a time, each after the one before has returned, even when its model asked
+	 * for several at once. agy does (prod, 19 Dec 2026: across 320 calls in one thread, none ever reached Anton beside
+	 * another, though one model step queued six edits), so its notes ask it to gather what a call can take into one call.
+	 */
+	callsOneAtATime?: boolean;
 	/** configOptions id carrying the model list in session/new. */
 	modelConfigId: string;
 	/** _meta key on model options that marks image support; absent means assume every model has it. */
@@ -904,17 +910,30 @@ function steerPrompt(said: RuntimeContent[], when: 'working' | 'cancelled' | 'fa
 }
 
 /** What differs for an agent Anton drives over ACP from Anton's own instructions, which follow and were written for its own loop. */
-export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir'>, tools: RuntimeTool[] = []): string {
+export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir' | 'callsOneAtATime'>, tools: RuntimeTool[] = []): string {
 	return [
 		"You are working for Anton. Where Anton's instructions below differ from these notes, follow these:",
 		// Anton's instructions name the repository by its path in the task's sandbox; the agent's session says its jail's.
 		`- Your working directory, ${agent.workdir}, is the task's repository: Anton's instructions below name the same folder by its path in Anton's sandbox, and either path reaches it. Prefer paths relative to the repository root.`,
 		"- Your own file reads, writes and shell commands run in the task's sandbox, in the repository. Your own file search and listing tools cannot see the repository: search with shell commands such as rg, find and ls, or with Anton's grep and glob tools.",
 		callNote(agent, tools),
+		...(agent.callsOneAtATime ? [batchNote(tools)] : []),
 		"- Run a test suite, build or other long command with Anton's run_in_background and read its end with check_job (wait waits for it), rather than polling with sleep. Start a server that should keep running with nohup and & and never in the foreground; a command still running after 30 seconds keeps running while you get its output so far.",
 		'- A check that passed (tests, the type check, a lint, a build) stands until you change code it covers: do not run it again, or add a new one, only to confirm what it already showed.',
 		'- A message the user writes while you work reaches you inside <user_message> with your next tool result or command output, or Anton stops your turn to give it to you. Answer it in a sentence, then carry on.',
 	].join('\n');
+}
+
+/** For an agent that runs Anton's calls one after another: what one call can take, so it asks for it in one. */
+function batchNote(tools: RuntimeTool[]): string {
+	const has = (name: string, arg?: string) =>
+		tools.some((tool) => tool.name === name && (!arg || arg in ((tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {})));
+	const ways = [
+		has('read', 'more') ? 'read every file you already know you need in one read call, the first as path and the others in its more list, each with its own offset and limit' : '',
+		has('grep') ? 'look for several things in one grep with a pattern such as a|b|c' : '',
+	].filter(Boolean);
+	const how = ways.length ? `: ${ways.join(', and ')}` : '';
+	return `- Your calls to Anton's tools run one at a time, each only after the one before has returned, even when you ask for several together. So gather what one call can take into that call${how}.`;
 }
 
 /** How the agent calls Anton's tools, in its own terms. */
@@ -967,14 +986,33 @@ const requiredOf = (tool: RuntimeTool): string[] => ((tool.inputSchema as { requ
 
 const FIRST_SENTENCE = /^(.+?[.!?])(\s|$)/s;
 
-/** Anton's tools by the name the agent calls them, with their arguments (`?` when optional) and the first sentence of each description. */
+/**
+ * The fields of an argument that holds objects, one level down, so `more?: [{path, offset?, limit?}]`. agy's model sees
+ * an MCP tool's schema only when it reads it from a file in its own container; given bare names, it sent read's `more`
+ * as a list of paths and update_todos' `changes` in shapes of its own (prod, 19 Dec 2026: 5 of one thread's 15 failed calls).
+ */
+function shapeOf(prop: unknown): string {
+	if (!isRecord(prop)) return '';
+	const fields = (node: unknown): string | null => {
+		if (!isRecord(node) || !isRecord(node.properties)) return null;
+		const required = new Set(Array.isArray(node.required) ? node.required : []);
+		const names = Object.keys(node.properties).map((key) => (required.has(key) ? key : `${key}?`));
+		return names.length ? `{${names.join(', ')}}` : null;
+	};
+	const items = prop.type === 'array' ? fields(prop.items) : null;
+	if (items) return `: [${items}]`;
+	const object = prop.type === 'object' ? fields(prop) : null;
+	return object ? `: ${object}` : '';
+}
+
+/** Anton's tools by the name the agent calls them, with their arguments (`?` when optional, and the fields of a list or object argument) and the first sentence of each description. */
 export function toolCatalog(tools: RuntimeTool[], agent: Pick<AcpAgent, 'mcpServerName' | 'mcpToolName' | 'mcpCall'>): string {
 	if (!tools.length) return '';
 	const name = agent.mcpCall ? (tool: string) => tool : (agent.mcpToolName ?? ((tool: string) => tool));
 	const lines = tools.map((tool) => {
 		const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
 		const required = new Set(schema.required ?? []);
-		const args = Object.keys(schema.properties ?? {}).map((arg) => (required.has(arg) ? arg : `${arg}?`));
+		const args = Object.entries(schema.properties ?? {}).map(([arg, prop]) => `${required.has(arg) ? arg : `${arg}?`}${shapeOf(prop)}`);
 		const description = tool.description.trim().replace(/\s+/g, ' ');
 		const first = FIRST_SENTENCE.exec(description)?.[1] ?? description;
 		const brief = first.length > 200 ? `${first.slice(0, 199)}…` : first;
