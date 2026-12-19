@@ -26,6 +26,8 @@ export type GeneralSettings = {
 	codeMode: boolean;
 	visualReplies: VisualReplies;
 	pageNetwork: boolean;
+	/** Pull requests Anton opens end with the skills the task used, so the record lives on the git host too. */
+	skillsFooter: boolean;
 	/** Null uses ANTON_IMAGE_MODEL. A task on an image model draws with its own. */
 	imageModel: string | null;
 	/** An OpenRouter model; null uses ANTON_TITLE_MODEL. */
@@ -111,6 +113,7 @@ export async function generalSettings(): Promise<GeneralSettings> {
 		codeMode: true,
 		visualReplies: 'some',
 		pageNetwork: true,
+		skillsFooter: false,
 		imageModel: null,
 		titleModel: null,
 		compactAt: DEFAULT_COMPACT_AT,

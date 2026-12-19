@@ -251,19 +251,19 @@ describe('Skills › Usage', () => {
 		skill, source: 'installed', versions: 1, tasksOffered: 8, tasksUsing: 4, tasksPutToWork: 3, activations: 5, named: 2, subagent: 0,
 		requests: { hits: 2, of: 2 }, repos: 1, weeksActive: 2, weeks: 3, coUsed: [], credit: 0, mergedShaped: 0, closedShaped: 0, linesMerged: 0,
 		byFile: false, mergeRate: { hits: 2, of: 4 }, lift: { used: { hits: 2, of: 4 }, unused: { hits: 1, of: 4 }, value: null }, severeFindings: 0,
-		scriptRuns: 0, failedScripts: 0, problems: 0, ...fields,
+		scriptRuns: 0, failedScripts: 0, problems: 0, spend: 0, costPerCredit: null, windowMinutes: 0, loadTokens: 0, idleListingTokens: 0, ...fields,
 	});
 	beforeEach(() => {
 		vi.clearAllMocks();
 		api.plugins.mockResolvedValue({ plugins: [installed], marketplaces: ['anthropics/skills'] });
 		api.skillInsights.mockResolvedValue({
 			days: 30,
-			totals: { tasks: 12, tasksWithSkills: 7, mergedPrs: 5, mergedWithSkills: 3, credit: 2.4 },
-			skills: [row('tdd', { source: 'repo', credit: 1.8, mergedShaped: 3, linesMerged: 220, lift: { used: { hits: 9, of: 10 }, unused: { hits: 5, of: 10 }, value: 0.4 } }), row('pdf', { credit: 0.6, mergedShaped: 1, problems: 2 })],
-			dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 9 }],
+			totals: { tasks: 12, tasksWithSkills: 7, mergedPrs: 5, mergedWithSkills: 3, credit: 2.4, spend: 4.5, idleListingTokens: 12_000 },
+			skills: [row('tdd', { source: 'repo', credit: 1.8, spend: 3.6, costPerCredit: 2, mergedShaped: 3, linesMerged: 220, lift: { used: { hits: 9, of: 10 }, unused: { hits: 5, of: 10 }, value: 0.4 } }), row('pdf', { credit: 0.6, mergedShaped: 1, problems: 2 })],
+			dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 9, listingTokens: 40, idleListingTokens: 12_000 }],
 		} satisfies SkillInsights);
 		api.skillDetail.mockResolvedValue({
-			skill: 'tdd', days: 30, row: row('tdd', { coUsed: ['pdf'] }),
+			skill: 'tdd', days: 30, row: row('tdd', { coUsed: ['pdf'], spend: 3.6, costPerCredit: 2, windowMinutes: 14, loadTokens: 2400 }),
 			funnel: { offered: 8, requested: 2, invoked: 4, used: 3, shaped: 3 },
 			weekly: [], versions: [],
 			pulls: [{ url: 'https://github.com/acme/api/pull/7', title: 'Add retries', repo: 'acme/api', outcome: 'merged', share: 0.75, lines: 90, byFile: false, decidedAt: '2026-12-10T00:00:00Z' }],
@@ -273,16 +273,19 @@ describe('Skills › Usage', () => {
 
 	it('ranks skills by build credit, opens one to its funnel and pull requests, and lists dormant skills', async () => {
 		const router = open('/settings/skills?tab=usage');
-		expect(await screen.findByText(/3 of 5 merged pull requests were shaped by skills, worth 2.4 in build credit/)).toBeTruthy();
+		expect(await screen.findByText(/3 of 5 merged pull requests were shaped by skills, worth 2.4 in build credit for \$4.50 of model calls/)).toBeTruthy();
 		const names = screen.getAllByRole('row').map((item) => item.querySelector('button[aria-expanded]')?.textContent).filter(Boolean);
 		expect(names).toEqual(['tddrepo', 'pdfinstalled']);
 		expect(screen.getByText('+40 pts')).toBeTruthy();
+		expect(screen.getByText('$3.60').getAttribute('title')).toContain('$2.00 per pull request it built');
 		expect(api.skillInsights).toHaveBeenCalledWith(30);
 		await userEvent.click(screen.getByRole('button', { name: /tdd/ }));
 		expect(api.skillDetail).toHaveBeenCalledWith('tdd', 30);
 		expect((await screen.findByRole('link', { name: 'Add retries' })).getAttribute('href')).toBe('https://github.com/acme/api/pull/7');
 		expect(screen.getByRole('list', { name: 'From offered to merged' }).textContent).toContain('3 merged PRs');
 		expect(screen.getByText('The test runner is missing')).toBeTruthy();
+		expect(screen.getByText(/stays active 14 min on average · loads about 2.4K tokens/)).toBeTruthy();
+		expect(screen.getByText(/offered in 9 tasks · 12K tokens/)).toBeTruthy();
 		await userEvent.click(screen.getByRole('radio', { name: '90 days' }));
 		await waitFor(() => expect(api.skillInsights).toHaveBeenCalledWith(90));
 		await userEvent.click(screen.getByRole('button', { name: 'Find in Installed' }));

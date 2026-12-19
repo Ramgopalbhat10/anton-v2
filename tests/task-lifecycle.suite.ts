@@ -58,6 +58,7 @@ git(seed, 'commit', '-q', '-m', 'init');
 git(seed, 'push', '-q', remote, 'main');
 
 const pullRequests: string[] = [];
+const pullBodies: string[] = [];
 const pullUrls = new Map<string, string>();
 /** What the fake GitHub says every pull request's state is; tests change it. */
 let pullState: PullRequestState = 'open';
@@ -84,6 +85,7 @@ const fakeHost: GitHost = {
 	pushCommits: pushes.pushCommits,
 	openPullRequest: async (input) => {
 		pullRequests.push(input.head);
+		pullBodies.push(input.body);
 		// One pull request per branch, as GitHub finds the open one again.
 		const url = pullUrls.get(input.head) ?? `https://example.test/pull/${pullUrls.size + 1}`;
 		pullUrls.set(input.head, url);
@@ -322,7 +324,12 @@ test('a task runs, checkpoints, stops, stays viewable, and opens a pull request'
 	assert.equal(text(await files.readOutputFile(session.id, 'report.md')), 'report\n');
 	await assert.rejects(() => files.readFile(session.id, '../secrets'));
 
-	const url = await openPullRequest(session.id, { title: 'Fix the readme', body: '' });
+	const { generalSettings, setGeneralSettings } = await import('../src/services/models/general.ts');
+	const { saveSkillEvents } = await import('../src/db/skill-events.ts');
+	await saveSkillEvents([{ id: 'act-1', sessionId: session.id, submissionId: null, lane: 'main', kind: 'activated', skill: 'tdd', version: 'v', trigger: 'agent_chose', toolCallId: null, path: null, added: null, removed: null, ok: null, detail: null, at: new Date().toISOString() }]);
+	await setGeneralSettings({ ...(await generalSettings()), skillsFooter: true });
+	const url = await openPullRequest(session.id, { title: 'Fix the readme', body: 'Fixes the title.\n' }).finally(async () => setGeneralSettings({ ...(await generalSettings()), skillsFooter: false }));
+	assert.equal(pullBodies.at(-1), 'Fixes the title.\n\n---\nSkills used: tdd', 'Anton, not the agent, lists the skills the task used');
 	assert.equal(url, 'https://example.test/pull/1');
 	assert.deepEqual(pullRequests, [session.branch]);
 	assert.equal(git(remote, 'show', `${session.branch}:README.md`), '# demo, fixed');
@@ -1000,6 +1007,7 @@ test('General settings decide how a new task starts when the launcher does not s
 		codeMode: false,
 		visualReplies: 'some',
 		pageNetwork: true,
+		skillsFooter: false,
 		imageModel: null,
 		titleModel: null,
 		compactAt: null,

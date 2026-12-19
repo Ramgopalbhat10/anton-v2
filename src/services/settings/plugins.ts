@@ -615,7 +615,10 @@ export function skillFolder(id: string, name: string): string | null {
 }
 
 /** A skill as a task is offered it, with a version that changes whenever its instructions or files do. */
-export type OfferedSkill = { name: string; version: string; source: 'repo' | 'installed'; origin: string };
+/** `listingTokens`: its line in the prompt's skill list, sent on every model call; `bodyTokens`: its instructions, added once activated. Both estimated at four characters a token. */
+export type OfferedSkill = { name: string; version: string; source: 'repo' | 'installed'; origin: string; listingTokens: number; bodyTokens: number };
+
+const tokensOf = (text: string) => Math.ceil(text.length / 4);
 
 const versions = new WeakMap<MountedSkill, string>();
 
@@ -639,6 +642,9 @@ export function offeredSkills(id: string): OfferedSkill[] {
 		version: skillVersion(skill),
 		source: own.has(skill) ? 'repo' : 'installed',
 		origin: own.has(skill) ? `${repo.at ?? ''}:${repo.folders?.[skill.name] ?? ''}` : plugins.includes(skill) ? 'installed' : '',
+		// Flue lists each skill as `- **name** — description`.
+		listingTokens: tokensOf(`- **${skill.name}**${skill.description ? ` — ${skill.description}` : ''}`),
+		bodyTokens: tokensOf(skill.instructions),
 	}));
 }
 

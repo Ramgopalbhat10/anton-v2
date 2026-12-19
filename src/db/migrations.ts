@@ -314,6 +314,11 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS skill_pr_links_decided ON skill_pr_links (decided_at)`,
 		`CREATE INDEX IF NOT EXISTS skill_pr_links_session ON skill_pr_links (session_id)`,
 	],
+	// 70: what a skill version costs in context: its line in the skill list on every call, and its instructions once activated.
+	[
+		`ALTER TABLE skill_versions ADD COLUMN listing_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE skill_versions ADD COLUMN body_tokens INTEGER NOT NULL DEFAULT 0`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {
