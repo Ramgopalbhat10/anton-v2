@@ -13,8 +13,8 @@ const { listSkillEvents } = await import('../src/db/skill-events.ts');
 const { skillEventsFromTraces } = await import('../src/services/insights/skill-backfill.ts');
 
 const offered = [
-	{ name: 'tdd', version: 'v-tdd', source: 'repo' as const, origin: 'acme/api@abc:.agents/skills/tdd' },
-	{ name: 'design', version: 'v-design', source: 'installed' as const, origin: 'installed' },
+	{ name: 'tdd', version: 'v-tdd', source: 'repo' as const, origin: 'acme/api@abc:.agents/skills/tdd', listingTokens: 20, bodyTokens: 400 },
+	{ name: 'design', version: 'v-design', source: 'installed' as const, origin: 'installed', listingTokens: 30, bodyTokens: 900 },
 ];
 
 beforeEach(() => {
@@ -87,12 +87,14 @@ test('a reply records requests, activations, skill files, changes made while act
 		'file_change:src/b.ts',
 		'problem_reported:',
 		'window_closed:',
+		'window_closed:',
 	]);
 	const byKind = (kind: string) => events.filter((event) => event.kind === kind);
 	assert.deepEqual(byKind('activated').map((event) => [event.skill, event.trigger, event.lane, event.version]), [
 		['tdd', 'user_named', 'main', 'v-tdd'],
 		['design', 'subagent', 'explorer-1', 'v-design'],
 	]);
+	assert.deepEqual(byKind('window_closed').map((event) => [event.lane, event.detail?.skills]), [['main', ['tdd']], ['explorer-1', ['design']]], 'a subagent’s skills end with the reply');
 	assert.equal(byKind('script_run')[0]!.ok, false);
 	assert.deepEqual(byKind('file_change')[1]!.detail?.skills, ['tdd', 'design']);
 	assert.equal(byKind('file_change')[0]!.detail?.hashes?.length, 1);

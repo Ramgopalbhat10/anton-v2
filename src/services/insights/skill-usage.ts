@@ -4,7 +4,7 @@ import { announce } from '../../core/changes.ts';
 import { innerCall } from '../../core/deferred-calls.ts';
 import { isIncognitoId } from '../../core/incognito.ts';
 import { logProblem } from '../../core/log.ts';
-import { openMainSkills, saveSkillEvents, saveSkillVersions, type SkillEvent, type SkillEventDetail, type SkillPrLink, type SkillTrigger, type SkillVersion } from '../../db/skill-events.ts';
+import { listSkillEvents, openMainSkills, saveSkillEvents, saveSkillVersions, type SkillEvent, type SkillEventDetail, type SkillPrLink, type SkillTrigger, type SkillVersion } from '../../db/skill-events.ts';
 import { onMainCoder } from '../context/context-usage.ts';
 import { type OfferedSkill, offeredSkills as primedOffered, skillFolder as primedFolder } from '../settings/plugins.ts';
 
@@ -225,7 +225,7 @@ function noteOffered(id: string, state: TaskSkills, at: string): void {
 	for (const skill of offeredSkills(id)) {
 		if (state.offered.has(skill.version)) continue;
 		state.offered.add(skill.version);
-		versionBuffer.push({ hash: skill.version, name: skill.name, source: skill.source, origin: skill.origin });
+		versionBuffer.push({ hash: skill.version, name: skill.name, source: skill.source, origin: skill.origin, listingTokens: skill.listingTokens, bodyTokens: skill.bodyTokens });
 		push({ id: `offered:${id}:${skill.version}`, sessionId: id, kind: 'offered', skill: skill.name, version: skill.version, at }, state);
 	}
 }
@@ -324,7 +324,10 @@ export function recordSkillEvent(event: RuntimeSkillEvent): void {
 	}
 	if (event.type === 'submission_settled') {
 		if (!tasks.has(id)) return;
+		const at = event.timestamp ?? new Date().toISOString();
 		enqueue(id, (state) => {
+			// A subagent's skills end with the reply; the window marks where its spend stops.
+			for (const [lane, skills] of state.lanes) if (skills.size) push({ sessionId: id, lane, kind: 'window_closed', at, detail: { skills: [...skills.keys()] } }, state);
 			state.lanes.clear();
 			state.named.clear();
 			state.submission = null;
@@ -419,4 +422,11 @@ export function summarizeSkillUsage(events: SkillEvent[], links: Array<Pick<Skil
 	return [...bySkill.values()]
 		.map(({ paths, ...item }) => ({ ...item, files: paths.size, linesAdded: Math.round(item.linesAdded) }))
 		.sort((a, b) => b.linesAdded - a.linesAdded || b.activations - a.activations || a.skill.localeCompare(b.skill));
+}
+
+/** The line Anton adds to a pull request it opens when Settings › General asks for it; empty when the task activated no skill. */
+export async function skillsUsedLine(id: string): Promise<string> {
+	await settleSkillEvents();
+	const used = summarizeSkillUsage(await listSkillEvents(id)).filter((item) => item.activated);
+	return used.length ? `Skills used: ${used.map((item) => item.skill).join(', ')}` : '';
 }

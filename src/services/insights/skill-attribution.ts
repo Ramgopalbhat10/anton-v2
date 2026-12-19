@@ -1,8 +1,9 @@
 import { announce } from '../../core/changes.ts';
 import { logProblem } from '../../core/log.ts';
 import { getPullRequestByUrl } from '../../db/pull-requests.ts';
-import { listSkillEvents, replaceSkillPrLinks, type SkillEvent, type SkillPrLink } from '../../db/skill-events.ts';
+import { listSkillEvents, replaceSkillPrLinks, type SkillEvent, type SkillPrLink, taskUsage } from '../../db/skill-events.ts';
 import { getProviders } from '../../providers/index.ts';
+import { taskWindowSpend } from './skill-spend.ts';
 import { lineHash, MAX_HASHES, settleSkillEvents } from './skill-usage.ts';
 
 /*
@@ -109,7 +110,12 @@ export async function attributeSkills(url: string, now = new Date()): Promise<Sk
 	const patch = await getProviders().git.pullRequestDiff(url);
 	const { total, credits } = attributeLines(events, diffAdditions(patch));
 	const version = versions(events);
-	const links: SkillPrLink[] = credits.map((item) => ({
+	const decidedAt = record.mergedAt ?? now.toISOString();
+	const spend = taskWindowSpend(events, (await taskUsage(record.sessionId)).filter((tick) => tick.at <= decidedAt));
+	const credited = new Set(credits.map((item) => item.skill));
+	// A skill that was active and wrote nothing that survived still cost what its windows cost.
+	const idle = [...spend.keys()].filter((skill) => !credited.has(skill)).map((skill) => ({ skill, lines: 0, files: 0, byFile: false }));
+	const links: SkillPrLink[] = [...credits, ...idle].map((item) => ({
 		prUrl: url,
 		skill: item.skill,
 		version: item.skill ? (version.get(item.skill) ?? null) : null,
@@ -120,8 +126,8 @@ export async function attributeSkills(url: string, now = new Date()): Promise<Sk
 		share: total ? item.lines / total : 0,
 		files: item.files,
 		byFile: item.byFile,
-		spend: 0,
-		decidedAt: record.mergedAt ?? now.toISOString(),
+		spend: spend.get(item.skill)?.spend ?? 0,
+		decidedAt,
 	}));
 	await replaceSkillPrLinks(url, links);
 	announce({ kind: 'task', id: record.sessionId, what: 'skills' });

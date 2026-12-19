@@ -27,7 +27,7 @@ export type SkillEvent = {
 	at: string;
 };
 
-export type SkillVersion = { hash: string; name: string; source: 'repo' | 'installed'; origin: string };
+export type SkillVersion = { hash: string; name: string; source: 'repo' | 'installed'; origin: string; listingTokens?: number; bodyTokens?: number };
 
 type Row = Record<string, unknown>;
 
@@ -69,8 +69,10 @@ export async function saveSkillVersions(list: SkillVersion[], at = new Date()): 
 	const db = await appDb();
 	await db.batch(
 		list.map((version) => ({
-			sql: 'INSERT OR IGNORE INTO skill_versions (hash, name, source, origin, first_seen) VALUES (?, ?, ?, ?, ?)',
-			args: [version.hash, version.name, version.source, version.origin, at.toISOString()],
+			// Versions seen before their sizes were kept get them the next time they are offered.
+			sql: `INSERT INTO skill_versions (hash, name, source, origin, first_seen, listing_tokens, body_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(hash) DO UPDATE SET listing_tokens = excluded.listing_tokens, body_tokens = excluded.body_tokens WHERE skill_versions.listing_tokens = 0`,
+			args: [version.hash, version.name, version.source, version.origin, at.toISOString(), version.listingTokens ?? 0, version.bodyTokens ?? 0],
 		})),
 		'write',
 	);
@@ -193,7 +195,7 @@ export async function skillPrLinksFor(prUrl: string): Promise<SkillPrLink[]> {
 /** Every event since a time, for the insights; file contents are never stored, so this stays small. */
 export async function skillEventsSince(since: string): Promise<SkillEvent[]> {
 	const db = await appDb();
-	const result = await db.execute({ sql: "SELECT * FROM skill_events WHERE at >= ? AND kind != 'window_closed' ORDER BY at, rowid", args: [since] });
+	const result = await db.execute({ sql: 'SELECT * FROM skill_events WHERE at >= ? ORDER BY at, rowid', args: [since] });
 	return result.rows.map((row) => toEvent(row as Row));
 }
 
@@ -202,7 +204,15 @@ export async function listSkillVersions(): Promise<Array<SkillVersion & { firstS
 	const result = await db.execute('SELECT * FROM skill_versions ORDER BY first_seen');
 	return result.rows.map((row) => {
 		const r = row as Row;
-		return { hash: String(r.hash), name: String(r.name), source: String(r.source) === 'repo' ? 'repo' : 'installed', origin: String(r.origin), firstSeen: String(r.first_seen) };
+		return {
+			hash: String(r.hash),
+			name: String(r.name),
+			source: String(r.source) === 'repo' ? 'repo' : 'installed',
+			origin: String(r.origin),
+			firstSeen: String(r.first_seen),
+			listingTokens: Number(r.listing_tokens ?? 0),
+			bodyTokens: Number(r.body_tokens ?? 0),
+		};
 	});
 }
 
@@ -228,4 +238,34 @@ export async function skillPrLinksForSession(sessionId: string): Promise<SkillPr
 	const db = await appDb();
 	const result = await db.execute({ sql: 'SELECT * FROM skill_pr_links WHERE session_id = ? ORDER BY decided_at DESC', args: [sessionId] });
 	return result.rows.map((row) => toLink(row as Row));
+}
+
+export type UsageTick = { sessionId: string; at: string; cost: number };
+
+/** Each model call's cost in the tasks that activated a skill since then, for the spend inside skill windows. */
+export async function skillTaskUsageSince(since: string): Promise<UsageTick[]> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT session_id, at, cost_usd FROM usage_log WHERE at >= ?
+			AND session_id IN (SELECT DISTINCT session_id FROM skill_events WHERE kind = 'activated' AND at >= ?) ORDER BY at`,
+		args: [since, since],
+	});
+	return result.rows.map((row) => ({ sessionId: String((row as Row).session_id), at: String((row as Row).at), cost: Number((row as Row).cost_usd ?? 0) }));
+}
+
+export async function taskUsage(sessionId: string): Promise<UsageTick[]> {
+	const db = await appDb();
+	const result = await db.execute({ sql: 'SELECT session_id, at, cost_usd FROM usage_log WHERE session_id = ? ORDER BY at', args: [sessionId] });
+	return result.rows.map((row) => ({ sessionId, at: String((row as Row).at), cost: Number((row as Row).cost_usd ?? 0) }));
+}
+
+/** Model calls per task since then, among tasks that were offered a skill: each call sent the whole skill list. */
+export async function modelCallsSince(since: string): Promise<Map<string, number>> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT session_id, COUNT(*) AS n FROM usage_log WHERE at >= ?
+			AND session_id IN (SELECT DISTINCT session_id FROM skill_events WHERE kind = 'offered' AND at >= ?) GROUP BY session_id`,
+		args: [since, since],
+	});
+	return new Map(result.rows.map((row) => [String((row as Row).session_id), Number((row as Row).n)]));
 }

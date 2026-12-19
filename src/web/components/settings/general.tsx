@@ -246,6 +246,18 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 						label={<span className="sr-only">Start in plan mode</span>}
 					/>
 				</SettingRow>
+				<SettingRow
+					title="List skills in pull requests"
+					help="Ends each pull request with the skills it used."
+					info="Pull requests Anton opens get a last line such as “Skills used: tdd, frontend-design”, so the record stays on GitHub. Anton writes it, not the agent. Settings › Skills › Usage shows how much each skill wrote."
+				>
+					<Switch
+						checked={settings.skillsFooter}
+						disabled={save.isPending}
+						onChange={(skillsFooter) => edit({ skillsFooter })}
+						label={<span className="sr-only">List skills in pull requests</span>}
+					/>
+				</SettingRow>
 			</Block>
 			<Block title="Agent" icon={Braces}>
 				<SettingRow
