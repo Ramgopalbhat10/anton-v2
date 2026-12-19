@@ -492,7 +492,7 @@ function repacked(plugin: InstalledPlugin): Promise<InstalledPlugin> {
 }
 
 /** `folders` holds where each of the repository's own skills is in it, by name. */
-type RepoContext = { agents: MountedSkill[]; claude: MountedSkill[]; instructions: string; folders?: Record<string, string> };
+type RepoContext = { agents: MountedSkill[]; claude: MountedSkill[]; instructions: string; folders?: Record<string, string>; at?: string };
 const NO_CONTEXT: RepoContext = { agents: [], claude: [], instructions: '' };
 const repoContexts = new Map<string, Promise<RepoContext>>();
 const KEEP_CONTEXTS = 50;
@@ -532,7 +532,7 @@ async function readRepoContext(repo: string, sha: string): Promise<RepoContext> 
 	}
 	const folders = Object.fromEntries([...agents, ...claude].filter((skill) => skill.folder).map((skill) => [skill.name, skill.folder!]));
 	await prefetch;
-	return { agents: agents.map(toMounted), claude: claude.map(toMounted), instructions: parts.join('\n\n').slice(0, MAX_INSTRUCTIONS), folders };
+	return { agents: agents.map(toMounted), claude: claude.map(toMounted), instructions: parts.join('\n\n').slice(0, MAX_INSTRUCTIONS), folders, at: `${repo}@${sha}` };
 }
 
 function repoContext(repo: string, sha: string): Promise<RepoContext> {
@@ -612,6 +612,34 @@ export function skillFolder(id: string, name: string): string | null {
 	if ([...repo.agents, ...repo.claude].some((skill) => skill.name === name)) return repo.folders?.[name] ?? null;
 	const installed = plugins.find((skill) => skill.name === name);
 	return installed && Object.keys(installed.files).length > 0 ? `../skills/${name}` : null;
+}
+
+/** A skill as a task is offered it, with a version that changes whenever its instructions or files do. */
+export type OfferedSkill = { name: string; version: string; source: 'repo' | 'installed'; origin: string };
+
+const versions = new WeakMap<MountedSkill, string>();
+
+export function skillVersion(skill: MountedSkill): string {
+	let version = versions.get(skill);
+	if (!version) {
+		const hash = createHash('sha256').update(`${skill.name}\0${skill.instructions}\0`);
+		for (const path of Object.keys(skill.files).sort()) hash.update(`${path}\0`).update(skill.files[path]!).update('\0');
+		version = hash.digest('hex').slice(0, 16);
+		versions.set(skill, version);
+	}
+	return version;
+}
+
+/** What `skillsFor` lists, in its order; empty until the task is primed. */
+export function offeredSkills(id: string): OfferedSkill[] {
+	const { repo, plugins } = primed.get(id) ?? { repo: NO_CONTEXT, plugins: [] };
+	const own = new Set([...repo.agents, ...repo.claude]);
+	return skillsFor(id, false).map((skill) => ({
+		name: skill.name,
+		version: skillVersion(skill),
+		source: own.has(skill) ? 'repo' : 'installed',
+		origin: own.has(skill) ? `${repo.at ?? ''}:${repo.folders?.[skill.name] ?? ''}` : plugins.includes(skill) ? 'installed' : '',
+	}));
 }
 
 /** For a task without a sandbox; one with a sandbox reads them from its files. */

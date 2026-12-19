@@ -14,6 +14,7 @@ This file is an index. Read the doc for the area you change, not all of them.
 | ACP agent runtimes (Devin, Antigravity) jailed in Modal sidecars | `src/providers/acp/` | [acp-runtime](docs/architecture/acp-runtime.md) |
 | Task lifecycle, sandboxes, chats, run on host, headless runs | `src/services/tasks/`, `src/services/sandbox/`, `src/services/automations/`, `scripts/anton-run.ts` | [tasks-and-sandboxes](docs/architecture/tasks-and-sandboxes.md) |
 | Context window, cuts, pruning, compaction, reply traces | `src/services/context/`, `src/services/replies/compaction-pin.ts` | [context-and-traces](docs/architecture/context-and-traces.md) |
+| Skill usage: events, triggers, windows, backfill | `src/services/insights/`, `src/db/skill-events.ts` | [skill-metrics](docs/architecture/skill-metrics.md) |
 | Coder, subagents, checks at a reply's end, background jobs, Reviewer, skills | `src/agents/coder/`, `src/agents/reviewer.ts`, `src/services/replies/`, `src/services/sandbox/background-jobs.ts`, `src/core/plugins.ts` | [agents](docs/architecture/agents.md) |
 | Browser and Computer panels | `src/services/browser/` | [browser-and-computer](docs/architecture/browser-and-computer.md) |
 | What replies draw, Artifacts page, attachments | `src/web/components/thread/thread.tsx`, `src/web/components/pages/artifacts-page.tsx`, `src/services/artifacts/` | [replies-and-artifacts](docs/architecture/replies-and-artifacts.md) |

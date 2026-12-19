@@ -14,6 +14,7 @@ import { generalSettings } from './services/models/general.ts';
 import { recordTurnUsage } from './services/models/usage.ts';
 import { countReplyCall } from './services/models/response-usage.ts';
 import { recordTraceEvent } from './services/context/response-trace.ts';
+import { recordSkillEvent } from './services/insights/skill-usage.ts';
 import { noteCompaction } from './services/replies/compaction-pin.ts';
 import { recordSubagentEvent } from './services/tasks/subagent-runs.ts';
 import { installSubagentStop } from './flue/subagent-stop.ts';
@@ -73,6 +74,7 @@ observeRuntime((event) => {
 	noteCompaction(event as Parameters<typeof noteCompaction>[0]);
 	noteRepoCheckEvent(event as Parameters<typeof noteRepoCheckEvent>[0]);
 	recordTraceEvent(event as Parameters<typeof recordTraceEvent>[0]);
+	recordSkillEvent(event as Parameters<typeof recordSkillEvent>[0]);
 	keepSettledReply(event as Parameters<typeof keepSettledReply>[0]);
 	recordSubagentEvent(event as Parameters<typeof recordSubagentEvent>[0]);
 	recordWebCall(event as Parameters<typeof recordWebCall>[0]);

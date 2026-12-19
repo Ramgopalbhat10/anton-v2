@@ -8,6 +8,8 @@ import { PAGE_CSP, pageFrame, pageState, renderPage, savePageState } from '../se
 import { changesSummaryView, changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, readOutputFileRange, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
 import { wakeMachine } from '../services/sandbox/workspace.ts';
 import { sessionSkills } from '../services/settings/plugins.ts';
+import { settleSkillEvents, summarizeSkillUsage } from '../services/insights/skill-usage.ts';
+import { listSkillEvents } from '../db/skill-events.ts';
 import { createSession, getSession, listSessionRows, listSessions, editSession, fallbackModel, switchToFallbackModel, forkSession, requireSession, resumeSession, stopSession } from '../services/tasks/sessions.ts';
 import { listCheckpoints, readCheckpointPatchAt } from '../services/git/checkpoints.ts';
 import { previewsView } from '../services/browser/previews.ts';
@@ -44,6 +46,10 @@ app.get('/api/sessions', async (c) => {
 	return c.json({ sessions: await listSessions() });
 });
 app.get('/api/sessions/:id/skills', async (c) => c.json({ skills: await sessionSkills(c.req.param('id')) }));
+app.get('/api/sessions/:id/skill-usage', async (c) => {
+	await settleSkillEvents();
+	return c.json({ skills: summarizeSkillUsage(await listSkillEvents(c.req.param('id'))) });
+});
 app.post('/api/sessions', async (c) => {
 	const input = await body(
 		c,
