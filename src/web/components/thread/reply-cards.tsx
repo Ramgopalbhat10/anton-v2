@@ -1,6 +1,7 @@
 import { PrChecks, PrMetadata, PrStatus, prNumber } from '@/components/marks/pr-status';
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Blocks,
   Check,
   ExternalLink,
   GitMerge,
@@ -11,6 +12,7 @@ import { Badge, Btn, Icon } from "@/components/kit/signal";
 import { MergeBox, MergeMethodMenu, mergeLabel, type MergeMethod } from '@/components/workspace/pr-merge';
 import { field } from "@/components/thread/tool-describe";
 import { api } from "@/lib/api";
+import type { TaskSkillUsage } from "@/lib/api/plugins";
 import { taskQueries } from "@/lib/task-queries";
 import { cn } from "@/lib/utils";
 
@@ -210,6 +212,38 @@ function ChatMerge({ sessionId, url }: { sessionId: string; url: string }) {
   </div>;
 }
 
+/** What a skill did in this task, in a tooltip's words. */
+export function skillUsageTitle(item: TaskSkillUsage): string {
+  const how = !item.activated ? 'Asked for, never activated' : item.trigger === 'user_named' ? 'Asked for with /' + item.skill : item.trigger === 'subagent' ? 'Chosen by a subagent' : 'Chosen by the agent';
+  const parts = [how];
+  if (item.linesAdded) parts.push(`${item.linesAdded} line${item.linesAdded === 1 ? '' : 's'} written in ${item.files} file${item.files === 1 ? '' : 's'} while active`);
+  if (item.resourceReads) parts.push(`${item.resourceReads} file${item.resourceReads === 1 ? '' : 's'} read`);
+  if (item.scriptRuns) parts.push(`${item.scriptRuns} script run${item.scriptRuns === 1 ? '' : 's'}${item.failedScripts ? `, ${item.failedScripts} failed` : ''}`);
+  if (item.problems) parts.push(`${item.problems} problem${item.problems === 1 ? '' : 's'} reported`);
+  return parts.join(' · ');
+}
+
+/** The skills this task asked for or activated, the ones that wrote the most first. */
+function PrSkills({ sessionId }: { sessionId: string }) {
+  const usage = useQuery({ queryKey: ['skill-usage', sessionId], queryFn: () => api.skillUsage(sessionId), staleTime: 60_000 });
+  const skills = usage.data?.skills ?? [];
+  if (!skills.length) return null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-(--line) px-3.5 py-2 text-small text-(--text-3)">
+      <span className="flex items-center gap-1"><Icon icon={Blocks} size={12} />Skills</span>
+      {skills.map((item) => (
+        <span key={item.skill} title={skillUsageTitle(item)} aria-label={`${item.skill}: ${skillUsageTitle(item)}`}>
+          <Badge tone={item.activated ? 'neutral' : 'warning'}>
+            {item.skill}
+            {item.trigger === 'user_named' ? <span className="text-(--text-3)">· asked</span> : null}
+            {!item.activated ? <span>· not used</span> : null}
+          </Badge>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /** Anton left this head out of its automatic review; one tap asks for it anyway. */
 function ReviewSkipped({ sessionId, reason }: { sessionId: string; reason: string }) {
   const queryClient = useQueryClient();
@@ -266,6 +300,7 @@ export const PullRequestCard = memo(function PullRequestCard({
       {session.data && !session.data.review && pull?.state === 'open' ? <ChatMerge key={url} sessionId={sessionId} url={url} /> : null}
       </div>
       {session.data?.reviewSkip && pull?.state === 'open' ? <ReviewSkipped sessionId={sessionId} reason={session.data.reviewSkip.reason} /> : null}
+      <PrSkills sessionId={sessionId} />
     </div>
   );
 });

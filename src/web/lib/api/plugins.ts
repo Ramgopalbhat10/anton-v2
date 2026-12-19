@@ -53,6 +53,20 @@ export type GitHubSearch = { skills: GitHubSkill[]; repos: GitHubRepo[]; problem
 export type CatalogItem = { id: string; name: string; description: string; source: PluginSource; skills: string[] | null; bundle?: string; browseable?: boolean; installed: boolean };
 
 export type SkillSummary = { name: string; description: string };
+/** A skill's part in one task; lines are split between the skills active when they were written. */
+export type TaskSkillUsage = {
+	skill: string;
+	named: boolean;
+	activated: boolean;
+	trigger: 'user_named' | 'agent_chose' | 'subagent' | null;
+	activations: number;
+	resourceReads: number;
+	scriptRuns: number;
+	failedScripts: number;
+	files: number;
+	linesAdded: number;
+	problems: number;
+};
 
 export const pluginsApi = {
 	plugins: () => json<{ plugins: Plugin[]; marketplaces: string[] }>('/api/plugins'),
@@ -68,6 +82,7 @@ export const pluginsApi = {
 		json<{ plugins: Plugin[] }>(`/api/plugins/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
 	removePlugin: (id: string) => json<{ plugins: Plugin[] }>(`/api/plugins/${id}`, { method: 'DELETE' }),
 	sessionSkills: (id: string) => json<{ skills: SkillSummary[] }>(`/api/sessions/${id}/skills`),
+	skillUsage: (id: string) => json<{ skills: TaskSkillUsage[] }>(`/api/sessions/${id}/skill-usage`),
 	commands: () => json<{ commands: Command[] }>('/api/settings/commands'),
 	saveCommands: (commands: Command[]) =>
 		json<{ commands: Command[] }>('/api/settings/commands', { method: 'PUT', body: JSON.stringify({ commands }) }),

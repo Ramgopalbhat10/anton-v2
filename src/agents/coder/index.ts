@@ -115,6 +115,7 @@ import { useConnectorTools, useHttpRequest } from './tools/connectors.ts';
 import { useProposePlan } from './tools/plan.ts';
 import { startDeferring, stopDeferring, useDeferredTools } from './tools/deferred.ts';
 import { useReportProblem } from './tools/problems.ts';
+import { noteSkillRequests } from '../../services/insights/skill-usage.ts';
 // Registers the model providers before this agent resolves a model.
 import '../providers.ts';
 
@@ -131,6 +132,7 @@ function useLatestInput(id: string) {
 	useAgentStart(() => {
 		if (delivery.kind !== 'user') return;
 		noteJoined(id, delivery.body);
+		noteSkillRequests(id, delivery.body);
 		// The reply starts without waiting on the database, which can be busy for seconds.
 		inBackground(id, Promise.all([noteDelivery(id, delivery.body), recordLatestInput(id, delivery.body)]));
 	});

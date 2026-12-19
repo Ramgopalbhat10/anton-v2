@@ -301,6 +301,13 @@ export const migrations: string[][] = [
 		`CREATE TABLE IF NOT EXISTS space_digests (space_id TEXT PRIMARY KEY, next_at INTEGER, revision TEXT NOT NULL, data TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS space_digests_due ON space_digests (next_at)`,
 	],
+	// 68: which skills a task was offered, asked for, activated and put to work. Events carry names, paths and line hashes, never file contents.
+	[
+		`CREATE TABLE IF NOT EXISTS skill_versions (hash TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL, origin TEXT NOT NULL, first_seen TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS skill_events (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, submission_id TEXT, lane TEXT NOT NULL DEFAULT 'main', kind TEXT NOT NULL, skill TEXT, version TEXT, trigger TEXT, tool_call_id TEXT, path TEXT, added INTEGER, removed INTEGER, ok INTEGER, detail_json TEXT, at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS skill_events_session ON skill_events (session_id, at)`,
+		`CREATE INDEX IF NOT EXISTS skill_events_skill ON skill_events (skill, kind, at)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {
