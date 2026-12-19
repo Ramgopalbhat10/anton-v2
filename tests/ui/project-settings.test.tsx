@@ -51,6 +51,7 @@ const general = {
 	codeMode: false,
 	visualReplies: 'some',
 	pageNetwork: true,
+	skillsFooter: false,
 	imageModel: null,
 	titleModel: null,
 	compactAt: 200_000,

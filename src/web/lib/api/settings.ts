@@ -77,6 +77,8 @@ export type GeneralSettings = {
 	visualReplies: 'off' | 'some' | 'more';
 	/** Pages the agent writes can call web APIs, through Anton. */
 	pageNetwork: boolean;
+	/** Pull requests Anton opens end with the skills the task used. */
+	skillsFooter: boolean;
 	imageModel: string | null;
 	/** The OpenRouter model that names tasks and routines; null is the server's default. */
 	titleModel: string | null;

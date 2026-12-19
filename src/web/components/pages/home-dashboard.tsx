@@ -4,6 +4,7 @@ import { ArrowRight } from '@/lib/icons';
 import { memo, type ReactNode, useMemo } from 'react';
 import { Insights } from '@/components/home/activity-outcomes';
 import { Recap } from '@/components/home/recap';
+import { TopSkills } from '@/components/home/top-skills';
 import { Heading, MORE, TaskLink, Where } from '@/components/home/parts';
 import { YourTurnDeck } from '@/components/home/your-turn-deck';
 import { PrStatus } from '@/components/marks/pr-status';
@@ -123,6 +124,7 @@ export function HomeDashboard({ templates }: { templates?: ReactNode }) {
 			{all.length ? <Recap /> : null}
 			{running.length ? <Running sessions={running} /> : null}
 			{all.length ? <Insights sessions={all} /> : null}
+			{all.length ? <TopSkills /> : null}
 		</div>
 	);
 }
