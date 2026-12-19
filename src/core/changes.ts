@@ -10,6 +10,8 @@ export type Change =
 	| { kind: 'sessions' }
 	| { kind: 'task'; id: string; what: 'state' | 'meta' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'skills' }
 	| { kind: 'subscriptions' }
+	/** A pull request's skill credits were written (Settings › Skills › Usage). */
+	| { kind: 'skill-insights' }
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
 	| { kind: 'models' }

@@ -11,6 +11,7 @@ import type { CatalogItem, GitHubSearch, Plugin, PluginPick } from '@/lib/api/pl
 import { cn } from '@/lib/utils';
 import { skillArt, SkillIllustration, SkillTile } from './skill-art';
 import { SkillCommand } from './skill-command';
+import { SkillUsageTab } from './skill-usage';
 import { FIELD, Note } from './parts';
 
 /** Cards shown at once on Discover; "Show more" adds as many again. */
@@ -18,7 +19,7 @@ const PAGE = 24;
 /** GitHub is searched once typing pauses this long. */
 const SEARCH_DELAY_MS = 400;
 
-export type SkillsTab = 'installed' | 'discover';
+export type SkillsTab = 'installed' | 'discover' | 'usage';
 export type ViewSearch = { marketplace?: string; name?: string; address?: string; plugin?: string; command?: string };
 
 type PluginsView = { plugins: Plugin[]; marketplaces: string[] };
@@ -558,15 +559,18 @@ export function SkillsPage() {
 						{plugins.data && <Count tone={tab === 'installed' ? 'accent' : 'neutral'}>{plugins.data.plugins.length}</Count>}
 					</SegmentedItem>
 					<SegmentedItem className="h-7 rounded-full @sm/settings:px-4" on={tab === 'discover'} onClick={() => go('discover')}>Discover</SegmentedItem>
+					<SegmentedItem className="h-7 rounded-full @sm/settings:px-4" on={tab === 'usage'} onClick={() => go('usage', '')}>Usage</SegmentedItem>
 				</Segmented>
-				<div className="flex w-full min-w-0 items-center gap-2 @2xl/settings:w-auto">
+				{tab !== 'usage' ? <div className="flex w-full min-w-0 items-center gap-2 @2xl/settings:w-auto">
 					<SearchField label="Search skills" value={query} onChange={(value) => go(tab, value)}
 						placeholder={tab === 'installed' ? 'Search installed skills' : 'Search skills or paste a repo'}
 						className="h-8 flex-1 rounded-full px-3 @2xl/settings:w-56 @2xl/settings:flex-none" />
 					<AddSkill onDiscover={() => go('discover')} />
-				</div>
+				</div> : null}
 			</header>
-			{plugins.data ? (
+			{tab === 'usage' ? (
+				<SkillUsageTab onFind={(name) => go('installed', name)} />
+			) : plugins.data ? (
 				tab === 'installed' ? (
 					<Installed plugins={plugins.data.plugins} query={searchTerm} onDiscover={() => go('discover')} />
 				) : (

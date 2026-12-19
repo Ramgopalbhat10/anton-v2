@@ -1,3 +1,4 @@
+import { SKILL_INSIGHT_DAYS, skillDetail, skillInsights } from '../services/insights/skill-insights.ts';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import * as v from 'valibot';
@@ -114,5 +115,12 @@ app.get('/api/reviews/insights', async (c) => {
 	const days = Number(c.req.query('days') ?? 30);
 	return c.json(await reviewInsights((INSIGHT_DAYS as readonly number[]).includes(days) ? days : 30));
 });
+
+const skillDays = (raw: string | undefined) => {
+	const days = Number(raw ?? 30);
+	return (SKILL_INSIGHT_DAYS as readonly number[]).includes(days) ? days : 30;
+};
+app.get('/api/insights/skills', async (c) => c.json(await skillInsights(skillDays(c.req.query('days')))));
+app.get('/api/insights/skills/:name', async (c) => c.json(await skillDetail(c.req.param('name'), skillDays(c.req.query('days')))));
 
 export const miscRoutes = app;

@@ -166,7 +166,7 @@ function ChosenPulls({ sessionId, pulls: list, initial }: { sessionId: string; p
 describe('PR', () => {
 	it('lists the skills the task used under its pull request, asked-for ones marked', async () => {
 		const url = 'https://github.com/acme/demo/pull/13';
-		const usage = (skill: string, fields: Record<string, unknown>) => ({ skill, named: false, activated: true, trigger: 'agent_chose', activations: 1, resourceReads: 0, scriptRuns: 0, failedScripts: 0, files: 0, linesAdded: 0, problems: 0, ...fields });
+		const usage = (skill: string, fields: Record<string, unknown>) => ({ skill, named: false, activated: true, trigger: 'agent_chose', activations: 1, resourceReads: 0, scriptRuns: 0, failedScripts: 0, files: 0, linesAdded: 0, problems: 0, mergedShare: null, ...fields });
 		api.skillUsage.mockReset().mockResolvedValue({
 			skills: [usage('tdd', { named: true, trigger: 'user_named', files: 2, linesAdded: 40 }), usage('pdf', { named: true, activated: false, trigger: null })],
 		});

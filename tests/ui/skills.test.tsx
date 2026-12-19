@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { shadowCodeText } from './render';
 import anatomyReadme from '../fixtures/skills/anatomy-readme.md?raw';
 import anatomySkill from '../fixtures/skills/SKILL.md?raw';
-import type { CatalogItem, Plugin, PluginPreview } from '@/lib/api/plugins';
+import type { CatalogItem, Plugin, PluginPreview, SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
 import { skillArt } from '@/components/settings/skill-art';
 import { sectionSearch, skillViewSearch } from '@/components/settings/routes';
 
@@ -76,6 +76,8 @@ const api = vi.hoisted(() => ({
 		problems: ['GitHub’s code search limit is reached; it frees up within a minute.'],
 	})),
 	previewPlugin: vi.fn(async () => preview),
+	skillInsights: vi.fn(),
+	skillDetail: vi.fn(),
 	pluginFile: vi.fn(async (_repo: string, _sha: string, path: string) => text(path.endsWith('README.md') ? '# Brand kit\n\nEverything on brand.' : '---\nname: colors\n---\nUse the palette.')),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
@@ -241,6 +243,50 @@ describe('Skills settings', () => {
 		await waitFor(() => expect(router.state.location.pathname).toBe('/settings/skills/view'));
 		expect(api.previewPlugin).toHaveBeenCalledWith({ address: 'acme/kit' });
 		expect(api.searchGitHub).not.toHaveBeenCalled();
+	});
+});
+
+describe('Skills › Usage', () => {
+	const row = (skill: string, fields: Partial<SkillRow> = {}): SkillRow => ({
+		skill, source: 'installed', versions: 1, tasksOffered: 8, tasksUsing: 4, tasksPutToWork: 3, activations: 5, named: 2, subagent: 0,
+		requests: { hits: 2, of: 2 }, repos: 1, weeksActive: 2, weeks: 3, coUsed: [], credit: 0, mergedShaped: 0, closedShaped: 0, linesMerged: 0,
+		byFile: false, mergeRate: { hits: 2, of: 4 }, lift: { used: { hits: 2, of: 4 }, unused: { hits: 1, of: 4 }, value: null }, severeFindings: 0,
+		scriptRuns: 0, failedScripts: 0, problems: 0, ...fields,
+	});
+	beforeEach(() => {
+		vi.clearAllMocks();
+		api.plugins.mockResolvedValue({ plugins: [installed], marketplaces: ['anthropics/skills'] });
+		api.skillInsights.mockResolvedValue({
+			days: 30,
+			totals: { tasks: 12, tasksWithSkills: 7, mergedPrs: 5, mergedWithSkills: 3, credit: 2.4 },
+			skills: [row('tdd', { source: 'repo', credit: 1.8, mergedShaped: 3, linesMerged: 220, lift: { used: { hits: 9, of: 10 }, unused: { hits: 5, of: 10 }, value: 0.4 } }), row('pdf', { credit: 0.6, mergedShaped: 1, problems: 2 })],
+			dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 9 }],
+		} satisfies SkillInsights);
+		api.skillDetail.mockResolvedValue({
+			skill: 'tdd', days: 30, row: row('tdd', { coUsed: ['pdf'] }),
+			funnel: { offered: 8, requested: 2, invoked: 4, used: 3, shaped: 3 },
+			weekly: [], versions: [],
+			pulls: [{ url: 'https://github.com/acme/api/pull/7', title: 'Add retries', repo: 'acme/api', outcome: 'merged', share: 0.75, lines: 90, byFile: false, decidedAt: '2026-12-10T00:00:00Z' }],
+			problems: [{ text: 'The test runner is missing', at: '2026-12-10T00:00:00Z', sessionId: 't1' }],
+		} satisfies SkillDetail);
+	});
+
+	it('ranks skills by build credit, opens one to its funnel and pull requests, and lists dormant skills', async () => {
+		const router = open('/settings/skills?tab=usage');
+		expect(await screen.findByText(/3 of 5 merged pull requests were shaped by skills, worth 2.4 in build credit/)).toBeTruthy();
+		const names = screen.getAllByRole('row').map((item) => item.querySelector('button[aria-expanded]')?.textContent).filter(Boolean);
+		expect(names).toEqual(['tddrepo', 'pdfinstalled']);
+		expect(screen.getByText('+40 pts')).toBeTruthy();
+		expect(api.skillInsights).toHaveBeenCalledWith(30);
+		await userEvent.click(screen.getByRole('button', { name: /tdd/ }));
+		expect(api.skillDetail).toHaveBeenCalledWith('tdd', 30);
+		expect((await screen.findByRole('link', { name: 'Add retries' })).getAttribute('href')).toBe('https://github.com/acme/api/pull/7');
+		expect(screen.getByRole('list', { name: 'From offered to merged' }).textContent).toContain('3 merged PRs');
+		expect(screen.getByText('The test runner is missing')).toBeTruthy();
+		await userEvent.click(screen.getByRole('radio', { name: '90 days' }));
+		await waitFor(() => expect(api.skillInsights).toHaveBeenCalledWith(90));
+		await userEvent.click(screen.getByRole('button', { name: 'Find in Installed' }));
+		await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: 'installed', q: 'xlsx' }));
 	});
 });
 
