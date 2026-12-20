@@ -13,6 +13,7 @@ import type { Automation, AutomationInput } from '@/lib/api/projects';
 import type { ModelChoice } from '@/lib/api/plans';
 import { age } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { AUTO_MODEL } from '../../../core/auto-models';
 import { defaultSchedule, type Schedule, scheduleProblem } from '../../../core/schedule';
 
 const queryKey = (projectId: string) => ['automations', projectId];
@@ -95,7 +96,7 @@ function AutomationRow({ automation }: { automation: Automation }) {
 			{automation.prompt ? <p className="m-0 line-clamp-2 text-small leading-[18px] text-(--text-2)">{automation.prompt}</p> : null}
 			<div className="text-micro text-(--text-4)">
 				{lastRun(automation)}
-				{automation.model ? ` · ${automation.model.replace(/^openrouter\//, '')}` : ''}
+				{automation.model ? ` · ${automation.model === AUTO_MODEL ? 'Auto' : automation.model.replace(/^openrouter\//, '')}` : ''}
 				{automation.planFirst ? ' · plans first' : ''}
 			</div>
 			{error ? <div className="text-small text-(--bad)">{error}</div> : null}
@@ -174,7 +175,7 @@ function AutomationForm({ projectId, automation, onDone }: { projectId: string; 
 				label={<span className="text-small text-(--text-2)">Plan first, and wait for my approval before changing code</span>}
 			/>
 			<div className="flex flex-wrap items-center gap-2">
-				<ModelPicker value={model} side="bottom" onChange={(change) => setChoice({ ...model, ...change })} />
+				<ModelPicker value={model} side="bottom" offerAuto onChange={(change) => setChoice({ ...model, ...change })} />
 				<span className="flex-1" />
 				<Btn size="sm" variant="ghost" onClick={onDone}>
 					Cancel
