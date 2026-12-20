@@ -103,6 +103,23 @@ test('cross-origin settings writes cannot probe, save or remove a provider', asy
 	await updateCustom((await client.json() as { id: string }).id, 'remove');
 });
 
+test('an oversized model list is cancelled as it arrives, before the endpoint finishes sending it', async (t) => {
+	let sent = 0;
+	let cancelled = false;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (sent === 12) return controller.close();
+			sent++;
+			controller.enqueue(new Uint8Array(1024 * 1024).fill(32));
+		},
+		cancel() { cancelled = true; },
+	}, { highWaterMark: 0 });
+	t.mock.method(globalThis, 'fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/json' } }));
+	await assert.rejects(compatibleInference([]).models(publicInput), /too large/);
+	assert.equal(cancelled, true);
+	assert.ok(sent < 12, `read ${sent} chunks`);
+});
+
 test('chat setup accepts the same finish reasons at EOF and [DONE] as Pi', async (t) => {
 	let stream = '';
 	const fetchStream = async () => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
@@ -315,6 +332,9 @@ test('setup tests chat models before embeddings, survives a refused list or mode
 	// A failed listing on refresh keeps every model and switch instead of swapping in the preset.
 	listing = async () => { throw new Error('timeout'); };
 	assert.deepEqual(ids(await refreshSubscriptionModels(saved.id)), [['embed-a', false], ['chat-old', false], ['chat-new', true], ['embed-b', false]]);
+	// So does an edit of the same endpoint, such as a rename, keeping the saved key.
+	const renamed = await saveCustomProvider({ ...setup, name: 'Renamed', key: '' }, saved.id);
+	assert.deepEqual(ids(renamed), [['embed-a', false], ['chat-old', false], ['chat-new', true], ['embed-b', false]]);
 	// A key that may not list models still connects through the preset; the test call checks the key.
 	listing = async () => { throw new ProviderRejected(403); };
 	tried.length = 0;

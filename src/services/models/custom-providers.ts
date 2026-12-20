@@ -117,10 +117,10 @@ export async function connectCustom(input: CustomProviderInput, existingId?: str
 	if (auth !== 'none' && (!key || !/^[\x21-\x7e]+$/.test(key))) throw new InvalidInputError('Enter the API key for this endpoint.');
 	const source = await presetOf(preset);
 	const target = { auth, protocol, preset, baseUrl, name, key, modelIds: [] };
-	const listed = (await ownList(target)) ?? presetIds(source);
-	// Editing an endpoint that lists nothing keeps the model IDs it was connected with.
-	const kept = !listed.length && original?.endpoint.baseUrl === baseUrl ? original.endpoint.modelIds : [];
-	const modelIds = [...new Set([...input.modelIds, ...listed, ...kept])];
+	const listed = await ownList(target);
+	// Editing the same endpoint without a fresh list keeps its models, so a failed request cannot drop them or their switches.
+	const kept = !listed && original?.endpoint.baseUrl === baseUrl ? original.endpoint.modelIds : [];
+	const modelIds = [...new Set([...input.modelIds, ...kept, ...(listed ?? presetIds(source))])];
 	if (!modelIds.length) throw new InvalidInputError(NO_MODELS_LISTED);
 	const endpoint = { auth, protocol, preset, baseUrl, modelIds };
 	const tested = await probe({ ...endpoint, name, key }, source);

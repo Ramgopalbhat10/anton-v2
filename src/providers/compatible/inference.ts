@@ -103,9 +103,15 @@ export function compatibleInference(trustedOrigins: readonly string[]): Compatib
 		request,
 		async models(input) {
 			const response = await send(input, 'models', null, AbortSignal.timeout(15_000));
-			const text = await response.text();
-			if (text.length > 4_000_000) throw new InvalidInputError('The model list from this endpoint is too large.');
-			const listed = (JSON.parse(text) as { data?: unknown }).data;
+			// Count decoded bytes as they arrive: the endpoint controls the size, and compression can multiply it.
+			const chunks: Uint8Array[] = [];
+			let bytes = 0;
+			for await (const chunk of response.body ?? []) {
+				bytes += chunk.byteLength;
+				if (bytes > 4_000_000) throw new InvalidInputError('The model list from this endpoint is too large.');
+				chunks.push(chunk);
+			}
+			const listed = (JSON.parse(Buffer.concat(chunks).toString()) as { data?: unknown }).data;
 			if (!Array.isArray(listed)) return [];
 			const ids = listed.map((entry) => (entry as { id?: unknown } | null)?.id).filter((id): id is string => typeof id === 'string' && validCustomModelId(id));
 			return [...new Set(ids)].slice(0, 1000);
