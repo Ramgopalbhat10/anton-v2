@@ -408,7 +408,14 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 	const subscriptionEnabled = new Map<string, { enabled: boolean; countAtApiPrices: boolean }>([
 		['antigravity', { enabled: true, countAtApiPrices: false }],
 		['openrouter', { enabled: true, countAtApiPrices: true }],
+		['custom-00000000-0000-4000-8000-000000000001', { enabled: true, countAtApiPrices: true }],
 	]);
+	const customModels = [
+		{ id: 'deepseek-flash', name: 'DeepSeek Flash', price: { input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0 } },
+		{ id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', price: { input: 0.55, output: 2.19, cacheRead: 0.14, cacheWrite: 0 } },
+		{ id: 'deepseek-coder-lite', name: 'deepseek-coder-lite' },
+	].map((model) => ({ ...model, id: `custom/00000000-0000-4000-8000-000000000001/${model.id}` }));
+	enabledModels.add(customModels[0].id);
 	const subscriptionsView = () => {
 		const antiOpts = subscriptionEnabled.get('antigravity')!;
 		const orOpts = subscriptionEnabled.get('openrouter')!;
@@ -503,6 +510,17 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			available('vercel', 'Vercel AI Gateway', 'gateway'),
 			available('gemini', 'Gemini API', 'gateway', 'google'),
 			available('fireworks', 'Fireworks Nexus', 'gateway'),
+			{
+				...available('custom-00000000-0000-4000-8000-000000000001', 'DeepSeek', 'gateway', 'custom'),
+				state: 'connected', connectedAt: new Date(Date.now() - 86_400_000).toISOString(), modelsAt: new Date().toISOString(),
+				options: subscriptionEnabled.get('custom-00000000-0000-4000-8000-000000000001')!, keyPage: null, keyHint: null, windows: null,
+				custom: { preset: 'deepseek', baseUrl: 'https://api.deepseek.com', protocol: 'chat', auth: 'bearer', modelIds: customModels.map((model) => model.id.split('/').slice(2).join('/')) },
+				models: customModels.map((model, index) => ({
+					...model, vendor: 'DeepSeek', contextLength: 128_000, vision: false, reasoning: [], defaultReasoning: 'off',
+					tokens: index === 0 ? 2_400_000 : 0, options: [], enabled: enabledModels.has(model.id),
+				})),
+				monthTokens: 2_400_000,
+			},
 		];
 	};
 	const enabledPickerList = () =>

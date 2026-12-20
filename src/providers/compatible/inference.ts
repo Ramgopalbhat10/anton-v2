@@ -1,13 +1,13 @@
 import { isIP } from 'node:net';
 import { Agent } from 'undici';
-import type { CustomProviderInput } from '../../core/custom-provider.ts';
+import { type CustomProviderInput, validCustomModelId } from '../../core/custom-provider.ts';
 import { InvalidInputError } from '../../core/errors.ts';
 import type { CompatibleInference } from '../../core/ports.ts';
 import { guardedLookup, isPublicAddress } from '../../core/public-address.ts';
 
 const publicOnly = new Agent({ connect: { lookup: guardedLookup(isPublicAddress) as never } });
 
-class ProviderRejected extends InvalidInputError {
+export class ProviderRejected extends InvalidInputError {
 	readonly statusCode: number;
 	constructor(code: number) {
 		super(`Provider returned HTTP ${code}. Check the endpoint, model and credentials.`);
@@ -76,29 +76,40 @@ async function probeStream(response: Response, chat: boolean): Promise<{ streami
 }
 
 export function compatibleInference(trustedOrigins: readonly string[]): CompatibleInference {
-	async function request(input: CustomProviderInput, body: string, signal?: AbortSignal | null) {
+	async function send(input: CustomProviderInput, path: string, body: string | null, signal?: AbortSignal | null) {
 		const base = normalizeBaseUrl(input.baseUrl);
-		const url = new URL(`${base}/${input.protocol === 'chat' ? 'chat/completions' : 'responses'}`);
+		const url = new URL(`${base}/${path}`);
 		const host = url.hostname.replace(/^\[|\]$/g, '');
 		const trusted = trustedOrigins.includes(url.origin);
 		if (!trusted && (url.protocol !== 'https:' || (isIP(host) && !isPublicAddress(host)))) {
 			throw new InvalidInputError('Use a public HTTPS URL or allow this exact origin in ANTON_CUSTOM_MODEL_ORIGINS on the server.');
 		}
-		const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' });
+		const headers = new Headers(body === null ? { Accept: 'application/json' } : { 'Content-Type': 'application/json', Accept: 'text/event-stream' });
 		if (input.auth === 'bearer') headers.set('Authorization', `Bearer ${input.key}`);
 		if (input.auth === 'api-key') headers.set('api-key', input.key!);
 		// Do not forward any SDK headers or follow redirects with a user's key. Check DNS on each new socket.
 		// Node's bundled Undici types describe a different version of the same dispatcher interface.
 		const dispatcher = trusted ? undefined : publicOnly as unknown as RequestInit['dispatcher'];
-		const response = await fetch(url, { method: 'POST', body, headers, redirect: 'error', signal, dispatcher });
+		const response = await fetch(url, { method: body === null ? 'GET' : 'POST', body, headers, redirect: 'error', signal, dispatcher });
 		if (!response.ok) {
 			await response.body?.cancel();
 			throw new ProviderRejected(response.status);
 		}
 		return response;
 	}
+	const request = (input: CustomProviderInput, body: string, signal?: AbortSignal | null) =>
+		send(input, input.protocol === 'chat' ? 'chat/completions' : 'responses', body, signal);
 	return {
 		request,
+		async models(input) {
+			const response = await send(input, 'models', null, AbortSignal.timeout(15_000));
+			const text = await response.text();
+			if (text.length > 4_000_000) throw new InvalidInputError('The model list from this endpoint is too large.');
+			const listed = (JSON.parse(text) as { data?: unknown }).data;
+			if (!Array.isArray(listed)) return [];
+			const ids = listed.map((entry) => (entry as { id?: unknown } | null)?.id).filter((id): id is string => typeof id === 'string' && validCustomModelId(id));
+			return [...new Set(ids)].slice(0, 1000);
+		},
 		async check(input) {
 			const chat = input.protocol === 'chat';
 			const prompt = 'Reply OK.';

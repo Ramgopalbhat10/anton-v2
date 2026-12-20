@@ -52,7 +52,8 @@ app.post('/api/subscriptions/custom', async (c) => {
 		auth: v.picklist(['bearer', 'api-key', 'none']),
 		key: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(2000))),
 		preset: v.optional(v.pipe(v.string(), v.maxLength(100))),
-		modelIds: v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(148))), v.minLength(1), v.maxLength(100)),
+		// Only for an endpoint that lists no models; the rest are discovered and switched on in Settings.
+		modelIds: v.optional(v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(148))), v.maxLength(1)), []),
 	}));
 	return c.json(await saveCustomProvider(input, id));
 });

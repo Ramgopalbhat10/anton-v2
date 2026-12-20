@@ -336,6 +336,8 @@ export type ProviderDirectory = { list(): Promise<ProviderPreset[]> };
 
 export type CompatibleInference = {
 	check(input: CustomProviderInput): Promise<{ streamingUsage: boolean; supportsUsageOption: boolean }>;
+	/** The IDs `GET {baseUrl}/models` lists, in the endpoint's order. */
+	models(input: CustomProviderInput): Promise<string[]>;
 	request(input: CustomProviderInput, body: string, signal?: AbortSignal | null): Promise<Response>;
 };
 

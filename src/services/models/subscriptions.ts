@@ -24,7 +24,7 @@ import { openRouterKey, openRouterKeySlot } from '../../providers/openrouter/key
 import { vercelKeySlot } from '../../providers/vercel/key.ts';
 import { logProblem } from '../../core/log.ts';
 import type { CustomEndpoint, CustomProviderInput } from '../../core/custom-provider.ts';
-import { connectCustom, customAccounts, updateCustom } from './custom-providers.ts';
+import { connectCustom, customAccounts, refreshCustom, updateCustom } from './custom-providers.ts';
 
 /*
  * Plans you already pay for. A ChatGPT plan's sign-in is kept and renewed here. A Claude plan runs through Claude Code (an
@@ -665,6 +665,7 @@ export async function setRuntimeClient(id: string, input: { clientId: string; cl
 
 /** For a runtime its sign-in is read again first, so a sign-in on the server shows at once. */
 export async function refreshSubscriptionModels(id: string): Promise<SubscriptionView> {
+	if (id.startsWith('custom-')) return customView(await refreshCustom(id));
 	const runtime = runtimeById(id);
 	if (runtime) {
 		const status = await runtime.status(true);
@@ -1006,7 +1007,7 @@ async function customView(entry: Awaited<ReturnType<typeof connectCustom>>, spen
 	return {
 		id: entry.id, name: entry.name, custom: entry.endpoint, kind: 'gateway', gateway: 'custom',
 		state: entry.connectedAt ? 'connected' : 'signed-out', connectedAt: entry.connectedAt,
-		options: { enabled: entry.enabled, countAtApiPrices: true }, models, modelsAt: entry.connectedAt,
+		options: { enabled: entry.enabled, countAtApiPrices: true }, models, modelsAt: entry.modelsAt ?? entry.connectedAt,
 		monthTokens: models.reduce((total, model) => total + model.tokens, 0),
 		email: null, problem: null, expiresAt: null, login: null, plan: null, version: null, signIn: null,
 		limitHitAt: null, extraUsageAt: null, keyPage: null, keyHint: null, windows: null,

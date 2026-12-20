@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelChoice, ModelInfo, Subscription } from '@/lib/api/plans';
 import { renderWithQueries } from './render';
+import { NO_MODELS_LISTED } from '../../src/core/custom-provider';
 
 const planModel = (id: string, name: string, tokens = 0, enabled = false) => ({
 	id,
@@ -149,31 +150,50 @@ describe('Subscriptions', () => {
 		fireEvent.change(modal.getByLabelText('API key'), { target: { value: 'test-only' } });
 		fireEvent.click(modal.getByRole('button', { name: 'Connect' }));
 		const port = await screen.findByRole('tab', { name: 'DeepSeek' });
-		expect(api.saveCustomProvider).toHaveBeenCalledWith({ ...custom.custom, name: 'DeepSeek', key: 'test-only' });
+		expect(api.saveCustomProvider).toHaveBeenCalledWith({ ...custom.custom, modelIds: [], name: 'DeepSeek', key: 'test-only' });
 		expect(port.getAttribute('aria-selected')).toBe('true');
 		expect(port.parentElement?.dataset.connected).toBe('true');
 		expect(screen.getByText('+1 more')).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		// Models are switched on in the provider's list, like every other subscription.
+		expect(screen.getByRole('list', { name: 'DeepSeek models' })).toBeTruthy();
+		expect(screen.getByRole('switch', { name: 'Show V4 in model pickers' })).toBeTruthy();
+		const edit = screen.getByRole('button', { name: 'Edit' });
+		expect(edit.className).toBe(screen.getByRole('button', { name: 'Disconnect' }).className);
+		fireEvent.click(edit);
 		expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
 	});
 
 	it('still offers manual setup when the directory fails, without losing the draft on a failed check', async () => {
 		api.subscriptions.mockResolvedValue({ subscriptions: [plan()] });
 		api.providerDirectory.mockRejectedValue(new Error('Directory unavailable'));
-		api.saveCustomProvider.mockRejectedValue(new Error('Check the credentials'));
+		api.saveCustomProvider.mockRejectedValueOnce(new Error('Check the credentials')).mockRejectedValue(new Error(NO_MODELS_LISTED));
 		page();
 		await screen.findByRole('tablist');
 		fireEvent.click(screen.getByRole('button', { name: 'Browse providers' }));
 		const modal = within(await screen.findByRole('dialog'));
 		await modal.findByText('Directory unavailable');
 		fireEvent.click(modal.getByRole('button', { name: 'Custom provider' }));
-		for (const [label, value] of [['Name', 'Acme'], ['Base URL', 'https://acme.test'], ['Model IDs', 'first, second'], ['API key', 'test']]) {
+		expect(modal.queryByLabelText('Model ID')).toBeNull();
+		for (const [label, value] of [['Name', 'Acme'], ['Base URL', 'https://acme.test'], ['API key', 'test']]) {
 			fireEvent.change(modal.getByLabelText(label), { target: { value } });
 		}
+		// The settings dropdown, not a native or shadcn select.
+		const format = modal.getByRole('button', { name: 'API format' });
+		expect(format.getAttribute('aria-haspopup')).toBe('menu');
+		fireEvent.pointerDown(format, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+		fireEvent.click(await screen.findByRole('menuitem', { name: /Responses API/ }));
+		expect(modal.getByRole('button', { name: 'API format' }).textContent).toContain('Responses API');
 		fireEvent.click(modal.getByRole('button', { name: 'Connect' }));
 		await modal.findByText('Check the credentials');
 		expect((modal.getByLabelText('Name') as HTMLInputElement).value).toBe('Acme');
-		expect(api.saveCustomProvider).toHaveBeenCalledWith(expect.objectContaining({ modelIds: ['first', 'second'] }));
+		expect(api.saveCustomProvider).toHaveBeenLastCalledWith(expect.objectContaining({ modelIds: [], protocol: 'responses' }));
+		expect(modal.queryByLabelText('Model ID')).toBeNull();
+		// Only an endpoint without a model list asks for one ID to test.
+		fireEvent.click(modal.getByRole('button', { name: 'Connect' }));
+		const id = await modal.findByLabelText('Model ID');
+		fireEvent.change(id, { target: { value: 'org/model' } });
+		fireEvent.click(modal.getByRole('button', { name: 'Connect' }));
+		await waitFor(() => expect(api.saveCustomProvider).toHaveBeenLastCalledWith(expect.objectContaining({ modelIds: ['org/model'] })));
 	});
 
 	it('offers both ways to connect a plan', async () => {
