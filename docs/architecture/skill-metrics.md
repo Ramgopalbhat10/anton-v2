@@ -38,3 +38,9 @@ Linked from [AGENTS.md](../../AGENTS.md). Which skills a task was offered, asked
 - Replays never open a pull request (`isEvalArm` in `src/services/git/pull-requests.ts`), and their events, links and spend are left out of every insight (`evalArmSessions`).
 - A replay is weak when, with at least `WEAK_MIN_JUDGED` pairs judged, the skill did not win more than it lost. Draft a fix asks the text model for a revised SKILL.md from the pairs it did not win; the user copies it, Anton never writes skills.
 - `GET|POST /api/insights/skills/:name/evals`, golden cases at `/golden`, and `/api/skill-evals/:id/stop|draft-fix`, `/api/skill-evals/runs/:id/judge`; `announce({ kind: 'skill-evals', skill })` refreshes the section (`src/web/components/settings/skill-evals.tsx`, "Prove it" in each skill's detail).
+
+## Wording in the UI
+
+- The pages avoid the design's terms. Build credit is shown as "Code merged" in PRs' worth ("3.4 PRs"). Offered, activated and used become "Available", "Loaded" and "Changed code". Lift is "Merge boost". Golden cases are "Your test tasks". Each skill's numbers are labeled lines (`Facts` in `skill-usage.tsx`), and a line with nothing to report is left out.
+- The PR card's skill chips show the merged share ("tdd · 62%") once the pull request merges, as on mobile. The hover text spells out how the skill took part.
+- "Does it help?" (the replays) stays hidden until a skill has `REPLAY_MIN_PRS` (5) merged pull requests to sample, or has run a replay before.
