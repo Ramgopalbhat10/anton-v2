@@ -25,6 +25,7 @@
 		"cache:misses": "node --experimental-strip-types scripts/cache-misses.ts",
 		"skills:backfill": "node --experimental-strip-types scripts/skill-backfill.ts",
 		"gates:report": "node --experimental-strip-types scripts/gates-report.ts",
+		"harness:report": "node --experimental-strip-types scripts/harness-report.ts",
 		"postinstall": "node --experimental-strip-types scripts/patch-flue.ts"
 	},
 	"dependencies": {

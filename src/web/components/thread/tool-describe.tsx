@@ -1,8 +1,9 @@
 import type { IconComponent } from '@/lib/icons';
-import { AppWindow, Bot, Braces, Camera, FileMinus, FilePlus, FileText, FolderSearch, GitPullRequest, Globe, Hourglass, ImagePlus, LayoutPanelTop, MessageCircleQuestion, MessageSquare, Monitor, Pencil, Plug, Search, SquareTerminal, Wrench, Zap } from '@/lib/icons';
+import { AppWindow, Bot, Braces, Camera, FileMinus, FilePlus, FileText, FolderSearch, GitPullRequest, Globe, Hourglass, ImagePlus, Lightbulb, LayoutPanelTop, MessageCircleQuestion, MessageSquare, Monitor, Pencil, Plug, Search, SquareTerminal, Wrench, Zap } from '@/lib/icons';
 import type { ReactNode } from 'react';
 import { GMAIL, MCP } from '@/components/marks/brand-marks';
 import { type PatchedFile, patchedFiles } from '../../../core/apply-patch';
+import { outputText } from './blocks';
 
 export type ToolCall = { toolName: string; input: unknown; state?: string; output?: unknown };
 
@@ -278,6 +279,21 @@ export function describeTool(part: ToolCall): { icon: IconComponent; body: React
 		case 'run_script': {
 			const file = field(input, 'file').split('/').pop();
 			return { icon: Braces, body: file ? <>Ran <Em>{file}</Em></> : <>Ran a script</> };
+		}
+		case 'consult': {
+			const answer = part.state === 'output-available' ? outputText(part.output) : '';
+			const moved = /\[anton\] This task now runs on ([^:]+):/.exec(answer)?.[1];
+			const kind = /^(PLAN|CORRECTION|STOP|HAND OVER):/.exec(answer.trimStart())?.[1];
+			return {
+				icon: Lightbulb,
+				body: (
+					<>
+						Asked the advisor{field(input, 'question') ? <> <Em>{field(input, 'question').split('\n')[0]}</Em></> : null}
+						{kind ? ` — ${kind.toLowerCase()}` : ''}
+						{moved ? <>, handed over to <Em>{moved}</Em></> : null}
+					</>
+				),
+			};
 		}
 		case 'task':
 			return {

@@ -394,7 +394,7 @@ export function Launcher() {
 								<ComposerPlus attachments={attachments} side="bottom" run={{ value: runOn, onChange: setRunOn }} />
 								<RepoPicker projects={projects.data?.projects ?? []} value={project} onChange={pick} onAdd={() => setAdding(true)} />
 								{chat ? null : <BranchPicker project={project} value={chosenBranch} onChange={setBranch} />}
-								<ModelPicker value={{ model: specifier, reasoning }} onChange={chooseModel} side="bottom" />
+								<ModelPicker value={{ model: specifier, reasoning }} onChange={chooseModel} side="bottom" offerAuto />
 								{chat ? null : <PlanToggle on={planMode} onChange={setPlanMode} />}
 								<div className="min-w-0 flex-[1_1_8px]" />
 								<button

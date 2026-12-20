@@ -31,6 +31,8 @@ export type Session = {
 	/** The task has had a machine; until then it reads the repo without a sandbox, clone or branch. */
 	workspace: boolean;
 	planMode: boolean;
+	/** Set while the task runs on Auto: how its request was classed, which writer has it, and any hand-over to the strong one. */
+	auto?: { class: 'easy' | 'contained' | 'risky' | null; writer: 'everyday' | 'strong'; escalation: { at: string; from: string; to: string; reason: string } | null; strikes: number } | null;
 	/** Where its commands run: its sandbox, or `host`, the server Anton runs on. Missing from older servers. */
 	runOn?: RunOn;
 	prUrl: string | null;

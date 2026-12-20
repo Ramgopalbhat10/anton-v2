@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, CircleDollarSign, Gauge, type IconComponent, Timer, Zap } from '@/lib/icons';
+import { ChevronDown, CircleDollarSign, Gauge, type IconComponent, Sparkles, Timer, Zap } from '@/lib/icons';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { type ComponentType, type KeyboardEvent, lazy, memo, Suspense, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { FloatingLayerContainer, Icon, Spinner } from '@/components/kit/signal';
@@ -12,6 +12,7 @@ import { effectiveReasoning, type Filter, optionsOf, REASONING_LABEL, reasoningS
 import { useModels } from '@/lib/models';
 import { cn } from '@/lib/utils';
 import { parseRouted, routable, routedId, routeForModel } from '../../../core/model-route';
+import { AUTO_MODEL } from '../../../core/auto-models';
 
 const ALL = 'All';
 const EMPTY_MODELS: ModelInfo[] = [];
@@ -80,6 +81,9 @@ function TriggerRouteBadge({ model, route, size }: { model: ModelInfo; route: Mo
 	);
 }
 
+// Loaded with the panel, like its body, so the home page's bundle does not carry it.
+const LazyAutoRow = lazy(() => import('@/components/composer/auto-row'));
+
 /** Picking a model keeps the panel open so its effort can be set; Enter picks and closes. Saved choices carry the route in the model id; tasks pass `onRoute` to keep their separate route field. */
 export const ModelPicker = memo(function ModelPicker({
 	value: storedValue,
@@ -92,6 +96,8 @@ export const ModelPicker = memo(function ModelPicker({
 	only,
 	label = 'Model and reasoning',
 	emptyLabel,
+	offerAuto = false,
+	inAuto = false,
 }: {
 	value: ModelChoice;
 	onChange: (change: Partial<ModelChoice>) => void;
@@ -106,6 +112,10 @@ export const ModelPicker = memo(function ModelPicker({
 	label?: string;
 	/** An intentionally unset choice, not a model waiting for the catalog. */
 	emptyLabel?: string;
+	/** Lists Auto first; picking it sends `anton/auto`. */
+	offerAuto?: boolean;
+	/** The task runs on Auto: the value is its writer of the moment. */
+	inAuto?: boolean;
 }) {
 	const container = useContext(FloatingLayerContainer);
 	const parsed = parseRouted(storedValue.model);
@@ -149,13 +159,21 @@ export const ModelPicker = memo(function ModelPicker({
 	const options = useMemo(() => (selected ? optionsOf(catalog, selected) : undefined), [catalog, selected]);
 	const shown = options?.base;
 	const reasoning = effectiveReasoning(selected, value.reasoning);
+	const autoPicked = value.model === AUTO_MODEL;
+	const onAuto = autoPicked || inAuto;
+	const pickAuto = useCallback(() => {
+		onStoredChange({ model: AUTO_MODEL, reasoning: null });
+		setOpen(false);
+	}, [onStoredChange]);
 
 	const routed = selected && !selected.subscription && routable(selected.id) ? selected : undefined;
 	// Loading, the trigger is about as wide as a name with its reasoning meter, so the controls beside it do not move when the catalog arrives.
-	const loading = !selected && !emptyLabel && models.isPending;
-	const triggerLabel = shown
-		? `${label}: ${shown.name}${effort && selected?.reasoning.length ? `, reasoning ${REASONING_LABEL[reasoning]}` : ''}`
-		: label;
+	const loading = !selected && !autoPicked && !emptyLabel && models.isPending;
+	const triggerLabel = autoPicked
+		? `${label}: Auto`
+		: shown
+			? `${label}: ${inAuto ? 'Auto, now ' : ''}${shown.name}${effort && selected?.reasoning.length ? `, reasoning ${REASONING_LABEL[reasoning]}` : ''}`
+			: label;
 
 	return (
 		<PopoverPrimitive.Root open={open} onOpenChange={handleOpenChange}>
@@ -173,7 +191,12 @@ export const ModelPicker = memo(function ModelPicker({
 						height === 28 ? 'h-7' : 'h-6',
 					)}
 				>
-					{loading ? (
+					{autoPicked ? (
+						<>
+							<Icon icon={Sparkles} size={14} className="shrink-0 text-(--accent-text)" />
+							<span className="min-w-0 truncate text-small">Auto</span>
+						</>
+					) : loading ? (
 						<>
 							<span aria-hidden className="in-pulse size-4 shrink-0 rounded-full bg-(--bg-active)" />
 							<span aria-hidden className="in-pulse h-2.5 w-[92px] min-w-0 shrink rounded-full bg-(--bg-active)" />
@@ -181,7 +204,10 @@ export const ModelPicker = memo(function ModelPicker({
 					) : (
 						<>
 							{selected ? <ModelMark model={selected} size={16} /> : !emptyLabel || (models.isPending && value.model) ? <Spinner size={12} tone="neutral" /> : null}
-							<span className="min-w-0 truncate text-small">{shown ? shortName(shown) : emptyLabel ? value.model || emptyLabel : 'Model'}</span>
+							<span className="min-w-0 truncate text-small">
+								{inAuto ? <span className="text-(--text-3)">Auto · </span> : null}
+								{shown ? shortName(shown) : emptyLabel ? value.model || emptyLabel : 'Model'}
+							</span>
 						</>
 					)}
 					{options?.chosen.context ? (
@@ -211,6 +237,11 @@ export const ModelPicker = memo(function ModelPicker({
 					data-keyboard={keyboardOpen || undefined}
 					className="model-picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(424px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
 				>
+					{offerAuto && (open || openCount > 0) ? (
+						<Suspense fallback={null}>
+							<LazyAutoRow auto={models.data?.auto} catalog={models.data?.models ?? EMPTY_MODELS} chosen={onAuto} onPick={pickAuto} />
+						</Suspense>
+					) : null}
 					{open || openCount > 0 ? (
 						<Suspense
 							fallback={

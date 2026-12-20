@@ -54,6 +54,7 @@ function stepText(now: AgentNow): string {
 			if (now.tool === 'run_script') return `Writing a script${size}`;
 			if (now.tool === 'task') return `Briefing ${agent}`;
 			if (now.tool === 'update_todos') return 'Updating the todo list';
+			if (now.tool === 'consult') return 'Writing a question for the advisor';
 			if (now.tool === PAGE_TOOL || now.tool === OLD_PAGE_TOOL) return `Writing a page${size}`;
 			if (now.tool === 'show') return 'Drawing a card';
 			if (now.tool === IMAGE_TOOL) return 'Describing an image';
@@ -70,6 +71,7 @@ function stepText(now: AgentNow): string {
 			if (now.tool === 'run_in_background') return 'Starting a background job';
 			if (now.tool === 'check_job') return 'Checking a background job';
 			if (now.tool === 'start_workspace') return 'Starting the sandbox';
+			if (now.tool === 'consult') return 'Asking the advisor';
 			if (now.tool === IMAGE_TOOL) return 'Making an image';
 			if (now.tool === PAGE_TOOL) return 'Saving the page';
 			return `Running ${now.tool ?? 'a step'}`;

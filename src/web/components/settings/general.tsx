@@ -13,7 +13,9 @@ import { api } from '@/lib/api';
 import type { BackgroundTask, GeneralSettings } from '@/lib/api/settings';
 import type { ImageModelInfo, ModelInfo, Reasoning } from '@/lib/api/plans';
 import { useGeneralSettings } from './general-settings';
-import { Block, HelperModel, HELPERS, PageHeading, ReviewRulesLink, SaveState, SettingRow } from './parts';
+import { Block, HelperModel, HELPERS, PageHeading, ReviewRulesLink, SaveState, SettingRow, SubBlock } from './parts';
+import { AutoRoles } from './auto-models';
+import { AUTO_MODEL } from '../../../core/auto-models';
 
 const onOpenRouter = (model: ModelInfo) => model.id.startsWith('openrouter/');
 /** One-off calls reach OpenRouter and the gateways and plans Anton can call itself; a compaction summary can come from any model. */
@@ -212,6 +214,8 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 		return () => window.removeEventListener('beforeunload', warn);
 	}, [dirty]);
 	const model = settings.model ?? models.data?.default ?? '';
+	// What a helper or an Auto role starts on when switched on: never Auto itself.
+	const plainModel = model === AUTO_MODEL ? (settings.autoModels?.everyday?.model ?? settings.autoModels?.strong?.model ?? models.data?.models[0]?.id ?? '') : model;
 	const background = useQuery({ queryKey: ['background-models'], queryFn: api.backgroundModelDefaults, staleTime: 5 * 60_000 });
 	// A server from before these were set one by one sends neither.
 	const fixing = settings.fixSeverities ?? ['critical', 'high', 'medium'];
@@ -230,8 +234,23 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 						onChange={(change) => edit({ model: change.model ?? model, reasoning: change.reasoning !== undefined ? change.reasoning : settings.reasoning })}
 						height={28}
 						side="bottom"
+						offerAuto
 					/>
 				</SettingRow>
+				{settings.autoModels ? (
+					<SubBlock
+						label="Auto"
+						help="Pick Auto in any model picker and Anton picks among these for each task."
+						info="One writer edits the code at a time, so nothing is read twice. Easy and contained requests go to the everyday writer; a risky one, or a task whose checks keep sending it back, goes to the strong writer in the same conversation. The writer can ask the advisor, which reads a copy of its conversation. Every switch shows in the thread."
+					>
+						<AutoRoles
+							value={settings.autoModels}
+							fallback={plainModel}
+							disabled={save.isPending}
+							onChange={(autoModels) => edit({ autoModels: autoModels as NonNullable<GeneralSettings['autoModels']> })}
+						/>
+					</SubBlock>
+				) : null}
 			</Block>
 			<Block title="New tasks" icon={ListChecks}>
 				<SettingRow
@@ -367,7 +386,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 						help={helper.help}
 						info={helper.info}
 						value={settings.agentModels[helper.agent]}
-						{...(helper.agent === 'prePushReviewer' && settings.agentModels.reviewer ? { fallback: settings.agentModels.reviewer.model, fallbackLabel: "Reviewer's model" } : { fallback: model })}
+						{...(helper.agent === 'prePushReviewer' && settings.agentModels.reviewer ? { fallback: settings.agentModels.reviewer.model, fallbackLabel: "Reviewer's model" } : { fallback: plainModel })}
 						disabled={save.isPending}
 						onChange={(choice) => edit({ agentModels: { ...settings.agentModels, [helper.agent]: choice } })}
 					/>

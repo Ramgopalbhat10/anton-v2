@@ -1,6 +1,7 @@
 import type { PullRequestState, Reasoning } from './ports.ts';
 import type { ModelRoute } from './model-route.ts';
 import type { ThreadState } from './thread-state.ts';
+import type { AutoState } from './auto-models.ts';
 
 export type Project = {
 	id: string;
@@ -87,6 +88,8 @@ export type Session = {
 	automationId: string | null;
 	/** `host` is a folder on the server Anton runs on. */
 	runOn: RunOn;
+	/** Set when the task routes itself (Auto); `model` is then the writer it runs on now. Missing from older servers. */
+	auto?: AutoState | null;
 };
 
 export type RunOn = 'sandbox' | 'host';

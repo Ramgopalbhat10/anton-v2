@@ -22,9 +22,16 @@ const EXPLORER_READING =
 	'You cannot reach the web, so name anything only online documentation could settle.';
 const EXPLORER_SCRIPTS =
 	'When the next step is several reads or searches you can name now (every match of a search, each file of a folder), do them in one run_script program and return only the parts you need.';
-// The task call hands the final message back to the Coder, so a report file is only extra writing and reading.
+/** SWE-grep and FastContext: rounds of parallel calls, few rounds, precise results; a caller handed broad evidence searches again. */
+const EXPLORER_ROUNDS =
+	'Make each step a round of up to 8 reads and searches run at once, and aim to finish within 4 rounds.';
+/*
+ * The caller edits from what it is handed: Anton's edit matches exact text, so the lines quoted here need no second read.
+ * A prose summary was read again to be trusted (Cognition, FastContext), which is the double work this report avoids.
+ */
 const findingsReport = (canWrite: boolean) =>
-	'Report in about 500 words or fewer unless the brief asks for more: each finding with its files and lines and what they show, then what you could not settle.' +
+	'Report evidence the caller can act on without reading the files again: for each finding, `path:start-end`, one line on what it shows, then the exact lines that matter, copied as they are in the file without line numbers (a few lines each, about 150 lines in all). ' +
+	'Prefer the few places that answer the brief to many that might; then say in a line what you could not settle. No summary beyond that.' +
 	(canWrite ? ` Write ${OUTPUTS}/explorer-report.md only when the brief asks for a report. Do not commit, push, or open a pull request.` : '');
 
 const EXPLORER_USE = 'Fresh context, no web, caller waits: use only for multi-file searches across unfamiliar files, not known paths.';
@@ -35,6 +42,7 @@ function Explorer() {
 		'Investigate the repository with read, grep and glob, and with bash only for what reading cannot answer, such as git history; you change nothing.',
 		EXPLORER_SCOPE,
 		EXPLORER_READING,
+		EXPLORER_ROUNDS,
 		findingsReport(true),
 	].join(' ');
 }
@@ -118,6 +126,7 @@ function SnapshotExplorer(scripts: boolean, chat: boolean) {
 			: 'Investigate the repository with list_files, search_code and read_file, which show it at the commit this task started from (or, given repo, another GitHub repository); you change nothing.',
 		EXPLORER_SCOPE,
 		EXPLORER_READING,
+		EXPLORER_ROUNDS,
 		...(scripts ? [EXPLORER_SCRIPTS] : []),
 		findingsReport(false),
 	].join(' ');
@@ -149,6 +158,7 @@ function TaskExplorer(id: string, scripts: boolean) {
 			'Use bash only for what reading cannot answer, such as git history: it starts the sandbox.',
 			EXPLORER_SCOPE,
 			EXPLORER_READING,
+			EXPLORER_ROUNDS,
 			...(scripts ? [EXPLORER_SCRIPTS] : []),
 			findingsReport(true),
 		].join(' ') + repoInstructionsPrompt(repoInstructionsFor(id))

@@ -12,6 +12,8 @@ import { projectPictures } from '../artifacts/attachments.ts';
 import { startOfToday } from '../models/budget.ts';
 import { logProblem } from '../../core/log.ts';
 import { findModel } from '../models/models.ts';
+import { checkAutoModels } from '../models/general.ts';
+import { autoOverrideOf, type AutoOverride, isAutoModel, mergeAuto, NO_AUTO_MODELS } from '../../core/auto-models.ts';
 import { readOutputFile, storedOutputs } from '../artifacts/files.ts';
 import { createSession, deleteSession, getSession, listThreads, present as presentSession, runningKeys, stopSession } from '../tasks/sessions.ts';
 import { keepThreadFiles } from './space-files.ts';
@@ -114,6 +116,8 @@ export type SpaceChange = Partial<{
 	threadReasoning: Reasoning | null;
 	/** Replaced whole; a null entry follows Settings › General. */
 	agentModels: Record<HelperAgent, AgentModel | null>;
+	/** Replaced whole. */
+	autoModels: AutoOverride;
 	maxParallel: number;
 	autonomy: Autonomy;
 	state: SpaceState;
@@ -121,7 +125,7 @@ export type SpaceChange = Partial<{
 }>;
 
 async function checkModel(model: string | null | undefined): Promise<void> {
-	if (model && !(await findModel(model))) throw new InvalidInputError(`Unknown model: ${model}`);
+	if (model && !isAutoModel(model) && !(await findModel(model))) throw new InvalidInputError(`Unknown model: ${model}`);
 }
 
 export async function editSpace(id: string, change: SpaceChange): Promise<SpaceView> {
@@ -130,7 +134,9 @@ export async function editSpace(id: string, change: SpaceChange): Promise<SpaceV
 		checkModel(change.coordinatorModel),
 		checkModel(change.threadModel),
 		...HELPER_AGENTS.map((agent) => checkModel(change.agentModels?.[agent]?.model)),
+		change.autoModels ? checkAutoModels(mergeAuto(NO_AUTO_MODELS, change.autoModels)) : null,
 	]);
+	if (change.autoModels) change = { ...change, autoModels: autoOverrideOf(change.autoModels) };
 	const { repoIds, ...fields } = change;
 	if (fields.name !== undefined && !fields.name.trim()) throw new InvalidInputError('Name the project');
 	if ((fields.instructions?.length ?? 0) > MAX_INSTRUCTIONS) throw new InvalidInputError(`Keep the instructions under ${MAX_INSTRUCTIONS.toLocaleString()} characters`);

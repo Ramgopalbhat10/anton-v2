@@ -28,6 +28,8 @@ import { threadState } from '../../core/thread-state.ts';
 import { nameTask, titleFrom } from './titles.ts';
 import { forgetNotificationsOf } from '../notify/notifications.ts';
 import { primeSkills } from '../settings/plugins.ts';
+import { forgetAutoTask, isAutoModel, onWriterChange, startAuto } from '../models/auto.ts';
+import type { AutoState } from '../../core/auto-models.ts';
 
 /** The sandbox provider is the source of truth for what is running; cached for a few seconds. */
 let runningCache: { at: number; keys: Promise<Set<string>> } | undefined;
@@ -99,6 +101,9 @@ export function forgetModelChoice(id: string): void {
 	choices.delete(id);
 }
 
+// An escalation or a risky request moves the writer between the agent's renders.
+onWriterChange((id) => primeModel(id));
+
 async function knownModel(model: string): Promise<string> {
 	if (!(await findModel(model))) throw new InvalidInputError(`Unknown model: ${model}`);
 	return model;
@@ -144,14 +149,15 @@ export async function createSession(input: {
 	const [{ projectId, baseBranch, baseSha }, general, chosen] = await Promise.all([
 		startingPoint(input.projectId, input.branch, input.baseSha),
 		generalSettings(),
-		input.model ? knownModel(input.model) : null,
+		input.model && !isAutoModel(input.model) ? knownModel(input.model) : null,
 		input.id ? freshId(input.id) : null,
 	]);
 	const id = input.id ?? randomUUID();
 	const title = input.title?.trim() || (input.titleFrom && titleFrom(input.titleFrom)) || 'New task';
+	const auto = isAutoModel(input.model) || (!input.model && isAutoModel(general.model)) ? await startAuto(input.spaceId) : null;
 	// The default reasoning level belongs to the default model; another model starts at its own default.
-	const { model, route } = parseRouted(chosen ?? general.model ?? config.model);
-	const reasoning = input.reasoning ?? (input.model ? null : general.reasoning);
+	const { model, route } = auto ?? parseRouted(chosen ?? general.model ?? config.model);
+	const reasoning = auto ? auto.reasoning : (input.reasoning ?? (input.model ? null : general.reasoning));
 	// Plan mode plans changes to code; a chat has none to plan.
 	const planMode = projectId ? (input.planMode ?? general.planMode) : false;
 	const branch = projectId ? branchFor(title, id) : SCRATCH_BRANCH;
@@ -172,6 +178,7 @@ export async function createSession(input: {
 		automationId: input.automationId,
 		route: routable(model) ? ('route' in input ? input.route : route) : null,
 		runOn: input.runOn === 'host' && hostRunnerAvailable() ? 'host' : 'sandbox',
+		auto: auto?.auto ?? null,
 	});
 	if (input.titleFrom) void nameTask(id, input.titleFrom);
 	// The first message waits for the repository's skills and instructions; reading them starts now, behind the queue.
@@ -254,6 +261,21 @@ function routeAfter(record: SessionRecord | null, change: SessionChange, model: 
 /** The agent sees a change from the next prompt. */
 export async function editSession(id: string, change: SessionChange): Promise<Session> {
 	if (change.runOn) await moveTask(id, change.runOn);
+	let auto: AutoState | null | undefined;
+	if (isAutoModel(change.model)) {
+		const current = await getSessionRecord(id);
+		if (current?.auto) {
+			change = { ...change, model: undefined, reasoning: undefined };
+		} else {
+			// A task moved onto Auto midway keeps its conversation; its next request is classed like a first one.
+			const start = await startAuto(current?.spaceId);
+			auto = start.auto;
+			change = { ...change, model: routedId(start.model, start.route ?? null), reasoning: start.reasoning };
+		}
+	} else if (change.model) {
+		// A model picked by hand takes the task off Auto.
+		auto = null;
+	}
 	const chosen = change.model && (await knownModel(change.model));
 	const parsed = chosen ? parseRouted(chosen) : undefined;
 	const model = parsed?.model;
@@ -266,7 +288,8 @@ export async function editSession(id: string, change: SessionChange): Promise<Se
 		...(title ? { title } : {}),
 		...(model ? { model } : {}),
 		...(route !== undefined ? { routeJson: route ? JSON.stringify(route) : null } : {}),
-		...('reasoning' in change ? { reasoning: change.reasoning } : {}),
+		...('reasoning' in change && change.reasoning !== undefined ? { reasoning: change.reasoning } : {}),
+		...(auto !== undefined ? { autoJson: auto ? JSON.stringify(auto) : null } : {}),
 		// Turning plan mode on or off (approving the plan turns it off) leaves no plan waiting.
 		...(change.planMode !== undefined ? { planMode: change.planMode, plan: null } : {}),
 		...(change.pinned !== undefined ? { pinnedAt: change.pinned ? new Date().toISOString() : null } : {}),
@@ -307,7 +330,7 @@ export async function moveToRepo(id: string, projectId: string): Promise<Session
 export async function fallbackModel(id: string): Promise<{ model: string; name: string } | null> {
 	const [record, general] = await Promise.all([getSessionRecord(id), generalSettings()]);
 	if (!record) throw new NotFoundError('Session not found');
-	const model = general.model ?? config.model;
+	const model = isAutoModel(general.model) ? (general.autoModels.everyday?.model ?? config.model) : (general.model ?? config.model);
 	if (model === routedId(record.model, record.route)) return null;
 	const info = await findModel(model).catch(() => undefined);
 	return info ? { model, name: info.name } : null;
@@ -366,6 +389,7 @@ export async function deleteSession(id: string): Promise<void> {
 	forgetResults(id);
 	forgetGate(id);
 	forgetRepoCheck(id);
+	forgetAutoTask(id);
 	await deleteSessionRecord(id);
 	await forgetNotificationsOf(id);
 }

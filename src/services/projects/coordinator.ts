@@ -9,7 +9,7 @@ import { type Channel, isChannelId, type SpaceChannels } from '../../core/space-
 import { listSpaceTodos } from '../../db/space-todos.ts';
 import { readDigest } from '../../db/space-digests.ts';
 import { shortTodoId, type SpaceTodo } from '../../core/space-todos.ts';
-import { generalSettings } from '../models/general.ts';
+import { plainDefaultModel } from '../models/general.ts';
 import { findModel, reasoningFor } from '../models/models.ts';
 import { type ModelChoice, listThreads } from '../tasks/sessions.ts';
 import { agentNow } from '../tasks/agent-now.ts';
@@ -162,7 +162,7 @@ export async function stateBlock(spaceId: string, channelId: string | null = nul
 }
 
 export async function coordinatorModel(space: { coordinatorModel: string | null }): Promise<string> {
-	return space.coordinatorModel ?? (await generalSettings()).model ?? config.model;
+	return space.coordinatorModel ?? (await plainDefaultModel());
 }
 
 /** `id` is a project's id, or a channel's for that channel's coordinator, whose unset settings follow the project. */
