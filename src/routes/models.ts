@@ -4,6 +4,7 @@ import { InvalidInputError } from '../core/errors.ts';
 import { listModels, modelEndpoints, pinnedModels, setPinnedModels } from '../services/models/models.ts';
 import { defaultImageModel, imageModels, imagesAvailable } from '../services/artifacts/images.ts';
 import { defaultModel } from '../services/models/general.ts';
+import { providerDirectory, updateCustom } from '../services/models/custom-providers.ts';
 import {
 	beginLogin,
 	cancelLogin,
@@ -13,14 +14,17 @@ import {
 	finishLogin,
 	importLogin,
 	refreshSubscriptionModels,
+	saveCustomProvider,
 	setRuntimeClient,
 	setSubscriptionModelEnabled,
 	setSubscriptionOptions,
 	subscriptionsView,
 } from '../services/models/subscriptions.ts';
-import { body } from './shared.ts';
+import { body, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
+app.use('/api/models/*', sameOriginSettings);
+app.use('/api/subscriptions/*', sameOriginSettings);
 
 app.get('/api/models', async (c) => {
 	const [models, def, pinned, enabled] = await Promise.all([listModels(), defaultModel(), pinnedModels(), enabledPickerModels()]);
@@ -38,6 +42,24 @@ app.put('/api/models/pinned', async (c) => {
 });
 
 app.get('/api/subscriptions', async (c) => c.json({ subscriptions: await subscriptionsView() }));
+app.get('/api/subscriptions/directory', async (c) => c.json({ providers: await providerDirectory() }));
+app.post('/api/subscriptions/custom', async (c) => {
+	const { id, ...input } = await body(c, v.object({
+		id: v.optional(v.pipe(v.string(), v.regex(/^custom-[a-f0-9-]{36}$/))),
+		name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(60)),
+		baseUrl: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2048)),
+		protocol: v.picklist(['chat', 'responses']),
+		auth: v.picklist(['bearer', 'api-key', 'none']),
+		key: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(2000))),
+		preset: v.optional(v.pipe(v.string(), v.maxLength(100))),
+		modelIds: v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(148))), v.minLength(1), v.maxLength(100)),
+	}));
+	return c.json(await saveCustomProvider(input, id));
+});
+app.delete('/api/subscriptions/custom/:id', async (c) => {
+	await updateCustom(c.req.param('id'), 'remove');
+	return c.json({ ok: true });
+});
 app.put('/api/subscriptions/:id', async (c) => {
 	const options = await body(c, v.object({ enabled: v.boolean(), countAtApiPrices: v.boolean() }));
 	return c.json(await setSubscriptionOptions(c.req.param('id'), options));

@@ -70,7 +70,7 @@ const CHIP = 'inline-flex h-6 shrink-0 items-center justify-center gap-1 whitesp
 const PILL = `${CHIP} border border-(--line) bg-(--bg-overlay) text-(--text-2) aria-expanded:bg-(--bg-active) aria-expanded:text-(--text)`;
 
 function about(model: ModelInfo): string {
-	const billing = model.subscription ? `on your ${model.subscription} plan` : `${dollars(model.price.input)} in · ${dollars(model.price.output)} out per 1M tokens`;
+	const billing = model.subscription ? `on your ${model.subscription} plan` : model.unpriced ? 'Pricing unavailable' : `${dollars(model.price.input)} in · ${dollars(model.price.output)} out per 1M tokens`;
 	return [`${model.vendor}: ${model.name}`, `${tokens(model.contextLength)} context · ${billing}`, model.description].filter(Boolean).join('\n');
 }
 
@@ -113,6 +113,8 @@ const ModelRow = memo(function ModelRow({
 					<span>{tokens(model.contextLength)}</span>
 					{model.subscription ? (
 						<span>Plan</span>
+					) : model.unpriced ? (
+						<span>Unpriced</span>
 					) : FILTERS.free.test(model) ? (
 						<span className="model-free">Free</span>
 					) : (

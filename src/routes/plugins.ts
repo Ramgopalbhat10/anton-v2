@@ -1,9 +1,11 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
 import { catalog, installPlugin, marketplaces, pluginFile, pluginsView, previewPlugin, removePlugin, searchGitHub, setEnabled, setMarketplaces } from '../services/settings/plugins.ts';
-import { valid, body, bytes } from './shared.ts';
+import { valid, body, bytes, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
+app.use('/api/plugins/*', sameOriginSettings);
+app.use('/api/settings/marketplaces', sameOriginSettings);
 
 app.get('/api/plugins', async (c) => {
 	const [plugins, list] = await Promise.all([pluginsView(), marketplaces()]);

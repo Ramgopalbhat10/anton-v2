@@ -6,7 +6,7 @@ export type Sort = 'newest' | 'cheapest' | 'context';
 export const FILTERS: Record<Filter, { label: string; test: (model: ModelInfo) => boolean }> = {
 	reasoning: { label: 'Reasoning', test: (model) => model.reasoning.length > 0 },
 	vision: { label: 'Vision', test: (model) => model.vision },
-	free: { label: 'Free', test: (model) => !model.subscription && model.price.input === 0 && model.price.output === 0 },
+	free: { label: 'Free', test: (model) => !model.subscription && !model.unpriced && model.price.input === 0 && model.price.output === 0 },
 	long: { label: '256K+', test: (model) => model.contextLength >= 256_000 },
 };
 
@@ -24,6 +24,7 @@ const GATEWAYS: Record<string, string> = { openrouter: 'OpenRouter', vercel: 'Ve
 export function sourceOf(model: ModelInfo): string {
 	if (model.subscription) return model.subscription;
 	const gateway = model.id.split('/')[0];
+	if (gateway === 'custom') return model.vendor;
 	return GATEWAYS[gateway] ?? gateway;
 }
 

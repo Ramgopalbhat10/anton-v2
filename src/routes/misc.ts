@@ -19,9 +19,10 @@ import { INSIGHT_DAYS, reviewInsights } from '../services/git/review-insights.ts
 import { listProjects } from '../db/projects.ts';
 import { streamChanges } from '../services/tasks/change-stream.ts';
 import { recentProblems } from '../core/log.ts';
-import { body } from './shared.ts';
+import { body, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
+app.use('/api/reviews/rules', sameOriginSettings);
 
 app.get('/api/events', (c) => streamSSE(c, (stream) => streamChanges(stream)));
 

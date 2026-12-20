@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import * as v from 'valibot';
 import { tagMatches } from '../core/conditional.ts';
 import { InvalidInputError } from '../core/errors.ts';
@@ -30,6 +30,34 @@ export function valid<T extends v.GenericSchema>(schema: T, value: unknown): v.I
 export async function body<T extends v.GenericSchema>(c: Context, schema: T): Promise<v.InferOutput<T>> {
 	return valid(schema, await c.req.json().catch(() => ({})));
 }
+
+// Node supplies a stream even for empty POSTs. Stop at the first byte rather than buffering an untyped payload.
+async function bodyless(request: Request): Promise<boolean> {
+	for await (const chunk of request.body ?? []) {
+		if (chunk.byteLength) return false;
+	}
+	return true;
+}
+
+export const sameOriginSettings: MiddlewareHandler = async (c, next) => {
+	const { method } = c.req;
+	if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
+
+	// Browser-controlled Fetch Metadata sees the public origin even when Vite rewrites Host or a tunnel terminates TLS.
+	const site = c.req.header('Sec-Fetch-Site');
+	const origin = c.req.header('Origin');
+	const sameOrigin = site !== undefined ? site === 'same-origin' : origin === new URL(c.req.url).origin;
+	if (site !== undefined || origin !== undefined) {
+		if (sameOrigin) return next();
+		return c.json({ error: 'Settings must be changed from Anton’s own origin.' }, 403);
+	}
+	const type = c.req.header('Content-Type')?.split(';')[0].trim().toLowerCase();
+	if (method === 'POST' && type !== 'application/json') {
+		if (type === undefined && await bodyless(c.req.raw)) return next();
+		return c.json({ error: 'Settings payloads without an origin must use application/json.' }, 403);
+	}
+	return next();
+};
 
 // Everything else downloads, so agent-written HTML never runs on this origin; the browser's PDF viewer keeps a PDF's scripts away.
 const INLINE_TYPES: Record<string, string> = {

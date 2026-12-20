@@ -6,6 +6,7 @@ import type {
 	AgentRuntime,
 	AppsConnector,
 	BrowserHost,
+	CompatibleInference,
 	DecisionModel,
 	GatewayAccount,
 	GitHost,
@@ -17,6 +18,7 @@ import type {
 	OAuthClientSlot,
 	ObjectStore,
 	PushSender,
+	ProviderDirectory,
 	SandboxProvider,
 	SubscriptionProvider,
 	TextModel,
@@ -59,6 +61,8 @@ import { eitherText, eitherVision } from '../flue/background-models.ts';
 import { openRouterVision } from './openrouter/vision.ts';
 import { openCodeGoPlan } from './opencode-go/plan.ts';
 import { combinedImages } from './combined-images.ts';
+import { compatibleInference } from './compatible/inference.ts';
+import { modelsDevDirectory } from './models-dev/directory.ts';
 import type { KeySlot } from './key-slot.ts';
 import { vercelAccount } from './vercel/account.ts';
 import { vercelCatalog } from './vercel/catalog.ts';
@@ -97,6 +101,8 @@ export type Providers = {
 	store: ObjectStore;
 	git: GitHost;
 	models: ModelCatalog;
+	directory?: ProviderDirectory;
+	compatible?: CompatibleInference;
 	gatewayAccount?: GatewayAccount | null;
 	gateways?: Gateway[];
 	decisions?: DecisionModel | null;
@@ -164,6 +170,8 @@ function production(): Providers {
 		store: pick('store', stores, config.store),
 		git: githubHost(config.github),
 		models: openRouterCatalog({ apiUrl, ttlMs, apiKey: openRouterKey }),
+		directory: modelsDevDirectory(),
+		compatible: compatibleInference(config.customModelOrigins),
 		gatewayAccount: openRouterAccount({ apiUrl }),
 		gateways: [
 			{

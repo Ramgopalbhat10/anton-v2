@@ -1,3 +1,4 @@
+import { isPublicAddress } from '../src/core/public-address.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -10,7 +11,7 @@ import { gzipSync } from 'node:zlib';
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-page-fetch-'));
 process.env.ANTON_DATA_DIR = dir;
 
-const { fetchForPage, isPublicAddress, pageFetch } = await import('../src/services/browser/page-fetch.ts');
+const { fetchForPage, pageFetch } = await import('../src/services/browser/page-fetch.ts');
 const { injectBootstrap, pageGuide, renderFrame } = await import('../src/services/artifacts/renders.ts');
 const { generalSettings, setGeneralSettings } = await import('../src/services/models/general.ts');
 const { setProviders } = await import('../src/providers/index.ts');

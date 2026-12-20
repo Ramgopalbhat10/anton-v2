@@ -412,6 +412,11 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 	const subscriptionsView = () => {
 		const antiOpts = subscriptionEnabled.get('antigravity')!;
 		const orOpts = subscriptionEnabled.get('openrouter')!;
+		const available = (id: string, name: string, kind: string, gateway = id) => ({
+			id, name, kind, gateway, state: 'signed-out', email: null, connectedAt: null, problem: null, expiresAt: null,
+			options: { enabled: true, countAtApiPrices: kind === 'gateway' }, models: [], monthTokens: 0, modelsAt: null,
+			login: null, plan: null, version: null, signIn: null, limitHitAt: null, extraUsageAt: null,
+		});
 		return [
 			{
 				id: 'antigravity',
@@ -452,6 +457,10 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				isolation: 'sidecar',
 				oauthClient: null,
 			},
+			available('chatgpt', 'ChatGPT', 'oauth', 'openai'),
+			available('claude', 'Claude', 'runtime', 'claude-code'),
+			available('devin', 'Devin', 'runtime'),
+			available('opencode-go', 'OpenCode Go', 'key'),
 			{
 				id: 'openrouter',
 				name: 'OpenRouter',
@@ -490,6 +499,10 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				keySource: 'environment',
 				envVar: 'OPENROUTER_API_KEY',
 			},
+			available('cursor', 'Cursor', 'key'),
+			available('vercel', 'Vercel AI Gateway', 'gateway'),
+			available('gemini', 'Gemini API', 'gateway', 'google'),
+			available('fireworks', 'Fireworks Nexus', 'gateway'),
 		];
 	};
 	const enabledPickerList = () =>
@@ -776,6 +789,11 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/usage') return json(res, { since: session.createdAt, today: 1.2, month: 20, byRepo: [], byModel: [], daily: [], plans: [] });
 		if (path === '/api/models') return json(res, { models, default: session.model, pinned: [], enabled: enabledPickerList() });
 		if (path === '/api/subscriptions') return json(res, { subscriptions: subscriptionsView() });
+		if (path === '/api/subscriptions/directory') return json(res, { providers: [
+			{ id: 'deepseek', name: 'DeepSeek', compatible: true, baseUrl: 'https://api.deepseek.com', models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }] },
+			{ id: 'moonshotai', name: 'Moonshot AI', compatible: true, baseUrl: 'https://api.moonshot.ai/v1', models: [{ id: 'kimi-k3', name: 'Kimi K3' }] },
+			{ id: 'anthropic', name: 'Anthropic', compatible: false, models: [] },
+		] });
 		const readJsonObject = (onReady: (body: Record<string, unknown>) => void) => {
 			const chunks: Buffer[] = [];
 			req.on('data', (chunk: Buffer) => chunks.push(chunk));

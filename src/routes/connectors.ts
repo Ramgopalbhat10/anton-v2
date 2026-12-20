@@ -7,9 +7,12 @@ import { addComposioToolkit, beginComposioConnect, composioAuthSetup, composioTo
 import { addMcpServer, mcpServersView, mcpServerTools, removeMcpServer, toggleMcpServer, updateMcpServer } from '../services/connectors/mcp-servers.ts';
 import { beginMcpSignIn, finishMcpSignIn, signOutOfMcpServer } from '../services/connectors/mcp-sign-in.ts';
 import { gitHubDelivery, signedByGitHub } from '../services/git/pr-watch.ts';
-import { body } from './shared.ts';
+import { body, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
+app.use('/api/connectors/*', sameOriginSettings);
+app.use('/api/composio/*', sameOriginSettings);
+app.use('/api/mcp-servers/*', sameOriginSettings);
 
 // Off without ANTON_GITHUB_WEBHOOK_SECRET; a delivery only says which pull requests to read again from GitHub.
 app.post('/api/github/webhook', async (c) => {

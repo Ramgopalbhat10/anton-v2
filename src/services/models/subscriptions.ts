@@ -23,6 +23,8 @@ import { geminiKeySlot } from '../../providers/gemini/key.ts';
 import { openRouterKey, openRouterKeySlot } from '../../providers/openrouter/key.ts';
 import { vercelKeySlot } from '../../providers/vercel/key.ts';
 import { logProblem } from '../../core/log.ts';
+import type { CustomEndpoint, CustomProviderInput } from '../../core/custom-provider.ts';
+import { connectCustom, customAccounts, updateCustom } from './custom-providers.ts';
 
 /*
  * Plans you already pay for. A ChatGPT plan's sign-in is kept and renewed here. A Claude plan runs through Claude Code (an
@@ -49,6 +51,7 @@ type Stored = SubscriptionOptions & {
 };
 
 export type SubscriptionView = {
+	custom?: CustomEndpoint;
 	id: string;
 	name: string;
 	/**
@@ -553,6 +556,7 @@ export async function importLogin(id: string, input: string): Promise<Subscripti
 
 /** The vendor keeps Anton listed until you remove it there. */
 export async function disconnect(id: string): Promise<SubscriptionView> {
+	if (id.startsWith('custom-')) return customView(await updateCustom(id, 'disconnect'));
 	const runtime = runtimeById(id);
 	if (runtime) {
 		if (!runtime.signOut) throw new ConflictError(`${runtime.name} keeps its own sign-in. Sign out on the server with: ${runtime.signInCommand.replace(/ login$/, ' logout')}`);
@@ -597,6 +601,7 @@ function subscriptionTarget(id: string): { gateway: string; view: () => Promise<
 }
 
 export async function setSubscriptionOptions(id: string, options: SubscriptionOptions): Promise<SubscriptionView> {
+	if (id.startsWith('custom-')) return customView(await updateCustom(id, { enabled: options.enabled }));
 	const target = subscriptionTarget(id);
 	await save(id, options);
 	return target.view();
@@ -604,6 +609,7 @@ export async function setSubscriptionOptions(id: string, options: SubscriptionOp
 
 /** Toggles whether one base model appears in model pickers; writes share the per-subscription queue so concurrent saves never clobber each other. */
 export async function setSubscriptionModelEnabled(id: string, model: string, enabled: boolean): Promise<SubscriptionView> {
+	if (id.startsWith('custom-')) return customView(await updateCustom(id, { model, enabled }));
 	const target = subscriptionTarget(id);
 	if (!model.startsWith(`${target.gateway}/`)) throw new InvalidInputError(`Model "${model}" does not belong to "${id}".`);
 	await save(id, (current) => {
@@ -618,6 +624,7 @@ export async function setSubscriptionModelEnabled(id: string, model: string, ena
 /** Base model ids toggled on across connected, plan-enabled subscriptions and gateways. */
 export async function enabledPickerModels(): Promise<string[]> {
 	const parts = await Promise.allSettled([
+		customAccounts().then((entries) => entries.flatMap((entry) => entry.connectedAt && entry.enabled ? entry.enabledModels : [])),
 		...subscriptionProviders().map(async (provider) => {
 			const current = await stored(provider.id);
 			return current.enabled && current.credential ? current.enabledModels : [];
@@ -879,6 +886,7 @@ async function gatewayStored(gateway: Gateway): Promise<Stored> {
 
 export async function plansSignedIn(): Promise<string[]> {
 	const names: string[] = [];
+	for (const entry of await customAccounts()) if (entry.connectedAt && entry.enabled) names.push(entry.name);
 	for (const provider of subscriptionProviders()) if ((await stored(provider.id)).credential) names.push(provider.name);
 	for (const plan of keyPlans()) if ((await stored(plan.id)).key) names.push(plan.name);
 	for (const runtime of agentRuntimes()) if ((await runtime.status().catch(() => null))?.signedIn) names.push(runtime.name);
@@ -931,7 +939,7 @@ async function gatewayModels(models: ModelInfo[], enabledModels: string[], share
 	const spent = models.length ? await (sharedSpent ? sharedSpent() : spendBy('model', startOfMonth()).catch(() => [])) : [];
 	const tokensOf = new Map(spent.map((row) => [row.key, row.tokens]));
 	const enabled = new Set(enabledModels);
-	return models.map(({ id, name, vendor, contextLength, vision, reasoning, defaultReasoning, price }) => ({
+	return models.map(({ id, name, vendor, contextLength, vision, reasoning, defaultReasoning, price, unpriced }) => ({
 		id,
 		name,
 		vendor,
@@ -942,7 +950,7 @@ async function gatewayModels(models: ModelInfo[], enabledModels: string[], share
 		tokens: tokensOf.get(id) ?? 0,
 		options: [],
 		enabled: enabled.has(id),
-		price: { input: price.input, output: price.output },
+		price: unpriced ? undefined : { input: price.input, output: price.output },
 	}));
 }
 
@@ -993,16 +1001,37 @@ export async function gatewayView(gateway: Gateway, sharedSpent?: () => MonthlyS
 	};
 }
 
+async function customView(entry: Awaited<ReturnType<typeof connectCustom>>, spent?: () => MonthlySpend): Promise<SubscriptionView> {
+	const models = await gatewayModels(entry.models, entry.enabledModels, spent);
+	return {
+		id: entry.id, name: entry.name, custom: entry.endpoint, kind: 'gateway', gateway: 'custom',
+		state: entry.connectedAt ? 'connected' : 'signed-out', connectedAt: entry.connectedAt,
+		options: { enabled: entry.enabled, countAtApiPrices: true }, models, modelsAt: entry.connectedAt,
+		monthTokens: models.reduce((total, model) => total + model.tokens, 0),
+		email: null, problem: null, expiresAt: null, login: null, plan: null, version: null, signIn: null,
+		limitHitAt: null, extraUsageAt: null, keyPage: null, keyHint: null, windows: null,
+	};
+}
+
+export async function saveCustomProvider(input: CustomProviderInput, id?: string) {
+	const builtIns = [...subscriptionProviders(), ...keyPlans(), ...agentRuntimes(), ...gateways().map(({ account }) => account)];
+	if (builtIns.some((item) => item.name.toLowerCase() === input.name.toLowerCase())) {
+		throw new InvalidInputError('That provider name is already in Anton. Choose a different name.');
+	}
+	return customView(await connectCustom(input, id));
+}
+
 export const subscriptionsView = async (): Promise<SubscriptionView[]> => {
 	let monthly: MonthlySpend | undefined;
 	const spent = () => (monthly ??= spendBy('model', startOfMonth()).catch(() => []));
-	const [oauth, runtimes, keyed, routed] = await Promise.all([
+	const [oauth, runtimes, keyed, routed, custom] = await Promise.all([
 		Promise.all(subscriptionProviders().map((provider) => subscriptionView(provider, spent))),
 		Promise.all(agentRuntimes().map((runtime) => runtimeView(runtime, spent))),
 		Promise.all(keyPlans().map((plan) => keyView(plan, spent))),
 		Promise.all(gateways().map((gateway) => gatewayView(gateway, spent))),
+		customAccounts().then((entries) => Promise.all(entries.map((entry) => customView(entry, spent)))),
 	]);
-	return [...oauth, ...runtimes, ...keyed, ...routed];
+	return [...oauth, ...runtimes, ...keyed, ...routed, ...custom];
 };
 
 /** OpenAI's Sign in with ChatGPT. */

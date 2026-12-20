@@ -2,6 +2,7 @@ import { config } from '../config.ts';
 import { registerProvider as setProvider } from '../flue/background-models.ts';
 import { claudeCodeProvider, cursorProvider, runtimeProvider } from '../flue/claude-code-models.ts';
 import { liveFireworksProvider } from '../flue/fireworks-models.ts';
+import { customProvider } from '../flue/custom-models.ts';
 import { liveGoogleProvider } from '../flue/google-models.ts';
 import { liveOpenRouterProvider, liveVercelProvider } from '../flue/live-models.ts';
 import { openCodeGoProvider } from '../flue/opencode-go-models.ts';
@@ -19,6 +20,7 @@ const ACP_IDLE_MS = 5 * 60_000;
 
 // Any model in OpenRouter's live list resolves, not only those pi knew when it was published.
 setProvider(withPruning(liveOpenRouterProvider(loadedModels, gatewayKey, routedModels)));
+setProvider(withPruning(customProvider(loadedModels)));
 setProvider(withPruning(liveVercelProvider(loadedModels, () => gatewayKeyOf('vercel'), routedModels)));
 setProvider(withPruning(liveGoogleProvider(loadedModels, () => gatewayKeyOf('gemini'), config.gemini.apiUrl)));
 setProvider(withPruning(liveFireworksProvider(loadedModels, () => gatewayKeyOf('fireworks'), config.fireworks.inferenceUrl)));

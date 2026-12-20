@@ -4,9 +4,10 @@ import { markNotifications, notificationsView, taskEventsSince } from '../servic
 import { addDevice, notePresence, pushView, removeDevice, sendTest, setPushOptions } from '../services/notify/push.ts';
 import { answerNotification } from '../services/notify/answers.ts';
 import { InvalidInputError } from '../core/errors.ts';
-import { body } from './shared.ts';
+import { body, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
+app.use('/api/push/*', sameOriginSettings);
 
 const KEY = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]+={0,2}$/, 'Keys are base64url'), v.maxLength(200));
 app.get('/api/push', async (c) => c.json(await pushView()));
