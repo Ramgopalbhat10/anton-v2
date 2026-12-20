@@ -25,26 +25,49 @@ export function normalizeBaseUrl(input: string): string {
 	return base;
 }
 
-/** A streamed OpenAI reply can fail inside an HTTP 200. Check actual events, not just the status. */
-async function acceptsStream(response: Response, chat: boolean): Promise<boolean> {
-	if (!response.body) return false;
+function usableCounts(input: number, output: number): boolean {
+	return Number.isSafeInteger(input) && Number.isSafeInteger(output) && input >= 0 && output >= 0 && input + output > 0;
+}
+
+/** A streamed OpenAI reply can fail inside an HTTP 200. Usage often arrives after the last text delta. */
+async function probeStream(response: Response, chat: boolean): Promise<{ streamingUsage: boolean } | null> {
+	if (!response.body) return null;
 	let pending = '';
 	let length = 0;
+	let sawDelta = false;
+	let streamingUsage = false;
+	let data: string[] = [];
 	for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
 		length += chunk.length;
-		if (length > 256_000) return false;
+		if (length > 256_000) return null;
 		const lines = (pending + chunk).split('\n');
 		pending = lines.pop()!;
-		for (const line of lines) {
-			if (!line.startsWith('data:')) continue;
-			const data = line.slice(5).trim();
-			if (data === '[DONE]') return false;
-			const event = JSON.parse(data);
-			if (event.error || event.type === 'response.failed') return false;
-			if (chat ? event.choices?.[0]?.delta : ['response.output_text.delta', 'response.completed', 'response.incomplete'].includes(event.type)) return true;
+		for (const raw of lines) {
+			const line = raw.replace(/\r$/, '');
+			if (/^event:\s*(error|response.failed|response.cancelled)\s*$/.test(line)) return null;
+			if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+			if (line || !data.length) continue;
+			const payload = data.join('\n').trim();
+			data = [];
+			if (payload === '[DONE]') return chat && sawDelta ? { streamingUsage } : null;
+			const event = JSON.parse(payload);
+			if (event.error || event.type === 'error' || event.type === 'response.failed' || event.type === 'response.cancelled') return null;
+			if (chat) {
+				const choice = event.choices?.[0];
+				if (choice?.finish_reason === 'error') return null;
+				if (choice?.delta) sawDelta = true;
+				const usage = event.usage ?? choice?.usage;
+				if (usage) streamingUsage = usableCounts(usage.prompt_tokens, usage.completion_tokens);
+			} else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+				const result = event.response;
+				if (!result || result.error || (result.status && event.type !== `response.${result.status}`)) return null;
+				// The short probe may hit its own token limit on a reasoning model.
+				if (event.type === 'response.incomplete' && result.incomplete_details?.reason !== 'max_output_tokens') return null;
+				return { streamingUsage: usableCounts(result.usage?.input_tokens, result.usage?.output_tokens) };
+			}
 		}
 	}
-	return false;
+	return null;
 }
 
 export function compatibleInference(trustedOrigins: readonly string[]): CompatibleInference {
@@ -77,16 +100,17 @@ export function compatibleInference(trustedOrigins: readonly string[]): Compatib
 			const content = chat ? { messages: [{ role: 'user', content: prompt }], max_tokens: 16 } : { input: prompt, max_output_tokens: 16, store: false };
 			const payload = { model: input.modelIds[0], stream: true, ...content };
 			const signal = AbortSignal.timeout(20_000);
-			let streamingUsage = true;
+			let supportsUsageOption = chat;
 			try {
 				const probe = chat ? { ...payload, stream_options: { include_usage: true } } : payload;
 				const response = await request(input, JSON.stringify(probe), signal).catch((error) => {
 					// Some compatible servers reject Pi's optional streaming usage extension.
 					if (!chat || !(error instanceof ProviderRejected) || ![400, 422].includes(error.statusCode)) throw error;
-					streamingUsage = false;
+					supportsUsageOption = false;
 					return request(input, JSON.stringify(payload), signal);
 				});
-				if (await acceptsStream(response, chat)) return { streamingUsage };
+				const result = await probeStream(response, chat);
+				if (result) return { ...result, supportsUsageOption };
 			} catch (error) {
 				if (error instanceof InvalidInputError) throw error;
 			}

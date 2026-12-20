@@ -335,7 +335,7 @@ export type Reasoning = (typeof REASONING_LEVELS)[number];
 export type ProviderDirectory = { list(): Promise<ProviderPreset[]> };
 
 export type CompatibleInference = {
-	check(input: CustomProviderInput): Promise<{ streamingUsage: boolean }>;
+	check(input: CustomProviderInput): Promise<{ streamingUsage: boolean; supportsUsageOption: boolean }>;
 	request(input: CustomProviderInput, body: string, signal?: AbortSignal | null): Promise<Response>;
 };
 

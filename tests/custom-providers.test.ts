@@ -52,6 +52,58 @@ test('invalid, insecure and private bases are rejected before credentials are se
 	}
 });
 
+const delta = 'data: {"choices":[{"index":0,"delta":{"content":"OK"}}]}\n\n';
+const done = 'data: [DONE]\n\n';
+const responsesDelta = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"OK"}\n\n';
+const publicInput = { ...input, baseUrl: 'https://example.test/v1', modelIds: ['org/model'] };
+
+test('a chat stream can finish successfully without reporting usable token counts', async (t) => {
+	let stream = delta + done;
+	t.mock.method(globalThis, 'fetch', async () => new Response(stream));
+	const adapter = compatibleInference([]);
+	assert.deepEqual(await adapter.check(publicInput), { streamingUsage: false, supportsUsageOption: true });
+	for (const usage of [{ total_tokens: 5 }, { prompt_tokens: 0, completion_tokens: 0 }, { prompt_tokens: 1, completion_tokens: '2' }]) {
+		stream = `${delta}data: ${JSON.stringify({ choices: [], usage })}\n\n${done}`;
+		assert.equal((await adapter.check(publicInput)).streamingUsage, false);
+	}
+});
+
+test('a delta does not make an errored, oversized or interrupted stream a successful probe', async (t) => {
+	let stream = '';
+	t.mock.method(globalThis, 'fetch', async () => new Response(stream));
+	const adapter = compatibleInference([]);
+	for (const suffix of ['data: {"error":{"message":"late failure"}}\n\n', 'event: error\ndata: {"message":"late failure"}\n\n' + done, '', ' '.repeat(256_000) + '\n' + done]) {
+		stream = delta + suffix;
+		await assert.rejects(adapter.check(publicInput), /No compatible stream/);
+	}
+});
+
+test('Responses probes wait for the final response and read its usage, not the first text delta', async (t) => {
+	let stream = responsesDelta + 'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed"}}\n\n';
+	t.mock.method(globalThis, 'fetch', async () => new Response(stream));
+	const check = () => compatibleInference([]).check({ ...publicInput, protocol: 'responses' });
+	await assert.rejects(check(), /No compatible stream/);
+	stream = responsesDelta + 'data: {"type":"response.completed","response":{"status":"completed"}}\n\n';
+	assert.equal((await check()).streamingUsage, false);
+	stream = responsesDelta + 'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":4,"output_tokens":2}}}\n\n';
+	assert.equal((await check()).streamingUsage, true);
+	stream = responsesDelta + 'data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}\n\n';
+	assert.equal((await check()).streamingUsage, false);
+	stream = stream.replace('max_output_tokens', 'content_filter');
+	await assert.rejects(check(), /No compatible stream/);
+});
+
+test('the probe reads trailing usage and terminal events across chunk boundaries', async (t) => {
+	const chunks = [delta, 'data: {"choices":[],"usage":{"prompt_tokens":3,', '"completion_tokens":1}}\r\n\r', '\ndata: [DO', 'NE]\r\n\r\n'];
+	t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+		start(controller) {
+			for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+			controller.close();
+		},
+	})));
+	assert.deepEqual(await compatibleInference([]).check(publicInput), { streamingUsage: true, supportsUsageOption: true });
+});
+
 test('custom connections stream through Pi with private per-endpoint keys, model IDs and picker toggles', async (t) => {
 	const seen: Array<{ url?: string; model: string; auth?: string; key?: string | string[] }> = [];
 	const server = createServer(async (req, res) => {
@@ -67,7 +119,10 @@ test('custom connections stream through Pi with private per-endpoint keys, model
 			const response = { id: 'resp_1', status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } };
 			res.end(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response })}\n\n`);
 		} else {
-			res.end(`data: ${JSON.stringify({ id: 'id', model, choices: [{ index: 0, delta: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+			res.write(`data: ${JSON.stringify({ id: 'id', model, choices: [{ index: 0, delta: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })}\n\n`);
+			if (req.url?.startsWith('/late')) return res.end('data: {"error":{"message":"failed"}}\n\n');
+			if (!req.url?.startsWith('/silent')) res.write('data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}\n\n');
+			res.end(done);
 		}
 	});
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -115,11 +170,18 @@ test('custom connections stream through Pi with private per-endpoint keys, model
 	assert.equal((await listModels()).length, 0);
 	const legacy = await saveCustomProvider({ ...config, name: 'Legacy', baseUrl: `${origin}/legacy`, auth: 'none' });
 	await listModels();
-	assert.equal(legacy.models[0].price, undefined);
+	assert.equal(legacy.models[0].price?.input, 1);
 	const model = pi.getModel('custom', legacy.models[0].id.slice(7));
 	assert.ok(model);
 	const result = await pi.completeSimple(model, { messages: [{ role: 'user', content: 'Hi', timestamp: Date.now() }] });
 	assert.equal(result.stopReason, 'stop', result.errorMessage);
 	assert.equal(seen.at(-1)?.auth, undefined);
 	assert.equal(seen.at(-1)?.key, undefined);
+	assert.equal(result.usage.input, 5);
+	assert.equal(result.usage.output, 1);
+	await assert.rejects(saveCustomProvider({ ...config, name: 'Legacy', baseUrl: `${origin}/late` }, legacy.id), /No compatible stream/);
+	assert.equal((await subscriptionsView()).find((entry) => entry.id === legacy.id)?.custom?.baseUrl, `${origin}/legacy`);
+	const silent = await saveCustomProvider({ ...config, name: 'Silent', baseUrl: `${origin}/silent` });
+	assert.equal(silent.models[0].price, undefined);
+	assert.equal((await listModels()).find((entry) => entry.id === silent.models[0].id)?.unpriced, true);
 });

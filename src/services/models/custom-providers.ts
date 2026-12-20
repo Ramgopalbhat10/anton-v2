@@ -12,6 +12,7 @@ type Account = {
 	name: string;
 	endpoint: CustomEndpoint;
 	key?: string;
+	/** Persisted flag for sending stream_options, independent of whether the probe reported counts. */
 	streamingUsage: boolean;
 	connectedAt: string | null;
 	models: ModelInfo[];
@@ -70,7 +71,7 @@ export async function connectCustom(input: CustomProviderInput, existingId?: str
 	if (auth !== 'none' && (!key || !/^[\x21-\x7e]+$/.test(key))) throw new InvalidInputError('Enter the API key for this endpoint.');
 	const endpoint = { auth, protocol, preset, baseUrl, modelIds };
 	const source = preset ? (await getProviders().directory?.list().catch(() => []))?.find((entry) => entry.id === preset && entry.compatible) : undefined;
-	const { streamingUsage } = await inference().check({ ...endpoint, name, key });
+	const { streamingUsage, supportsUsageOption } = await inference().check({ ...endpoint, name, key });
 	const models = modelIds.map((model): ModelInfo => {
 		const info = source?.models.find((entry) => entry.id === model);
 		const prior = original?.endpoint.preset === preset ? original?.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`) : undefined;
@@ -88,7 +89,7 @@ export async function connectCustom(input: CustomProviderInput, existingId?: str
 		if (current && current.connectedAt !== original?.connectedAt) throw new ConflictError('This provider changed. Reopen it before saving.');
 		if (entries.some((entry) => entry.id !== id && entry.name.toLowerCase() === name.toLowerCase())) throw new ConflictError('Choose a different provider name.');
 		const enabledModels = models.filter((model) => !current?.models.some((old) => old.id === model.id) || current.enabledModels.includes(model.id)).map((model) => model.id);
-		const next = { id, name, endpoint, key, streamingUsage, connectedAt: new Date().toISOString(), models, enabled: current?.enabled ?? true, enabledModels };
+		const next = { id, name, endpoint, key, streamingUsage: supportsUsageOption, connectedAt: new Date().toISOString(), models, enabled: current?.enabled ?? true, enabledModels };
 		if (current) Object.assign(current, next);
 		else entries.push(next);
 		return next;
