@@ -10,6 +10,14 @@ import { LINE_MARK } from '../../core/tool-profile.ts';
 type ToolEvent = { type: string; instanceId?: string; taskId?: string; toolName?: string; toolCallId?: string; args?: unknown; result?: unknown; isError?: boolean };
 
 const READS = new Set(['read', 'read_file']);
+const SHELLS = new Set(['bash']);
+/** A shell command that prints files: cat, sed -n, head, tail or nl, and nothing that writes or runs code. */
+const PRINTS = /(?:^|&&|;|\|)\s*(?:cat|sed\s+-n|head|tail|nl)\s/;
+const NOT_A_READ = /<<|>\s*[\w/.]|\bnode\b|\bpython3?\b|\bsed\s+-i\b|\btee\b/;
+/** Shorter lines (braces, blank lines, `else:`) repeat in any code, so they say nothing about reading twice. */
+const MIN_SHELL_LINE = 12;
+
+export const printsFiles = (command: string): boolean => PRINTS.test(command) && !NOT_A_READ.test(command);
 const WRITES = new Set(['edit', 'write', 'apply_patch', 'multi_edit']);
 
 export type ReadTally = { lines: number; repeated: number; fromHelpers: number };
@@ -73,6 +81,31 @@ export function readLines(text: string, paths: readonly string[]): Array<{ path:
 	return out;
 }
 
+function tallyLines(ledger: Ledger, who: 'main' | 'helper', lines: Array<{ key: string; text: string }>): void {
+	const tally = who === 'main' ? ledger.main : ledger.helpers;
+	for (const line of lines) {
+		const digest = hash(line.text);
+		const before = ledger.seen.get(line.key);
+		const by = before?.get(digest);
+		tally.lines += 1;
+		if (by === who) tally.repeated += 1;
+		else if (by === 'helper' && who === 'main') tally.fromHelpers += 1;
+		const entry = before ?? new Map<string, 'main' | 'helper'>();
+		// The main agent's read counts as its own from now on; a helper's stays the helper's until the main agent reads it.
+		if (!by || who === 'main') entry.set(digest, who);
+		ledger.seen.set(line.key, entry);
+	}
+}
+
+function recordShellText(ledger: Ledger, who: 'main' | 'helper', texts: string[]): void {
+	const entry = ledger.seen.get('$shell') ?? new Map<string, 'main' | 'helper'>();
+	for (const text of texts) {
+		const digest = hash(text);
+		if (!entry.has(digest) || who === 'main') entry.set(digest, who);
+	}
+	ledger.seen.set('$shell', entry);
+}
+
 /** Runs in the event observer; never throws. */
 export function noteReadEvent(event: ToolEvent): void {
 	if (!event.instanceId || !event.toolCallId) return;
@@ -84,6 +117,20 @@ export function noteReadEvent(event: ToolEvent): void {
 			ledger.pending.set(event.toolCallId, readPaths(event.args));
 			return;
 		}
+		if (event.type === 'tool_start' && SHELLS.has(name)) {
+			const command = (event.args as { command?: unknown } | null)?.command;
+			if (typeof command === 'string' && printsFiles(command)) ledger.pending.set(event.toolCallId, ['$shell']);
+			return;
+		}
+		if (event.type === 'tool' && SHELLS.has(name)) {
+			const printed = ledger.pending.get(event.toolCallId);
+			ledger.pending.delete(event.toolCallId);
+			if (!printed || event.isError) return;
+			// A shell read has no line numbers or file names, so a line is known by its text alone.
+			const lines = resultText(event.result).split('\n').map((line) => line.trim()).filter((line) => line.length >= MIN_SHELL_LINE);
+			tallyLines(ledger, event.taskId ? 'helper' : 'main', lines.map((text) => ({ key: '$shell', text })));
+			return;
+		}
 		if (event.type === 'tool_start' && WRITES.has(name)) {
 			for (const path of writtenPaths(event.args)) for (const key of [...ledger.seen.keys()]) if (key.startsWith(`${path}:`)) ledger.seen.delete(key);
 			return;
@@ -92,21 +139,10 @@ export function noteReadEvent(event: ToolEvent): void {
 		const paths = ledger.pending.get(event.toolCallId) ?? readPaths(event.args);
 		ledger.pending.delete(event.toolCallId);
 		if (event.isError) return;
-		const who = event.taskId ? 'helper' : 'main';
-		const tally = who === 'main' ? ledger.main : ledger.helpers;
-		for (const line of readLines(resultText(event.result), paths)) {
-			const key = `${line.path}:${line.line}`;
-			const digest = hash(line.text);
-			const before = ledger.seen.get(key);
-			const by = before?.get(digest);
-			tally.lines += 1;
-			if (by === who) tally.repeated += 1;
-			else if (by === 'helper' && who === 'main') tally.fromHelpers += 1;
-			const entry = before ?? new Map<string, 'main' | 'helper'>();
-			// The main agent's read counts as its own from now on; a helper's stays the helper's until the main agent reads it.
-			if (!by || who === 'main') entry.set(digest, who);
-			ledger.seen.set(key, entry);
-		}
+		const numbered = readLines(resultText(event.result), paths);
+		tallyLines(ledger, event.taskId ? 'helper' : 'main', numbered.map((line) => ({ key: `${line.path}:${line.line}`, text: line.text })));
+		// The same lines as a shell read would print them, so reading a file one way and then the other counts too.
+		recordShellText(ledger, event.taskId ? 'helper' : 'main', numbered.map((line) => line.text.trim()).filter((text) => text.length >= MIN_SHELL_LINE));
 	} catch {
 		// A reply's numbers are worth less than its tool events.
 	}

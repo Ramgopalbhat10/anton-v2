@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { createClient } from '@libsql/client';
 import type { Answer, GitHost, ModelInfo } from '../src/core/ports.ts';
 import { advisorOf, AUTO_MODEL, autoModelsOf, autoOverrideOf, autoReady, autoStateOf, freshAutoState, mergeAuto, NO_AUTO_MODELS } from '../src/core/auto-models.ts';
-import { readLines, noteReadEvent, startReadLedger, finishReadLedger } from '../src/services/context/read-ledger.ts';
+import { readLines, noteReadEvent, printsFiles, startReadLedger, finishReadLedger } from '../src/services/context/read-ledger.ts';
 import { transcriptOf } from '../src/services/context/conversation-fork.ts';
 import { column, reportText } from '../scripts/harness-report.ts';
 
@@ -92,6 +92,23 @@ test('the read ledger counts lines read again, by the writer and after a subagen
 	assert.deepEqual(finishReadLedger(id), { main: { lines: 5, repeated: 1, fromHelpers: 2 }, helpers: { lines: 2, repeated: 0, fromHelpers: 0 } });
 	startReadLedger(id);
 	assert.equal(finishReadLedger(id), null, 'a reply that read nothing reports nothing');
+
+	// A model that reads with the shell: lines are known by their text, short ones are left out, and a line the read tool printed counts too.
+	assert.equal(printsFiles("cd /app && sed -n '1,80p' lib/a.js && cat lib/b.js"), true);
+	assert.equal(printsFiles("cd /app && cat > lib/a.js <<'EOF'\nx\nEOF"), false);
+	assert.equal(printsFiles('cd /app && node -e "console.log(1)"'), false);
+	assert.equal(printsFiles('git status --short'), false);
+	startReadLedger(id);
+	const shell = (call: string, command: string, output: string) => {
+		noteReadEvent({ type: 'tool_start', instanceId: id, toolName: 'bash', toolCallId: call, args: { command } });
+		noteReadEvent({ type: 'tool', instanceId: id, toolName: 'bash', toolCallId: call, result: { content: [{ type: 'text', text: output }] } });
+	};
+	read('r1', 'lib/a.js', '1→export function parse(input) {\n2→}');
+	shell('s1', "sed -n '1,2p' lib/a.js", 'export function parse(input) {\n}');
+	shell('s2', 'cat lib/b.js', 'const answer = compute(42);');
+	shell('s3', 'cat lib/b.js', 'const answer = compute(42);');
+	shell('s4', 'npm test', 'const answer = compute(42);');
+	assert.deepEqual(finishReadLedger(id)?.main, { lines: 5, repeated: 2, fromHelpers: 0 });
 });
 
 test("the advisor's transcript keeps the request and the newest results whole", () => {
