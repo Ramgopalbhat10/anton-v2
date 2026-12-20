@@ -292,9 +292,13 @@ describe('Skills › Usage', () => {
 		expect((await screen.findByRole('link', { name: 'Add retries' })).getAttribute('href')).toBe('https://github.com/acme/api/pull/7');
 		expect(screen.getByRole('list', { name: 'From offered to merged' }).textContent).toContain('3 PRs');
 		expect(screen.getByText('The test runner is missing')).toBeTruthy();
-		expect(screen.getByText('14 min on average')).toBeTruthy();
-		expect(screen.getByText('about 2.4K tokens')).toBeTruthy();
-		expect(screen.queryByText('Loaded by a subagent')).toBeNull();
+		const details = screen.getByLabelText('Details');
+		expect(within(details).getByText('14 min')).toBeTruthy();
+		expect(within(details).getByText('2.4K tokens')).toBeTruthy();
+		expect(within(details).getByText('2 times')).toBeTruthy();
+		expect(within(details).getByText('loaded 100% of those')).toBeTruthy();
+		expect(within(details).queryByText('Loaded by a subagent')).toBeNull();
+		expect(within(details).getByRole('button', { name: 'About stays loaded' })).toBeTruthy();
 		expect(screen.getByText(/offered in 9 tasks · 12K tokens/)).toBeTruthy();
 		await userEvent.click(screen.getByRole('radio', { name: '90 days' }));
 		await waitFor(() => expect(api.skillInsights).toHaveBeenCalledWith(90));

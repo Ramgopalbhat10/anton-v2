@@ -41,6 +41,6 @@ Linked from [AGENTS.md](../../AGENTS.md). Which skills a task was offered, asked
 
 ## Wording in the UI
 
-- The pages avoid the design's terms. Build credit is shown as "Code merged" in PRs' worth ("3.4 PRs"). Offered, activated and used become "Available", "Loaded" and "Changed code". Lift is "Merge boost". Golden cases are "Your test tasks". Each skill's numbers are labeled lines (`Facts` in `skill-usage.tsx`), and a line with nothing to report is left out.
+- The pages avoid the design's terms. Build credit is shown as "Code merged" in PRs' worth ("3.4 PRs"). Offered, activated and used become "Available", "Loaded" and "Changed code". Lift is "Merge boost". Golden cases are "Your test tasks". Each skill's numbers are KPI cards with an info icon that says what each counts (`Facts` in `skill-usage.tsx`), and a card with nothing to report is left out.
 - The PR card's skill chips show the merged share ("tdd · 62%") once the pull request merges, as on mobile. The hover text spells out how the skill took part.
 - "Does it help?" (the replays) stays hidden until a skill has `REPLAY_MIN_PRS` (5) merged pull requests to sample, or has run a replay before.

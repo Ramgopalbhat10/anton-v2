@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Blocks, ChevronDown, ExternalLink, Moon, Trophy } from '@/lib/icons';
 import { Fragment, useState } from 'react';
 import { Caption, Card, CardSection, Segmented, SegmentedItem } from '@/components/kit/instrument';
-import { Badge, EmptyState, Icon, Spinner } from '@/components/kit/signal';
+import { Badge, EmptyState, Icon, InfoTip, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
 import { creditText, dollars, tokens } from '@/lib/format';
@@ -55,30 +55,48 @@ function Funnel({ funnel }: { funnel: SkillDetail['funnel'] }) {
 	);
 }
 
-/** One skill's numbers as labeled lines; a line with nothing to say is left out. */
-function Facts({ row }: { row: SkillRow }) {
-	const minutes = row.windowMinutes < 1 ? 'under a minute' : `${Math.round(row.windowMinutes)} min`;
-	const facts: Array<[string, string, string?] | null> = [
-		row.requests.of ? ['You asked for it', `${plural(row.requests.of, 'time')}, loaded ${percent(row.requests)} of those`] : null,
-		row.subagent ? ['Loaded by a subagent', plural(row.subagent, 'time')] : null,
-		['Used in', `${plural(row.repos, 'repository', 'repositories')}, ${row.weeksActive} of the last ${plural(row.weeks, 'week')}`],
-		row.coUsed.length ? ['Often loaded with', row.coUsed.join(', ')] : null,
-		row.scriptRuns ? ['Scripts run', `${row.scriptRuns}${row.failedScripts ? `, ${row.failedScripts} failed` : ''}`] : null,
-		row.spend ? ['Cost while loaded', `${dollars(row.spend)}${row.costPerCredit !== null ? `, ${dollars(row.costPerCredit)} per PR's worth of merged code` : ''}`, 'Model calls while it was loaded, split with other skills loaded at the same time'] : null,
-		row.windowMinutes ? ['Stays loaded', `${minutes} on average`, 'From loading until the conversation is compacted or the subagent finishes'] : null,
-		row.loadTokens ? ['Size when loaded', `about ${tokens(row.loadTokens)} tokens`] : null,
-		row.idleListingTokens ? ['Wasted listing', `${tokens(row.idleListingTokens)} tokens`, 'Its name and description go with every model call; this is what tasks that never used it paid'] : null,
+type Kpi = { label: string; value: string; sub?: string; info: string };
+
+/** One skill's numbers as KPI cards, each with what it counts behind an info icon; a card with nothing to say is left out. */
+function Facts({ row, skill }: { row: SkillRow; skill: string }) {
+	const kpis: Array<Kpi | null> = [
+		row.requests.of
+			? { label: 'You asked for it', value: plural(row.requests.of, 'time'), sub: `loaded ${percent(row.requests)} of those`, info: `Messages where you typed /${skill}, and how often that actually loaded it.` }
+			: null,
+		row.subagent ? { label: 'Loaded by a subagent', value: plural(row.subagent, 'time'), info: 'Times a subagent loaded it on its own while working on part of a task.' } : null,
+		{ label: 'Repositories', value: String(row.repos), sub: `active ${row.weeksActive} of the last ${plural(row.weeks, 'week')}`, info: 'Repositories where a task loaded it, and the weeks it was loaded at least once.' },
+		row.coUsed.length ? { label: 'Often loaded with', value: row.coUsed.join(', '), info: 'Skills most often loaded in the same tasks.' } : null,
+		row.scriptRuns ? { label: 'Scripts run', value: String(row.scriptRuns), sub: row.failedScripts ? `${row.failedScripts} failed` : 'none failed', info: 'Times the agent ran a script that ships with the skill.' } : null,
+		row.spend
+			? {
+					label: 'Cost while loaded',
+					value: dollars(row.spend),
+					sub: row.costPerCredit !== null ? `${dollars(row.costPerCredit)} per PR's worth merged` : undefined,
+					info: 'Model calls made while it was loaded, split equally with any other skills loaded at the same time.',
+				}
+			: null,
+		row.windowMinutes ? { label: 'Stays loaded', value: row.windowMinutes < 1 ? '<1 min' : `${Math.round(row.windowMinutes)} min`, sub: 'on average', info: 'From the moment it loads until the conversation is compacted or the subagent that loaded it finishes.' } : null,
+		row.loadTokens ? { label: 'Size when loaded', value: `${tokens(row.loadTokens)} tokens`, info: 'About how many tokens its instructions add to the conversation when it loads.' } : null,
+		row.idleListingTokens
+			? { label: 'Wasted listing', value: `${tokens(row.idleListingTokens)} tokens`, info: 'Its name and description go with every model call. This is what that cost in tasks that never used it.' }
+			: null,
 	];
 	return (
-		<dl aria-label="Details" className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-small">
-			{facts.map((fact) =>
-				fact ? (
-					<Fragment key={fact[0]}>
-						<dt className="text-(--text-3)">{fact[0]}</dt>
-						<dd className="m-0 text-(--text-2)" title={fact[2]}>
-							{fact[1]}
+		<dl aria-label="Details" className="m-0 grid grid-cols-2 gap-2 @lg:grid-cols-4">
+			{kpis.map((kpi) =>
+				kpi ? (
+					<div key={kpi.label} className="flex min-w-0 flex-col gap-0.5 rounded-control border border-(--line) bg-(--bg-surface) px-3 py-2">
+						<dt className="flex min-w-0 items-center gap-1 text-micro text-(--text-3)">
+							<span className="truncate">{kpi.label}</span>
+							<InfoTip label={`About ${kpi.label.toLowerCase()}`}>{kpi.info}</InfoTip>
+						</dt>
+						<dd className="m-0 flex min-w-0 flex-col">
+							<span className="in-num truncate text-body text-(--text)" title={kpi.value}>
+								{kpi.value}
+							</span>
+							{kpi.sub ? <span className="truncate text-micro text-(--text-3)">{kpi.sub}</span> : null}
 						</dd>
-					</Fragment>
+					</div>
 				) : null,
 			)}
 		</dl>
@@ -94,7 +112,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 	return (
 		<div className="@container flex flex-col gap-4">
 			<Funnel funnel={data.funnel} />
-			{row ? <Facts row={row} /> : null}
+			{row ? <Facts row={row} skill={skill} /> : null}
 			{data.pulls.length ? (
 				<div className="flex flex-col gap-1.5">
 					<Caption>Merged pull requests with its code, and its share of each</Caption>
