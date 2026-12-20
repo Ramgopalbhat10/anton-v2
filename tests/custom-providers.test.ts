@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { createModels } from '@earendil-works/pi-ai';
+import { createModels, normalizeContext } from '@earendil-works/pi-ai';
+import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import { compatibleInference, normalizeBaseUrl } from '../src/providers/compatible/inference.ts';
 import { directoryEntries, modelsDevDirectory } from '../src/providers/models-dev/directory.ts';
 import type { Providers } from '../src/providers/index.ts';
@@ -52,10 +53,35 @@ test('invalid, insecure and private bases are rejected before credentials are se
 	}
 });
 
-const delta = 'data: {"choices":[{"index":0,"delta":{"content":"OK"}}]}\n\n';
+const chatDelta = (finish_reason: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'OK' }, finish_reason }] })}\n\n`;
+const delta = chatDelta('stop');
 const done = 'data: [DONE]\n\n';
 const responsesDelta = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"OK"}\n\n';
 const publicInput = { ...input, baseUrl: 'https://example.test/v1', modelIds: ['org/model'] };
+
+test('chat setup accepts the same finish reasons at EOF and [DONE] as Pi', async (t) => {
+	let stream = '';
+	const fetchStream = async () => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+	t.mock.method(globalThis, 'fetch', fetchStream);
+	const pi = openAICompletionsApi();
+	const adapter = compatibleInference([]);
+	for (const reason of ['stop', null, 'content_filter', 'network_error', 'unknown', 'end', 'length', 'function_call', 'tool_calls']) {
+		for (const terminal of ['', done]) {
+			await t.test(`${reason} followed by ${terminal ? '[DONE]' : 'EOF'}`, async () => {
+				stream = chatDelta(reason) + terminal;
+				const result = await pi.streamSimple({
+					api: 'openai-completions', provider: 'custom', id: 'org/model', name: 'Test', baseUrl: publicInput.baseUrl,
+					reasoning: false, input: ['text'], contextWindow: 32_768, maxTokens: 4096,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				}, normalizeContext({ messages: [{ role: 'user', content: 'Reply OK.', timestamp: Date.now() }] }), {
+					apiKey: 'test', fetch: fetchStream, maxTokens: 16,
+				}).result();
+				if (result.stopReason === 'error') await assert.rejects(adapter.check(publicInput), /No compatible stream/);
+				else assert.equal((await adapter.check(publicInput)).streamingUsage, false);
+			});
+		}
+	}
+});
 
 test('a chat stream can finish successfully without reporting usable token counts', async (t) => {
 	let stream = delta + done;
@@ -73,7 +99,7 @@ test('a delta does not make an errored, oversized or interrupted stream a succes
 	t.mock.method(globalThis, 'fetch', async () => new Response(stream));
 	const adapter = compatibleInference([]);
 	for (const suffix of ['data: {"error":{"message":"late failure"}}\n\n', 'event: error\ndata: {"message":"late failure"}\n\n' + done, '', ' '.repeat(256_000) + '\n' + done]) {
-		stream = delta + suffix;
+		stream = (suffix ? delta : chatDelta(null)) + suffix;
 		await assert.rejects(adapter.check(publicInput), /No compatible stream/);
 	}
 });
@@ -94,13 +120,16 @@ test('Responses probes wait for the final response and read its usage, not the f
 });
 
 test('the probe reads trailing usage and terminal events across chunk boundaries', async (t) => {
-	const chunks = [delta, 'data: {"choices":[],"usage":{"prompt_tokens":3,', '"completion_tokens":1}}\r\n\r', '\ndata: [DO', 'NE]\r\n\r\n'];
+	const chunks = [chatDelta(null), 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+		'data: {"choices":[],"usage":{"prompt_tokens":3,', '"completion_tokens":1}}\r\n\r', '\n'];
 	t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
 		start(controller) {
 			for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
 			controller.close();
 		},
 	})));
+	assert.deepEqual(await compatibleInference([]).check(publicInput), { streamingUsage: true, supportsUsageOption: true });
+	chunks.push('data: [DO', 'NE]\r\n\r\n');
 	assert.deepEqual(await compatibleInference([]).check(publicInput), { streamingUsage: true, supportsUsageOption: true });
 });
 

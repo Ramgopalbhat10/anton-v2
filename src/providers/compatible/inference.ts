@@ -29,15 +29,18 @@ function usableCounts(input: number, output: number): boolean {
 	return Number.isSafeInteger(input) && Number.isSafeInteger(output) && input >= 0 && output >= 0 && input + output > 0;
 }
 
+// Pi accepts these finish reasons at either [DONE] or clean EOF. Neither terminator alone means success.
+const chatFinishes = new Set(['stop', 'end', 'length', 'function_call', 'tool_calls']);
+
 /** A streamed OpenAI reply can fail inside an HTTP 200. Usage often arrives after the last text delta. */
 async function probeStream(response: Response, chat: boolean): Promise<{ streamingUsage: boolean } | null> {
 	if (!response.body) return null;
 	let pending = '';
 	let length = 0;
-	let sawDelta = false;
+	let chatFinished = false;
 	let streamingUsage = false;
 	let data: string[] = [];
-	for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+	stream: for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
 		length += chunk.length;
 		if (length > 256_000) return null;
 		const lines = (pending + chunk).split('\n');
@@ -49,13 +52,15 @@ async function probeStream(response: Response, chat: boolean): Promise<{ streami
 			if (line || !data.length) continue;
 			const payload = data.join('\n').trim();
 			data = [];
-			if (payload === '[DONE]') return chat && sawDelta ? { streamingUsage } : null;
+			if (payload === '[DONE]') break stream;
 			const event = JSON.parse(payload);
 			if (event.error || event.type === 'error' || event.type === 'response.failed' || event.type === 'response.cancelled') return null;
 			if (chat) {
 				const choice = event.choices?.[0];
-				if (choice?.finish_reason === 'error') return null;
-				if (choice?.delta) sawDelta = true;
+				if (choice?.finish_reason) {
+					if (!chatFinishes.has(choice.finish_reason)) return null;
+					chatFinished = true;
+				}
 				const usage = event.usage ?? choice?.usage;
 				if (usage) streamingUsage = usableCounts(usage.prompt_tokens, usage.completion_tokens);
 			} else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
@@ -67,7 +72,7 @@ async function probeStream(response: Response, chat: boolean): Promise<{ streami
 			}
 		}
 	}
-	return null;
+	return chatFinished ? { streamingUsage } : null;
 }
 
 export function compatibleInference(trustedOrigins: readonly string[]): CompatibleInference {
