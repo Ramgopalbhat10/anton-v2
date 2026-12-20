@@ -19,7 +19,7 @@ import { coordinatorScope, primeCoordinator } from '../services/projects/coordin
 import { isChannelId } from '../core/space-channels.ts';
 import { incognitoAttachment } from '../services/artifacts/attachments.ts';
 import { assertWithinBudget } from '../services/models/budget.ts';
-import { routeAutoTask } from '../services/models/auto.ts';
+import { requestText, routeAutoTask } from '../services/models/auto.ts';
 import { REASONING, ROUTE, body } from './shared.ts';
 import { conversationWindow } from './conversation-window.ts';
 import { logProblem } from '../core/log.ts';
@@ -50,8 +50,7 @@ app.post('/api/agents/coder/:id', async (c, next) => {
 /** The message is read from a copy of the request, so the runtime's router still reads the body itself. */
 async function routeFirstMessage(id: string, request: Request): Promise<boolean> {
 	try {
-		const sent = (await request.clone().json()) as { message?: string | { body?: unknown } };
-		const text = typeof sent.message === 'string' ? sent.message : typeof sent.message?.body === 'string' ? sent.message.body : '';
+		const text = requestText(await request.clone().json());
 		if (!text.trim()) return false;
 		await routeAutoTask(id, text);
 		return true;

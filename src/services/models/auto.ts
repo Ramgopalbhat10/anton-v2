@@ -120,6 +120,17 @@ export async function routeAutoTask(id: string, request: string, signal?: AbortS
 	return state;
 }
 
+/** The SDK posts the message itself (`{ kind, body }`, or `parts`); older clients wrapped it in `message`. */
+export function requestText(sent: unknown): string {
+	if (!sent || typeof sent !== 'object') return '';
+	const value = sent as { body?: unknown; message?: unknown; parts?: unknown };
+	if (typeof value.body === 'string') return value.body;
+	if (typeof value.message === 'string') return value.message;
+	if (value.message && typeof value.message === 'object') return requestText(value.message);
+	if (!Array.isArray(value.parts)) return '';
+	return value.parts.map((part) => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')).join('\n');
+}
+
 /** Why the strong writer took over, said to the agent on its next step. */
 export const escalationNote = (to: string, reason: string) =>
 	`[anton] This task now runs on ${to}: ${reason}. You keep this conversation; continue from where it stands.`;

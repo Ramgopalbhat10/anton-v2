@@ -20,7 +20,7 @@ const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts
 const { generalSettings, setGeneralSettings, plainDefaultModel } = await import('../src/services/models/general.ts');
 const { createSession, editSession, getSession, primeModel, agentModelFor } = await import('../src/services/tasks/sessions.ts');
 const { primeAgent, setAgentDelivery } = await import('../src/services/tasks/agent-runner.ts');
-const { routeAutoTask, noteStrike, autoTaskFor, escalationNote } = await import('../src/services/models/auto.ts');
+const { routeAutoTask, noteStrike, autoTaskFor, escalationNote, requestText } = await import('../src/services/models/auto.ts');
 const { createSpace, editSpace, startThread } = await import('../src/services/projects/spaces.ts');
 
 const model = (id: string): ModelInfo => ({ id, name: id, vendor: 'Test', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'high' });
@@ -62,6 +62,14 @@ test('stored Auto settings are read leniently and clamped', () => {
 	assert.equal(autoStateOf(null), null);
 	assert.deepEqual(autoStateOf({ class: 'weird', writer: 'strong', strikes: -3 }), { class: null, by: null, writer: 'strong', escalation: null, strikes: 0 });
 	assert.deepEqual(autoStateOf(freshAutoState()), freshAutoState());
+});
+
+test('the first message is read from what the SDK posts and from older shapes', () => {
+	assert.equal(requestText({ kind: 'user', body: 'Fix it' }), 'Fix it');
+	assert.equal(requestText({ message: { kind: 'user', body: 'Wrapped' } }), 'Wrapped');
+	assert.equal(requestText({ message: 'Plain' }), 'Plain');
+	assert.equal(requestText({ kind: 'user', parts: [{ type: 'text', text: 'a' }, { type: 'file' }, { type: 'text', text: 'b' }] }), 'a\n\nb');
+	assert.equal(requestText(null), '');
 });
 
 test('the read ledger counts lines read again, by the writer and after a subagent', () => {
