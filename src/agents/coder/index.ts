@@ -115,6 +115,12 @@ import { useConnectorTools, useHttpRequest } from './tools/connectors.ts';
 import { useProposePlan } from './tools/plan.ts';
 import { startDeferring, stopDeferring, useDeferredTools } from './tools/deferred.ts';
 import { useReportProblem } from './tools/problems.ts';
+import { useConsult } from './tools/consult.ts';
+import { advisorOf } from '../../core/auto-models.ts';
+import { autoTaskFor, noteStrike } from '../../services/models/auto.ts';
+import { loadedModels } from '../../services/models/models.ts';
+import { finishConsults, startConsults } from '../../services/replies/consults.ts';
+import { finishReadLedger, startReadLedger } from '../../services/context/read-ledger.ts';
 import { noteSkillRequests } from '../../services/insights/skill-usage.ts';
 // Registers the model providers before this agent resolves a model.
 import '../providers.ts';
@@ -180,6 +186,18 @@ async function followUp(id: string): Promise<void> {
 	// After it is judged done or not, so the row says Done rather than Replied.
 	await replyNotification(id, reply);
 	await replyNotice(id, reply);
+}
+
+/** What a reply did that the harness measures: repeated reads, advisor calls and where Auto stands. */
+function harnessFacts(id: string) {
+	const auto = autoTaskFor(id);
+	const reads = finishReadLedger(id);
+	const consults = finishConsults(id);
+	return {
+		...(reads ? { reads } : {}),
+		...(consults ? { consults } : {}),
+		...(auto ? { auto: { class: auto.state.class, writer: auto.state.writer, strikes: auto.state.strikes, escalation: auto.state.escalation } } : {}),
+	};
 }
 
 /** A repository task reads a repo snapshot with no sandbox until its first command or change starts one. */
@@ -251,6 +269,12 @@ export function Coder({ id }: AgentProps) {
 		useDeferredTools(held, leanToolNotes(visual));
 		useReportProblem(id);
 	}
+	// Auto: mounted from the task's first call to its last, after an escalation too, so the tool list never changes.
+	const auto = incognito ? null : autoTaskFor(id);
+	const advisor = auto ? advisorOf(auto.models) : null;
+	if (auto && advisor && auto.models.advisorCalls > 0) {
+		useConsult(id, advisor, loadedModels().find((info) => info.id === advisor.model)?.name ?? advisor.model, auto.models.advisorCalls);
+	}
 	// An unreachable server leaves its tools out rather than failing the reply.
 	// Connectors' servers are not connected here: connector_tools and run_script reach them as they run.
 	for (const server of mcpServersFor(id)) {
@@ -293,8 +317,11 @@ export function Coder({ id }: AgentProps) {
 			await loadGate(id);
 			// The pinned request and todo list only ride a send-back: alone they would pay a model call over the conversation.
 			settleSendBacks(id, response.toolCalls);
-			const sendBack = async (name: GateName, body: string) => {
-				noteSendBack(id, name, response.toolCalls.length, body);
+			const sendBack = async (name: GateName, reason: string) => {
+				noteSendBack(id, name, response.toolCalls.length, reason);
+				// Auto: a failing check or unfinished work counts against the everyday writer; past the limit the strong one takes over.
+				const escalated = name === 'check' || name === 'completion' ? await noteStrike(id, name) : null;
+				const body = escalated ? `${reason}\n\n${escalated}` : reason;
 				const pinned = await takePinned(id);
 				if (pinned) append({ kind: 'signal', type: 'reminder', body: pinned });
 				append({ kind: 'signal', type: 'reminder', body });
@@ -411,6 +438,8 @@ export function Coder({ id }: AgentProps) {
 			startReviewAnswers(id);
 			startSendBacks(id);
 			startReplyClock(id);
+			startConsults(id);
+			startReadLedger(id);
 			if (!workspace && !hasWorkspace(id)) void prewarmFor(id, opening.kind === 'user' ? opening.body : null);
 			// Its machine may have stopped since the last reply: start it now, behind the first model call.
 			else if (repoTask && !planning) void machineFor(id).catch((error: unknown) => logProblem('warn', 'The sandbox did not start ahead of the agent', error, id));
@@ -434,6 +463,8 @@ export function Coder({ id }: AgentProps) {
 				toolProfile: profile,
 				// Read by scripts/gates-report.ts.
 				sendBacks: sendBacksOf(id),
+				// Read by scripts/harness-report.ts.
+				harness: harnessFacts(id),
 				billing: reply?.billing ?? (onPlan(model) ? 'plan' : 'api'),
 				...(typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt <= completedAt ? { completedAt, durationMs: completedAt - startedAt } : {}),
 			};

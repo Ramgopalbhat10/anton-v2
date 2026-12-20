@@ -330,6 +330,8 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS skill_eval_runs_with ON skill_eval_runs (with_session)`,
 		`CREATE INDEX IF NOT EXISTS skill_eval_runs_without ON skill_eval_runs (without_session)`,
 	],
+	// 72: Auto models: how a task that routes itself was classed and whether it escalated; a project's own Auto roles.
+	[`ALTER TABLE sessions ADD COLUMN auto_json TEXT`, `ALTER TABLE spaces ADD COLUMN auto_models TEXT`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

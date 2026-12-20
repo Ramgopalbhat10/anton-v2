@@ -15,7 +15,8 @@ import { setAcpIsolation } from '../services/settings/acp.ts';
 import { computeView, stopAllSandboxes } from '../services/tasks/compute.ts';
 import { connections } from '../services/settings/connections.ts';
 import { clearSlot, saveSlot, setupView, testSlot } from '../services/settings/setup.ts';
-import { REASONING, AGENT_MODEL, ENV, body, sameOriginSettings } from './shared.ts';
+import { REASONING, AGENT_MODEL, AUTO_MODELS, ENV, body, sameOriginSettings } from './shared.ts';
+import { autoModelsOf } from '../core/auto-models.ts';
 import { fixSeveritiesFrom, SEVERITIES } from '../core/findings.ts';
 
 const app = new Hono();
@@ -105,6 +106,8 @@ app.put('/api/settings/general', async (c) => {
 			compactAt: v.optional(v.nullable(v.picklist(COMPACT_AT)), DEFAULT_COMPACT_AT),
 			claudeCodeCompactAt: v.optional(v.nullable(v.picklist(COMPACT_AT)), DEFAULT_CLAUDE_CODE_COMPACT_AT),
 			agentModels: v.object({ explorer: AGENT_MODEL, tester: AGENT_MODEL, browser: v.optional(AGENT_MODEL, null), computer: v.optional(AGENT_MODEL, null), reviewer: AGENT_MODEL, prePushReviewer: v.optional(AGENT_MODEL, null) }),
+			// Clients from before Auto leave it out, which keeps what is stored.
+			autoModels: v.optional(AUTO_MODELS),
 			backgroundModels: v.optional(
 				v.object({ webDigest: BACKGROUND_MODEL, vision: BACKGROUND_MODEL, compaction: BACKGROUND_MODEL, replyCheck: BACKGROUND_MODEL, reviewBrief: BACKGROUND_MODEL, secondOpinion: BACKGROUND_MODEL }),
 				{ webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null },
@@ -122,10 +125,15 @@ app.put('/api/settings/general', async (c) => {
 			),
 		}),
 	);
-	const { fixLowFindings, prePushReview, fixSeverities, ...rest } = next;
+	const { fixLowFindings, prePushReview, fixSeverities, autoModels, ...rest } = next;
 	return c.json(
 		await generalView(
-			await setGeneralSettings({ ...rest, prePushReview: prePushReview ?? next.reviewPullRequests, fixSeverities: fixSeveritiesFrom({ fixSeverities, fixLowFindings }) }),
+			await setGeneralSettings({
+				...rest,
+				autoModels: autoModels ? autoModelsOf(autoModels) : (await generalSettings()).autoModels,
+				prePushReview: prePushReview ?? next.reviewPullRequests,
+				fixSeverities: fixSeveritiesFrom({ fixSeverities, fixLowFindings }),
+			}),
 		),
 	);
 });

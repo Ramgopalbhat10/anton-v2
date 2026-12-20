@@ -3,7 +3,8 @@ import * as v from 'valibot';
 import { InvalidInputError } from '../core/errors.ts';
 import { listModels, modelEndpoints, pinnedModels, setPinnedModels } from '../services/models/models.ts';
 import { defaultImageModel, imageModels, imagesAvailable } from '../services/artifacts/images.ts';
-import { defaultModel } from '../services/models/general.ts';
+import { defaultModel, generalSettings } from '../services/models/general.ts';
+import { advisorOf, autoReady } from '../core/auto-models.ts';
 import { providerDirectory, updateCustom } from '../services/models/custom-providers.ts';
 import {
 	beginLogin,
@@ -27,8 +28,11 @@ app.use('/api/models/*', sameOriginSettings);
 app.use('/api/subscriptions/*', sameOriginSettings);
 
 app.get('/api/models', async (c) => {
-	const [models, def, pinned, enabled] = await Promise.all([listModels(), defaultModel(), pinnedModels(), enabledPickerModels()]);
-	return c.json({ models, default: def, pinned, enabled });
+	const [models, def, pinned, enabled, general] = await Promise.all([listModels(), defaultModel(), pinnedModels(), enabledPickerModels(), generalSettings()]);
+	// What the pickers' Auto entry offers; a project's own Auto models apply when its threads start.
+	const roles = general.autoModels;
+	const auto = { ready: autoReady(roles), everyday: roles.everyday?.model ?? null, strong: roles.strong?.model ?? null, advisor: advisorOf(roles)?.model ?? null };
+	return c.json({ models, default: def, pinned, enabled, auto });
 });
 app.get('/api/models/endpoints', async (c) => {
 	const model = c.req.query('model') ?? '';

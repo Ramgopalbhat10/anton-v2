@@ -1,0 +1,38 @@
+# Auto: cheaper writers, one at a time
+
+Auto lets Anton pick the model per task among three roles the person sets once, in Settings › General (a project can override any of them):
+
+- **Everyday writer**: writes easy and contained requests.
+- **Strong writer**: writes risky requests, and takes over a task that gets stuck.
+- **Advisor**: answers the writer's `consult` calls. It never edits and never opens a file. Unset, the strong writer's model answers.
+
+Two limits come with them: advisor calls per reply (0 to 5, default 3) and send-backs before a hand-over (1 to 4, default 2).
+
+## Why this shape
+
+The research behind it is in the "Cheaper parent and child models for Anton" doc.
+
+- **One writer at a time.** Anton's earlier explorer and coder split made the main agent read again what the explorer had read. In prod (Nov 2026), delegated replies took a median 726 s and 2.04M tokens, against 78 s and 72k for replies that did not delegate. Cognition reached the same rule for Devin. So the cheap model is the writer, not a helper whose work a frontier model repeats.
+- **The advisor reads a fork of the writer's context.** It sees the writer's conversation as text (`transcriptOf`, from the last `turn_request` kept by `keepForkSource`), so it opens no file the writer already read. This follows Anthropic's advisor tool: Sonnet with an Opus advisor scored +2.7pp at 11.9% less cost. It also follows Cognition's "smart friend".
+- **Escalation keeps the conversation.** Cascades that restart cold waste the cheap model's work. Here the strong writer continues the same conversation on its next model call. `agentModelFor` reads an in-memory choice that `escalate` updates through `onWriterChange`.
+- **Explorers return evidence packs.** Each pack gives `path:start-end`, why it matters and the exact lines, about 150 lines in all. The writer edits from them instead of reading the files again (SWE-grep, FastContext).
+
+## Flow
+
+1. Picking `anton/auto` (`AUTO_MODEL`) in a picker, or as the default, makes `createSession`/`editSession` call `startAuto`. The task starts on the everyday writer with a fresh `AutoState` stored in `sessions.auto_json`. Picking any other model by hand sets it back to null. A task never runs on `anton/auto` itself.
+2. Before the first message reaches the agent, `routeAutoTask` asks the decision model to class the request. This happens in the POST route (`routeFirstMessage` in `src/routes/agents.ts`) and in `sendToAgent`. When `p(risky) ≥ 0.5`, the task moves to the strong writer. A task is classed only once. Without a decision model, the request counts as contained.
+3. The Coder mounts `consult` for tasks on Auto that allow advisor calls (`useConsult`). The tool list stays the same for the whole task, and the system prompt does not change, so tasks not on Auto keep identical prompts. An answer starts with PLAN, CORRECTION, STOP or HAND OVER. HAND OVER escalates.
+4. Each send-back from the `check` or `completion` gate counts one strike (`noteStrike`). At `escalateAfter` strikes the strong writer takes over, and the send-back tells the agent so (`escalationNote`).
+5. The project coordinator does not route. Under an Auto default it runs on the everyday writer (`plainDefaultModel`).
+
+## Measuring
+
+The `harness` field of each reply's metadata records:
+
+- `reads`: from `read-ledger.ts`. Lines read by the writer and by subagents, how many the writer read again, and how many a subagent had already read.
+- `consults`: calls, cost and whether it handed over.
+- `auto`: class, writer, strikes and escalation.
+
+`npm run harness:report -- --runs a.jsonl --runs b.jsonl` compares runs side by side, per task. It reports cost, tokens and cached share, model and subagent calls, minutes, read-again rates, advisor calls and cost, escalations and send-backs. Use it with `anton:run` output, or with task ids.
+
+The read ledger only measures. It never shortens a read.

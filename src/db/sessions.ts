@@ -1,4 +1,5 @@
 import { asRoute } from '../core/model-route.ts';
+import { autoStateOf } from '../core/auto-models.ts';
 import type { Reasoning } from '../core/ports.ts';
 import { ROW_TEXT_CHARS, WHOLE_REPLY_THREADS } from '../core/task-rows.ts';
 import type { PullRequestStatus, ReviewOf, ReviewSkip, SessionRecord, Usage } from '../core/types.ts';
@@ -53,6 +54,7 @@ function toRecord(row: Row): SessionRecord {
 		reviewSkip: row.review_skip_json == null ? null : (JSON.parse(String(row.review_skip_json)) as ReviewSkip),
 		automationId: optional(row.automation_id),
 		runOn: row.run_on === 'host' ? 'host' : 'sandbox',
+		auto: row.auto_json == null ? null : autoStateOf(JSON.parse(String(row.auto_json))),
 	};
 }
 
@@ -150,18 +152,18 @@ export async function spendByMinute(since: Date): Promise<Array<{ minute: string
 }
 
 export type NewSession = Pick<SessionRecord, 'id' | 'projectId' | 'title' | 'model' | 'reasoning' | 'branch' | 'baseBranch' | 'baseSha' | 'planMode'> &
-	Partial<Pick<SessionRecord, 'spaceId' | 'brief' | 'review' | 'automationId' | 'route' | 'runOn'>> & { prUrl?: string };
+	Partial<Pick<SessionRecord, 'spaceId' | 'brief' | 'review' | 'automationId' | 'route' | 'runOn' | 'auto'>> & { prUrl?: string };
 
 /** A chat has no repository, and a task whose repository is gone is left out; todos_json and joins_json are kept apart and read on demand. */
 const SESSION_COLUMNS =
-	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input, s.last_input_at, s.asking, s.plan, s.space_id, s.resolved_at, s.stopped_at, s.brief, s.handing_brief, s.last_reply, s.reported_state, s.review_json, s.automation_id, s.run_on, s.review_skip_json';
+	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input, s.last_input_at, s.asking, s.plan, s.space_id, s.resolved_at, s.stopped_at, s.brief, s.handing_brief, s.last_reply, s.reported_state, s.review_json, s.automation_id, s.run_on, s.review_skip_json, s.auto_json';
 const SELECT = `SELECT ${SESSION_COLUMNS}, p.repo_full_name AS repo FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE (s.project_id = '' OR p.id IS NOT NULL)`;
 
 export async function insertSession(session: NewSession): Promise<void> {
 	const db = await appDb();
 	await db.execute({
-		sql: `INSERT INTO sessions (id, project_id, flue_conversation_id, status, model, reasoning, title, branch, base_branch, base_sha, plan_mode, created_at, space_id, brief, review_json, pr_url, automation_id, route_json, run_on)
-			VALUES (?, ?, ?, 'stopped', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sql: `INSERT INTO sessions (id, project_id, flue_conversation_id, status, model, reasoning, title, branch, base_branch, base_sha, plan_mode, created_at, space_id, brief, review_json, pr_url, automation_id, route_json, run_on, auto_json)
+			VALUES (?, ?, ?, 'stopped', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		args: [
 			session.id,
 			session.projectId ?? '',
@@ -181,6 +183,7 @@ export async function insertSession(session: NewSession): Promise<void> {
 			session.automationId ?? null,
 			session.route ? JSON.stringify(session.route) : null,
 			session.runOn === 'host' ? 'host' : null,
+			session.auto ? JSON.stringify(session.auto) : null,
 		],
 	});
 	announce({ kind: 'sessions' });
@@ -230,7 +233,7 @@ export async function existingSessionIds(ids: string[]): Promise<Set<string>> {
 }
 
 const SESSION_FIXED_COLUMNS =
-	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input_at, s.asking, s.space_id, s.resolved_at, s.stopped_at, s.reported_state, s.review_json, s.automation_id, s.run_on, s.review_skip_json';
+	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input_at, s.asking, s.space_id, s.resolved_at, s.stopped_at, s.reported_state, s.review_json, s.automation_id, s.run_on, s.review_skip_json, s.auto_json';
 
 export async function listSessionRowRecords(options: { replyChars?: number; textChars?: number; wholeReplyThreads?: number } = {}): Promise<SessionRecord[]> {
 	const db = await appDb();
@@ -323,9 +326,10 @@ const columns = {
 	reviewJson: 'review_json',
 	reviewSkipJson: 'review_skip_json',
 	runOn: 'run_on',
+	autoJson: 'auto_json',
 } as const;
 
-const META_ONLY = new Set(['title', 'pinnedAt', 'model', 'reasoning', 'routeJson', 'planMode']);
+const META_ONLY = new Set(['title', 'pinnedAt', 'model', 'reasoning', 'routeJson', 'planMode', 'autoJson']);
 
 /** `failed: false` clears either failure; `failure` sets one. */
 export type SessionUpdate = Partial<{ [K in keyof typeof columns]: string | null }> & { failed?: false; failure?: Failure; planMode?: boolean };

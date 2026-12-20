@@ -91,7 +91,20 @@ export type GeneralSettings = {
 	claudeCodeCompactAt: 100_000 | 200_000 | 400_000 | null;
 	backgroundModels: Record<BackgroundTask, string | null>;
 	backgroundReasoning: Record<BackgroundTask, Reasoning | null>;
+	/** The roles Auto picks among; absent from a server without Auto. */
+	autoModels?: AutoModels;
 };
+export type AutoModelChoice = { model: string; reasoning: Reasoning | null };
+/** Auto's roles: one writer at a time, everyday or strong, and an advisor the writer can consult (null: the strong writer). */
+export type AutoModels = {
+	everyday: AutoModelChoice | null;
+	strong: AutoModelChoice | null;
+	advisor: AutoModelChoice | null;
+	advisorCalls: number;
+	escalateAfter: number;
+};
+/** A project's own Auto choices; anything left out follows Settings › General. */
+export type AutoOverride = Partial<{ everyday: AutoModelChoice | null; strong: AutoModelChoice | null; advisor: AutoModelChoice | null; advisorCalls: number | null; escalateAfter: number | null }>;
 /** Work Anton has a model do behind the agents: reading long web results, seeing the screen, summarizing on compaction, checking a change against its request. */
 export type BackgroundTask = 'webDigest' | 'vision' | 'compaction' | 'replyCheck' | 'reviewBrief' | 'secondOpinion';
 

@@ -19,6 +19,7 @@ import { coordinatorScope, primeCoordinator } from '../services/projects/coordin
 import { isChannelId } from '../core/space-channels.ts';
 import { incognitoAttachment } from '../services/artifacts/attachments.ts';
 import { assertWithinBudget } from '../services/models/budget.ts';
+import { routeAutoTask } from '../services/models/auto.ts';
 import { REASONING, ROUTE, body } from './shared.ts';
 import { conversationWindow } from './conversation-window.ts';
 import { logProblem } from '../core/log.ts';
@@ -37,7 +38,8 @@ app.post('/api/agents/coder/:id', async (c, next) => {
 	try {
 		if (isRestoring(id)) throw new ConflictError('Files are being restored; send the message once that finishes');
 		await assertWithinBudget(id, session);
-		await Promise.all([resetFollowUps(id, session), primeAgent(id, { session })]);
+		const routed = session.auto && !session.auto.class ? await routeFirstMessage(id, c.req.raw) : null;
+		await Promise.all([resetFollowUps(id, session), primeAgent(id, { session: routed ? await getSessionRecord(id) : session })]);
 		await next();
 	} catch (error) {
 		turnedAway();
@@ -45,6 +47,20 @@ app.post('/api/agents/coder/:id', async (c, next) => {
 	}
 	if (c.error || c.res.status >= 400) turnedAway();
 });
+/** The message is read from a copy of the request, so the runtime's router still reads the body itself. */
+async function routeFirstMessage(id: string, request: Request): Promise<boolean> {
+	try {
+		const sent = (await request.clone().json()) as { message?: string | { body?: unknown } };
+		const text = typeof sent.message === 'string' ? sent.message : typeof sent.message?.body === 'string' ? sent.message.body : '';
+		if (!text.trim()) return false;
+		await routeAutoTask(id, text);
+		return true;
+	} catch (error) {
+		logProblem('warn', 'The first message was not routed for Auto', error, id);
+		return false;
+	}
+}
+
 /** How long Stop's answer waits for the reply to settle, so the page that pressed it can trust a read made after it. */
 const STOP_SETTLE_MS = 10_000;
 

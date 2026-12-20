@@ -1,17 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, CircleDollarSign, Gauge, type IconComponent, Timer, Zap } from '@/lib/icons';
+import { Check, ChevronDown, CircleDollarSign, Gauge, type IconComponent, Sparkles, Timer, Zap } from '@/lib/icons';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { type ComponentType, type KeyboardEvent, lazy, memo, Suspense, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { FloatingLayerContainer, Icon, Spinner } from '@/components/kit/signal';
 import type { ModelPickerBodyProps, PickerMemory } from '@/components/composer/model-picker-body';
 import { ModelMark, ProviderSvg, ReasoningMeter } from '@/components/marks/model-marks';
 import { api } from '@/lib/api';
-import type { ModelChoice, ModelInfo, ModelRoute, RouteSort } from '@/lib/api/plans';
+import type { AutoView, ModelChoice, ModelInfo, ModelRoute, RouteSort } from '@/lib/api/plans';
 import { useHostLogo } from '@/lib/logo-registry';
 import { effectiveReasoning, type Filter, optionsOf, REASONING_LABEL, reasoningStrength, shortName, tokens, vendorHue } from '@/lib/model-catalog';
 import { useModels } from '@/lib/models';
 import { cn } from '@/lib/utils';
 import { parseRouted, routable, routedId, routeForModel } from '../../../core/model-route';
+import { AUTO_MODEL } from '../../../core/auto-models';
 
 const ALL = 'All';
 const EMPTY_MODELS: ModelInfo[] = [];
@@ -80,6 +81,45 @@ function TriggerRouteBadge({ model, route, size }: { model: ModelInfo; route: Mo
 	);
 }
 
+const nameIn = (catalog: ModelInfo[], id: string | null) => {
+	if (!id) return null;
+	const found = catalog.find((model) => model.id === parseRouted(id).model);
+	return found ? shortName(found) : parseRouted(id).model.replace(/^openrouter\//, '');
+};
+
+/** The first row of a picker that offers Auto: Anton picks among the roles set in Settings › General. */
+function AutoRow({ auto, catalog, chosen, onPick }: { auto: AutoView | undefined; catalog: ModelInfo[]; chosen: boolean; onPick: () => void }) {
+	const ready = Boolean(auto?.ready);
+	const everyday = nameIn(catalog, auto?.everyday ?? null);
+	const strong = nameIn(catalog, auto?.strong ?? null);
+	const advisor = nameIn(catalog, auto?.advisor ?? null);
+	const about = ready
+		? `${everyday} writes, ${strong} takes over risky or stuck work${advisor ? `, ${advisor} advises` : ''}`
+		: 'Pick its models in Settings › General first';
+	return (
+		<div className="border-b border-(--line) p-1.5">
+			<button
+				type="button"
+				disabled={!ready}
+				aria-pressed={chosen}
+				title={about}
+				onClick={onPick}
+				className={cn(
+					'flex w-full min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus) disabled:cursor-not-allowed disabled:opacity-60',
+					chosen && 'in-chosen',
+				)}
+			>
+				<Icon icon={Sparkles} size={14} className="shrink-0 text-(--accent-text)" />
+				<span className="flex min-w-0 flex-1 flex-col">
+					<span className={cn('text-body', chosen && 'font-medium')}>Auto</span>
+					<span className="truncate text-micro text-(--text-3)">{about}</span>
+				</span>
+				{chosen ? <Icon icon={Check} size={12} className="shrink-0 text-(--accent-text)" /> : null}
+			</button>
+		</div>
+	);
+}
+
 /** Picking a model keeps the panel open so its effort can be set; Enter picks and closes. Saved choices carry the route in the model id; tasks pass `onRoute` to keep their separate route field. */
 export const ModelPicker = memo(function ModelPicker({
 	value: storedValue,
@@ -92,6 +132,8 @@ export const ModelPicker = memo(function ModelPicker({
 	only,
 	label = 'Model and reasoning',
 	emptyLabel,
+	offerAuto = false,
+	inAuto = false,
 }: {
 	value: ModelChoice;
 	onChange: (change: Partial<ModelChoice>) => void;
@@ -106,6 +148,10 @@ export const ModelPicker = memo(function ModelPicker({
 	label?: string;
 	/** An intentionally unset choice, not a model waiting for the catalog. */
 	emptyLabel?: string;
+	/** Lists Auto first; picking it sends `anton/auto`. */
+	offerAuto?: boolean;
+	/** The task runs on Auto: the value is its writer of the moment. */
+	inAuto?: boolean;
 }) {
 	const container = useContext(FloatingLayerContainer);
 	const parsed = parseRouted(storedValue.model);
@@ -149,13 +195,21 @@ export const ModelPicker = memo(function ModelPicker({
 	const options = useMemo(() => (selected ? optionsOf(catalog, selected) : undefined), [catalog, selected]);
 	const shown = options?.base;
 	const reasoning = effectiveReasoning(selected, value.reasoning);
+	const autoPicked = value.model === AUTO_MODEL;
+	const onAuto = autoPicked || inAuto;
+	const pickAuto = useCallback(() => {
+		onStoredChange({ model: AUTO_MODEL, reasoning: null });
+		setOpen(false);
+	}, [onStoredChange]);
 
 	const routed = selected && !selected.subscription && routable(selected.id) ? selected : undefined;
 	// Loading, the trigger is about as wide as a name with its reasoning meter, so the controls beside it do not move when the catalog arrives.
-	const loading = !selected && !emptyLabel && models.isPending;
-	const triggerLabel = shown
-		? `${label}: ${shown.name}${effort && selected?.reasoning.length ? `, reasoning ${REASONING_LABEL[reasoning]}` : ''}`
-		: label;
+	const loading = !selected && !autoPicked && !emptyLabel && models.isPending;
+	const triggerLabel = autoPicked
+		? `${label}: Auto`
+		: shown
+			? `${label}: ${inAuto ? 'Auto, now ' : ''}${shown.name}${effort && selected?.reasoning.length ? `, reasoning ${REASONING_LABEL[reasoning]}` : ''}`
+			: label;
 
 	return (
 		<PopoverPrimitive.Root open={open} onOpenChange={handleOpenChange}>
@@ -173,7 +227,12 @@ export const ModelPicker = memo(function ModelPicker({
 						height === 28 ? 'h-7' : 'h-6',
 					)}
 				>
-					{loading ? (
+					{autoPicked ? (
+						<>
+							<Icon icon={Sparkles} size={14} className="shrink-0 text-(--accent-text)" />
+							<span className="min-w-0 truncate text-small">Auto</span>
+						</>
+					) : loading ? (
 						<>
 							<span aria-hidden className="in-pulse size-4 shrink-0 rounded-full bg-(--bg-active)" />
 							<span aria-hidden className="in-pulse h-2.5 w-[92px] min-w-0 shrink rounded-full bg-(--bg-active)" />
@@ -181,7 +240,10 @@ export const ModelPicker = memo(function ModelPicker({
 					) : (
 						<>
 							{selected ? <ModelMark model={selected} size={16} /> : !emptyLabel || (models.isPending && value.model) ? <Spinner size={12} tone="neutral" /> : null}
-							<span className="min-w-0 truncate text-small">{shown ? shortName(shown) : emptyLabel ? value.model || emptyLabel : 'Model'}</span>
+							<span className="min-w-0 truncate text-small">
+								{inAuto ? <span className="text-(--text-3)">Auto · </span> : null}
+								{shown ? shortName(shown) : emptyLabel ? value.model || emptyLabel : 'Model'}
+							</span>
 						</>
 					)}
 					{options?.chosen.context ? (
@@ -211,6 +273,7 @@ export const ModelPicker = memo(function ModelPicker({
 					data-keyboard={keyboardOpen || undefined}
 					className="model-picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(424px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
 				>
+					{offerAuto ? <AutoRow auto={models.data?.auto} catalog={models.data?.models ?? EMPTY_MODELS} chosen={onAuto} onPick={pickAuto} /> : null}
 					{open || openCount > 0 ? (
 						<Suspense
 							fallback={

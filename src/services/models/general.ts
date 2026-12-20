@@ -9,6 +9,7 @@ import { getProviders } from '../../providers/index.ts';
 import { findModel } from './models.ts';
 import { isAgentProgram, runsInBackground } from '../../core/background-gateways.ts';
 import { fixSeveritiesFrom, type Severity } from '../../core/findings.ts';
+import { advisorOf, autoModelsOf, autoReady, type AutoModels, isAutoModel } from '../../core/auto-models.ts';
 
 export type GeneralSettings = {
 	/** Null uses ANTON_MODEL. */
@@ -34,6 +35,8 @@ export type GeneralSettings = {
 	titleModel: string | null;
 	/** Null uses the task's. */
 	agentModels: Record<HelperAgent, AgentModel | null>;
+	/** The roles Auto chooses among. */
+	autoModels: AutoModels;
 	backgroundModels: Record<BackgroundTask, string | null>;
 	backgroundReasoning: Record<BackgroundTask, Reasoning | null>;
 	/** In tokens; null waits for the window. Every call sends the whole conversation, so a late compaction on a 1M model costs up to a million tokens a call. */
@@ -121,6 +124,7 @@ export async function generalSettings(): Promise<GeneralSettings> {
 		...stored,
 		fixSeverities: fixSeveritiesFrom({ fixSeverities: stored.fixSeverities, fixLowFindings }),
 		agentModels,
+		autoModels: autoModelsOf(stored.autoModels),
 		backgroundModels: { ...NO_BACKGROUND_MODELS, ...stored.backgroundModels },
 		backgroundReasoning: { ...NO_BACKGROUND_REASONING, ...stored.backgroundReasoning },
 	};
@@ -133,9 +137,12 @@ export async function generalSettings(): Promise<GeneralSettings> {
 }
 
 export async function setGeneralSettings(next: GeneralSettings): Promise<GeneralSettings> {
-	for (const model of [next.model, ...Object.values(next.agentModels).map((choice) => choice?.model)]) {
+	next = { ...next, autoModels: autoModelsOf(next.autoModels) };
+	for (const model of [isAutoModel(next.model) ? null : next.model, ...Object.values(next.agentModels).map((choice) => choice?.model)]) {
 		if (model && !(await findModel(model))) throw new InvalidInputError(`Unknown model: ${model}`);
 	}
+	await checkAutoModels(next.autoModels);
+	if (isAutoModel(next.model) && !autoReady(next.autoModels)) throw new InvalidInputError('Pick an everyday and a strong writer before making Auto the default.');
 	for (const task of BACKGROUND_TASKS) {
 		const model = next.backgroundModels[task];
 		if (!model) continue;
@@ -163,10 +170,28 @@ export async function setGeneralSettings(next: GeneralSettings): Promise<General
 	return next;
 }
 
+/** Each role is a model Anton knows; the advisor is called like a background model, so it must be one Anton can call itself. */
+export async function checkAutoModels(models: AutoModels): Promise<void> {
+	for (const choice of [models.everyday, models.strong, models.advisor]) {
+		if (choice && !(await findModel(choice.model))) throw new InvalidInputError(`Unknown model: ${choice.model}`);
+	}
+	const advisor = advisorOf(models)?.model;
+	if (advisor && (!getProviders().text?.runs(advisor) || isAgentProgram(advisor))) {
+		throw new InvalidInputError(`${advisor} cannot advise: the advisor is called directly, so it needs a model on OpenRouter, Vercel, Gemini or a key plan, not an agent program.`);
+	}
+}
+
 export async function titleModel(): Promise<string> {
 	return (await generalSettings()).titleModel ?? config.titleModel;
 }
 
 export async function defaultModel(): Promise<string> {
 	return (await generalSettings()).model ?? config.model;
+}
+
+/** The default for work that does not route (a project's coordinator): Auto's everyday writer when the default is Auto. */
+export async function plainDefaultModel(): Promise<string> {
+	const general = await generalSettings();
+	if (isAutoModel(general.model)) return general.autoModels.everyday?.model ?? config.model;
+	return general.model ?? config.model;
 }

@@ -6,7 +6,7 @@ import { json, post, request } from './http';
 import type { Reasoning } from './plans';
 import type { Automation, AutomationInput } from './projects';
 import type { RunOn, Session } from './sessions';
-import type { HelperAgent } from './settings';
+import type { AutoOverride, HelperAgent } from './settings';
 
 export type { Channel, ChannelGroup, ChannelSettings, SpaceChannels, SpaceTodo, TodoAttachment };
 
@@ -30,6 +30,8 @@ export type Space = {
 	threadModel: string | null;
 	threadReasoning: Reasoning | null;
 	agentModels: Record<HelperAgent, { model: string; reasoning: Reasoning | null } | null>;
+	/** Absent from a server without Auto. */
+	autoModels?: AutoOverride;
 	maxParallel: number;
 	autonomy: Autonomy;
 	state: SpaceState;
@@ -44,7 +46,7 @@ export type Space = {
 
 export type SpaceInput = { name: string; icon?: string | null; goal?: string; repoIds?: string[]; instructions?: string; autonomy?: Autonomy; maxParallel?: number };
 export type SpaceChange = Partial<
-	Pick<Space, 'name' | 'icon' | 'goal' | 'instructions' | 'memory' | 'coordinatorModel' | 'coordinatorReasoning' | 'threadModel' | 'threadReasoning' | 'agentModels' | 'maxParallel' | 'autonomy' | 'state' | 'repoIds'>
+	Pick<Space, 'name' | 'icon' | 'goal' | 'instructions' | 'memory' | 'coordinatorModel' | 'coordinatorReasoning' | 'threadModel' | 'threadReasoning' | 'agentModels' | 'autoModels' | 'maxParallel' | 'autonomy' | 'state' | 'repoIds'>
 >;
 /** `projectId` null starts a thread with no repository, a chat. */
 export type ThreadInput = { id?: string; title?: string; brief: string; projectId?: string | null; repo?: string; model?: string; reasoning?: Reasoning; planMode?: boolean; channelId?: string | null };

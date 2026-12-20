@@ -17,6 +17,8 @@ import { recordTraceEvent } from './services/context/response-trace.ts';
 import { recordSkillEvent } from './services/insights/skill-usage.ts';
 import { noteCompaction } from './services/replies/compaction-pin.ts';
 import { recordSubagentEvent } from './services/tasks/subagent-runs.ts';
+import { noteReadEvent } from './services/context/read-ledger.ts';
+import { keepForkSource } from './services/context/conversation-fork.ts';
 import { installSubagentStop } from './flue/subagent-stop.ts';
 import { installToolResultCut } from './flue/tool-result-cut.ts';
 import { noteTodoStep } from './services/replies/todos.ts';
@@ -77,6 +79,8 @@ observeRuntime((event) => {
 	recordSkillEvent(event as Parameters<typeof recordSkillEvent>[0]);
 	keepSettledReply(event as Parameters<typeof keepSettledReply>[0]);
 	recordSubagentEvent(event as Parameters<typeof recordSubagentEvent>[0]);
+	noteReadEvent(event as Parameters<typeof noteReadEvent>[0]);
+	keepForkSource(event as Parameters<typeof keepForkSource>[0]);
 	recordWebCall(event as Parameters<typeof recordWebCall>[0]);
 	recordReplyText(event as Parameters<typeof recordReplyText>[0]);
 	recordJoinEvent(event as Parameters<typeof recordJoinEvent>[0]);

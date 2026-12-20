@@ -973,7 +973,7 @@ export function NewThreadForm({ space, onDone: close, kept }: { space: Space; on
 						))}
 					</MenuContent>
 				</Menu>
-				<ModelPicker value={{ model, reasoning: choice.reasoning ?? null }} onChange={(change) => setChoice((current) => ({ ...current, ...change }))} side="bottom" />
+				<ModelPicker value={{ model, reasoning: choice.reasoning ?? null }} onChange={(change) => setChoice((current) => ({ ...current, ...change }))} side="bottom" offerAuto />
 				<ChannelPicker view={channels.view} value={channelId} onChange={setPickedChannel} />
 				{/* Plan mode plans changes to code; a thread with no repository has none to plan. */}
 				{repo ? <PlanToggle on={planMode} onChange={setPlanMode} /> : null}

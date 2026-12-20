@@ -15,7 +15,7 @@ import { MAX_CHANNELS } from '../core/space-channels.ts';
 import { configureDigest, digestView, postDigest } from '../services/projects/digests.ts';
 import { listSpaceFiles, readSpaceFile, readSpaceFileRange, removeSpaceFile, uploadSpaceFile } from '../services/projects/space-files.ts';
 import { attachToProject } from '../services/artifacts/attachments.ts';
-import { REASONING, AGENT_MODEL, body, contentType, bytes } from './shared.ts';
+import { REASONING, AGENT_MODEL, AUTO_MODELS, body, contentType, bytes } from './shared.ts';
 import { videoRangeResponse } from './video-response.ts';
 import { CREATE_TODO, EDIT_TODO } from './space-todo-input.ts';
 
@@ -51,6 +51,7 @@ app.patch('/api/spaces/:id', async (c) => {
 			threadModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1)))),
 			threadReasoning: v.optional(v.nullable(REASONING)),
 			agentModels: v.optional(v.object({ explorer: AGENT_MODEL, tester: AGENT_MODEL, browser: AGENT_MODEL, computer: AGENT_MODEL, reviewer: AGENT_MODEL, prePushReviewer: v.optional(AGENT_MODEL, null) })),
+			autoModels: v.optional(AUTO_MODELS),
 			state: v.optional(v.picklist(['active', 'paused', 'archived'])),
 			repoIds: v.optional(v.pipe(v.array(v.string()), v.maxLength(20))),
 		}),

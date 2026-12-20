@@ -39,6 +39,8 @@ export type ModelEndpoint = {
 
 /** Null reasoning runs the model's default. */
 export type ModelChoice = { model: string; reasoning: Reasoning | null };
+/** Settings › General's Auto models, by id: `ready` once both writers are picked; `advisor` is the strong writer when none is. */
+export type AutoView = { ready: boolean; everyday: string | null; strong: string | null; advisor: string | null };
 
 /** `enabled` offers the plan's models in the picker; `countAtApiPrices` counts their calls toward the caps at API prices. */
 export type SubscriptionOptions = { enabled: boolean; countAtApiPrices: boolean };
@@ -99,7 +101,7 @@ export type ImageModelInfo = { id: string; name: string; vendor: string; descrip
 
 export const plansApi = {
 	/** `pinned` are the models you pinned to the top of the picker, in the order you pinned them. */
-	models: () => json<{ models: ModelInfo[]; default: string; pinned?: string[]; enabled?: string[] }>('/api/models'),
+	models: () => json<{ models: ModelInfo[]; default: string; pinned?: string[]; enabled?: string[]; auto?: AutoView }>('/api/models'),
 	imageModels: () => json<{ models: ImageModelInfo[]; default: string; available: boolean }>('/api/image-models'),
 	modelEndpoints: (model: string) => json<{ endpoints: ModelEndpoint[] }>(`/api/models/endpoints?model=${encodeURIComponent(model)}`),
 	setPinnedModels: (pinned: string[]) => json<{ pinned: string[] }>('/api/models/pinned', { method: 'PUT', body: JSON.stringify({ pinned }) }),

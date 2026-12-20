@@ -18,6 +18,7 @@ import { primeSkills } from '../settings/plugins.ts';
 import { logProblem } from '../../core/log.ts';
 import { isRestoring } from '../git/restore.ts';
 import { type ModelChoice, primeModel } from './sessions.ts';
+import { primeAutoTask, routeAutoTask } from '../models/auto.ts';
 import { getSpace, type Space } from '../../db/spaces.ts';
 import { primeAllCoordinators, primeCoordinator } from '../projects/coordinator.ts';
 import { threadChannel } from '../../db/space-channels.ts';
@@ -150,6 +151,7 @@ export async function primeAgent(id: string, { warm = true, session: preloaded }
 		session?.projectId ? getProject(session.projectId) : null,
 		session?.spaceId ? getSpace(session.spaceId).then(async (found) => (found ? ([found, await helperModelsOf(found), await threadChannel(id)] as const) : null)) : null,
 		primeModel(id, session),
+		primeAutoTask(id, session),
 		primeAgentSettings(),
 		primeSkills(id, session),
 	]);
@@ -258,8 +260,13 @@ export async function sendToAgent(id: string, text: string, agent: AgentName = '
 		await assertWithinBudget(id);
 		await primeCoordinator(id);
 	} else {
-		const session = await getSessionRecord(id);
+		let session = await getSessionRecord(id);
 		await assertWithinBudget(id, session);
+		// A task on Auto that has not started yet starts on the writer its request calls for.
+		if (session?.auto && !session.auto.class) {
+			await routeAutoTask(id, text);
+			session = await getSessionRecord(id);
+		}
 		await primeAgent(id, { session });
 	}
 	return (await deliver(id, text, images)) ?? undefined;

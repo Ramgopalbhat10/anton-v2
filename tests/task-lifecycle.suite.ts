@@ -1,3 +1,4 @@
+import { autoModelsOf } from '../src/core/auto-models.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1008,6 +1009,7 @@ test('General settings decide how a new task starts when the launcher does not s
 	await assert.rejects(() => setGeneralSettings({ ...before, backgroundModels: { ...before.backgroundModels, webDigest: 'openrouter/nobody/unknown' } }), /Unknown model/);
 	await setGeneralSettings({
 		model: 'openrouter/moonshotai/kimi-k2.6',
+		autoModels: autoModelsOf(null),
 		reasoning: 'low',
 		planMode: true,
 		prePushReview: true,

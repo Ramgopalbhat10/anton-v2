@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Reasoning } from '../core/ports.ts';
 import { announce } from '../core/changes.ts';
 import { HELPER_AGENTS, type AgentModel, type HelperAgent } from '../core/types.ts';
+import { autoOverrideOf, type AutoOverride } from '../core/auto-models.ts';
 import { appDb } from './client.ts';
 
 export type Autonomy = 'start' | 'propose';
@@ -21,6 +22,8 @@ export type Space = {
 	threadModel: string | null;
 	threadReasoning: Reasoning | null;
 	agentModels: Record<HelperAgent, AgentModel | null>;
+	/** Auto's roles for this project's threads; what is left out follows Settings › General. */
+	autoModels: AutoOverride;
 	maxParallel: number;
 	autonomy: Autonomy;
 	state: SpaceState;
@@ -48,6 +51,14 @@ function agentModelsOf(value: unknown): Record<HelperAgent, AgentModel | null> {
 	) as Record<HelperAgent, AgentModel | null>;
 }
 
+function parsed(value: unknown): unknown {
+	try {
+		return value == null ? null : JSON.parse(String(value));
+	} catch {
+		return null;
+	}
+}
+
 function toSpace(row: Row, repoIds: string[]): Space {
 	return {
 		id: String(row.id),
@@ -61,6 +72,7 @@ function toSpace(row: Row, repoIds: string[]): Space {
 		threadModel: optional(row.thread_model),
 		threadReasoning: optional(row.thread_reasoning) as Reasoning | null,
 		agentModels: agentModelsOf(row.agent_models),
+		autoModels: autoOverrideOf(parsed(row.auto_models)),
 		maxParallel: Number(row.max_parallel ?? 3),
 		autonomy: row.autonomy === 'propose' ? 'propose' : 'start',
 		state: (['paused', 'archived'].includes(String(row.state)) ? String(row.state) : 'active') as SpaceState,
@@ -123,6 +135,7 @@ const columns = {
 	threadModel: 'thread_model',
 	threadReasoning: 'thread_reasoning',
 	agentModels: 'agent_models',
+	autoModels: 'auto_models',
 	maxParallel: 'max_parallel',
 	autonomy: 'autonomy',
 	state: 'state',

@@ -15,6 +15,14 @@ export const ROUTE = v.nullable(
 	v.union([v.object({ provider: v.pipe(v.string(), v.regex(/^[\w.\-/:]{1,80}$/)) }), v.object({ sort: v.picklist(ROUTE_SORTS) })]),
 );
 export const AGENT_MODEL = v.nullable(v.object({ model: v.pipe(v.string(), v.minLength(1)), reasoning: v.nullable(REASONING) }));
+/** Auto's roles; in a project, a role left null follows Settings › General. */
+export const AUTO_MODELS = v.object({
+	everyday: v.optional(AGENT_MODEL, null),
+	strong: v.optional(AGENT_MODEL, null),
+	advisor: v.optional(AGENT_MODEL, null),
+	advisorCalls: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(5)))),
+	escalateAfter: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(4)))),
+});
 /** Variables from the browser; null keeps a stored value. */
 export const ENV = v.pipe(
 	v.record(v.pipe(v.string(), v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Variable names use letters, digits and underscores')), v.nullable(v.string())),

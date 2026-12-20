@@ -100,6 +100,7 @@ const ComposerCard = memo(function ComposerCard({
 	isStopped,
 	working,
 	choice,
+	inAuto,
 	model,
 	route,
 	planning,
@@ -121,6 +122,7 @@ const ComposerCard = memo(function ComposerCard({
 	isStopped: boolean;
 	working: boolean;
 	choice: { model: string; reasoning: Session['reasoning'] };
+	inAuto?: boolean;
 	model: ReturnType<typeof useModels>['data'] extends infer D ? (D extends { models: Array<infer M> } ? M | undefined : never) : never;
 	route: ModelRoute | null;
 	planning: boolean;
@@ -226,7 +228,7 @@ const ComposerCard = memo(function ComposerCard({
 				) : null}
 				<div className="flex flex-nowrap items-center gap-1.5">
 					<ComposerPlus attachments={attachments} run={run} />
-					<ModelPicker value={choice} onChange={edit} route={route} onRoute={setRoute} />
+					<ModelPicker value={choice} onChange={edit} route={route} onRoute={setRoute} offerAuto inAuto={inAuto} />
 					{isChatTask ? null : <PlanToggle on={planning} onChange={togglePlan} />}
 					{choice.model ? <ContextMeter sessionId={sessionId} model={choice.model} /> : null}
 					<div className="flex min-w-0 flex-[1_1_8px] items-center justify-end gap-1.5 overflow-hidden text-micro whitespace-nowrap text-(--text-4) max-sm:invisible">
@@ -367,6 +369,7 @@ export const Composer = memo(function Composer({
 						isStopped={isStopped}
 						working={working}
 						choice={choice}
+						inAuto={Boolean(session.data?.auto)}
 						model={model}
 						route={route}
 						planning={planning}

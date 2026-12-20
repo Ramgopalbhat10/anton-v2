@@ -11,6 +11,9 @@ import { SpaceMark } from '@/components/projects/project-sidebar';
 import { AREA } from '@/components/settings/repo-settings';
 import { Block, FIELD, HelperModel, HELPERS, PageHeading, SaveState, Select, SettingRow, SubBlock } from '@/components/settings/parts';
 import { useGeneralSettings } from '@/components/settings/general';
+import { AutoRoles } from '@/components/settings/auto-models';
+import { AUTO_MODEL } from '../../../core/auto-models';
+import type { AutoOverride } from '@/lib/api/settings';
 import { Btn, EmptyState, Icon, IconBtn, Kbd, Menu, MenuContent, MenuItem, MenuTrigger, SectionLabel, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Autonomy, Space, SpaceChange } from '@/lib/api/spaces';
@@ -67,9 +70,18 @@ function General({ space }: { space: Space }) {
 	const [coordinator, setCoordinator] = useState<ModelChoice>({ model: space.coordinatorModel ?? '', reasoning: space.coordinatorReasoning });
 	const [thread, setThread] = useState<ModelChoice>({ model: space.threadModel ?? '', reasoning: space.threadReasoning });
 	const [agentModels, setAgentModels] = useState<Space['agentModels']>(space.agentModels);
+	const [autoModels, setAutoModels] = useState<AutoOverride>(space.autoModels ?? {});
 	const [maxParallel, setMaxParallel] = useState(space.maxParallel);
 	const [autonomy, setAutonomy] = useState(space.autonomy);
-	const fallback = models.data?.default ?? '';
+	const serverDefault = models.data?.default ?? '';
+	// The coordinator and helpers never run on Auto: under an Auto default they start on its everyday writer.
+	const fallback = serverDefault === AUTO_MODEL ? (models.data?.auto?.everyday ?? '') : serverDefault;
+	const generalAuto = general.data?.autoModels;
+	const autoLabel = (role: 'everyday' | 'strong' | 'advisor') => {
+		const choice = generalAuto?.[role];
+		if (choice) return `Default · ${nameOf(choice.model)}`;
+		return role === 'advisor' ? "Default · strong writer's model" : 'Default · not set';
+	};
 	const nameOf = (id: string) => models.data?.models.find((model) => model.id === unrouted(id))?.name ?? unrouted(id).replace(/^openrouter\//, '');
 	/** What a helper follows with its switch off: the choice in Settings › General, else the thread's own model. */
 	const inherited = (agent: HelperAgent) => {
@@ -92,6 +104,7 @@ function General({ space }: { space: Space }) {
 					threadModel: thread.model || null,
 					threadReasoning: thread.reasoning,
 					agentModels,
+					...(space.autoModels ? { autoModels } : {}),
 					maxParallel,
 					autonomy,
 				});
@@ -127,7 +140,7 @@ function General({ space }: { space: Space }) {
 						<ModelPicker value={{ model: coordinator.model || fallback, reasoning: coordinator.reasoning ?? 'low' }} onChange={(change) => setCoordinator((current) => ({ ...current, ...change }))} side="bottom" />
 					</SettingRow>
 					<SettingRow title="Threads" help="Each thread's agent." info="Unless a thread or routine picks its own.">
-						<ModelPicker value={{ model: thread.model || fallback, reasoning: thread.reasoning }} onChange={(change) => setThread((current) => ({ ...current, ...change }))} side="bottom" />
+						<ModelPicker value={{ model: thread.model || serverDefault, reasoning: thread.reasoning }} onChange={(change) => setThread((current) => ({ ...current, ...change }))} side="bottom" offerAuto />
 					</SettingRow>
 				</SubBlock>
 				<SubBlock label="Helper agents" help="Each can run on its own model for this project's threads." info="The agents that work for a thread's agent. Off, one follows Settings › General.">
@@ -138,13 +151,24 @@ function General({ space }: { space: Space }) {
 							help={helper.help}
 							info={helper.info}
 							value={agentModels[helper.agent]}
-							fallback={thread.model || fallback}
+							fallback={thread.model && thread.model !== AUTO_MODEL ? thread.model : fallback}
 							fallbackLabel={inherited(helper.agent)}
 							disabled={save.isPending}
 							onChange={(choice) => setAgentModels((current) => ({ ...current, [helper.agent]: choice }))}
 						/>
 					))}
 				</SubBlock>
+				{space.autoModels ? (
+					<SubBlock label="Auto" help="What this project's threads on Auto pick among." info="Off, a role follows Settings › General.">
+						<AutoRoles
+							value={autoModels}
+							fallback={fallback}
+							disabled={save.isPending}
+							inherit={{ labelOf: autoLabel, advisorCalls: generalAuto?.advisorCalls ?? 3, escalateAfter: generalAuto?.escalateAfter ?? 2 }}
+							onChange={(next) => setAutoModels(next as AutoOverride)}
+						/>
+					</SubBlock>
+				) : null}
 				<SubBlock label="Running threads">
 					<div className="grid gap-3 sm:grid-cols-2">
 						<Select label="At once" icon={Layers} value={maxParallel} options={PARALLEL} onChange={setMaxParallel} info="More wait as queued and start when one finishes." />
