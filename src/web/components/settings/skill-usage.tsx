@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Blocks, ChevronDown, ExternalLink, Moon, Trophy } from '@/lib/icons';
 import { Fragment, useState } from 'react';
 import { Caption, Card, CardSection, Segmented, SegmentedItem } from '@/components/kit/instrument';
-import { Badge, EmptyState, Icon, Spinner } from '@/components/kit/signal';
+import { Badge, EmptyState, Icon, InfoTip, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
 import { creditText, dollars, tokens } from '@/lib/format';
@@ -19,25 +19,25 @@ const percent = (ratio: Ratio) => (ratio.of ? `${Math.round((100 * ratio.hits) /
 
 /** What a skill's windows cost, and per whole pull request it built. */
 export function costText(row: SkillRow): { text: string; title: string } {
-	const per = row.costPerCredit === null ? 'no merged pull request yet' : `${dollars(row.costPerCredit)} per pull request it built`;
-	return { text: dollars(row.spend), title: `Model calls while it was active, shared with the skills active beside it: ${per}` };
+	const per = row.costPerCredit === null ? 'none of its code merged yet' : `${dollars(row.costPerCredit)} per pull request's worth of merged code`;
+	return { text: dollars(row.spend), title: `Model calls while it was loaded, split with other skills loaded at the same time: ${per}` };
 }
 
 export function liftText(row: SkillRow): { text: string; title: string } {
 	const { used, unused, value } = row.lift;
-	const counts = `Merged ${used.hits} of ${used.of} tasks that used it, ${unused.hits} of ${unused.of} offered it and did not`;
+	const counts = `Merged ${used.hits} of ${used.of} tasks that used it, and ${unused.hits} of ${unused.of} that had it available and didn't`;
 	if (value === null) return { text: '–', title: `${counts}. Shown from ${LIFT_MIN_TASKS} tasks each way.` };
 	const points = Math.round(value * 100);
-	return { text: `${points > 0 ? '+' : ''}${points} pts`, title: `${counts}. A skill picked for harder tasks can show less lift while still helping.` };
+	return { text: `${points > 0 ? '+' : ''}${points} pts`, title: `${counts}. A skill picked for harder tasks can show a smaller boost while still helping.` };
 }
 
 function Funnel({ funnel }: { funnel: SkillDetail['funnel'] }) {
 	const steps = [
-		{ label: 'Offered', value: funnel.offered, unit: 'task' },
-		{ label: 'Asked for', value: funnel.requested, unit: 'task' },
-		{ label: 'Invoked', value: funnel.invoked, unit: 'task' },
-		{ label: 'Put to work', value: funnel.used, unit: 'task' },
-		{ label: 'Shaped', value: funnel.shaped, unit: 'merged PR' },
+		{ label: 'Available', value: funnel.offered, unit: 'task' },
+		{ label: 'You asked for it', value: funnel.requested, unit: 'task' },
+		{ label: 'Loaded', value: funnel.invoked, unit: 'task' },
+		{ label: 'Changed code', value: funnel.used, unit: 'task' },
+		{ label: 'Code merged', value: funnel.shaped, unit: 'PR' },
 	];
 	const top = Math.max(1, ...steps.map((step) => step.value));
 	return (
@@ -55,6 +55,54 @@ function Funnel({ funnel }: { funnel: SkillDetail['funnel'] }) {
 	);
 }
 
+type Kpi = { label: string; value: string; sub?: string; info: string };
+
+/** One skill's numbers as KPI cards, each with what it counts behind an info icon; a card with nothing to say is left out. */
+function Facts({ row, skill }: { row: SkillRow; skill: string }) {
+	const kpis: Array<Kpi | null> = [
+		row.requests.of
+			? { label: 'You asked for it', value: plural(row.requests.of, 'time'), sub: `loaded ${percent(row.requests)} of those`, info: `Messages where you typed /${skill}, and how often that actually loaded it.` }
+			: null,
+		row.subagent ? { label: 'Loaded by a subagent', value: plural(row.subagent, 'time'), info: 'Times a subagent loaded it on its own while working on part of a task.' } : null,
+		{ label: 'Repositories', value: String(row.repos), sub: `active ${row.weeksActive} of the last ${plural(row.weeks, 'week')}`, info: 'Repositories where a task loaded it, and the weeks it was loaded at least once.' },
+		row.coUsed.length ? { label: 'Often loaded with', value: row.coUsed.join(', '), info: 'Skills most often loaded in the same tasks.' } : null,
+		row.scriptRuns ? { label: 'Scripts run', value: String(row.scriptRuns), sub: row.failedScripts ? `${row.failedScripts} failed` : 'none failed', info: 'Times the agent ran a script that ships with the skill.' } : null,
+		row.spend
+			? {
+					label: 'Cost while loaded',
+					value: dollars(row.spend),
+					sub: row.costPerCredit !== null ? `${dollars(row.costPerCredit)} per PR's worth merged` : undefined,
+					info: 'Model calls made while it was loaded, split equally with any other skills loaded at the same time.',
+				}
+			: null,
+		row.windowMinutes ? { label: 'Stays loaded', value: row.windowMinutes < 1 ? '<1 min' : `${Math.round(row.windowMinutes)} min`, sub: 'on average', info: 'From the moment it loads until the conversation is compacted or the subagent that loaded it finishes.' } : null,
+		row.loadTokens ? { label: 'Size when loaded', value: `${tokens(row.loadTokens)} tokens`, info: 'About how many tokens its instructions add to the conversation when it loads.' } : null,
+		row.idleListingTokens
+			? { label: 'Wasted listing', value: `${tokens(row.idleListingTokens)} tokens`, info: 'Its name and description go with every model call. This is what that cost in tasks that never used it.' }
+			: null,
+	];
+	return (
+		<dl aria-label="Details" className="m-0 grid grid-cols-2 gap-2 @lg:grid-cols-4">
+			{kpis.map((kpi) =>
+				kpi ? (
+					<div key={kpi.label} className="flex min-w-0 flex-col gap-0.5 rounded-control border border-(--line) bg-(--bg-surface) px-3 py-2">
+						<dt className="flex min-w-0 items-center gap-1 text-micro text-(--text-3)">
+							<span className="truncate">{kpi.label}</span>
+							<InfoTip label={`About ${kpi.label.toLowerCase()}`}>{kpi.info}</InfoTip>
+						</dt>
+						<dd className="m-0 flex min-w-0 flex-col">
+							<span className="in-num truncate text-body text-(--text)" title={kpi.value}>
+								{kpi.value}
+							</span>
+							{kpi.sub ? <span className="truncate text-micro text-(--text-3)">{kpi.sub}</span> : null}
+						</dd>
+					</div>
+				) : null,
+			)}
+		</dl>
+	);
+}
+
 function Detail({ skill, days }: { skill: string; days: number }) {
 	const detail = useQuery({ queryKey: ['skill-detail', skill, days], queryFn: () => api.skillDetail(skill, days), staleTime: 60_000 });
 	if (detail.isPending) return <Spinner size={12} />;
@@ -64,24 +112,10 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 	return (
 		<div className="@container flex flex-col gap-4">
 			<Funnel funnel={data.funnel} />
-			{row ? (
-				<p className="m-0 text-small text-(--text-2)">
-					Asked for in {plural(row.requests.of, 'message')}
-					{row.requests.of ? `, activated after ${percent(row.requests)}` : ''} · chosen by a subagent {plural(row.subagent, 'time')} · used in {plural(row.repos, 'repository', 'repositories')} · active {row.weeksActive} of {plural(row.weeks, 'week')}
-					{row.coUsed.length ? ` · often with ${row.coUsed.join(', ')}` : ''}
-					{row.scriptRuns ? ` · ${plural(row.scriptRuns, 'script run')}, ${row.failedScripts} failed` : ''}
-				</p>
-			) : null}
-			{row ? (
-				<p className="m-0 text-small text-(--text-2)">
-					Costs {dollars(row.spend)} while active
-					{row.costPerCredit !== null ? `, ${dollars(row.costPerCredit)} per pull request it built` : ''} · stays active {row.windowMinutes < 1 ? 'under a minute' : `${Math.round(row.windowMinutes)} min`} on average · loads about {tokens(row.loadTokens)} tokens
-					{row.idleListingTokens ? ` · its listing sent ${tokens(row.idleListingTokens)} tokens to tasks that did not use it` : ''}
-				</p>
-			) : null}
+			{row ? <Facts row={row} skill={skill} /> : null}
 			{data.pulls.length ? (
 				<div className="flex flex-col gap-1.5">
-					<Caption>Pull requests it shaped</Caption>
+					<Caption>Merged pull requests with its code, and its share of each</Caption>
 					<ul className="m-0 flex list-none flex-col gap-1 p-0">
 						{data.pulls.map((pull) => (
 							<li key={pull.url} className="flex min-w-0 items-center gap-2 text-small">
@@ -107,7 +141,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 								<th className="pb-1 font-medium">Version</th>
 								<th className="pb-1 text-right font-medium">Tasks</th>
 								<th className="pb-1 text-right font-medium">Merged PRs</th>
-								<th className="pb-1 text-right font-medium">Build credit</th>
+								<th className="pb-1 text-right font-medium">Code merged</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -118,7 +152,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 									</td>
 									<td className="in-num py-1.5 text-right text-(--text-2)">{version.tasks}</td>
 									<td className="in-num py-1.5 text-right text-(--text-2)">{version.mergedShaped}</td>
-									<td className="in-num py-1.5 text-right text-(--text)">{creditText(version.credit)}</td>
+									<td className="in-num py-1.5 text-right text-(--text)">{creditText(version.credit)} PRs</td>
 								</tr>
 							))}
 						</tbody>
@@ -127,7 +161,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 			) : null}
 			{data.problems.length ? (
 				<div className="flex flex-col gap-1.5">
-					<Caption>Problems the agent reported while it was active</Caption>
+					<Caption>Problems the agent reported while it was loaded</Caption>
 					<ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-small text-(--text-2)">
 						{data.problems.map((problem) => (
 							<li key={`${problem.sessionId}:${problem.at}`}>{problem.text}</li>
@@ -144,23 +178,23 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 	const [open, setOpen] = useState<string | null>(null);
 	const top = Math.max(0.0001, ...data.skills.map((row) => row.credit));
 	return (
-		<Card icon={Trophy} title="Skills that built the most" sub={`build credit, last ${days} days`}>
+		<Card icon={Trophy} title="Skills that built the most" sub={`last ${days} days`}>
 			<CardSection ruled={false} className="pt-1">
 				<div className="-mx-4 overflow-x-auto">
 					<table className="w-full min-w-[800px] border-collapse text-small">
 						<thead>
 							<tr className="in-caption text-left">
 								<th className="px-4 pb-1.5 font-medium">Skill</th>
-								<th className="px-2 pb-1.5 font-medium" title="Across merged pull requests, the share of each one's surviving lines written while the skill was active: 1.0 is one whole pull request">
-									Build credit
-								</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Merged pull requests with at least one surviving line it wrote">Merged PRs</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Tasks that activated it">Tasks</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Tasks that activated it, out of tasks it was offered to">Picked</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Activations you asked for with /name">Asked</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Merge rate when used, minus when offered and not used">Lift</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="High and critical review findings on merged pull requests it shaped">Findings</th>
-								<th className="px-4 pb-1.5 text-right font-medium" title="Model calls while it was active, shared with the skills active beside it">Spend</th>
+								<th className="px-2 pb-1.5 font-medium" title="How much merged code was written while this skill was loaded, counted in whole pull requests: 1.5 PRs is one and a half pull requests' worth of lines">
+									Code merged
+</th>
+								<th className="px-2 pb-1.5 text-right font-medium" title="Merged pull requests with at least one line written while it was loaded">Merged PRs</th>
+								<th className="px-2 pb-1.5 text-right font-medium" title="Tasks that loaded it">Tasks</th>
+								<th className="px-2 pb-1.5 text-right font-medium" title="How often the agent loaded it when it was available">Pick rate</th>
+								<th className="px-2 pb-1.5 text-right font-medium" title="Times you asked for it by typing /name">You asked</th>
+								<th className="px-2 pb-1.5 text-right font-medium" title="How much more often tasks that used it got merged than tasks that could have and didn't">Merge boost</th>
+								<th className="px-2 pb-1.5 text-right font-medium" title="High and critical review findings on merged pull requests with its code">Findings</th>
+								<th className="px-4 pb-1.5 text-right font-medium" title="Model calls while it was loaded, split with any other skills loaded at the same time">Spend</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -188,9 +222,9 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 													<span aria-hidden className="h-1.5 w-20 shrink-0 rounded-full bg-(--bg-active)">
 														<span className="block h-full rounded-full bg-(--accent)" style={{ width: `${(100 * row.credit) / top}%` }} />
 													</span>
-													<span className="in-num text-(--text)" title={`${row.linesMerged} surviving lines${row.byFile ? ', some credited by file' : ''}`}>
-														{creditText(row.credit)}
-													</span>
+													<span className="in-num text-(--text)" title={`${row.linesMerged} merged lines written while it was loaded${row.byFile ? ', some counted by file' : ''}`}>
+														{creditText(row.credit)} PRs
+</span>
 												</span>
 											</td>
 											<td className="in-num px-2 py-2 text-right text-(--text-2)">{row.mergedShaped}</td>
@@ -269,7 +303,7 @@ export function SkillUsageTab({ onFind }: { onFind: (name: string) => void }) {
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				{data ? (
 					<p className="m-0 text-small text-(--text-2)">
-						{plural(data.totals.tasks, 'task')}, {data.totals.tasksWithSkills} used a skill. {data.totals.mergedWithSkills} of {plural(data.totals.mergedPrs, 'merged pull request')} were shaped by skills, worth {creditText(data.totals.credit)} in build credit{data.totals.spend ? ` for ${dollars(data.totals.spend)} of model calls while they were active` : ''}.
+						{plural(data.totals.tasks, 'task')}, {data.totals.tasksWithSkills} used a skill. {data.totals.mergedWithSkills} of {plural(data.totals.mergedPrs, 'merged pull request')} had code written with a skill loaded, {creditText(data.totals.credit)} PRs' worth in all{data.totals.spend ? `, for ${dollars(data.totals.spend)} of model calls` : ''}.
 					</p>
 				) : (
 					<span />

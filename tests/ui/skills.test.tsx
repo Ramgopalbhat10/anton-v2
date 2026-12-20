@@ -279,20 +279,26 @@ describe('Skills › Usage', () => {
 		} satisfies SkillDetail);
 	});
 
-	it('ranks skills by build credit, opens one to its funnel and pull requests, and lists dormant skills', async () => {
+	it('ranks skills by merged code, opens one to its funnel and pull requests, and lists dormant skills', async () => {
 		const router = open('/settings/skills?tab=usage');
-		expect(await screen.findByText(/3 of 5 merged pull requests were shaped by skills, worth 2.4 in build credit for \$4.50 of model calls/)).toBeTruthy();
+		expect(await screen.findByText(/3 of 5 merged pull requests had code written with a skill loaded, 2.4 PRs' worth in all, for \$4.50 of model calls/)).toBeTruthy();
 		const names = screen.getAllByRole('row').map((item) => item.querySelector('button[aria-expanded]')?.textContent).filter(Boolean);
 		expect(names).toEqual(['tddrepo', 'pdfinstalled']);
 		expect(screen.getByText('+40 pts')).toBeTruthy();
-		expect(screen.getByText('$3.60').getAttribute('title')).toContain('$2.00 per pull request it built');
+		expect(screen.getByText('$3.60').getAttribute('title')).toContain("$2.00 per pull request's worth of merged code");
 		expect(api.skillInsights).toHaveBeenCalledWith(30);
 		await userEvent.click(screen.getByRole('button', { name: /tdd/ }));
 		expect(api.skillDetail).toHaveBeenCalledWith('tdd', 30);
 		expect((await screen.findByRole('link', { name: 'Add retries' })).getAttribute('href')).toBe('https://github.com/acme/api/pull/7');
-		expect(screen.getByRole('list', { name: 'From offered to merged' }).textContent).toContain('3 merged PRs');
+		expect(screen.getByRole('list', { name: 'From offered to merged' }).textContent).toContain('3 PRs');
 		expect(screen.getByText('The test runner is missing')).toBeTruthy();
-		expect(screen.getByText(/stays active 14 min on average · loads about 2.4K tokens/)).toBeTruthy();
+		const details = screen.getByLabelText('Details');
+		expect(within(details).getByText('14 min')).toBeTruthy();
+		expect(within(details).getByText('2.4K tokens')).toBeTruthy();
+		expect(within(details).getByText('2 times')).toBeTruthy();
+		expect(within(details).getByText('loaded 100% of those')).toBeTruthy();
+		expect(within(details).queryByText('Loaded by a subagent')).toBeNull();
+		expect(within(details).getByRole('button', { name: 'About stays loaded' })).toBeTruthy();
 		expect(screen.getByText(/offered in 9 tasks · 12K tokens/)).toBeTruthy();
 		await userEvent.click(screen.getByRole('radio', { name: '90 days' }));
 		await waitFor(() => expect(api.skillInsights).toHaveBeenCalledWith(90));
@@ -306,7 +312,7 @@ describe('Skills › Usage', () => {
 			a: { patch: '+retry()', cost: 0.4, isWith: null }, b: { patch: '+loop()', cost: 0.3, isWith: null }, withActivated: true, ...fields,
 		});
 		api.skillEvals.mockResolvedValue({
-			skill: 'tdd', judge: 'claude-sonnet-5-5', candidates: 3, pairCost: 0.7,
+			skill: 'tdd', judge: 'claude-sonnet-5-5', candidates: 7, pairCost: 0.7,
 			golden: [{ id: 'case_1', projectId: 'project_1', prompt: 'Fix the flaky clock test', expectation: 'Fake timers', createdAt: '2026-12-10T00:00:00Z' }],
 			evals: [{
 				id: 'eval_1', status: 'done', createdAt: '2026-12-10T00:00:00Z', finishedAt: '2026-12-11T00:00:00Z', draftFix: null,
@@ -319,7 +325,7 @@ describe('Skills › Usage', () => {
 		} satisfies SkillEvalView);
 		open('/settings/skills?tab=usage');
 		await userEvent.click(await screen.findByRole('button', { name: /tdd/ }));
-		const section = await screen.findByRole('region', { name: 'Prove it' });
+		const section = await screen.findByRole('region', { name: 'Does it help?' });
 		expect(api.skillEvals).toHaveBeenCalledWith('tdd');
 		expect(within(section).getByText('With it won 0 of 2, without it 1 · 1 tie')).toBeTruthy();
 		expect(within(section).getByText('Without it was better')).toBeTruthy();
@@ -332,10 +338,20 @@ describe('Skills › Usage', () => {
 		expect(api.draftSkillFix).toHaveBeenCalledWith('eval_1');
 		expect(await within(section).findByText(/Write the failing test first/)).toBeTruthy();
 		expect(within(section).getByText('Fix the flaky clock test')).toBeTruthy();
-		expect(within(section).getByText('About $2.80: two runs per pair')).toBeTruthy();
+		expect(within(section).getByText('About $4.20: two runs per pair')).toBeTruthy();
 		await userEvent.click(within(section).getByRole('radio', { name: '10 pairs' }));
-		await userEvent.click(within(section).getByRole('button', { name: 'Replay 4 pairs' }));
+		await userEvent.click(within(section).getByRole('button', { name: 'Replay 8 pairs' }));
 		expect(api.startSkillEval).toHaveBeenCalledWith('tdd', 10);
+	});
+
+	it('leaves replays out until a skill has enough merged pull requests to sample', async () => {
+		api.skillEvals.mockResolvedValue({ skill: 'tdd', judge: 'claude-sonnet-5-5', candidates: 2, pairCost: 0.7, golden: [], evals: [] } satisfies SkillEvalView);
+		open('/settings/skills?tab=usage');
+		await userEvent.click(await screen.findByRole('button', { name: /tdd/ }));
+		expect(await screen.findByRole('link', { name: 'Add retries' })).toBeTruthy();
+		await waitFor(() => expect(api.skillEvals).toHaveBeenCalledWith('tdd'));
+		expect(screen.queryByRole('region', { name: 'Does it help?' })).toBeNull();
+		expect(screen.queryByText('Your test tasks')).toBeNull();
 	});
 });
 

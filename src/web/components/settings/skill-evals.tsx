@@ -11,6 +11,8 @@ import { dollars } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const SIZES = [4, 6, 10] as const;
+/** Fewer merged pull requests than this and a replay has too little to sample, so the section stays hidden. */
+export const REPLAY_MIN_PRS = 5;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -65,7 +67,7 @@ function Run({ run }: { run: EvalRunView }) {
 				<button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="min-w-0 flex-1 truncate rounded-inner text-left text-(--text) outline-none hover:underline focus-visible:shadow-(--focus)">
 					{run.position + 1}. {run.prompt || '(no prompt)'}
 				</button>
-				{run.caseKind === 'golden' ? <Badge tone="neutral">Golden</Badge> : null}
+				{run.caseKind === 'golden' ? <Badge tone="neutral">Your test</Badge> : null}
 				{run.grader === 'you' ? <Badge tone="neutral">You judge</Badge> : null}
 				<Badge tone={run.status === 'waiting_you' ? 'warning' : run.status === 'failed' ? 'danger' : run.verdict === 'with' ? 'success' : 'neutral'}>
 					{run.status === 'done' ? verdictText(run) : STATUS[run.status]}
@@ -111,7 +113,7 @@ function EvalBlock({ item, skill }: { item: Eval; skill: string }) {
 				<span className="text-(--text)">{evalResultText(summary)}</span>
 				{summary.finished ? (
 					<span className="text-(--text-3)">
-						· activated in {summary.activated} of {summary.finished} · {dollars(summary.costWith)} with, {dollars(summary.costWithout)} without
+						· loaded in {summary.activated} of {summary.finished} runs that had it · {dollars(summary.costWith)} with, {dollars(summary.costWithout)} without
 					</span>
 				) : null}
 				<span className="flex-1" />
@@ -183,7 +185,7 @@ function Golden({ view, skill }: { view: SkillEvalView; skill: string }) {
 	return (
 		<div className="flex flex-col gap-1.5">
 			<div className="flex items-center gap-2">
-				<Caption>Golden cases</Caption>
+				<Caption>Your test tasks</Caption>
 				<span className="flex-1" />
 				{!adding ? (
 					<Btn size="sm" variant="ghost" onClick={() => setAdding(true)}>
@@ -206,7 +208,7 @@ function Golden({ view, skill }: { view: SkillEvalView; skill: string }) {
 					))}
 				</ul>
 			) : !adding ? (
-				<p className="m-0 text-small text-(--text-3)">A task you write with what a good result looks like. One joins each replay, as in Uber’s mix.</p>
+				<p className="m-0 text-small text-(--text-3)">A task you write, with what a good result looks like. Each replay runs one beside the real past tasks, as a fixed yardstick.</p>
 			) : null}
 			{adding ? (
 				<form
@@ -256,14 +258,15 @@ export function SkillEvals({ skill }: { skill: string }) {
 	if (view.isPending) return <Spinner size={12} />;
 	if (view.isError) return <p role="alert" className="m-0 text-small text-(--bad)">Could not load replays: {view.error.message}</p>;
 	const data = view.data;
+	if (!data.evals.length && data.candidates < REPLAY_MIN_PRS) return null;
 	const running = data.evals.some((item) => item.status === 'running');
 	const pairs = Math.min(size, data.candidates + data.golden.length);
 	return (
-		<section aria-label="Prove it" className="flex flex-col gap-2.5">
+		<section aria-label="Does it help?" className="flex flex-col gap-2.5">
 			<div className="flex flex-col gap-1">
-				<Caption>Prove it: replays with and without</Caption>
+				<Caption>Does it help? Replay with and without it</Caption>
 				<p className="m-0 text-small text-(--text-2)">
-					Runs past prompts it shaped again from the same commit, once offered {skill} and once not, then a judge that cannot tell which is which picks the better change. About one pair in six is left for you to pick. Replays never open a pull request.
+					Runs past merged tasks again from the same starting commit, once with {skill} and once without. A judge model that is not told which is which picks the better change, and about one pair in six is left for you to pick. Replays never open pull requests.
 				</p>
 			</div>
 			{!running ? (

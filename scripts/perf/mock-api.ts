@@ -1094,7 +1094,13 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path.startsWith('/api/insights/skills/')) {
 			const skill = decodeURIComponent(path.slice('/api/insights/skills/'.length));
 			return json(res, {
-				skill, days: 30, row: null,
+				skill, days: 30,
+				row: {
+					skill, source: 'repo', versions: 2, tasksOffered: 30, tasksUsing: 14, tasksPutToWork: 12, activations: 16, named: 6, subagent: 1,
+					requests: { hits: 5, of: 6 }, repos: 2, weeksActive: 3, weeks: 4, coUsed: ['frontend-design'], credit: 3.4, mergedShaped: 9, closedShaped: 0, linesMerged: 612,
+					byFile: false, mergeRate: { hits: 11, of: 14 }, lift: { used: { hits: 11, of: 14 }, unused: { hits: 6, of: 12 }, value: 0.29 }, severeFindings: 1,
+					scriptRuns: 4, failedScripts: 1, problems: 1, spend: 8.46, costPerCredit: 2.49, windowMinutes: 9, loadTokens: 1800, idleListingTokens: 0,
+				},
 				funnel: { offered: 30, requested: 6, invoked: 14, used: 12, shaped: 9 },
 				weekly: [],
 				versions: [{ version: 'a1b2c3d4e5f60718', firstSeen: ago(60 * 24 * 6), tasks: 6, activations: 8, credit: 2.2, mergedShaped: 5 }, { version: '0f1e2d3c4b5a6978', firstSeen: ago(60 * 24 * 25), tasks: 8, activations: 9, credit: 1.2, mergedShaped: 4 }],

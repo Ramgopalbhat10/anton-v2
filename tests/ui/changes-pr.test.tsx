@@ -168,13 +168,15 @@ describe('PR', () => {
 		const url = 'https://github.com/acme/demo/pull/13';
 		const usage = (skill: string, fields: Record<string, unknown>) => ({ skill, named: false, activated: true, trigger: 'agent_chose', activations: 1, resourceReads: 0, scriptRuns: 0, failedScripts: 0, files: 0, linesAdded: 0, problems: 0, mergedShare: null, ...fields });
 		api.skillUsage.mockReset().mockResolvedValue({
-			skills: [usage('tdd', { named: true, trigger: 'user_named', files: 2, linesAdded: 40 }), usage('pdf', { named: true, activated: false, trigger: null })],
+			skills: [usage('tdd', { named: true, trigger: 'user_named', files: 2, linesAdded: 40, mergedShare: 0.62 }), usage('pdf', { named: true, activated: false, trigger: null })],
 		});
 		renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Change 13" />, [[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'merged', checks: 'passed', runs: [] } })]]);
 		const tdd = await screen.findByLabelText(/^tdd: /);
-		expect(tdd.getAttribute('title')).toBe('Asked for with /tdd · 40 lines written in 2 files while active');
+		expect(tdd.getAttribute('title')).toBe('You asked for it with /tdd · 62% of the merged code was written while it was loaded · 40 lines written in 2 files while it was loaded');
 		expect(tdd.textContent).toContain('asked');
+		expect(tdd.textContent).toContain('62%');
 		expect(screen.getByLabelText(/^pdf: /).textContent).toContain('not used');
+		expect(screen.getByLabelText(/^pdf: /).textContent).not.toContain('%');
 		expect(api.skillUsage).toHaveBeenCalledWith('s1');
 	});
 	it('merges the current PR from its reply after verifying it and a second click', async () => {
