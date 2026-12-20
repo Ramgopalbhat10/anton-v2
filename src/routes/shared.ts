@@ -31,6 +31,14 @@ export async function body<T extends v.GenericSchema>(c: Context, schema: T): Pr
 	return valid(schema, await c.req.json().catch(() => ({})));
 }
 
+// Node supplies a stream even for empty POSTs. Stop at the first byte rather than buffering an untyped payload.
+async function bodyless(request: Request): Promise<boolean> {
+	for await (const chunk of request.body ?? []) {
+		if (chunk.byteLength) return false;
+	}
+	return true;
+}
+
 export const sameOriginSettings: MiddlewareHandler = async (c, next) => {
 	const { method } = c.req;
 	if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
@@ -43,9 +51,10 @@ export const sameOriginSettings: MiddlewareHandler = async (c, next) => {
 		if (sameOrigin) return next();
 		return c.json({ error: 'Settings must be changed from Anton’s own origin.' }, 403);
 	}
-	// Without browser headers, allow API clients but never a simple form, beacon or text/plain POST.
-	if (method === 'POST' && c.req.header('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-		return c.json({ error: 'Settings requests without an origin must use application/json.' }, 403);
+	const type = c.req.header('Content-Type')?.split(';')[0].trim().toLowerCase();
+	if (method === 'POST' && type !== 'application/json') {
+		if (type === undefined && await bodyless(c.req.raw)) return next();
+		return c.json({ error: 'Settings payloads without an origin must use application/json.' }, 403);
 	}
 	return next();
 };
