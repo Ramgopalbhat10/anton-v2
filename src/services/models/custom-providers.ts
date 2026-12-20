@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { announce } from '../../core/changes.ts';
-import { type CustomEndpoint, type CustomProviderInput, validCustomModelId } from '../../core/custom-provider.ts';
+import { type CustomEndpoint, type CustomProviderInput, NO_MODELS_LISTED, type ProviderPreset, unlikelyChatModel, validCustomModelId } from '../../core/custom-provider.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { ModelInfo } from '../../core/ports.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
-import { normalizeBaseUrl } from '../../providers/compatible/inference.ts';
+import { normalizeBaseUrl, ProviderRejected } from '../../providers/compatible/inference.ts';
 import { getProviders } from '../../providers/index.ts';
 
 type Account = {
@@ -14,7 +14,11 @@ type Account = {
 	key?: string;
 	/** Persisted flag for sending stream_options, independent of whether the probe reported counts. */
 	streamingUsage: boolean;
+	/** Whether the connection test saw usable token counts, so priced models can count toward caps. */
+	usageReported?: boolean;
 	connectedAt: string | null;
+	/** When the endpoint last listed its models; older saves only have connectedAt. */
+	modelsAt?: string;
 	models: ModelInfo[];
 	enabled: boolean;
 	enabledModels: string[];
@@ -58,41 +62,107 @@ function inference() {
 	return port;
 }
 
+async function presetOf(preset?: string): Promise<ProviderPreset | undefined> {
+	if (!preset) return undefined;
+	return (await getProviders().directory?.list().catch(() => []))?.find((entry) => entry.id === preset && entry.compatible);
+}
+
+/** The endpoint's own list, or nothing when it has none, fails or refuses (some keys may call models but not list them). */
+async function ownList(input: CustomProviderInput): Promise<string[] | undefined> {
+	const listed = await inference().models(input).catch(() => []);
+	return listed.length ? listed : undefined;
+}
+
+const presetIds = (source?: ProviderPreset) => source?.models.map((model) => model.id) ?? [];
+
+function modelInfo(id: string, model: string, name: string, protocol: CustomEndpoint['protocol'], streamingUsage: boolean, source?: ProviderPreset, prior?: ModelInfo): ModelInfo {
+	const info = source?.models.find((entry) => entry.id === model);
+	return {
+		id: `custom/${id.slice(7)}/${model}`, vendor: name, name: info?.name ?? prior?.name ?? model,
+		description: model, createdAt: prior?.createdAt ?? Date.now(), customProtocol: protocol,
+		contextLength: info?.contextLength ?? prior?.contextLength ?? 32_768,
+		maxOutput: info?.maxOutput ?? prior?.maxOutput ?? 4_096, vision: info?.vision ?? prior?.vision ?? false,
+		price: info?.price ?? prior?.price ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		unpriced: !streamingUsage || (!info?.price && (!prior || prior.unpriced)), reasoning: [], defaultReasoning: 'off',
+	};
+}
+
+/** Each try may cost a few tokens, so at most two: models.dev's chat models first, then the likeliest listed one. */
+async function probe(input: CustomProviderInput, source?: ProviderPreset) {
+	const known = new Set(source?.models.map((model) => model.id));
+	const candidates = [...input.modelIds].sort((a, b) => Number(unlikelyChatModel(a)) - Number(unlikelyChatModel(b)) || Number(known.has(b)) - Number(known.has(a)));
+	let failure: unknown;
+	for (const model of candidates.slice(0, 2)) {
+		try {
+			return { model, ...(await inference().check({ ...input, modelIds: [model] })) };
+		} catch (error) {
+			failure = error;
+			// A 403 can be one model the key may not use; a 401 or 429 would fail the next try too.
+			if (error instanceof ProviderRejected && [401, 429].includes(error.statusCode)) break;
+		}
+	}
+	throw failure;
+}
+
+/** `modelIds` is only a fallback for endpoints that list no models; Settings lists the rest to switch on. */
 export async function connectCustom(input: CustomProviderInput, existingId?: string): Promise<Account> {
 	const original = existingId ? account(await customAccounts(), existingId) : undefined;
 	const id = existingId ?? `custom-${randomUUID()}`;
 	const { name, auth, protocol, preset } = input;
 	const baseUrl = normalizeBaseUrl(input.baseUrl);
-	const modelIds = [...new Set(input.modelIds)];
-	if (!modelIds.length || !modelIds.every(validCustomModelId)) throw new InvalidInputError('Enter valid model IDs without spaces or #.');
+	if (!input.modelIds.every(validCustomModelId)) throw new InvalidInputError('Enter a valid model ID without spaces or #.');
 	// Never move an existing credential to a different endpoint, even within the same host.
 	const reuse = original?.endpoint.baseUrl === baseUrl && original.endpoint.auth === auth;
 	const key = auth === 'none' ? undefined : input.key || (reuse ? original?.key : undefined);
 	if (auth !== 'none' && (!key || !/^[\x21-\x7e]+$/.test(key))) throw new InvalidInputError('Enter the API key for this endpoint.');
+	const source = await presetOf(preset);
+	const target = { auth, protocol, preset, baseUrl, name, key, modelIds: [] };
+	const listed = await ownList(target);
+	// Editing the same endpoint without a fresh list keeps its models, so a failed request cannot drop them or their switches.
+	const kept = !listed && original?.endpoint.baseUrl === baseUrl ? original.endpoint.modelIds : [];
+	const modelIds = [...new Set([...input.modelIds, ...kept, ...(listed ?? presetIds(source))])];
+	if (!modelIds.length) throw new InvalidInputError(NO_MODELS_LISTED);
 	const endpoint = { auth, protocol, preset, baseUrl, modelIds };
-	const source = preset ? (await getProviders().directory?.list().catch(() => []))?.find((entry) => entry.id === preset && entry.compatible) : undefined;
-	const { streamingUsage, supportsUsageOption } = await inference().check({ ...endpoint, name, key });
-	const models = modelIds.map((model): ModelInfo => {
-		const info = source?.models.find((entry) => entry.id === model);
-		const prior = original?.endpoint.preset === preset ? original?.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`) : undefined;
-		return {
-			id: `custom/${id.slice(7)}/${model}`, vendor: name, name: info?.name ?? prior?.name ?? model,
-			description: model, createdAt: prior?.createdAt ?? Date.now(), customProtocol: protocol,
-			contextLength: info?.contextLength ?? prior?.contextLength ?? 32_768,
-			maxOutput: info?.maxOutput ?? prior?.maxOutput ?? 4_096, vision: info?.vision ?? prior?.vision ?? false,
-			price: info?.price ?? prior?.price ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			unpriced: !streamingUsage || (!info?.price && (!prior || prior.unpriced)), reasoning: [], defaultReasoning: 'off',
-		};
-	});
+	const tested = await probe({ ...endpoint, name, key }, source);
+	const samePreset = original?.endpoint.preset === preset;
+	const models = modelIds.map((model) => modelInfo(id, model, name, protocol, tested.streamingUsage, source,
+		samePreset ? original?.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`) : undefined));
 	return change((entries) => {
 		const current = existingId ? account(entries, existingId) : undefined;
 		if (current && current.connectedAt !== original?.connectedAt) throw new ConflictError('This provider changed. Reopen it before saving.');
 		if (entries.some((entry) => entry.id !== id && entry.name.toLowerCase() === name.toLowerCase())) throw new ConflictError('Choose a different provider name.');
-		const enabledModels = models.filter((model) => !current?.models.some((old) => old.id === model.id) || current.enabledModels.includes(model.id)).map((model) => model.id);
-		const next = { id, name, endpoint, key, streamingUsage: supportsUsageOption, connectedAt: new Date().toISOString(), models, enabled: current?.enabled ?? true, enabledModels };
+		// Like the built-in gateways, listed models start off; only the one that passed the test starts in the picker.
+		const testedId = `custom/${id.slice(7)}/${tested.model}`;
+		const enabledModels = models.filter((model) => current ? current.enabledModels.includes(model.id) : model.id === testedId).map((model) => model.id);
+		const now = new Date().toISOString();
+		const next = { id, name, endpoint, key, streamingUsage: tested.supportsUsageOption, usageReported: tested.streamingUsage, connectedAt: now, modelsAt: now, models, enabled: current?.enabled ?? true, enabledModels };
 		if (current) Object.assign(current, next);
 		else entries.push(next);
 		return next;
+	});
+}
+
+/** Lists the endpoint's models again without another paid test call; toggles stay as they were. */
+export async function refreshCustom(id: string): Promise<Account> {
+	const original = account(await customAccounts(), id);
+	if (!original.connectedAt) throw new ConflictError(`${original.name} is not connected.`);
+	const { endpoint, name, key } = original;
+	const source = await presetOf(endpoint.preset);
+	const listed = await ownList({ ...endpoint, name, key, modelIds: [] });
+	// Without a fresh list nothing is dropped, so a failed request cannot cost models or their switches.
+	const modelIds = listed ? [...new Set(listed)] : [...new Set([...endpoint.modelIds, ...presetIds(source)])];
+	const usage = original.usageReported ?? !original.models.every((model) => model.unpriced);
+	return change((entries) => {
+		const current = account(entries, id);
+		if (current.connectedAt !== original.connectedAt) throw new ConflictError('This provider changed. Check again.');
+		const models = modelIds.map((model) => modelInfo(id, model, name, endpoint.protocol, usage, source,
+			current.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`)));
+		const ids = new Set(models.map((model) => model.id));
+		Object.assign(current, {
+			endpoint: { ...current.endpoint, modelIds }, models, modelsAt: new Date().toISOString(),
+			enabledModels: current.enabledModels.filter((model) => ids.has(model)),
+		});
+		return current;
 	});
 }
 

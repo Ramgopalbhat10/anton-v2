@@ -16,8 +16,9 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { setProviders } = await import('../src/providers/index.ts');
 const { customProvider } = await import('../src/flue/custom-models.ts');
 const { listModels, loadedModels } = await import('../src/services/models/models.ts');
-const { saveCustomProvider, subscriptionsView, enabledPickerModels, disconnect, setSubscriptionModelEnabled, plansSignedIn } = await import('../src/services/models/subscriptions.ts');
+const { saveCustomProvider, subscriptionsView, enabledPickerModels, disconnect, setSubscriptionModelEnabled, plansSignedIn, refreshSubscriptionModels } = await import('../src/services/models/subscriptions.ts');
 const { updateCustom, customRequest } = await import('../src/services/models/custom-providers.ts');
+const { NO_MODELS_LISTED } = await import('../src/core/custom-provider.ts');
 const { modelRoutes } = await import('../src/routes/models.ts');
 
 const catalog = {
@@ -62,7 +63,7 @@ const publicInput = { ...input, baseUrl: 'https://example.test/v1', modelIds: ['
 
 test('cross-origin settings writes cannot probe, save or remove a provider', async (t) => {
 	const check = t.mock.fn(async () => ({ streamingUsage: true, supportsUsageOption: true }));
-	setProviders({ models: { list: async () => [] }, compatible: { check } } as unknown as Providers);
+	setProviders({ models: { list: async () => [] }, compatible: { check, models: async () => [] } } as unknown as Providers);
 	const origin = 'https://anton.example.test';
 	const sibling = 'https://preview.example.test';
 	const post = (headers: Record<string, string>, host = origin) => modelRoutes.request(`${host}/api/subscriptions/custom`, {
@@ -100,6 +101,23 @@ test('cross-origin settings writes cannot probe, save or remove a provider', asy
 	const client = await post(json);
 	assert.equal(client.status, 200);
 	await updateCustom((await client.json() as { id: string }).id, 'remove');
+});
+
+test('an oversized model list is cancelled as it arrives, before the endpoint finishes sending it', async (t) => {
+	let sent = 0;
+	let cancelled = false;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (sent === 12) return controller.close();
+			sent++;
+			controller.enqueue(new Uint8Array(1024 * 1024).fill(32));
+		},
+		cancel() { cancelled = true; },
+	}, { highWaterMark: 0 });
+	t.mock.method(globalThis, 'fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/json' } }));
+	await assert.rejects(compatibleInference([]).models(publicInput), /too large/);
+	assert.equal(cancelled, true);
+	assert.ok(sent < 12, `read ${sent} chunks`);
 });
 
 test('chat setup accepts the same finish reasons at EOF and [DONE] as Pi', async (t) => {
@@ -176,11 +194,19 @@ test('the probe reads trailing usage and terminal events across chunk boundaries
 	assert.deepEqual(await compatibleInference([]).check(publicInput), { streamingUsage: true, supportsUsageOption: true });
 });
 
-test('custom connections stream through Pi with private per-endpoint keys, model IDs and picker toggles', async (t) => {
+test('custom connections discover models, stream through Pi with private per-endpoint keys and keep picker toggles', async (t) => {
 	const seen: Array<{ url?: string; model: string; auth?: string; key?: string | string[] }> = [];
+	let listing = ['text-embedding-3', 'org/model', 'other'];
+	let lists = 0;
 	const server = createServer(async (req, res) => {
 		let body = '';
 		for await (const chunk of req) body += chunk;
+		if (req.method === 'GET') {
+			lists++;
+			if (req.headers.authorization === 'Bearer invalid') return res.writeHead(401).end('invalid');
+			if (!req.url?.endsWith('/models') || req.url.startsWith('/unlisted')) return res.writeHead(404).end();
+			return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ object: 'list', data: listing.map((id) => ({ id, object: 'model' })) }));
+		}
 		const { model, stream_options } = JSON.parse(body);
 		seen.push({ url: req.url, model, auth: req.headers.authorization, key: req.headers['api-key'] });
 		if (req.url?.startsWith('/redirect')) return res.writeHead(307, { Location: '/wrong' }).end();
@@ -203,7 +229,8 @@ test('custom connections stream through Pi with private per-endpoint keys, model
 	assert.ok(address && typeof address !== 'string');
 	const origin = `http://127.0.0.1:${address.port}`;
 	setProviders({ models: { name: 'test', list: async () => [] }, compatible: compatibleInference([origin]), directory: { list: async () => directoryEntries(catalog) } } as unknown as Providers);
-	const config = { ...input, baseUrl: `${origin}/v1`, modelIds: ['org/model', 'other'], preset: 'acme' };
+	const config = { ...input, baseUrl: `${origin}/v1`, modelIds: [], preset: 'acme' };
+	const byId = <T extends { id: string }>(entry: { models: T[] }, model: string) => entry.models.find((item) => item.id.endsWith(`/${model}`))!;
 	await assert.rejects(saveCustomProvider({ ...config, baseUrl: `${origin}/redirect` }), /No compatible stream/);
 	await assert.rejects(saveCustomProvider({ ...config, key: 'invalid' }), /401/);
 	assert.equal((await subscriptionsView()).length, 0);
@@ -211,17 +238,21 @@ test('custom connections stream through Pi with private per-endpoint keys, model
 	const second = await saveCustomProvider({ ...config, auth: 'api-key', protocol: 'responses', key: 'second-secret', name: 'Second' });
 	assert.doesNotMatch(JSON.stringify(await subscriptionsView()), /secret/);
 	assert.deepEqual(await plansSignedIn(), ['My API', 'Second']);
+	// Every listed model shows in Settings; only the one that passed the test starts in the picker.
+	assert.deepEqual(first.models.map((model) => model.id.split('/').slice(2).join('/')), listing);
+	assert.deepEqual(first.models.filter((model) => model.enabled).map((model) => model.id), [byId(first, 'org/model').id]);
 	const models = await listModels();
-	assert.equal(models.length, 4);
-	assert.equal(models[0].price.input, 1);
-	assert.equal(models[0].contextLength, 120000);
-	assert.equal(models[0].vision, true);
-	assert.equal(models[1].unpriced, true);
-	assert.notEqual(first.models[0].id, second.models[0].id);
+	assert.equal(models.length, 6);
+	const known = models.find((model) => model.id === byId(first, 'org/model').id)!;
+	assert.equal(known.price.input, 1);
+	assert.equal(known.contextLength, 120000);
+	assert.equal(known.vision, true);
+	assert.equal(models.find((model) => model.id === byId(first, 'other').id)?.unpriced, true);
+	assert.notEqual(byId(first, 'org/model').id, byId(second, 'org/model').id);
 	const pi = createModels();
 	pi.setProvider(customProvider(loadedModels));
 	for (const entry of [first, second]) {
-		const id = entry.models[0].id.slice('custom/'.length);
+		const id = byId(entry, 'org/model').id.slice('custom/'.length);
 		const model = pi.getModel('custom', id);
 		assert.ok(model);
 		const result = await pi.completeSimple(model, { messages: [{ role: 'user', content: 'Hi', timestamp: Date.now() }] });
@@ -231,19 +262,30 @@ test('custom connections stream through Pi with private per-endpoint keys, model
 		assert.equal(seen.at(-1)?.key, entry === second ? 'second-secret' : undefined);
 		assert.equal(seen.at(-1)?.url, entry === first ? '/v1/chat/completions' : '/v1/responses');
 	}
-	assert.equal(seen.length, 6);
+	// The invalid key's refused list falls through to one test call, which the 401 stops.
+	assert.equal(seen.length, 7);
 	await assert.rejects(saveCustomProvider({ ...config, baseUrl: `${origin}/other`, key: '' }, first.id), /API key/);
-	await Promise.all(first.models.map((model) => setSubscriptionModelEnabled(first.id, model.id, false)));
-	assert.deepEqual(await enabledPickerModels(), second.models.map((model) => model.id));
+	// Checking again lists new models switched off, drops vanished ones and sends no paid test.
+	await setSubscriptionModelEnabled(first.id, byId(first, 'other').id, true);
+	listing = ['org/model', 'other', 'new-model'];
+	const before = seen.length;
+	const refreshed = await refreshSubscriptionModels(first.id);
+	assert.equal(seen.length, before);
+	assert.deepEqual(refreshed.models.map((model) => [model.id.split('/').slice(2).join('/'), model.enabled]), [['org/model', true], ['other', true], ['new-model', false]]);
+	assert.equal(refreshed.models[0].price?.input, 1);
+	listing = ['text-embedding-3', 'org/model', 'other'];
+	await refreshSubscriptionModels(first.id);
+	await Promise.all(['org/model', 'other'].map((model) => setSubscriptionModelEnabled(first.id, byId(first, model).id, false)));
+	assert.deepEqual(await enabledPickerModels(), [byId(second, 'org/model').id]);
 	await disconnect(first.id);
 	await assert.rejects(customRequest(first.models[0].id.slice(7), 'chat', '{}'), /Reconnect/);
-	assert.equal((await listModels()).length, 2);
+	assert.equal((await listModels()).length, 3);
 	await updateCustom(second.id, 'remove');
 	assert.equal((await listModels()).length, 0);
 	const legacy = await saveCustomProvider({ ...config, name: 'Legacy', baseUrl: `${origin}/legacy`, auth: 'none' });
 	await listModels();
-	assert.equal(legacy.models[0].price?.input, 1);
-	const model = pi.getModel('custom', legacy.models[0].id.slice(7));
+	assert.equal(byId(legacy, 'org/model').price?.input, 1);
+	const model = pi.getModel('custom', byId(legacy, 'org/model').id.slice(7));
 	assert.ok(model);
 	const result = await pi.completeSimple(model, { messages: [{ role: 'user', content: 'Hi', timestamp: Date.now() }] });
 	assert.equal(result.stopReason, 'stop', result.errorMessage);
@@ -254,6 +296,51 @@ test('custom connections stream through Pi with private per-endpoint keys, model
 	await assert.rejects(saveCustomProvider({ ...config, name: 'Legacy', baseUrl: `${origin}/late` }, legacy.id), /No compatible stream/);
 	assert.equal((await subscriptionsView()).find((entry) => entry.id === legacy.id)?.custom?.baseUrl, `${origin}/legacy`);
 	const silent = await saveCustomProvider({ ...config, name: 'Silent', baseUrl: `${origin}/silent` });
-	assert.equal(silent.models[0].price, undefined);
-	assert.equal((await listModels()).find((entry) => entry.id === silent.models[0].id)?.unpriced, true);
+	assert.equal(byId(silent, 'org/model').price, undefined);
+	assert.equal((await listModels()).find((entry) => entry.id === byId(silent, 'org/model').id)?.unpriced, true);
+	// Without a preset the test skips models that cannot chat, such as embeddings listed first.
+	const plain = await saveCustomProvider({ ...config, preset: undefined, name: 'Plain' });
+	assert.equal(seen.at(-1)?.model, 'org/model');
+	assert.deepEqual(plain.models.filter((model) => model.enabled).map((model) => model.id), [byId(plain, 'org/model').id]);
+	// An endpoint without a model list and no models.dev preset asks for one ID, then keeps it on later edits.
+	const unlisted = { ...config, preset: undefined, name: 'Unlisted', baseUrl: `${origin}/unlisted/v1` };
+	await assert.rejects(saveCustomProvider(unlisted), (error: Error) => error.message === NO_MODELS_LISTED);
+	const manual = await saveCustomProvider({ ...unlisted, modelIds: ['hand/typed'] });
+	assert.deepEqual(manual.models.map((model) => [model.id.split('/').slice(2).join('/'), model.enabled]), [['hand/typed', true]]);
+	assert.deepEqual((await saveCustomProvider({ ...unlisted, key: '' }, manual.id)).models.map((model) => model.enabled), [true]);
+	assert.equal((await refreshSubscriptionModels(manual.id)).custom?.modelIds[0], 'hand/typed');
+	assert.ok(lists > 0);
+});
+
+test('setup tests chat models before embeddings, survives a refused list or model, and refresh keeps models when listing fails', async () => {
+	const { ProviderRejected } = await import('../src/providers/compatible/inference.ts');
+	let listing: () => Promise<string[]> = async () => ['embed-a', 'chat-old', 'chat-new'];
+	const tried: string[] = [];
+	const check = async ({ modelIds: [model] }: { modelIds: string[] }) => {
+		tried.push(model);
+		if (model !== 'chat-new') throw new ProviderRejected(403);
+		return { streamingUsage: true, supportsUsageOption: true };
+	};
+	const preset = { id: 'pre', name: 'Pre', compatible: true, baseUrl: 'https://pre.example.test/v1', models: [{ id: 'embed-a', name: 'Embed A' }, { id: 'embed-b', name: 'Embed B' }, { id: 'chat-old', name: 'Old' }] };
+	setProviders({ models: { list: async () => [] }, compatible: { check, models: () => listing() }, directory: { list: async () => [preset] } } as unknown as Providers);
+	const setup = { ...publicInput, name: 'Probe order', preset: 'pre', baseUrl: preset.baseUrl, modelIds: [] };
+	// Chat models go first even when an embedding is a models.dev model, and a 403 for one model tries the next.
+	const saved = await saveCustomProvider(setup);
+	assert.deepEqual(tried, ['chat-old', 'chat-new']);
+	const ids = (entry: { models: Array<{ id: string; enabled: boolean }> }) => entry.models.map((model) => [model.id.split('/').slice(2).join('/'), model.enabled]);
+	assert.deepEqual(ids(saved), [['embed-a', false], ['chat-old', false], ['chat-new', true]]);
+	// A failed listing on refresh keeps every model and switch instead of swapping in the preset.
+	listing = async () => { throw new Error('timeout'); };
+	assert.deepEqual(ids(await refreshSubscriptionModels(saved.id)), [['embed-a', false], ['chat-old', false], ['chat-new', true], ['embed-b', false]]);
+	// So does an edit of the same endpoint, such as a rename, keeping the saved key.
+	const renamed = await saveCustomProvider({ ...setup, name: 'Renamed', key: '' }, saved.id);
+	assert.deepEqual(ids(renamed), [['embed-a', false], ['chat-old', false], ['chat-new', true], ['embed-b', false]]);
+	// A key that may not list models still connects through the preset; the test call checks the key.
+	listing = async () => { throw new ProviderRejected(403); };
+	tried.length = 0;
+	const refused = await saveCustomProvider({ ...setup, name: 'Refused list', modelIds: ['chat-new'] });
+	assert.equal(tried.includes('chat-new'), true);
+	assert.equal(refused.models.some((model) => model.id.endsWith('/chat-new') && model.enabled), true);
+	await updateCustom(saved.id, 'remove');
+	await updateCustom(refused.id, 'remove');
 });
