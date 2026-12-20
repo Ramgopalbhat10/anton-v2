@@ -27,14 +27,16 @@ const model = (id: string): ModelInfo => ({ id, name: id, vendor: 'Test', descri
 const cheap = 'openrouter/test/cheap';
 const strong = 'openrouter/test/strong';
 const other = 'openrouter/test/other';
+const plan = 'claude-code/claude-opus-5-5';
+const acp = 'devin/swe-2';
 let risky = 0.1;
 useDatabase(createClient({ url: `file:${path.join(dir, 'test.db')}` }));
 setProviders({
 	git: {} as GitHost,
 	sandbox: localSandboxProvider(dir),
 	store: diskStore(path.join(dir, 'objects')),
-	models: { name: 'fake', list: async () => [model(cheap), model(strong), model(other)] },
-	text: { runs: (id) => id.startsWith('openrouter/'), write: async () => ({ text: 'PLAN: go', inputTokens: 1, outputTokens: 1, cost: 0 }) },
+	models: { name: 'fake', list: async () => [model(cheap), model(strong), model(other), model(plan), model(acp)] },
+	text: { runs: (id) => id.startsWith('openrouter/') || id.startsWith('claude-code/'), write: async () => ({ text: 'PLAN: go', inputTokens: 1, outputTokens: 1, cost: 0 }) },
 	decisions: {
 		name: 'fake-decisions',
 		decide: async () => {
@@ -192,6 +194,12 @@ test('a task on Auto starts on the everyday writer, routes a risky request and e
 		const back = await editSession(calm.id, { model: AUTO_MODEL });
 		assert.deepEqual([back.model, back.auto?.writer, back.auto?.class], [cheap, 'everyday', null]);
 		assert.equal((await editSession(calm.id, { reasoning: 'high' })).auto?.writer, 'everyday', 'changing the effort keeps Auto');
+
+		// A plan model advises like a background check; a strong writer that cannot advise leaves Auto without an advisor.
+		await setGeneralSettings({ ...before, autoModels: { ...autoModels, strong: { model: plan, reasoning: 'high' } } });
+		await setGeneralSettings({ ...before, autoModels: { ...autoModels, advisor: { model: plan, reasoning: null } } });
+		await setGeneralSettings({ ...before, autoModels: { ...autoModels, strong: { model: acp, reasoning: null } } });
+		await assert.rejects(() => setGeneralSettings({ ...before, autoModels: { ...autoModels, advisor: { model: acp, reasoning: null } } }), /cannot advise/);
 
 		// Auto as the default: new tasks start on it, and the coordinator runs on the everyday writer instead.
 		await setGeneralSettings({ ...before, autoModels, model: AUTO_MODEL });
