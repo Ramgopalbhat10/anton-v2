@@ -163,6 +163,13 @@ export function hostLogo(slug: string): string | undefined {
 	return HOSTS[name] ?? LOGOS[name] ?? LOGOS[name.replace(/ai$/, '')];
 }
 
+/** How to draw a logo's SVG text: any currentColor means it expects the text colour (a mask); otherwise explicit colours mean it carries its own (an image). No colour at all paints default black, so it is masked too. */
+export function logoPaint(svg: string): 'mask' | 'image' {
+	if (/currentcolor/i.test(svg)) return 'mask';
+	const colours = [...svg.matchAll(/(?:fill|stroke|stop-color)\s*[=:]\s*["']?\s*([^"';\s>]+)/gi)].map((match) => match[1].toLowerCase());
+	return colours.some((colour) => !['none', 'transparent', 'inherit'].includes(colour)) ? 'image' : 'mask';
+}
+
 export function logoFor(model: Pick<ModelInfo, 'id'>): string | undefined {
 	return LOGOS[vendorSlug(model)];
 }

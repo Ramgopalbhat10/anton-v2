@@ -1,17 +1,37 @@
+import { useQuery } from '@tanstack/react-query';
 import { StatusDot } from '@/components/kit/instrument';
 import { Btn, Icon } from '@/components/kit/signal';
 import { Logo } from '@/components/marks/logo';
 import { ProviderSvg } from '@/components/marks/model-marks';
 import type { Subscription } from '@/lib/api/plans';
 import { Globe } from '@/lib/icons';
-import { hostLogo, logoFor } from '@/lib/provider-logos';
+import { hostLogo, logoFor, logoPaint } from '@/lib/provider-logos';
 import { STATUS } from './subscriptions-parts';
 import './provider-switchboard.css';
 
 export function ProviderMark({ plan, preset }: { plan?: Subscription; preset?: string }) {
 	const brand = preset ?? plan?.custom?.preset;
 	const logo = brand ? hostLogo(brand) : plan && logoFor({ id: `${plan.gateway}/` });
-	return typeof logo === 'string' ? <ProviderSvg svg={logo} className="flex shrink-0 text-h3" /> : <Icon icon={Globe} size={16} />;
+	if (typeof logo === 'string') return <ProviderSvg svg={logo} className="flex shrink-0 text-h3" />;
+	if (brand) return <DirectoryLogo key={brand} id={brand} />;
+	return <Icon icon={Globe} size={16} />;
+}
+
+/** models.dev serves a logo for every provider it lists (a generic mark for ones it lacks). Its SVG is third-party markup, so it is only read as text, never inlined: currentColor logos (most of them) are masked over the text colour, since an <img> would paint them black; multicolor ones are images, since a mask keeps only their outline. The globe stays until the file arrives. */
+function DirectoryLogo({ id }: { id: string }) {
+	const src = `https://models.dev/logos/${encodeURIComponent(id)}.svg`;
+	const paint = useQuery({
+		queryKey: ['models-dev-logo', id], staleTime: Number.POSITIVE_INFINITY, gcTime: Number.POSITIVE_INFINITY, retry: false,
+		queryFn: async () => {
+			const response = await fetch(src);
+			if (!response.ok) throw new Error(`models.dev logo ${response.status}`);
+			return logoPaint(await response.text());
+		},
+	});
+	if (paint.data === 'image') return <img src={src} alt="" className="size-4 shrink-0 object-contain" />;
+	if (paint.data !== 'mask') return <Icon icon={Globe} size={16} />;
+	const url = `url("${src}")`;
+	return <span data-testid="directory-logo" aria-hidden className="size-4 shrink-0 bg-current" style={{ maskImage: url, WebkitMaskImage: url, maskSize: 'contain', WebkitMaskSize: 'contain', maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat', maskPosition: 'center', WebkitMaskPosition: 'center' }} />;
 }
 
 const shortNames: Record<string, string> = { 'opencode-go': 'OpenCode', vercel: 'Vercel', fireworks: 'Fireworks' };
