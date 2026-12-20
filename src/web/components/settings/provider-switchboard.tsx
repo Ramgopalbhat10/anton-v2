@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { StatusDot } from '@/components/kit/instrument';
 import { Btn, Icon } from '@/components/kit/signal';
 import { Logo } from '@/components/marks/logo';
@@ -12,14 +13,20 @@ export function ProviderMark({ plan, preset }: { plan?: Subscription; preset?: s
 	const brand = preset ?? plan?.custom?.preset;
 	const logo = brand ? hostLogo(brand) : plan && logoFor({ id: `${plan.gateway}/` });
 	if (typeof logo === 'string') return <ProviderSvg svg={logo} className="flex shrink-0 text-h3" />;
-	if (brand) return <DirectoryLogo id={brand} />;
+	if (brand) return <DirectoryLogo key={brand} id={brand} />;
 	return <Icon icon={Globe} size={16} />;
 }
 
-/** models.dev serves a logo for every provider it lists (a generic mark for ones it lacks). It is drawn as a mask over currentColor, not inlined: the SVG is third-party markup, and most of its logos are currentColor-only, which an <img> would paint black. */
+/** models.dev serves a logo for every provider it lists (a generic mark for ones it lacks). It is drawn as a mask over currentColor, not inlined: the SVG is third-party markup, and most of its logos are currentColor-only, which an <img> would paint black. A failed mask is invisible, so the globe stays until a probe image has loaded it. */
 function DirectoryLogo({ id }: { id: string }) {
-	const url = `url("https://models.dev/logos/${encodeURIComponent(id)}.svg")`;
-	return <span aria-hidden className="size-4 shrink-0 bg-current" style={{ maskImage: url, WebkitMaskImage: url, maskSize: 'contain', WebkitMaskSize: 'contain', maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat', maskPosition: 'center', WebkitMaskPosition: 'center' }} />;
+	const src = `https://models.dev/logos/${encodeURIComponent(id)}.svg`;
+	const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+	if (state !== 'loaded') return <>
+		<Icon icon={Globe} size={16} />
+		{state === 'loading' && <img src={src} alt="" hidden onLoad={() => setState('loaded')} onError={() => setState('failed')} />}
+	</>;
+	const url = `url("${src}")`;
+	return <span data-testid="directory-logo" aria-hidden className="size-4 shrink-0 bg-current" style={{ maskImage: url, WebkitMaskImage: url, maskSize: 'contain', WebkitMaskSize: 'contain', maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat', maskPosition: 'center', WebkitMaskPosition: 'center' }} />;
 }
 
 const shortNames: Record<string, string> = { 'opencode-go': 'OpenCode', vercel: 'Vercel', fireworks: 'Fireworks' };
