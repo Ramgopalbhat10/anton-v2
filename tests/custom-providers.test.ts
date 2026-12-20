@@ -18,6 +18,7 @@ const { customProvider } = await import('../src/flue/custom-models.ts');
 const { listModels, loadedModels } = await import('../src/services/models/models.ts');
 const { saveCustomProvider, subscriptionsView, enabledPickerModels, disconnect, setSubscriptionModelEnabled, plansSignedIn } = await import('../src/services/models/subscriptions.ts');
 const { updateCustom, customRequest } = await import('../src/services/models/custom-providers.ts');
+const { modelRoutes } = await import('../src/routes/models.ts');
 
 const catalog = {
 	acme: {
@@ -58,6 +59,48 @@ const delta = chatDelta('stop');
 const done = 'data: [DONE]\n\n';
 const responsesDelta = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"OK"}\n\n';
 const publicInput = { ...input, baseUrl: 'https://example.test/v1', modelIds: ['org/model'] };
+
+test('cross-origin settings writes cannot probe, save or remove a provider', async (t) => {
+	const check = t.mock.fn(async () => ({ streamingUsage: true, supportsUsageOption: true }));
+	setProviders({ models: { list: async () => [] }, compatible: { check } } as unknown as Providers);
+	const origin = 'https://anton.example.test';
+	const sibling = 'https://preview.example.test';
+	const post = (headers: Record<string, string>, host = origin) => modelRoutes.request(`${host}/api/subscriptions/custom`, {
+		method: 'POST', headers, body: JSON.stringify(publicInput),
+	});
+	const json = { 'Content-Type': 'application/json' };
+	const blocked: Record<string, string>[] = [
+		{ Origin: sibling, 'Content-Type': 'text/plain' },
+		{ Origin: sibling, ...json },
+		{ Origin: 'null', ...json },
+		{ Origin: 'http://anton.example.test', ...json },
+		{ Origin: `${origin}:9090`, ...json },
+		{ 'Sec-Fetch-Site': 'same-site', ...json },
+		{ Origin: sibling, 'Sec-Fetch-Site': 'same-site', 'Content-Type': 'text/plain;charset=UTF-8' },
+		{ 'Sec-Fetch-Site': 'cross-site', ...json },
+		{ 'Content-Type': 'text/plain' },
+	];
+	for (const headers of blocked) {
+		assert.equal((await post(headers)).status, 403);
+	}
+	assert.equal(check.mock.callCount(), 0);
+	assert.deepEqual(await subscriptionsView(), []);
+	const saved = await post({ Origin: origin, ...json });
+	assert.equal(saved.status, 200);
+	assert.equal(check.mock.callCount(), 1);
+	const { id } = await saved.json() as { id: string };
+	const remove = `${origin}/api/subscriptions/custom/${id}`;
+	assert.equal((await modelRoutes.request(remove, { method: 'DELETE', headers: { Origin: sibling } })).status, 403);
+	assert.equal((await subscriptionsView()).length, 1);
+	assert.equal((await modelRoutes.request(remove, { method: 'DELETE', headers: { Origin: origin } })).status, 200);
+	// Same-origin browsers can reach Anton through a host-rewriting development or TLS proxy.
+	const proxied = await post({ Origin: origin, 'Sec-Fetch-Site': 'same-origin', ...json }, 'http://127.0.0.1:43128');
+	assert.equal(proxied.status, 200);
+	await updateCustom((await proxied.json() as { id: string }).id, 'remove');
+	const client = await post(json);
+	assert.equal(client.status, 200);
+	await updateCustom((await client.json() as { id: string }).id, 'remove');
+});
 
 test('chat setup accepts the same finish reasons at EOF and [DONE] as Pi', async (t) => {
 	let stream = '';

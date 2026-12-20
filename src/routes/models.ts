@@ -20,9 +20,11 @@ import {
 	setSubscriptionOptions,
 	subscriptionsView,
 } from '../services/models/subscriptions.ts';
-import { body } from './shared.ts';
+import { body, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
+app.use('/api/models/*', sameOriginSettings);
+app.use('/api/subscriptions/*', sameOriginSettings);
 
 app.get('/api/models', async (c) => {
 	const [models, def, pinned, enabled] = await Promise.all([listModels(), defaultModel(), pinnedModels(), enabledPickerModels()]);

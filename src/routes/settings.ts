@@ -15,10 +15,15 @@ import { setAcpIsolation } from '../services/settings/acp.ts';
 import { computeView, stopAllSandboxes } from '../services/tasks/compute.ts';
 import { connections } from '../services/settings/connections.ts';
 import { clearSlot, saveSlot, setupView, testSlot } from '../services/settings/setup.ts';
-import { REASONING, AGENT_MODEL, ENV, body } from './shared.ts';
+import { REASONING, AGENT_MODEL, ENV, body, sameOriginSettings } from './shared.ts';
 import { fixSeveritiesFrom, SEVERITIES } from '../core/findings.ts';
 
 const app = new Hono();
+app.use('/api/settings/*', sameOriginSettings);
+app.use('/api/setup/*', sameOriginSettings);
+app.use('/api/secrets/*', sameOriginSettings);
+app.use('/api/compute/*', sameOriginSettings);
+app.use('/api/storage/*', sameOriginSettings);
 
 app.get('/api/budget', async (c) => c.json(await budget(c.req.query('session') || undefined)));
 app.get('/api/usage', async (c) => c.json(await usageView()));
