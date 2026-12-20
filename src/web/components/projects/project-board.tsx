@@ -7,7 +7,6 @@ import { AttachButton, AttachmentTray, FileChip, fileSize, ImageThumb, useAttach
 import { RUN_ON_NOTE, RUN_ON_PROVIDERS } from '@/components/composer/composer-plus';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { Btn, FilterChip, FilterMenu, FloatingLayerContainer, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PickerChip, SearchField } from '@/components/kit/signal';
-import { ModelLogo } from '@/components/marks/model-marks';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useOpenThread } from '@/components/projects/thread-card';
 import { Glyph, type GlyphKind, glyphKind, KIND_LABEL } from '@/components/marks/thread-glyph';
@@ -19,9 +18,11 @@ import { type Space, type SpaceTodo, spaceFileUrl, type TodoAttachment } from '@
 import { imageFile } from '@/lib/attachments';
 import { MAX_TODO_ATTACHMENTS } from '../../../core/space-todos';
 import { parseRouted, unrouted } from '../../../core/model-route';
+import { AUTO_MODEL } from '../../../core/auto-models';
 import { dollars, effectiveReasoning, REASONING_LABEL, shortName, tokens } from '@/lib/model-catalog';
 import { useModels } from '@/lib/models';
 import { threadActiveAt, threadLine } from '@/lib/spaces';
+import { ChoiceLogo, useProjectAuto } from './project-auto';
 import { rememberOpeningThread } from '@/lib/starting';
 import { cacheStartedTodo, canStartTodo, todoIsUnsaved, todoThreadStartKey, type TodoDraft, type TodoSaves } from './todo-saves';
 import { itemKey, itemRepoIds, matchesQuery, NO_REPO, RepoFilter, repoGroups, SelectBox, SelectionBar, threadItem, todoItem, useSelection, type WorkItem } from './work-items';
@@ -182,6 +183,7 @@ export function TodoDialog({ spaceId, repos, todo, channelId, onSave, onClose }:
 	const [title, setTitle] = useState(todo?.title ?? '');
 	const [description, setDescription] = useState(todo?.description ?? '');
 	const [threadModel, setThreadModel] = useState<SpaceTodo['threadModel']>(todo?.threadModel ?? null);
+	const projectAuto = useProjectAuto(spaceId);
 	// Tags for repositories since removed from the project are dropped on the next save.
 	const [tagged, setTagged] = useState<string[]>(() => taggedRepos(repos, todo?.repos ?? []).map((repo) => repo.id));
 	const [runOn, setRunOn] = useState<RunOn>(todo?.runOn ?? 'sandbox');
@@ -228,6 +230,8 @@ export function TodoDialog({ spaceId, repos, todo, channelId, onSave, onClose }:
 										<ModelPicker
 											label="Main thread model"
 											emptyLabel="Project default"
+											offerAuto
+											autoView={projectAuto}
 											value={threadModel ?? { model: '', reasoning: null }}
 											onChange={(change) => setThreadModel((current) => ({ model: '', reasoning: null, ...current, ...change }))}
 											side="bottom"
@@ -309,8 +313,10 @@ function MetaTip({ label, children }: { label: string; children: ReactNode }) {
 	);
 }
 
-function TodoModelPeek({ choice }: { choice: NonNullable<SpaceTodo['threadModel']> }) {
+function TodoModelPeek({ spaceId, choice }: { spaceId: string; choice: NonNullable<SpaceTodo['threadModel']> }) {
 	const models = useModels();
+	const projectAuto = useProjectAuto(spaceId);
+	const autoView = projectAuto ?? models.data?.auto;
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
@@ -331,9 +337,16 @@ function TodoModelPeek({ choice }: { choice: NonNullable<SpaceTodo['threadModel'
 	useEffect(() => () => clearTimeout(timerRef.current), []);
 
 	const id = unrouted(choice.model);
-	const info = models.data?.models.find((model) => model.id === id);
-	const name = info ? shortName(info) : (id.split('/').pop() ?? id).replace(/^~/, '');
-	const showEffort = !info || info.reasoning.length > 0;
+	const auto = choice.model === AUTO_MODEL;
+	const info = auto ? undefined : models.data?.models.find((model) => model.id === id);
+	const name = auto ? 'Auto' : info ? shortName(info) : (id.split('/').pop() ?? id).replace(/^~/, '');
+	const writerName = (writer: string | null | undefined) => {
+		if (!writer) return 'not set';
+		const found = models.data?.models.find((model) => model.id === unrouted(writer));
+		return found ? shortName(found) : (writer.split('/').pop() ?? writer);
+	};
+	const writers = auto ? `${writerName(autoView?.everyday)} → ${writerName(autoView?.strong)}` : null;
+	const showEffort = !auto && (!info || info.reasoning.length > 0);
 	const supportedEffort = Boolean(info && choice.reasoning && info.reasoning.includes(choice.reasoning));
 	const effort = info
 		? supportedEffort
@@ -345,7 +358,7 @@ function TodoModelPeek({ choice }: { choice: NonNullable<SpaceTodo['threadModel'
 	const route = parseRouted(choice.model).route;
 	const routeText = route?.provider ? `via ${route.provider}` : route?.sort ? `sorted by ${route.sort}` : null;
 	const billing = info ? (info.subscription ? `On your ${info.subscription} plan` : info.price.input === 0 && info.price.output === 0 ? 'Free' : `${dollars(info.price.input)} in · ${dollars(info.price.output)} out per 1M tokens`) : null;
-	const summary = `Main thread model: ${name}${showEffort ? `, effort ${effort}` : ''}${routeText ? `, ${routeText}` : ''}`;
+	const summary = `Main thread model: ${name}${writers ? `, ${writers}` : ''}${showEffort ? `, effort ${effort}` : ''}${routeText ? `, ${routeText}` : ''}`;
 	return (
 		<Popover.Root
 			open={open}
@@ -392,7 +405,7 @@ function TodoModelPeek({ choice }: { choice: NonNullable<SpaceTodo['threadModel'
 					}}
 					className="-my-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-control outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) focus-visible:shadow-(--focus) data-[state=open]:bg-(--bg-hover)"
 				>
-					<ModelLogo model={id} size={14} />
+					<ChoiceLogo model={choice.model} size={14} />
 				</button>
 			</Popover.Trigger>
 			<Popover.Portal>
@@ -442,13 +455,19 @@ function TodoModelPeek({ choice }: { choice: NonNullable<SpaceTodo['threadModel'
 					style={{ width: 260, maxWidth: 'calc(100vw - 24px)' }}
 				>
 					<div className="flex min-w-0 items-center gap-2">
-						<ModelLogo model={id} size={20} />
+						<ChoiceLogo model={choice.model} size={20} />
 						<div className="flex min-w-0 flex-1 flex-col">
 							<span className="truncate text-body font-medium text-(--text)">{name}</span>
 							<span className="in-num truncate text-micro text-(--text-4)">{id}</span>
 						</div>
 					</div>
 					<div className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1 text-small">
+						{writers ? (
+							<>
+								<span className="text-(--text-3)">Writers</span>
+								<span className="min-w-0 text-(--text-2)">{writers}</span>
+							</>
+						) : null}
 						{showEffort ? (
 							<>
 								<span className="text-(--text-3)">Effort</span>
@@ -613,7 +632,7 @@ const TodoCard = memo(function TodoCard({ spaceId, repos, todo, saves, onEdit, o
 									<span className="min-w-0 truncate">{tagged.map(repoName).join(', ')}</span>
 								</MetaTip>
 							) : null}
-							{todo.threadModel?.model ? <TodoModelPeek choice={todo.threadModel} /> : null}
+							{todo.threadModel?.model ? <TodoModelPeek spaceId={spaceId} choice={todo.threadModel} /> : null}
 						</div>
 					) : null}
 					{todo.runOn === 'host' ? (

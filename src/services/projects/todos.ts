@@ -24,6 +24,8 @@ import { sendToAgent } from '../tasks/agent-runner.ts';
 import { hostRunnerAvailable } from '../tasks/runners.ts';
 import { projectAttachment, projectPictures } from '../artifacts/attachments.ts';
 import { findModel } from '../models/models.ts';
+import { autoModelsFor } from '../models/auto.ts';
+import { autoReady, isAutoModel } from '../../core/auto-models.ts';
 import { openChannel } from './channels.ts';
 import { getChannel, todoHome } from '../../db/space-channels.ts';
 import { coordinatorModel } from './coordinator.ts';
@@ -107,7 +109,11 @@ async function projectRepos(spaceId: string, repos: string[] | undefined): Promi
 	return unique;
 }
 
-async function checkThreadModel(choice: SpaceTodo['threadModel'] | undefined): Promise<void> {
+async function checkThreadModel(spaceId: string, choice: SpaceTodo['threadModel'] | undefined): Promise<void> {
+	if (choice && isAutoModel(choice.model)) {
+		if (!autoReady(await autoModelsFor(spaceId))) throw new InvalidInputError('Auto needs an everyday and a strong writer: pick them under Auto in Settings › General or this project’s settings.');
+		return;
+	}
 	if (choice && !(await findModel(choice.model))) {
 		throw new InvalidInputError(`Unknown model: ${choice.model}. Choose a different main thread model or use the project default.`);
 	}
@@ -120,7 +126,7 @@ export async function createTodo(spaceId: string, input: TodoFields & { createdB
 	const description = (input.description ?? '').trim();
 	if (description.length > MAX_TODO_DESCRIPTION) throw new InvalidInputError('The description is too long');
 	const attachments = await libraryFiles(spaceId, input.attachments ?? []);
-	await checkThreadModel(input.threadModel);
+	await checkThreadModel(spaceId, input.threadModel);
 	const createdBy = input.createdBy ?? 'user';
 	checkRunOn(input.runOn, createdBy);
 	const repos = await projectRepos(spaceId, input.repos);
@@ -133,7 +139,7 @@ export async function createTodo(spaceId: string, input: TodoFields & { createdB
 export async function editTodo(spaceId: string, todoId: string, change: Partial<TodoFields> & { status?: SpaceTodoStatus }): Promise<SpaceTodo> {
 	const current = await existingTodo(spaceId, todoId);
 	const attachments = change.attachments === undefined ? undefined : await libraryFiles(spaceId, change.attachments);
-	await checkThreadModel(change.threadModel);
+	await checkThreadModel(spaceId, change.threadModel);
 	if (change.runOn !== undefined && change.runOn !== current.runOn) checkRunOn(change.runOn);
 	const repos = await projectRepos(spaceId, change.repos);
 	if (change.channelId) await openChannel(spaceId, change.channelId);
@@ -323,7 +329,7 @@ export async function startTodo(
 	const coordinatorId = channel?.id ?? spaceId;
 	const { images, note } = await projectPictures(spaceId, spaceId, message, channel?.coordinatorModel ?? (await coordinatorModel(space)));
 	const delivered = note ? `${message}\n\n${note}` : message;
-	await checkThreadModel(todo.threadModel);
+	await checkThreadModel(todo.spaceId, todo.threadModel);
 	if (!(await claimSpaceTodo(todo.id, 'coordinator'))) throw new ConflictError(STARTED);
 	const grantId = todo.runOn === 'host' && hostRunnerAvailable() ? `grant_${randomUUID()}` : null;
 	if (grantId) {

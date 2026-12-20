@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { Caption, Card, Chip, Pips } from '@/components/kit/instrument';
 import { Glyph, type GlyphKind, glyphKind, KIND_LABEL, STATE_COLOR } from '@/components/marks/thread-glyph';
 import { ModelPicker } from '@/components/composer/model-picker';
-import { ModelLogo } from '@/components/marks/model-marks';
 import { useModelName, useModels } from '@/lib/models';
 import { nextRunText, ScheduleEditor, whenItRuns } from '@/components/settings/schedule-editor';
 import { Btn, EmptyState, Icon, IconBtn, Switch } from '@/components/kit/signal';
@@ -28,6 +27,8 @@ import { age, until } from '@/lib/format';
 import { shownPaths, threadFolders } from '@/lib/project-library';
 import { storedOutputsQuery } from '@/lib/thread-outputs';
 import { stateOf } from '@/lib/spaces';
+import { ChoiceLogo, useProjectAuto } from './project-auto';
+import { AUTO_MODEL } from '../../../core/auto-models';
 import { cn } from '@/lib/utils';
 import { defaultSchedule, type Frequency, type Schedule, scheduleProblem } from '../../../core/schedule';
 
@@ -355,8 +356,8 @@ function RoutineRow({ automation, space, runs }: { automation: Automation; space
 					{model ? (
 						<span className="inline-flex h-5 min-w-0 items-center gap-1 text-micro text-(--text-2)" title={model}>
 							<span aria-hidden className="mr-1 h-3 w-px bg-(--line)" />
-							<ModelLogo model={model} size={14} />
-							<span className="truncate">{modelName(model)}</span>
+							<ChoiceLogo model={model} size={14} />
+							<span className="truncate">{model === AUTO_MODEL ? 'Auto' : modelName(model)}</span>
 						</span>
 					) : null}
 					{automation.planFirst ? <Chip icon={ListChecks}>Plans first</Chip> : null}
@@ -401,6 +402,7 @@ function RoutineForm({ space, automation, onDone }: { space: Space; automation?:
 	const [gate, setGate] = useState(automation?.gate ?? '');
 	const models = useModels();
 	const [choice, setChoice] = useState<ModelChoice>({ model: automation ? (automation.model ?? '') : (space.threadModel ?? ''), reasoning: automation?.reasoning ?? null });
+	const projectAuto = useProjectAuto(space.id);
 	const save = useMutation({
 		mutationFn: () => {
 			const input = {
@@ -457,7 +459,7 @@ function RoutineForm({ space, automation, onDone }: { space: Space; automation?:
 					</Select>
 				) : null}
 				{kind === 'issues' ? <Input aria-label="Label" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="label" className="w-32 text-body md:text-body" /> : null}
-				<ModelPicker value={{ ...choice, model: choice.model || models.data?.default || '' }} onChange={(change) => setChoice((current) => ({ ...current, ...change }))} side="bottom" />
+				<ModelPicker value={{ ...choice, model: choice.model || models.data?.default || '' }} onChange={(change) => setChoice((current) => ({ ...current, ...change }))} side="bottom" offerAuto autoView={projectAuto} />
 			</div>
 			{kind === 'schedule' ? <ScheduleEditor value={schedule} onChange={setSchedule} /> : null}
 			<Textarea

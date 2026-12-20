@@ -216,3 +216,21 @@ test('a task on Auto starts on the everyday writer, routes a risky request and e
 		await setGeneralSettings(before);
 	}
 });
+
+test("a to-do can ask for Auto once the project's writers are set", async () => {
+	const { createTodo, editTodo } = await import('../src/services/projects/todos.ts');
+	const before = await generalSettings();
+	try {
+		await setGeneralSettings({ ...before, autoModels: NO_AUTO_MODELS });
+		const space = await createSpace({ name: 'Auto to-dos' });
+		const onAuto = { model: AUTO_MODEL, reasoning: null };
+		await assert.rejects(() => createTodo(space.id, { title: 'Too soon', threadModel: onAuto }), /everyday and a strong writer/);
+		const todo = await createTodo(space.id, { title: 'Later' });
+		await assert.rejects(() => editTodo(space.id, todo.id, { threadModel: onAuto }), /everyday and a strong writer/);
+		await editSpace(space.id, { autoModels: { everyday: { model: cheap, reasoning: 'low' }, strong: { model: strong, reasoning: 'high' } } });
+		assert.deepEqual((await createTodo(space.id, { title: 'Now', threadModel: onAuto })).threadModel, onAuto);
+		assert.deepEqual((await editTodo(space.id, todo.id, { threadModel: onAuto })).threadModel, onAuto);
+	} finally {
+		await setGeneralSettings(before);
+	}
+});
