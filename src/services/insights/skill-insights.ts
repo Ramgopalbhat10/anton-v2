@@ -44,8 +44,12 @@ export type SkillRow = {
 	named: number;
 	subagent: number;
 	requests: Ratio;
+	/** Merged pull requests from tasks that loaded it, each counted whole. */
+	mergedPrs: number;
 	repos: number;
-	weeksActive: number;
+	/** The repositories of the tasks that loaded it, most used first. */
+	repoNames: string[];
+weeksActive: number;
 	weeks: number;
 	coUsed: string[];
 	credit: number;
@@ -81,7 +85,8 @@ export type SkillInsights = {
 	dormant: DormantSkill[];
 };
 
-export type SkillPull = { url: string; title: string; repo: string; outcome: 'merged' | 'closed'; share: number; lines: number; byFile: boolean; decidedAt: string };
+/** A pull request from a task that loaded the skill. */
+export type SkillPull = { url: string; title: string; repo: string; outcome: 'merged' | 'closed'; decidedAt: string };
 
 export type SkillDetail = {
 	skill: string;
@@ -89,7 +94,7 @@ export type SkillDetail = {
 	row: SkillRow | null;
 	funnel: { offered: number; requested: number; invoked: number; used: number; shaped: number };
 	weekly: Array<{ week: string; activations: number; credit: number }>;
-	versions: Array<{ version: string; firstSeen: string | null; tasks: number; activations: number; credit: number; mergedShaped: number }>;
+	versions: Array<{ version: string; firstSeen: string | null; tasks: number; activations: number; mergedPrs: number }>;
 	pulls: SkillPull[];
 	problems: Array<{ text: string; at: string; sessionId: string }>;
 };
@@ -175,6 +180,7 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 		if (event.kind === 'problem_reported') for (const name of event.detail?.skills ?? []) problems.set(name, [...(problems.get(name) ?? []), event]);
 	}
 	const taskOutcome = outcomes(pulls);
+	const mergedPulls = pulls.filter((pull) => pull.state === 'merged');
 	const linksBySkill = new Map<string, SkillPrLink[]>();
 	for (const link of links) if (link.skill) linksBySkill.set(link.skill, [...(linksBySkill.get(link.skill) ?? []), link]);
 	const skillsOf = new Map<string, Set<string>>();
@@ -198,6 +204,12 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 		const coUse = new Map<string, number>();
 		for (const session of used) for (const other of skillsOf.get(session) ?? []) if (other !== skill) coUse.set(other, (coUse.get(other) ?? 0) + 1);
 		const first = firstActivation.get(skill);
+		const repoUse = new Map<string, number>();
+		for (const session of used) {
+			const repo = repos.get(session);
+			if (repo) repoUse.set(repo, (repoUse.get(repo) ?? 0) + 1);
+		}
+		const repoNames = [...repoUse].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([repo]) => repo);
 		const credit = merged.reduce((sum, link) => sum + link.share, 0);
 		const cost = spent.get(skill);
 		rows.push({
@@ -211,7 +223,9 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			named: fired.filter((event) => event.trigger === 'user_named').length,
 			subagent: fired.filter((event) => event.trigger === 'subagent').length,
 			requests: { hits: followed, of: asked.length },
-			repos: new Set([...used].map((session) => repos.get(session)).filter(Boolean)).size,
+			mergedPrs: mergedPulls.filter((pull) => used.has(pull.sessionId)).length,
+			repos: repoNames.length,
+			repoNames,
 			weeksActive: weeksActive.get(skill)?.size ?? 0,
 			weeks: first ? Math.max(1, Math.ceil((now.getTime() - Date.parse(weekOf(first))) / (7 * DAY_MS))) : 0,
 			coUsed: [...coUse].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name),
@@ -222,7 +236,7 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			byFile: mine.some((link) => link.byFile),
 			mergeRate: liftUsed,
 			lift: { used: liftUsed, unused: liftUnused, value: liftUsed.of >= LIFT_MIN_TASKS && liftUnused.of >= LIFT_MIN_TASKS ? rate(liftUsed) - rate(liftUnused) : null },
-			severeFindings: merged.reduce((sum, link) => sum + (findings.get(link.prUrl) ?? 0), 0),
+			severeFindings: mergedPulls.filter((pull) => used.has(pull.sessionId)).reduce((sum, pull) => sum + (findings.get(pull.url) ?? 0), 0),
 			scriptRuns: scripts.get(skill)?.runs ?? 0,
 			failedScripts: scripts.get(skill)?.failed ?? 0,
 			problems: problems.get(skill)?.length ?? 0,
@@ -233,7 +247,7 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			idleListingTokens: idleListing(skill, offeredTo, used),
 		});
 	}
-	rows.sort((a, b) => b.credit - a.credit || b.tasksUsing - a.tasksUsing || a.skill.localeCompare(b.skill));
+	rows.sort((a, b) => b.mergedPrs - a.mergedPrs || b.tasksUsing - a.tasksUsing || a.skill.localeCompare(b.skill));
 	const dormant = [...offered]
 		.filter(([skill, sessions]) => !using.has(skill) && sessions.size >= DORMANT_MIN_TASKS)
 		.map(([skill, sessions]) => ({
@@ -245,8 +259,8 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 		}))
 		.sort((a, b) => b.idleListingTokens - a.idleListingTokens || b.tasksOffered - a.tasksOffered || a.skill.localeCompare(b.skill));
 	const tasks = new Set(events.map((event) => event.sessionId));
-	const mergedUrls = new Set(links.filter((link) => link.outcome === 'merged').map((link) => link.prUrl));
-	const mergedWithSkills = new Set(links.filter((link) => link.outcome === 'merged' && link.skill && link.lines > 0).map((link) => link.prUrl));
+	const mergedUrls = new Set(mergedPulls.map((pull) => pull.url));
+	const mergedWithSkills = new Set(mergedPulls.filter((pull) => skillsOf.has(pull.sessionId)).map((pull) => pull.url));
 	const insights: SkillInsights = {
 		days,
 		totals: {
@@ -278,19 +292,12 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			entry.credit += link.share;
 			weekly.set(weekOf(link.decidedAt), entry);
 		}
-		const byVersion = new Map<string, { tasks: Set<string>; activations: number; credit: number; mergedShaped: number }>();
+		const byVersion = new Map<string, { tasks: Set<string>; activations: number }>();
 		for (const event of fired) {
-			const entry = byVersion.get(event.version ?? '') ?? { tasks: new Set<string>(), activations: 0, credit: 0, mergedShaped: 0 };
+			const entry = byVersion.get(event.version ?? '') ?? { tasks: new Set<string>(), activations: 0 };
 			entry.tasks.add(event.sessionId);
 			entry.activations++;
 			byVersion.set(event.version ?? '', entry);
-		}
-		for (const link of mine) {
-			if (link.outcome !== 'merged' || link.lines <= 0) continue;
-			const entry = byVersion.get(link.version ?? '') ?? { tasks: new Set<string>(), activations: 0, credit: 0, mergedShaped: 0 };
-			entry.credit += link.share;
-			entry.mergedShaped++;
-			byVersion.set(link.version ?? '', entry);
 		}
 		const firstSeen = new Map(versions.map((version) => [version.hash, version.firstSeen]));
 		return {
@@ -302,15 +309,16 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 				requested: requested.get(skill)?.size ?? 0,
 				invoked: row?.tasksUsing ?? 0,
 				used: row?.tasksPutToWork ?? 0,
-				shaped: row?.mergedShaped ?? 0,
+				shaped: row?.mergedPrs ?? 0,
 			},
 			weekly: [...weekly].sort((a, b) => a[0].localeCompare(b[0])).map(([week, entry]) => ({ week, ...entry })),
 			versions: [...byVersion]
-				.map(([version, entry]) => ({ version, firstSeen: firstSeen.get(version) ?? null, tasks: entry.tasks.size, activations: entry.activations, credit: entry.credit, mergedShaped: entry.mergedShaped }))
+				.map(([version, entry]) => ({ version, firstSeen: firstSeen.get(version) ?? null, tasks: entry.tasks.size, activations: entry.activations, mergedPrs: mergedPulls.filter((pull) => entry.tasks.has(pull.sessionId)).length }))
 				.sort((a, b) => (b.firstSeen ?? '').localeCompare(a.firstSeen ?? '')),
-			pulls: mine
-				.filter((link) => link.lines > 0)
-				.map((link) => ({ url: link.prUrl, title: pullByUrl.get(link.prUrl)?.title ?? link.prUrl, repo: link.repo, outcome: link.outcome, share: link.share, lines: link.lines, byFile: link.byFile, decidedAt: link.decidedAt })),
+			pulls: pulls
+				.filter((pull) => (pull.state === 'merged' || pull.state === 'closed') && using.get(skill)?.has(pull.sessionId))
+				.map((pull) => ({ url: pull.url, title: pull.title, repo: pull.repo, outcome: pull.state === 'merged' ? ('merged' as const) : ('closed' as const), decidedAt: pull.mergedAt ?? pull.openedAt }))
+				.sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)),
 			problems: (problems.get(skill) ?? []).slice(-20).reverse().map((event) => ({ text: event.detail?.text ?? '', at: event.at, sessionId: event.sessionId })),
 		};
 	};

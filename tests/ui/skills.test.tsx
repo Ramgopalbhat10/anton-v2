@@ -257,7 +257,7 @@ describe('Skills settings', () => {
 describe('Skills › Usage', () => {
 	const row = (skill: string, fields: Partial<SkillRow> = {}): SkillRow => ({
 		skill, source: 'installed', versions: 1, tasksOffered: 8, tasksUsing: 4, tasksPutToWork: 3, activations: 5, named: 2, subagent: 0,
-		requests: { hits: 2, of: 2 }, repos: 1, weeksActive: 2, weeks: 3, coUsed: [], credit: 0, mergedShaped: 0, closedShaped: 0, linesMerged: 0,
+		requests: { hits: 2, of: 2 }, repos: 1, repoNames: ['acme/api'], mergedPrs: 0, weeksActive: 2, weeks: 3, coUsed: [], credit: 0, mergedShaped: 0, closedShaped: 0, linesMerged: 0,
 		byFile: false, mergeRate: { hits: 2, of: 4 }, lift: { used: { hits: 2, of: 4 }, unused: { hits: 1, of: 4 }, value: null }, severeFindings: 0,
 		scriptRuns: 0, failedScripts: 0, problems: 0, spend: 0, costPerCredit: null, windowMinutes: 0, loadTokens: 0, idleListingTokens: 0, ...fields,
 	});
@@ -267,35 +267,41 @@ describe('Skills › Usage', () => {
 		api.skillInsights.mockResolvedValue({
 			days: 30,
 			totals: { tasks: 12, tasksWithSkills: 7, mergedPrs: 5, mergedWithSkills: 3, credit: 2.4, spend: 4.5, idleListingTokens: 12_000 },
-			skills: [row('tdd', { source: 'repo', credit: 1.8, spend: 3.6, costPerCredit: 2, mergedShaped: 3, linesMerged: 220, lift: { used: { hits: 9, of: 10 }, unused: { hits: 5, of: 10 }, value: 0.4 } }), row('pdf', { credit: 0.6, mergedShaped: 1, problems: 2 })],
+			skills: [row('tdd', { source: 'repo', tasksUsing: 6, mergedPrs: 3, spend: 3.6, severeFindings: 1 }), row('pdf', { mergedPrs: 1, problems: 2 })],
 			dormant: [{ skill: 'xlsx', source: 'installed', tasksOffered: 9, listingTokens: 40, idleListingTokens: 12_000 }],
 		} satisfies SkillInsights);
 		api.skillDetail.mockResolvedValue({
-			skill: 'tdd', days: 30, row: row('tdd', { coUsed: ['pdf'], spend: 3.6, costPerCredit: 2, windowMinutes: 14, loadTokens: 2400 }),
+			skill: 'tdd', days: 30, row: row('tdd', { coUsed: ['pdf'], mergedPrs: 3, spend: 3.6, windowMinutes: 14, loadTokens: 2400 }),
 			funnel: { offered: 8, requested: 2, invoked: 4, used: 3, shaped: 3 },
 			weekly: [], versions: [],
-			pulls: [{ url: 'https://github.com/acme/api/pull/7', title: 'Add retries', repo: 'acme/api', outcome: 'merged', share: 0.75, lines: 90, byFile: false, decidedAt: '2026-12-10T00:00:00Z' }],
+			pulls: [{ url: 'https://github.com/acme/api/pull/7', title: 'Add retries', repo: 'acme/api', outcome: 'merged', decidedAt: '2026-12-10T00:00:00Z' }],
 			problems: [{ text: 'The test runner is missing', at: '2026-12-10T00:00:00Z', sessionId: 't1' }],
 		} satisfies SkillDetail);
 	});
 
-	it('ranks skills by merged code, opens one to its funnel and pull requests, and lists dormant skills', async () => {
+	it('ranks skills by merged pull requests, opens one to its funnel and pull requests, and lists dormant skills', async () => {
 		const router = open('/settings/skills?tab=usage');
-		expect(await screen.findByText(/3 of 5 merged pull requests had code written with a skill loaded, 2.4 PRs' worth in all, for \$4.50 of model calls/)).toBeTruthy();
+		expect(await screen.findByText(/3 of 5 merged pull requests came from tasks that used one. Model calls while skills were loaded cost \$4.50/)).toBeTruthy();
 		const names = screen.getAllByRole('row').map((item) => item.querySelector('button[aria-expanded]')?.textContent).filter(Boolean);
-		expect(names).toEqual(['tddrepo', 'pdfinstalled']);
-		expect(screen.getByText('+40 pts')).toBeTruthy();
-		expect(screen.getByText('$3.60').getAttribute('title')).toContain("$2.00 per pull request's worth of merged code");
+		expect(names).toEqual(['tddapi', 'pdfinstalled']);
+		const tdd = screen.getAllByRole('row')[1]!;
+		expect([...tdd.querySelectorAll('td')].map((cell) => cell.textContent)).toEqual(['tddapi', '6', '3', '2', '75%', '1', '$3.60']);
+		expect(screen.getByRole('button', { name: 'About merged prs' })).toBeTruthy();
+		expect(screen.queryByText(/pts$/)).toBeNull();
+		expect(screen.getByText('$3.60').getAttribute('title')).toBe('$1.20 per merged pull request');
 		expect(api.skillInsights).toHaveBeenCalledWith(30);
 		await userEvent.click(screen.getByRole('button', { name: /tdd/ }));
 		expect(api.skillDetail).toHaveBeenCalledWith('tdd', 30);
 		expect((await screen.findByRole('link', { name: 'Add retries' })).getAttribute('href')).toBe('https://github.com/acme/api/pull/7');
 		expect(screen.getByRole('list', { name: 'From offered to merged' }).textContent).toContain('3 PRs');
+		expect(screen.queryByText(/%$/, { selector: 'li span' })).toBeNull();
 		expect(screen.getByText('The test runner is missing')).toBeTruthy();
 		const details = screen.getByLabelText('Details');
 		expect(within(details).getByText('14 min')).toBeTruthy();
 		expect(within(details).getByText('2.4K tokens')).toBeTruthy();
 		expect(within(details).getByText('2 times')).toBeTruthy();
+		expect(within(details).getByText('api')).toBeTruthy();
+		expect(within(details).getByText('$1.20 per merged PR')).toBeTruthy();
 		expect(within(details).getByText('loaded 100% of those')).toBeTruthy();
 		expect(within(details).queryByText('Loaded by a subagent')).toBeNull();
 		expect(within(details).getByRole('button', { name: 'About stays loaded' })).toBeTruthy();

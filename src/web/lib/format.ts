@@ -91,10 +91,3 @@ export function plainPreview(markdown: string): string {
 		.replace(/\s+/g, ' ')
 		.trim();
 }
-
-/** Build credit, in pull request equivalents: whole merged pull requests' worth of surviving lines. */
-export function creditText(credit: number): string {
-	if (credit <= 0) return '0';
-	if (credit < 0.05) return '<0.1';
-	return credit.toFixed(1);
-}

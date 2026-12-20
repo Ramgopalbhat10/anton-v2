@@ -1071,7 +1071,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/insights/skills') {
 			const row = (skill: string, source: string, credit: number, mergedShaped: number, tasksUsing: number, tasksOffered: number, named: number, fields: Record<string, unknown> = {}) => ({
 				skill, source, versions: 1, tasksOffered, tasksUsing, tasksPutToWork: Math.max(0, tasksUsing - 1), activations: tasksUsing + 2, named, subagent: 1,
-				requests: { hits: named, of: named }, repos: 2, weeksActive: 3, weeks: 4, coUsed: [], credit, mergedShaped, closedShaped: 0, linesMerged: Math.round(credit * 180),
+				requests: { hits: named, of: named }, repos: 2, repoNames: source === 'repo' ? ['acme/billing-api'] : ['acme/billing-api', 'acme/web'], mergedPrs: mergedShaped, weeksActive: 3, weeks: 4, coUsed: [], credit, mergedShaped, closedShaped: 0, linesMerged: Math.round(credit * 180),
 				byFile: false, mergeRate: { hits: mergedShaped, of: tasksUsing }, lift: { used: { hits: mergedShaped, of: tasksUsing }, unused: { hits: 3, of: 9 }, value: null },
 				severeFindings: 0, scriptRuns: 0, failedScripts: 0, problems: 0,
 				spend: credit * 2.4 + 0.3, costPerCredit: credit ? 2.4 + 0.3 / credit : null, windowMinutes: 9, loadTokens: 1800, idleListingTokens: 0, ...fields,
@@ -1115,16 +1115,16 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 				skill, days: 30,
 				row: {
 					skill, source: 'repo', versions: 2, tasksOffered: 30, tasksUsing: 14, tasksPutToWork: 12, activations: 16, named: 6, subagent: 1,
-					requests: { hits: 5, of: 6 }, repos: 2, weeksActive: 3, weeks: 4, coUsed: ['frontend-design'], credit: 3.4, mergedShaped: 9, closedShaped: 0, linesMerged: 612,
+					requests: { hits: 5, of: 6 }, repos: 2, repoNames: ['acme/billing-api', 'acme/web'], mergedPrs: 9, weeksActive: 3, weeks: 4, coUsed: ['frontend-design'], credit: 3.4, mergedShaped: 9, closedShaped: 0, linesMerged: 612,
 					byFile: false, mergeRate: { hits: 11, of: 14 }, lift: { used: { hits: 11, of: 14 }, unused: { hits: 6, of: 12 }, value: 0.29 }, severeFindings: 1,
 					scriptRuns: 4, failedScripts: 1, problems: 1, spend: 8.46, costPerCredit: 2.49, windowMinutes: 9, loadTokens: 1800, idleListingTokens: 0,
 				},
 				funnel: { offered: 30, requested: 6, invoked: 14, used: 12, shaped: 9 },
 				weekly: [],
-				versions: [{ version: 'a1b2c3d4e5f60718', firstSeen: ago(60 * 24 * 6), tasks: 6, activations: 8, credit: 2.2, mergedShaped: 5 }, { version: '0f1e2d3c4b5a6978', firstSeen: ago(60 * 24 * 25), tasks: 8, activations: 9, credit: 1.2, mergedShaped: 4 }],
+				versions: [{ version: 'a1b2c3d4e5f60718', firstSeen: ago(60 * 24 * 6), tasks: 6, activations: 8, mergedPrs: 5 }, { version: '0f1e2d3c4b5a6978', firstSeen: ago(60 * 24 * 25), tasks: 8, activations: 9, mergedPrs: 4 }],
 				pulls: [
-					{ url: 'https://github.com/acme/billing-api/pull/412', title: 'Retry failed invoice webhooks with backoff', repo: 'acme/billing-api', outcome: 'merged', share: 0.82, lines: 164, byFile: false, decidedAt: ago(60 * 24 * 2) },
-					{ url: 'https://github.com/acme/web/pull/88', title: 'Cover the plan picker with tests', repo: 'acme/web', outcome: 'merged', share: 0.47, lines: 61, byFile: false, decidedAt: ago(60 * 24 * 5) },
+					{ url: 'https://github.com/acme/billing-api/pull/412', title: 'Retry failed invoice webhooks with backoff', repo: 'acme/billing-api', outcome: 'merged', decidedAt: ago(60 * 24 * 2) },
+					{ url: 'https://github.com/acme/web/pull/88', title: 'Cover the plan picker with tests', repo: 'acme/web', outcome: 'merged', decidedAt: ago(60 * 24 * 5) },
 				],
 				problems: [{ text: 'The test runner needs a database that the sandbox does not have', at: ago(60 * 24 * 3), sessionId: 'perf-task' }],
 			});

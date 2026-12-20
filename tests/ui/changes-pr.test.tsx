@@ -172,11 +172,10 @@ describe('PR', () => {
 		});
 		renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Change 13" />, [[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'merged', checks: 'passed', runs: [] } })]]);
 		const tdd = await screen.findByLabelText(/^tdd: /);
-		expect(tdd.getAttribute('title')).toBe('You asked for it with /tdd · 62% of the merged code was written while it was loaded · 40 lines written in 2 files while it was loaded');
+		expect(tdd.getAttribute('title')).toBe('You asked for it with /tdd · 40 lines written in 2 files while it was loaded');
 		expect(tdd.textContent).toContain('asked');
-		expect(tdd.textContent).toContain('62%');
+		expect(tdd.textContent).not.toContain('%');
 		expect(screen.getByLabelText(/^pdf: /).textContent).toContain('not used');
-		expect(screen.getByLabelText(/^pdf: /).textContent).not.toContain('%');
 		expect(api.skillUsage).toHaveBeenCalledWith('s1');
 	});
 	it('merges the current PR from its reply after verifying it and a second click', async () => {

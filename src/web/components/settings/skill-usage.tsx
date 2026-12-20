@@ -5,7 +5,7 @@ import { Caption, Card, CardSection, Segmented, SegmentedItem } from '@/componen
 import { Badge, EmptyState, Icon, InfoTip, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
-import { creditText, dollars, tokens } from '@/lib/format';
+import { dollars, tokens } from '@/lib/format';
 import { SkillEvals } from './skill-evals';
 import { cn } from '@/lib/utils';
 
@@ -17,18 +17,34 @@ type Ratio = { hits: number; of: number };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const percent = (ratio: Ratio) => (ratio.of ? `${Math.round((100 * ratio.hits) / ratio.of)}%` : '–');
 
-/** What a skill's windows cost, and per whole pull request it built. */
+const perMerged = (row: Pick<SkillRow, 'spend' | 'mergedPrs'>) => (row.mergedPrs ? row.spend / row.mergedPrs : null);
+
+/** What the model calls cost while it was loaded, and per merged pull request. */
 export function costText(row: SkillRow): { text: string; title: string } {
-	const per = row.costPerCredit === null ? 'none of its code merged yet' : `${dollars(row.costPerCredit)} per pull request's worth of merged code`;
-	return { text: dollars(row.spend), title: `Model calls while it was loaded, split with other skills loaded at the same time: ${per}` };
+	const per = perMerged(row);
+	return { text: dollars(row.spend), title: per === null ? 'No merged pull request yet' : `${dollars(per)} per merged pull request` };
 }
 
-export function liftText(row: SkillRow): { text: string; title: string } {
-	const { used, unused, value } = row.lift;
-	const counts = `Merged ${used.hits} of ${used.of} tasks that used it, and ${unused.hits} of ${unused.of} that had it available and didn't`;
-	if (value === null) return { text: '–', title: `${counts}. Shown from ${LIFT_MIN_TASKS} tasks each way.` };
-	const points = Math.round(value * 100);
-	return { text: `${points > 0 ? '+' : ''}${points} pts`, title: `${counts}. A skill picked for harder tasks can show a smaller boost while still helping.` };
+const SPEND_INFO = 'What the model calls cost while it was loaded. When several skills were loaded at once, each is charged an equal part, so four loaded together each show a quarter.';
+
+function Head({ label, info, right, first, last }: { label: string; info: string; right?: boolean; first?: boolean; last?: boolean }) {
+	return (
+		<th className={cn('pb-1.5 font-medium', first ? 'pl-4' : 'pl-2', last ? 'pr-4' : 'pr-2', right && 'text-right')}>
+			<span className="inline-flex items-center gap-1">
+				{label}
+				<InfoTip label={`About ${label.toLowerCase()}`}>{info}</InfoTip>
+			</span>
+		</th>
+	);
+}
+
+const repoName = (fullName: string) => fullName.split('/').pop() ?? fullName;
+
+/** A repository skill names its repository; an installed one says so. */
+export function sourceText(row: Pick<SkillRow, 'source' | 'repoNames'>): string {
+	if (row.source !== 'repo') return 'installed';
+	if (!row.repoNames.length) return 'repo';
+	return row.repoNames.length === 1 ? repoName(row.repoNames[0]!) : `${repoName(row.repoNames[0]!)} +${row.repoNames.length - 1}`;
 }
 
 function Funnel({ funnel }: { funnel: SkillDetail['funnel'] }) {
@@ -37,7 +53,7 @@ function Funnel({ funnel }: { funnel: SkillDetail['funnel'] }) {
 		{ label: 'You asked for it', value: funnel.requested, unit: 'task' },
 		{ label: 'Loaded', value: funnel.invoked, unit: 'task' },
 		{ label: 'Changed code', value: funnel.used, unit: 'task' },
-		{ label: 'Code merged', value: funnel.shaped, unit: 'PR' },
+		{ label: 'PR merged', value: funnel.shaped, unit: 'PR' },
 	];
 	const top = Math.max(1, ...steps.map((step) => step.value));
 	return (
@@ -64,14 +80,14 @@ function Facts({ row, skill }: { row: SkillRow; skill: string }) {
 			? { label: 'You asked for it', value: plural(row.requests.of, 'time'), sub: `loaded ${percent(row.requests)} of those`, info: `Messages where you typed /${skill}, and how often that actually loaded it.` }
 			: null,
 		row.subagent ? { label: 'Loaded by a subagent', value: plural(row.subagent, 'time'), info: 'Times a subagent loaded it on its own while working on part of a task.' } : null,
-		{ label: 'Repositories', value: String(row.repos), sub: `active ${row.weeksActive} of the last ${plural(row.weeks, 'week')}`, info: 'Repositories where a task loaded it, and the weeks it was loaded at least once.' },
+		{ label: row.repos === 1 ? 'Repository' : 'Repositories', value: row.repoNames.map(repoName).join(', ') || '–', sub: `active ${row.weeksActive} of the last ${plural(row.weeks, 'week')}`, info: `Where tasks loaded it${row.repoNames.length ? `: ${row.repoNames.join(', ')}` : ''}, and in how many weeks it was loaded at least once.` },
 		row.coUsed.length ? { label: 'Often loaded with', value: row.coUsed.join(', '), info: 'Skills most often loaded in the same tasks.' } : null,
 		row.scriptRuns ? { label: 'Scripts run', value: String(row.scriptRuns), sub: row.failedScripts ? `${row.failedScripts} failed` : 'none failed', info: 'Times the agent ran a script that ships with the skill.' } : null,
 		row.spend
 			? {
 					label: 'Cost while loaded',
 					value: dollars(row.spend),
-					sub: row.costPerCredit !== null ? `${dollars(row.costPerCredit)} per PR's worth merged` : undefined,
+					sub: perMerged(row) !== null ? `${dollars(perMerged(row)!)} per merged PR` : undefined,
 					info: 'Model calls made while it was loaded, split equally with any other skills loaded at the same time.',
 				}
 			: null,
@@ -115,7 +131,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 			{row ? <Facts row={row} skill={skill} /> : null}
 			{data.pulls.length ? (
 				<div className="flex flex-col gap-1.5">
-					<Caption>Merged pull requests with its code, and its share of each</Caption>
+					<Caption>Pull requests from tasks that loaded it</Caption>
 					<ul className="m-0 flex list-none flex-col gap-1 p-0">
 						{data.pulls.map((pull) => (
 							<li key={pull.url} className="flex min-w-0 items-center gap-2 text-small">
@@ -123,9 +139,6 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 								<a href={pull.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-(--text) hover:underline">
 									{pull.title}
 								</a>
-								<span className="in-num shrink-0 text-(--text-3)" title={`${pull.lines} surviving lines written while it was active${pull.byFile ? ', some credited by file' : ''}`}>
-									{Math.round(pull.share * 100)}%
-								</span>
 								<Icon icon={ExternalLink} size={12} className="shrink-0 text-(--text-4)" />
 							</li>
 						))}
@@ -141,7 +154,6 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 								<th className="pb-1 font-medium">Version</th>
 								<th className="pb-1 text-right font-medium">Tasks</th>
 								<th className="pb-1 text-right font-medium">Merged PRs</th>
-								<th className="pb-1 text-right font-medium">Code merged</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -151,8 +163,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 										{version.version ? version.version.slice(0, 8) : 'unknown'}
 									</td>
 									<td className="in-num py-1.5 text-right text-(--text-2)">{version.tasks}</td>
-									<td className="in-num py-1.5 text-right text-(--text-2)">{version.mergedShaped}</td>
-									<td className="in-num py-1.5 text-right text-(--text)">{creditText(version.credit)} PRs</td>
+									<td className="in-num py-1.5 text-right text-(--text)">{version.mergedPrs}</td>
 								</tr>
 							))}
 						</tbody>
@@ -176,31 +187,26 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 
 function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 	const [open, setOpen] = useState<string | null>(null);
-	const top = Math.max(0.0001, ...data.skills.map((row) => row.credit));
+	const top = Math.max(1, ...data.skills.map((row) => row.tasksUsing));
 	return (
-		<Card icon={Trophy} title="Skills that built the most" sub={`last ${days} days`}>
+		<Card icon={Trophy} title="Skills you use" sub={`last ${days} days`}>
 			<CardSection ruled={false} className="pt-1">
 				<div className="-mx-4 overflow-x-auto">
 					<table className="w-full min-w-[800px] border-collapse text-small">
 						<thead>
 							<tr className="in-caption text-left">
-								<th className="px-4 pb-1.5 font-medium">Skill</th>
-								<th className="px-2 pb-1.5 font-medium" title="How much merged code was written while this skill was loaded, counted in whole pull requests: 1.5 PRs is one and a half pull requests' worth of lines">
-									Code merged
-</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Merged pull requests with at least one line written while it was loaded">Merged PRs</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Tasks that loaded it">Tasks</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="How often the agent loaded it when it was available">Pick rate</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Times you asked for it by typing /name">You asked</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="How much more often tasks that used it got merged than tasks that could have and didn't">Merge boost</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="High and critical review findings on merged pull requests with its code">Findings</th>
-								<th className="px-4 pb-1.5 text-right font-medium" title="Model calls while it was loaded, split with any other skills loaded at the same time">Spend</th>
+								<Head label="Skill" info="Where it comes from: the repository whose .agents/skills folder holds it, or installed for skills you added as plugins, which any repository can use." first />
+								<Head label="Tasks" info="Tasks that loaded it." />
+								<Head label="Merged PRs" info="Merged pull requests from tasks that loaded it, each counted whole. Being loaded is not proof it helped: skills often load together." right />
+								<Head label="You asked" info="Times you asked for it by typing /name in a message." right />
+								<Head label="Pick rate" info="How often the agent loaded it when it was available to a task. Low means its description rarely matches the work." right />
+								<Head label="Findings" info="High and critical review findings on those merged pull requests." right />
+								<Head label="Spend" info={SPEND_INFO} right last />
 							</tr>
 						</thead>
 						<tbody>
 							{data.skills.map((row) => {
 								const expanded = open === row.skill;
-								const lift = liftText(row);
 								const cost = costText(row);
 								return (
 									<Fragment key={row.skill}>
@@ -213,28 +219,26 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 													className="flex max-w-full items-center gap-1.5 rounded-inner text-left text-(--text) outline-none focus-visible:shadow-(--focus)"
 												>
 													<Icon icon={ChevronDown} size={12} className={cn('shrink-0 text-(--text-3) transition-transform', expanded && 'rotate-180')} />
-													<span className="truncate">{row.skill}</span>
-													{row.source ? <span className="shrink-0 text-micro text-(--text-3)">{row.source === 'repo' ? 'repo' : 'installed'}</span> : null}
+													<span className="shrink-0">{row.skill}</span>
+													{row.source ? (
+														<span className="min-w-0 shrink truncate text-micro text-(--text-3)" title={row.source === 'repo' ? `In ${row.repoNames.join(', ') || 'a repository'}` : 'Installed, for any repository'}>
+															{sourceText(row)}
+														</span>
+													) : null}
 												</button>
 											</td>
 											<td className="px-2 py-2">
 												<span className="flex items-center gap-2">
 													<span aria-hidden className="h-1.5 w-20 shrink-0 rounded-full bg-(--bg-active)">
-														<span className="block h-full rounded-full bg-(--accent)" style={{ width: `${(100 * row.credit) / top}%` }} />
+														<span className="block h-full rounded-full bg-(--accent)" style={{ width: `${(100 * row.tasksUsing) / top}%` }} />
 													</span>
-													<span className="in-num text-(--text)" title={`${row.linesMerged} merged lines written while it was loaded${row.byFile ? ', some counted by file' : ''}`}>
-														{creditText(row.credit)} PRs
-</span>
+													<span className="in-num text-(--text)">{row.tasksUsing}</span>
 												</span>
 											</td>
-											<td className="in-num px-2 py-2 text-right text-(--text-2)">{row.mergedShaped}</td>
-											<td className="in-num px-2 py-2 text-right text-(--text-2)">{row.tasksUsing}</td>
+											<td className="in-num px-2 py-2 text-right text-(--text)">{row.mergedPrs}</td>
+											<td className="in-num px-2 py-2 text-right text-(--text-2)">{row.named}</td>
 											<td className="in-num px-2 py-2 text-right text-(--text-2)" title={`${row.tasksUsing} of ${row.tasksOffered} tasks`}>
 												{percent({ hits: row.tasksUsing, of: row.tasksOffered })}
-											</td>
-											<td className="in-num px-2 py-2 text-right text-(--text-2)">{row.named}</td>
-											<td className="in-num px-2 py-2 text-right text-(--text-2)" title={lift.title}>
-												{lift.text}
 											</td>
 											<td className="in-num px-2 py-2 text-right text-(--text-2)">
 												{row.severeFindings}
@@ -246,7 +250,7 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 										</tr>
 										{expanded ? (
 											<tr className="bg-(--bg-hover)">
-												<td colSpan={9} className="px-4 pt-1 pb-4">
+												<td colSpan={7} className="px-4 pt-1 pb-4">
 													<Detail skill={row.skill} days={days} />
 												</td>
 											</tr>
@@ -303,7 +307,7 @@ export function SkillUsageTab({ onFind }: { onFind: (name: string) => void }) {
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				{data ? (
 					<p className="m-0 text-small text-(--text-2)">
-						{plural(data.totals.tasks, 'task')}, {data.totals.tasksWithSkills} used a skill. {data.totals.mergedWithSkills} of {plural(data.totals.mergedPrs, 'merged pull request')} had code written with a skill loaded, {creditText(data.totals.credit)} PRs' worth in all{data.totals.spend ? `, for ${dollars(data.totals.spend)} of model calls` : ''}.
+						{plural(data.totals.tasks, 'task')}, {data.totals.tasksWithSkills} used a skill. {data.totals.mergedWithSkills} of {plural(data.totals.mergedPrs, 'merged pull request')} came from tasks that used one{data.totals.spend ? `. Model calls while skills were loaded cost ${dollars(data.totals.spend)}` : ''}.
 					</p>
 				) : (
 					<span />
