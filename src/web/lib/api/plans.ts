@@ -1,3 +1,4 @@
+import type { CustomEndpoint, CustomProviderInput, ProviderPreset } from '../../../core/custom-provider';
 import { json, post } from './http';
 
 export type { ModelRoute, RouteSort } from '../../../core/model-route';
@@ -6,6 +7,7 @@ export const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhi
 export type Reasoning = (typeof REASONING_LEVELS)[number];
 
 export type ModelInfo = {
+	unpriced?: boolean;
 	id: string;
 	name: string;
 	vendor: string;
@@ -42,6 +44,7 @@ export type ModelChoice = { model: string; reasoning: Reasoning | null };
 export type SubscriptionOptions = { enabled: boolean; countAtApiPrices: boolean };
 /** The sign-in itself never leaves the server. */
 export type Subscription = {
+	custom?: CustomEndpoint;
 	id: string;
 	name: string;
 	/**
@@ -100,6 +103,9 @@ export const plansApi = {
 	imageModels: () => json<{ models: ImageModelInfo[]; default: string; available: boolean }>('/api/image-models'),
 	modelEndpoints: (model: string) => json<{ endpoints: ModelEndpoint[] }>(`/api/models/endpoints?model=${encodeURIComponent(model)}`),
 	setPinnedModels: (pinned: string[]) => json<{ pinned: string[] }>('/api/models/pinned', { method: 'PUT', body: JSON.stringify({ pinned }) }),
+	providerDirectory: () => json<{ providers: ProviderPreset[] }>('/api/subscriptions/directory'),
+	saveCustomProvider: (input: CustomProviderInput & { id?: string }) => post<Subscription>('/api/subscriptions/custom', input),
+	removeCustomProvider: (id: string) => json<{ ok: true }>(`/api/subscriptions/custom/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 	subscriptions: () => json<{ subscriptions: Subscription[] }>('/api/subscriptions'),
 	setSubscriptionOptions: (id: string, options: SubscriptionOptions) =>
 		json<Subscription>(`/api/subscriptions/${id}`, { method: 'PUT', body: JSON.stringify(options) }),

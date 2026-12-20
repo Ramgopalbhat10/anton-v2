@@ -24,9 +24,14 @@ export const day = (iso: string) => new Date(iso).toLocaleDateString([], { day: 
 export function useSaved() {
 	const queryClient = useQueryClient();
 	return (saved: Subscription) => {
-		queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (current) =>
-			current ? { subscriptions: current.subscriptions.map((item) => (item.id === saved.id ? saved : item)) } : current,
-		);
+		queryClient.setQueryData<{ subscriptions: Subscription[] }>(['subscriptions'], (current) => {
+			if (!current) return current;
+			const subscriptions = [...current.subscriptions];
+			const index = subscriptions.findIndex((item) => item.id === saved.id);
+			if (index >= 0) subscriptions[index] = saved;
+			else if (saved.custom) subscriptions.push(saved);
+			return { subscriptions };
+		});
 		void queryClient.invalidateQueries({ queryKey: ['models'] });
 		void queryClient.invalidateQueries({ queryKey: ['setup'] });
 		void queryClient.invalidateQueries({ queryKey: ['connections'] });
@@ -418,5 +423,21 @@ export function Windows({ windows, label = 'Plan limits' }: { windows: PlanWindo
 				})}
 			</ul>
 		</CardSection>
+	);
+}
+
+export function Disconnect({ subscription }: { subscription: Subscription }) {
+	const [confirming, setConfirming] = useState(false);
+	const saved = useSaved();
+	const action = useMutation({ mutationFn: () => api.disconnectSubscription(subscription.id), onSuccess: saved });
+	const runtime = subscription.kind === 'runtime';
+	return (
+		<>
+			<Btn size="sm" variant={confirming ? 'danger' : 'secondary'} disabled={action.isPending}
+				onClick={() => confirming ? action.mutate() : setConfirming(true)} onBlur={() => setConfirming(false)}>
+				{confirming ? `Click again to ${runtime ? 'sign out' : 'disconnect'}` : runtime ? 'Sign out' : 'Disconnect'}
+			</Btn>
+			{action.error && <span className="basis-full text-small text-(--bad)" role="alert">{action.error.message}</span>}
+		</>
 	);
 }

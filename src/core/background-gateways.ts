@@ -4,7 +4,7 @@
  * Antigravity are left out: each call would open an agent in a Modal container that keeps its own context, minutes and a
  * session for a few hundred words.
  */
-export const BACKGROUND_GATEWAYS = ['openrouter', 'vercel', 'google', 'fireworks', 'openai', 'opencode-go', 'claude-code', 'cursor'] as const;
+export const BACKGROUND_GATEWAYS = ['openrouter', 'vercel', 'google', 'fireworks', 'openai', 'opencode-go', 'claude-code', 'cursor', 'custom'] as const;
 
 /** Gateways whose calls go to the vendor's agent program: slower to start, plan-limited, and reading words only. */
 export const AGENT_PROGRAMS = ['claude-code', 'cursor'] as const;

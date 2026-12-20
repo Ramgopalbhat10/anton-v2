@@ -1,6 +1,7 @@
 /** The seams between Anton and the services it runs on: everything outside `src/providers/` depends only on these. */
 
 import type { VariantOf } from './model-variants.ts';
+import type { CustomProviderInput, ProviderPreset } from './custom-provider.ts';
 
 export type ExecOptions = {
 	cwd?: string;
@@ -331,7 +332,16 @@ export type PullRequestActivity = {
 export const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type Reasoning = (typeof REASONING_LEVELS)[number];
 
+export type ProviderDirectory = { list(): Promise<ProviderPreset[]> };
+
+export type CompatibleInference = {
+	check(input: CustomProviderInput): Promise<{ streamingUsage: boolean }>;
+	request(input: CustomProviderInput, body: string, signal?: AbortSignal | null): Promise<Response>;
+};
+
 export type ModelInfo = {
+	customProtocol?: 'chat' | 'responses';
+	unpriced?: boolean;
 	id: string;
 	name: string;
 	vendor: string;

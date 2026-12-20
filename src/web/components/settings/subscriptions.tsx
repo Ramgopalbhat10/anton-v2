@@ -1,20 +1,18 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, Copy, ExternalLink, RotateCw } from '@/lib/icons';
+import { Check, Copy, ExternalLink, Plus, RotateCw, Search } from '@/lib/icons';
 import { useState } from 'react';
-import { PlanLinkArt } from '@/components/marks/illustrations';
-import { ProviderSvg } from '@/components/marks/model-marks';
-import { Card, CardFooter, CardSection, SpecGrid, Status, StatusDot, Tab, Tabs, Well } from '@/components/kit/instrument';
+import { Card, CardFooter, CardSection, SpecGrid, Status } from '@/components/kit/instrument';
 import { AREA } from '@/components/settings/repo-settings';
 import { Btn, Icon, InlineCode, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Subscription } from '@/lib/api/plans';
 import { age, tokens, until } from '@/lib/format';
-import { logoFor } from '@/lib/provider-logos';
-import { cn } from '@/lib/utils';
 import { FIELD, Note, PageHeading, SaveState } from './parts';
-import { day, Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, useSignIn } from './subscriptions-parts';
+import { day, Disconnect, Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, useSignIn } from './subscriptions-parts';
 import { RuntimePlan } from './subscriptions-runtime';
 import { KeyPlan } from './subscriptions-key';
+import { ProviderSwitchboard } from './provider-switchboard';
+import { CustomPlan, ProviderDialog, type ProviderDialogState } from './custom-provider';
 import { GatewayPlan } from './subscriptions-gateway';
 
 function Pending({ subscription }: { subscription: Subscription }) {
@@ -145,9 +143,7 @@ function Connect({ subscription }: { subscription: Subscription }) {
 
 function Connected({ subscription }: { subscription: Subscription }) {
 	const saved = useSaved();
-	const [confirming, setConfirming] = useState(false);
 	const refresh = useMutation({ mutationFn: () => api.refreshSubscriptionModels(subscription.id), onSuccess: saved });
-	const disconnect = useMutation({ mutationFn: () => api.disconnectSubscription(subscription.id), onSuccess: saved });
 	const { countAtApiPrices } = subscription.options;
 	return (
 		<>
@@ -162,19 +158,10 @@ function Connected({ subscription }: { subscription: Subscription }) {
 				]}
 			/>
 			<Models subscription={subscription} />
-			<PlanSettings subscription={subscription} error={refresh.error ?? disconnect.error} />
+			<PlanSettings subscription={subscription} error={refresh.error} />
 			<CardFooter caption={subscription.modelsAt ? `Models checked ${age(subscription.modelsAt)} ago` : 'Models not checked yet'}>
 				<Btn size="sm" variant="ghost" icon={RotateCw} disabled={refresh.isPending} onClick={() => refresh.mutate()}>
 					{refresh.isPending ? 'Checking…' : 'Check again'}
-				</Btn>
-				<Btn
-					size="sm"
-					variant={confirming ? 'danger' : 'dangerGhost'}
-					disabled={disconnect.isPending}
-					onClick={() => (confirming ? disconnect.mutate() : setConfirming(true))}
-					onBlur={() => setConfirming(false)}
-				>
-					{confirming ? 'Click again to disconnect' : 'Disconnect'}
 				</Btn>
 			</CardFooter>
 		</>
@@ -190,16 +177,14 @@ function Plan({ subscription }: { subscription: Subscription }) {
 			sub={subscription.email ?? (subscription.login ? 'waiting for approval' : signInCopy(subscription.id).tier || undefined)}
 			label={`${subscription.name} plan`}
 			status={
-				<Status tone={status.tone} pulse={connected || Boolean(subscription.login)}>
-					{status.label}
-				</Status>
+				<>
+					<Status tone={status.tone} pulse={connected || Boolean(subscription.login)}>
+						{status.label}
+					</Status>
+					{connected && <Disconnect subscription={subscription} />}
+				</>
 			}
 		>
-			<CardSection ruled={false} className="pt-0">
-				<Well grid className="flex items-center justify-center px-4 py-6">
-					<PlanLinkArt linked={connected} plan={subscription.name} logo={logoFor({ id: `${subscription.gateway}/` })} className="w-full max-w-[440px]" />
-				</Well>
-			</CardSection>
 			{connected ? (
 				<Lead
 					title={`${subscription.models.length} ${subscription.models.length === 1 ? 'model' : 'models'} on your plan`}
@@ -250,27 +235,6 @@ function Command({ text, label }: { text: string; label: string }) {
 	);
 }
 
-const SHORT_TAB_NAMES: Record<string, string> = {
-	'opencode-go': 'OpenCode',
-	vercel: 'Vercel',
-	fireworks: 'Fireworks',
-};
-
-function PlanTab({ subscription, on, onSelect }: { subscription: Subscription; on: boolean; onSelect: () => void }) {
-	const logo = logoFor({ id: `${subscription.gateway}/` });
-	const connected = subscription.state === 'connected';
-	return (
-		<Tab on={on} onSelect={onSelect} id={`plan-tab-${subscription.id}`} controls={`plan-panel-${subscription.id}`}>
-			{logo ? (
-				// Monochrome logos take the text colour; multi-colour logos keep theirs.
-				<ProviderSvg svg={logo} className={cn('flex text-h3', on ? 'text-(--text)' : 'text-(--text-2)')} />
-			) : null}
-			{SHORT_TAB_NAMES[subscription.gateway] ?? subscription.name}
-			<StatusDot title={connected ? 'Connected' : STATUS[subscription.state].label} tone={connected ? 'success' : subscription.state === 'expired' ? 'danger' : 'off'} />
-		</Tab>
-	);
-}
-
 export function SubscriptionPlan({ subscription }: { subscription: Subscription }) {
 	switch (subscription.kind) {
 		case 'runtime': return <RuntimePlan subscription={subscription} />;
@@ -284,35 +248,38 @@ export function SubscriptionsPage() {
 	const view = useQuery({ queryKey: ['subscriptions'], queryFn: api.subscriptions });
 	const [picked, setPicked] = useState<string | null>(null);
 	const all = view.data?.subscriptions ?? [];
-	const antigravity = all.some((plan) => plan.id === 'antigravity');
-	const gemini = all.find((plan) => plan.id === 'gemini');
-	const plans = all.filter((plan) => plan.id !== 'gemini' || !antigravity);
-	const current = plans.find((plan) => plan.id === picked) ?? plans[0];
+	const current = all.find((plan) => plan.id === picked) ?? all[0];
+	const [dialog, setDialog] = useState<ProviderDialogState>();
+	const browse = () => setDialog({ type: 'browse' });
+	const select = (id: string) => {
+		setPicked(id);
+		setDialog(undefined);
+	};
 	return (
 		<>
 			<PageHeading
 				title="Subscriptions"
-				info="A connected plan gets its own tab in the model picker, its models are marked PLAN, and their calls count against the plan's own limits. OpenRouter, Vercel AI Gateway, Gemini API and Fireworks Nexus take your key for the models they bill per token."
+				info="Plans use your subscription limits. API gateways and custom providers can bill per token."
+				actions={<div className="flex flex-wrap items-center gap-2 @max-xs/settings:[&>button]:px-1.5 @max-xs/settings:[&>button]:text-small">
+					<Btn icon={Search} onClick={browse}>Browse providers</Btn>
+					<Btn icon={Plus} variant="primary" onClick={() => setDialog({ type: 'custom' })}>Custom provider</Btn>
+				</div>}
 			>
-				Run tasks on a plan you already pay for.
+				Run tasks on a plan you already pay for, or use your own API key.
 			</PageHeading>
-			{view.isPending ? (
-				<Spinner size={12} />
-			) : view.isError ? (
-				<p className="m-0 text-small text-(--bad)">{view.error.message}</p>
-			) : current ? (
-				<div className="flex min-w-0 flex-col gap-5">
-					<Tabs label="Plans" className="gap-3">
-						{plans.map((plan) => (
-							<PlanTab key={plan.id} subscription={plan} on={plan.id === current.id} onSelect={() => setPicked(plan.id)} />
-						))}
-					</Tabs>
-					<div role="tabpanel" id={`plan-panel-${current.id}`} aria-labelledby={`plan-tab-${current.id}`} className="flex flex-col gap-5">
-						<SubscriptionPlan key={current.id} subscription={current} />
-						{current.id === 'antigravity' && gemini ? <GatewayPlan key={gemini.id} subscription={gemini} /> : null}
+			{view.isPending && <div className="py-2"><Spinner /></div>}
+			{view.isError && <div role="alert" className="text-body text-(--bad)">{view.error.message}</div>}
+			{current && (
+				<section className="in-card">
+					<ProviderSwitchboard plans={all} current={current} select={select} browse={browse} />
+					<div id="provider-details" role="tabpanel" className="border-t border-(--line)" aria-labelledby={`plan-tab-${current.id}`}>
+						{current.custom ? (
+							<CustomPlan key={current.id} subscription={current} edit={() => setDialog({ type: 'edit', plan: current })} />
+						) : <SubscriptionPlan key={current.id} subscription={current} />}
 					</div>
-				</div>
-			) : null}
+				</section>
+			)}
+			{dialog && <ProviderDialog state={dialog} plans={all} close={() => setDialog(undefined)} select={select} />}
 		</>
 	);
 }

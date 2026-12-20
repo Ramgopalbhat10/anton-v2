@@ -55,6 +55,9 @@ const general = { model: null, reasoning: null, planMode: false, reviewPullReque
 
 const api = vi.hoisted(() => ({
 	subscriptions: vi.fn(),
+	providerDirectory: vi.fn(),
+	saveCustomProvider: vi.fn(),
+	removeCustomProvider: vi.fn(),
 	beginSubscriptionLogin: vi.fn(),
 	finishSubscriptionLogin: vi.fn(),
 	cancelSubscriptionLogin: vi.fn(),
@@ -90,7 +93,7 @@ describe('Subscriptions', () => {
 	beforeEach(() => {
 		api.setSubscriptionModelEnabled.mockReset();
 	});
-	it('scrolls and drag-scrolls the plan tabs without an explicit scrollbar, suppressing clicks after a drag', async () => {
+	it('switches between both banks of the provider map by keyboard and pointer', async () => {
 		const plans = [
 			plan({ id: 'chatgpt', name: 'ChatGPT', gateway: 'openai' }),
 			plan({ id: 'claude', name: 'Claude', gateway: 'claude-code' }),
@@ -104,38 +107,80 @@ describe('Subscriptions', () => {
 		api.subscriptions.mockResolvedValue({ subscriptions: plans });
 		page();
 		const tablist = await screen.findByRole('tablist', { name: 'Plans' });
-		expect(tablist.hasAttribute('data-noscrollbar')).toBe(true);
-		expect(tablist.className).toContain('sg-fade-x');
-		expect(tablist.className).toContain('gap-3');
-		expect(within(tablist).getByRole('tab', { name: 'OpenCode' })).toBeTruthy();
-		expect(within(tablist).getByRole('tab', { name: 'Vercel' })).toBeTruthy();
-		Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 400 });
-		Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 900 });
-		tablist.scrollLeft = 0;
-
-		// Vertical wheel scrolls horizontally, matching PanelTabs in the projects view.
-		fireEvent.wheel(tablist, { deltaY: 120, deltaX: 0 });
-		expect(tablist.scrollLeft).toBe(120);
-
-		// Drag-scrolling moves scrollLeft and cancels the trailing click on a tab.
-		const claudeTab = screen.getByRole('tab', { name: 'Claude' });
-		fireEvent.pointerDown(claudeTab, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 200 });
-		fireEvent(window, new PointerEvent('pointermove', { pointerId: 1, clientX: 110 }));
-		fireEvent(window, new PointerEvent('pointerup', { pointerId: 1, clientX: 110 }));
-		expect(tablist.scrollLeft).toBe(210);
-		fireEvent.click(claudeTab, { detail: 1 });
-		expect(screen.getByRole('tab', { name: 'ChatGPT' }).getAttribute('aria-selected')).toBe('true');
-
-		// A plain click still selects the tab.
-		fireEvent.click(claudeTab, { detail: 1 });
+		const chat = within(tablist).getByRole('tab', { name: 'ChatGPT' });
+		const claudeTab = within(tablist).getByRole('tab', { name: 'Claude' });
+		const go = within(tablist).getByRole('tab', { name: 'OpenCode' });
+		expect(tablist.querySelectorAll('.provider-wire')).toHaveLength(8);
+		expect(chat.getAttribute('aria-selected')).toBe('true');
+		fireEvent.keyDown(chat, { key: 'ArrowRight' });
+		expect(document.activeElement).toBe(go);
+		expect(go.getAttribute('aria-selected')).toBe('true');
+		fireEvent.click(claudeTab);
 		expect(claudeTab.getAttribute('aria-selected')).toBe('true');
+		fireEvent.keyDown(claudeTab, { key: 'Home' });
+		expect(document.activeElement).toBe(chat);
+	});
+
+	it('browses models.dev on demand, connects a preset and selects it even with ten other providers', async () => {
+		api.subscriptions.mockResolvedValue({ subscriptions: [plan(), ...Array.from({ length: 9 }, (_, i) => plan({ id: `p${i}`, name: `Plan ${i}` }))] });
+		api.providerDirectory.mockResolvedValue({ providers: [
+			{ id: 'deepseek', name: 'DeepSeek', compatible: true, baseUrl: 'https://api.deepseek.com', models: [{ id: 'v4', name: 'V4' }] },
+			{ id: 'native', name: 'Native', compatible: false, models: [] },
+		] });
+		const custom = plan({ id: 'custom-1', gateway: 'custom', kind: 'gateway', name: 'DeepSeek', state: 'connected',
+			custom: { preset: 'deepseek', modelIds: ['v4'], auth: 'bearer', protocol: 'chat', baseUrl: 'https://api.deepseek.com' },
+			models: [planModel('custom/1/v4', 'V4')],
+		});
+		api.saveCustomProvider.mockResolvedValue(custom);
+		page();
+		await screen.findByRole('tablist');
+		expect(api.providerDirectory).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole('button', { name: 'Browse providers' }));
+		const modal = within(await screen.findByRole('dialog'));
+		await modal.findByText('DeepSeek', { selector: 'span' });
+		expect(modal.queryByText('Native')).toBeNull();
+		fireEvent.click(modal.getByRole('button', { name: 'All' }));
+		fireEvent.click(modal.getByText('Native'));
+		expect(modal.getByText(/different adapter/)).toBeTruthy();
+		fireEvent.click(modal.getByRole('button', { name: 'Back to providers' }));
+		fireEvent.change(modal.getByPlaceholderText('Search providers'), { target: { value: 'deep' } });
+		fireEvent.click(modal.getByText('DeepSeek', { selector: 'span' }));
+		expect((modal.getByLabelText('Base URL') as HTMLInputElement).value).toBe(custom.custom!.baseUrl);
+		fireEvent.change(modal.getByLabelText('API key'), { target: { value: 'test-only' } });
+		fireEvent.click(modal.getByRole('button', { name: 'Connect' }));
+		const port = await screen.findByRole('tab', { name: 'DeepSeek' });
+		expect(api.saveCustomProvider).toHaveBeenCalledWith({ ...custom.custom, name: 'DeepSeek', key: 'test-only' });
+		expect(port.getAttribute('aria-selected')).toBe('true');
+		expect(port.parentElement?.dataset.connected).toBe('true');
+		expect(screen.getByText('+1 more')).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+	});
+
+	it('still offers manual setup when the directory fails, without losing the draft on a failed check', async () => {
+		api.subscriptions.mockResolvedValue({ subscriptions: [plan()] });
+		api.providerDirectory.mockRejectedValue(new Error('Directory unavailable'));
+		api.saveCustomProvider.mockRejectedValue(new Error('Check the credentials'));
+		page();
+		await screen.findByRole('tablist');
+		fireEvent.click(screen.getByRole('button', { name: 'Browse providers' }));
+		const modal = within(await screen.findByRole('dialog'));
+		await modal.findByText('Directory unavailable');
+		fireEvent.click(modal.getByRole('button', { name: 'Custom provider' }));
+		for (const [label, value] of [['Name', 'Acme'], ['Base URL', 'https://acme.test'], ['Model IDs', 'first, second'], ['API key', 'test']]) {
+			fireEvent.change(modal.getByLabelText(label), { target: { value } });
+		}
+		fireEvent.click(modal.getByRole('button', { name: 'Connect' }));
+		await modal.findByText('Check the credentials');
+		expect((modal.getByLabelText('Name') as HTMLInputElement).value).toBe('Acme');
+		expect(api.saveCustomProvider).toHaveBeenCalledWith(expect.objectContaining({ modelIds: ['first', 'second'] }));
 	});
 
 	it('offers both ways to connect a plan', async () => {
 		api.subscriptions.mockResolvedValue({ subscriptions: [plan()] });
 		page();
 		expect(await screen.findByText('Not connected')).toBeTruthy();
-		expect(screen.getByRole('img', { name: /ChatGPT plan not connected yet/ })).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'ChatGPT' }).parentElement?.dataset.connected).toBe('false');
 		expect(screen.getByRole('button', { name: 'Sign in with ChatGPT' })).toBeTruthy();
 		expect(screen.getByLabelText('Sign-in to import')).toBeTruthy();
 	});
@@ -182,7 +227,7 @@ describe('Subscriptions', () => {
 		api.beginSubscriptionLogin.mockResolvedValue({ ...devin, login: devinPending });
 		const open = vi.spyOn(window, 'open').mockReturnValue(null);
 		page();
-		expect(await screen.findByRole('img', { name: 'Anton, with your Devin plan not connected yet' })).toBeTruthy();
+		expect((await screen.findByRole('tab', { name: 'Devin' })).parentElement?.dataset.connected).toBe('false');
 		fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Devin' }));
 		expect(await screen.findByLabelText('Code from Devin')).toBeTruthy();
 		expect(screen.queryByText(/Claude/)).toBeNull();
@@ -213,7 +258,7 @@ describe('Subscriptions', () => {
 		await waitFor(() => expect(id.value).toBe(''));
 	});
 
-	it('puts the Gemini API key controls inside the Antigravity tab instead of a standalone tab', async () => {
+	it('shows Gemini and Antigravity as independent connections', async () => {
 		const antigravity = plan({ id: 'antigravity', name: 'Antigravity', kind: 'runtime', gateway: 'antigravity', signIn: 'Sign in with Google' });
 		const gemini = plan({
 			id: 'gemini',
@@ -228,7 +273,7 @@ describe('Subscriptions', () => {
 		api.subscriptions.mockResolvedValue({ subscriptions: [antigravity, gemini] });
 		page();
 		expect(await screen.findByRole('button', { name: 'Sign in with Antigravity' })).toBeTruthy();
-		expect(within(screen.getByRole('tablist', { name: 'Plans' })).queryByRole('tab', { name: 'Gemini API' })).toBeNull();
+		fireEvent.click(screen.getByRole('tab', { name: 'Gemini API' }));
 		expect(await screen.findByText('Connect Gemini API')).toBeTruthy();
 		expect(screen.getByText(/alongside your Antigravity subscription/)).toBeTruthy();
 		expect(screen.getByLabelText('Gemini API key')).toBeTruthy();
@@ -285,7 +330,7 @@ describe('Subscriptions', () => {
 		expect(screen.getByText('max', { selector: 'dd' })).toBeTruthy();
 		expect(screen.getByText('2.5.0', { selector: 'dd' })).toBeTruthy();
 		expect(screen.getByText(/calls now bill extra usage/)).toBeTruthy();
-		expect(screen.getByRole('img', { name: 'Anton linked to your Claude plan' })).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'Claude' }).parentElement?.dataset.connected).toBe('true');
 		expect(screen.queryByLabelText('Command that signs Claude Code out')).toBeNull();
 		api.disconnectSubscription.mockResolvedValue(claude);
 		fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -330,7 +375,7 @@ describe('Subscriptions', () => {
 	it('shows a connected plan as a spec sheet and a ranked list of its models', async () => {
 		api.subscriptions.mockResolvedValue({ subscriptions: [connected] });
 		page();
-		expect(await screen.findByRole('img', { name: 'Anton linked to your ChatGPT plan' })).toBeTruthy();
+		await waitFor(() => expect(screen.getByRole('tab', { name: 'ChatGPT' }).parentElement?.dataset.connected).toBe('true'));
 		expect(screen.getByText('2 models on your plan')).toBeTruthy();
 		expect(screen.getByText('ada@example.com', { selector: 'dd' })).toBeTruthy();
 		expect(screen.getByText('in 52m')).toBeTruthy();
@@ -1322,12 +1367,15 @@ describe('Plan link drawing', () => {
 		await waitFor(() => expect(view.container.querySelector('.fa-seat')).toBeNull(), { timeout: 2000 });
 	});
 
-	it('scopes SVG ids when Antigravity renders in both PlanTab and PlanLinkArt on SubscriptionsPage', async () => {
+	it('scopes SVG ids across Antigravity marks in the switchboard and directory', async () => {
 		const anti = plan({ id: 'antigravity', name: 'Antigravity', kind: 'runtime', gateway: 'antigravity', state: 'connected', email: 'dev@example.com' });
 		api.subscriptions.mockResolvedValue({ subscriptions: [anti] });
-		const { container } = page();
-		await screen.findByRole('img', { name: 'Anton linked to your Antigravity plan' });
-		const svgIds = [...container.querySelectorAll('svg [id]')].map((el) => el.getAttribute('id'));
+		page();
+		await screen.findByRole('tab', { name: 'Antigravity' });
+		api.providerDirectory.mockResolvedValue({ providers: [] });
+		fireEvent.click(screen.getByRole('button', { name: 'Browse providers' }));
+		await screen.findByRole('dialog');
+		const svgIds = [...document.querySelectorAll('svg [id]')].map((el) => el.getAttribute('id'));
 		expect(svgIds.length).toBeGreaterThan(10);
 		expect(new Set(svgIds).size).toBe(svgIds.length);
 	});

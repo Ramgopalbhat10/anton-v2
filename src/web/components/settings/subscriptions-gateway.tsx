@@ -2,21 +2,19 @@ import { unrouted } from '../../../core/model-route';
 import { useMutation } from '@tanstack/react-query';
 import { KeyRound, RotateCw } from '@/lib/icons';
 import { useState } from 'react';
-import { PlanLinkArt } from '@/components/marks/illustrations';
-import { Card, CardFooter, CardSection, SpecGrid, Status, Well } from '@/components/kit/instrument';
+import { Card, CardFooter, CardSection, SpecGrid, Status } from '@/components/kit/instrument';
 import { EffortRange } from '@/components/composer/model-picker-body';
 import { useModels } from '@/lib/models';
 import { Btn, EmptyLine, InlineCode, SearchField, Switch } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Subscription } from '@/lib/api/plans';
 import { age, dollars, tokens } from '@/lib/format';
-import { logoFor } from '@/lib/provider-logos';
 import { useGeneralSettings } from './general';
 import { Note, SaveState } from './parts';
-import { day, Lead, MODEL_PAGE_SIZE, ModelPager, Named, pickerModelsStat, PlanSettings, rankedModels, STATUS, useSaved, useToggleModel, Windows } from './subscriptions-parts';
+import { day, Disconnect, Lead, MODEL_PAGE_SIZE, ModelPager, Named, pickerModelsStat, PlanSettings, rankedModels, STATUS, useSaved, useToggleModel, Windows } from './subscriptions-parts';
 import { KeyForm } from './subscriptions-key';
 
-function GatewayModels({ subscription }: { subscription: Subscription }) {
+export function GatewayModels({ subscription }: { subscription: Subscription }) {
 	const settings = useGeneralSettings();
 	const models = useModels();
 	const [query, setQuery] = useState('');
@@ -68,7 +66,7 @@ function GatewayModels({ subscription }: { subscription: Subscription }) {
 										</span>
 									) : null}
 								</span>
-								<span className="truncate text-micro text-(--text-4)">{model.id.slice(model.id.indexOf('/') + 1)}</span>
+								<span className="truncate text-micro text-(--text-4)">{model.id.split('/').slice(subscription.custom ? 2 : 1).join('/')}</span>
 							</div>
 							<EffortRange levels={model.reasoning} preferred={model.defaultReasoning} className="hidden sm:inline-flex" />
 							<span className="in-num hidden text-right text-micro text-(--text-3) sm:inline">{tokens(model.contextLength)}</span>
@@ -133,10 +131,8 @@ const GATEWAY_COPY: Record<string, { howTo: string; placeholder: string; billed:
 export function GatewayPlan({ subscription }: { subscription: Subscription }) {
 	const copy = GATEWAY_COPY[subscription.gateway] ?? GATEWAY_COPY.openrouter;
 	const saved = useSaved();
-	const [confirming, setConfirming] = useState(false);
 	const [replacing, setReplacing] = useState(false);
 	const refresh = useMutation({ mutationFn: () => api.refreshSubscriptionModels(subscription.id), onSuccess: saved });
-	const disconnect = useMutation({ mutationFn: () => api.disconnectSubscription(subscription.id), onSuccess: saved });
 	const connected = subscription.state === 'connected';
 	const pasted = subscription.keySource === 'settings';
 	const fromServer = subscription.keySource === 'environment';
@@ -147,16 +143,14 @@ export function GatewayPlan({ subscription }: { subscription: Subscription }) {
 			sub="models billed per token"
 			label={subscription.name}
 			status={
-				<Status tone={STATUS[subscription.state].tone} pulse={connected}>
-					{STATUS[subscription.state].label}
-				</Status>
+				<>
+					<Status tone={STATUS[subscription.state].tone} pulse={connected}>
+						{STATUS[subscription.state].label}
+					</Status>
+					{connected && pasted && <Disconnect subscription={subscription} />}
+				</>
 			}
 		>
-			<CardSection ruled={false} className="pt-0">
-				<Well grid className="flex items-center justify-center px-4 py-6">
-					<PlanLinkArt linked={connected} plan={subscription.name} logo={logoFor({ id: `${subscription.gateway}/` })} noun="account" className="w-full max-w-[440px]" />
-				</Well>
-			</CardSection>
 			{connected ? (
 				<Lead
 					title={`${subscription.models.length} ${subscription.models.length === 1 ? 'model' : 'models'} for your key`}
@@ -208,31 +202,18 @@ export function GatewayPlan({ subscription }: { subscription: Subscription }) {
 						<KeyForm subscription={subscription} howTo={copy.howTo} placeholder={copy.placeholder} />
 					) : null}
 					<GatewayModels subscription={subscription} />
-					<PlanSettings subscription={subscription} error={refresh.error ?? disconnect.error} pricedAs={null} />
+					<PlanSettings subscription={subscription} error={refresh.error} pricedAs={null} />
 				</>
 			) : (
 				<KeyForm subscription={subscription} howTo={copy.howTo} placeholder={copy.placeholder} />
 			)}
-			<CardFooter caption={subscription.modelsAt ? `Models checked ${age(subscription.modelsAt)} ago` : undefined}>
-				{connected ? (
-					<>
-						<Btn size="sm" variant="ghost" icon={RotateCw} disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-							{refresh.isPending ? 'Checking…' : 'Check again'}
-						</Btn>
-						{pasted ? (
-							<Btn
-								size="sm"
-								variant={confirming ? 'danger' : 'dangerGhost'}
-								disabled={disconnect.isPending}
-								onClick={() => (confirming ? disconnect.mutate() : setConfirming(true))}
-								onBlur={() => setConfirming(false)}
-							>
-								{confirming ? 'Click again to disconnect' : 'Disconnect'}
-							</Btn>
-						) : null}
-					</>
-				) : null}
-			</CardFooter>
+			{connected && (
+				<CardFooter caption={subscription.modelsAt ? `Models checked ${age(subscription.modelsAt)} ago` : undefined}>
+					<Btn size="sm" variant="ghost" icon={RotateCw} disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+						{refresh.isPending ? 'Checking…' : 'Check again'}
+					</Btn>
+				</CardFooter>
+			)}
 		</Card>
 	);
 }

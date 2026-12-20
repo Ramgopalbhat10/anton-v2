@@ -1,15 +1,13 @@
 import { useMutation } from '@tanstack/react-query';
 import { ExternalLink, RotateCw } from '@/lib/icons';
 import { useState } from 'react';
-import { PlanLinkArt } from '@/components/marks/illustrations';
-import { Caption, Card, CardFooter, CardSection, SpecGrid, Status, Well } from '@/components/kit/instrument';
+import { Caption, Card, CardFooter, CardSection, SpecGrid, Status } from '@/components/kit/instrument';
 import { Btn, Icon } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Subscription } from '@/lib/api/plans';
 import { age, tokens } from '@/lib/format';
-import { logoFor } from '@/lib/provider-logos';
 import { FIELD, Note, SaveState } from './parts';
-import { day, Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, Windows } from './subscriptions-parts';
+import { day, Disconnect, Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, Windows } from './subscriptions-parts';
 
 const KEY_PLANS: Record<string, { tagline: string; lead: string; about: string; howTo: string; placeholder: string; pricedAs: string | null; terms?: string }> = {
 	'opencode-go': {
@@ -82,9 +80,7 @@ export function KeyForm({ subscription, howTo, placeholder }: { subscription: Su
 
 export function KeyPlan({ subscription }: { subscription: Subscription }) {
 	const saved = useSaved();
-	const [confirming, setConfirming] = useState(false);
 	const refresh = useMutation({ mutationFn: () => api.refreshSubscriptionModels(subscription.id), onSuccess: saved });
-	const disconnect = useMutation({ mutationFn: () => api.disconnectSubscription(subscription.id), onSuccess: saved });
 	const connected = subscription.state === 'connected';
 	const status = STATUS[subscription.state];
 	const copy = KEY_PLANS[subscription.id] ?? {
@@ -102,16 +98,14 @@ export function KeyPlan({ subscription }: { subscription: Subscription }) {
 			sub={subscription.email ?? copy.tagline}
 			label={`${subscription.name} plan`}
 			status={
-				<Status tone={status.tone} pulse={connected}>
-					{subscription.state === 'expired' ? 'Needs a new key' : status.label}
-				</Status>
+				<>
+					<Status tone={status.tone} pulse={connected}>
+						{subscription.state === 'expired' ? 'Needs a new key' : status.label}
+					</Status>
+					{connected && <Disconnect subscription={subscription} />}
+				</>
 			}
 		>
-			<CardSection ruled={false} className="pt-0">
-				<Well grid className="flex items-center justify-center px-4 py-6">
-					<PlanLinkArt linked={connected} plan={subscription.name} logo={logoFor({ id: `${subscription.gateway}/` })} className="w-full max-w-[440px]" />
-				</Well>
-			</CardSection>
 			{connected ? (
 				<Lead
 					title={`${subscription.models.length} ${subscription.models.length === 1 ? 'model' : 'models'} on your plan`}
@@ -142,7 +136,7 @@ export function KeyPlan({ subscription }: { subscription: Subscription }) {
 					/>
 					{subscription.windows?.length ? <Windows windows={subscription.windows} /> : null}
 					<Models subscription={subscription} />
-					<PlanSettings subscription={subscription} error={refresh.error ?? disconnect.error} pricedAs={copy.pricedAs} />
+					<PlanSettings subscription={subscription} error={refresh.error} pricedAs={copy.pricedAs} />
 				</>
 			) : (
 				<KeyForm subscription={subscription} howTo={copy.howTo} placeholder={copy.placeholder} />
@@ -156,22 +150,11 @@ export function KeyPlan({ subscription }: { subscription: Subscription }) {
 					) : undefined
 				}
 			>
-				{connected ? (
-					<>
-						<Btn size="sm" variant="ghost" icon={RotateCw} disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-							{refresh.isPending ? 'Checking…' : 'Check again'}
-						</Btn>
-						<Btn
-							size="sm"
-							variant={confirming ? 'danger' : 'dangerGhost'}
-							disabled={disconnect.isPending}
-							onClick={() => (confirming ? disconnect.mutate() : setConfirming(true))}
-							onBlur={() => setConfirming(false)}
-						>
-							{confirming ? 'Click again to disconnect' : 'Disconnect'}
-						</Btn>
-					</>
-				) : null}
+				{connected && (
+					<Btn size="sm" variant="ghost" icon={RotateCw} disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+						{refresh.isPending ? 'Checking…' : 'Check again'}
+					</Btn>
+				)}
 			</CardFooter>
 		</Card>
 	);

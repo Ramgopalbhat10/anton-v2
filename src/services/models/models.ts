@@ -7,6 +7,7 @@ import { getProviders } from '../../providers/index.ts';
 import { openRouterKey } from '../../providers/openrouter/key.ts';
 import { logProblem } from '../../core/log.ts';
 import { gatewayOffered, subscriptionModels } from './subscriptions.ts';
+import { customModels } from './custom-providers.ts';
 
 let loaded: readonly ModelInfo[] = [];
 
@@ -60,8 +61,9 @@ async function otherGatewayModels(): Promise<ModelInfo[]> {
 
 /** Any source failing leaves the others; all failing is an error. Each answers from the list it has while it lists again, so this rarely waits. */
 export async function listModels(): Promise<ModelInfo[]> {
-	const [gateway, others, plans] = await Promise.allSettled([gatewayModels(), otherGatewayModels(), subscriptionModels()]);
-	const more = others.status === 'fulfilled' ? others.value : [];
+	const [gateway, others, plans, custom] = await Promise.allSettled([gatewayModels(), otherGatewayModels(), subscriptionModels(), customModels()]);
+	const more = [...(others.status === 'fulfilled' ? others.value : []), ...(custom.status === 'fulfilled' ? custom.value : [])];
+	if (custom.status === 'rejected') logProblem('warn', 'Could not load custom models', custom.reason);
 	if (gateway.status === 'rejected' && (plans.status === 'rejected' || plans.value.length === 0) && more.length === 0) throw gateway.reason;
 	const models = [...(gateway.status === 'fulfilled' ? gateway.value : []), ...more, ...(plans.status === 'fulfilled' ? plans.value : [])];
 	if (plans.status === 'rejected') logProblem('warn', 'Could not load subscription models', plans.reason);

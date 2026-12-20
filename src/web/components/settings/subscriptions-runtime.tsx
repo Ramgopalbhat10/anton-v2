@@ -1,15 +1,13 @@
 import { useMutation } from '@tanstack/react-query';
 import { ExternalLink, RotateCw } from '@/lib/icons';
 import { useState } from 'react';
-import { PlanLinkArt } from '@/components/marks/illustrations';
-import { Caption, Card, CardFooter, CardSection, SpecGrid, Status, Well } from '@/components/kit/instrument';
+import { Caption, Card, CardFooter, CardSection, SpecGrid, Status } from '@/components/kit/instrument';
 import { Btn, Icon, InfoTip } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { Subscription } from '@/lib/api/plans';
 import { age, tokens } from '@/lib/format';
-import { logoFor } from '@/lib/provider-logos';
 import { FIELD, Note, SaveState } from './parts';
-import { Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, useSignIn, Windows } from './subscriptions-parts';
+import { Disconnect, Lead, Models, Named, pickerModelsStat, PlanSettings, STATUS, useSaved, useSignIn, Windows } from './subscriptions-parts';
 
 function RuntimePending({ subscription, finish }: { subscription: Subscription; finish: ReturnType<typeof useRuntimeFinish> }) {
 	const saved = useSaved();
@@ -144,9 +142,7 @@ export function RuntimePlan({ subscription }: { subscription: Subscription }) {
 	const name = subscription.name;
 	const signIn = useSignIn(subscription);
 	const finish = useRuntimeFinish(subscription);
-	const [confirming, setConfirming] = useState(false);
 	const refresh = useMutation({ mutationFn: () => api.refreshSubscriptionModels(subscription.id), onSuccess: saved });
-	const disconnect = useMutation({ mutationFn: () => api.disconnectSubscription(subscription.id), onSuccess: saved });
 	const connected = subscription.state === 'connected';
 	const pending = !connected && Boolean(subscription.login);
 	const status = pending ? { tone: 'accent' as const, label: 'Signing in' } : STATUS[subscription.state];
@@ -157,16 +153,14 @@ export function RuntimePlan({ subscription }: { subscription: Subscription }) {
 			sub={subscription.email ?? (pending ? 'waiting for approval' : `through ${name}`)}
 			label={`${name} plan`}
 			status={
-				<Status tone={status.tone} pulse={connected || pending}>
-					{connected ? 'Connected' : subscription.state === 'expired' && !pending ? 'Needs attention' : status.label}
-				</Status>
+				<>
+					<Status tone={status.tone} pulse={connected || pending}>
+						{connected ? 'Connected' : subscription.state === 'expired' && !pending ? 'Needs attention' : status.label}
+					</Status>
+					{connected && <Disconnect subscription={subscription} />}
+				</>
 			}
 		>
-			<CardSection ruled={false} className="pt-0">
-				<Well grid className="flex items-center justify-center px-4 py-6">
-					<PlanLinkArt linked={connected} plan={name} logo={logoFor({ id: `${subscription.gateway}/` })} className="w-full max-w-[440px]" />
-				</Well>
-			</CardSection>
 			{connected ? (
 				<Lead
 					title={`${subscription.models.length} ${subscription.models.length === 1 ? 'model' : 'models'} on your plan`}
@@ -224,7 +218,7 @@ export function RuntimePlan({ subscription }: { subscription: Subscription }) {
 					<PlanSettings
 						subscription={subscription}
 						pricedAs={subscription.gateway === 'claude-code' ? 'the Anthropic API' : null}
-						error={refresh.error ?? disconnect.error}
+						error={refresh.error}
 					/>
 				</>
 			) : pending ? (
@@ -266,17 +260,6 @@ export function RuntimePlan({ subscription }: { subscription: Subscription }) {
 					<Btn size="sm" variant="ghost" icon={RotateCw} disabled={refresh.isPending} onClick={() => refresh.mutate()}>
 						{refresh.isPending ? 'Checking…' : 'Check again'}
 					</Btn>
-					{connected ? (
-						<Btn
-							size="sm"
-							variant={confirming ? 'danger' : 'dangerGhost'}
-							disabled={disconnect.isPending}
-							onClick={() => (confirming ? disconnect.mutate() : setConfirming(true))}
-							onBlur={() => setConfirming(false)}
-						>
-							{disconnect.isPending ? 'Signing out…' : confirming ? 'Click again to sign out' : 'Sign out'}
-						</Btn>
-					) : null}
 				</CardFooter>
 			)}
 		</Card>
