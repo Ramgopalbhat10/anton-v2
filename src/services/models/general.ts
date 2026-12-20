@@ -171,13 +171,18 @@ export async function setGeneralSettings(next: GeneralSettings): Promise<General
 }
 
 /** Each role is a model Anton knows; the advisor is called like a background model, so it must be one Anton can call itself. */
+/** The advisor is one call with no tools, made the way background checks are. */
+export const advisesDirectly = (model: string): boolean => runsInBackground(model) && Boolean(getProviders().text?.runs(model));
+
 export async function checkAutoModels(models: AutoModels): Promise<void> {
 	for (const choice of [models.everyday, models.strong, models.advisor]) {
 		if (choice && !(await findModel(choice.model))) throw new InvalidInputError(`Unknown model: ${choice.model}`);
 	}
-	const advisor = advisorOf(models)?.model;
-	if (advisor && (!getProviders().text?.runs(advisor) || isAgentProgram(advisor))) {
-		throw new InvalidInputError(`${advisor} cannot advise: the advisor is called directly, so it needs a model on OpenRouter, Vercel, Gemini or a key plan, not an agent program.`);
+	// Any model a background check can run on can advise, plans included. A strong writer that cannot (Devin,
+	// Antigravity) only leaves Auto without an advisor; one picked as the advisor is refused.
+	const advisor = models.advisor?.model;
+	if (advisor && !advisesDirectly(advisor)) {
+		throw new InvalidInputError(`${advisor} cannot advise: pick a model on OpenRouter, Vercel, Gemini, or a ChatGPT, OpenCode Go, Claude or Cursor plan that is connected under Settings › Subscriptions.`);
 	}
 }
 

@@ -4,7 +4,7 @@ Auto lets Anton pick the model per task among three roles the person sets once, 
 
 - **Everyday writer**: writes easy and contained requests.
 - **Strong writer**: writes risky requests, and takes over a task that gets stuck.
-- **Advisor**: answers the writer's `consult` calls. It never edits and never opens a file. Unset, the strong writer's model answers.
+- **Advisor**: answers the writer's `consult` calls. It never edits and never opens a file. Unset, the strong writer's model answers. The advisor makes one call with no tools, the same way background checks do, so any model a background check runs on can advise: OpenRouter, Vercel, Gemini, and ChatGPT, OpenCode Go, Claude or Cursor plans (`advisesDirectly`). A Devin or Antigravity model can still be the strong writer. If it is, and no advisor is set, Auto simply has no advisor.
 
 Two limits come with them: advisor calls per reply (0 to 5, default 3) and send-backs before a hand-over (1 to 4, default 2).
 
@@ -19,7 +19,7 @@ The research behind it is in the "Cheaper parent and child models for Anton" doc
 
 ## Flow
 
-1. Picking `anton/auto` (`AUTO_MODEL`) in a picker, or as the default, makes `createSession`/`editSession` call `startAuto`. The task starts on the everyday writer with a fresh `AutoState` stored in `sessions.auto_json`. Picking any other model by hand sets it back to null. A task never runs on `anton/auto` itself.
+1. Pickers list Auto first, as one line, once both writers are set. Settings › General shows it from the form's own values, so it can be picked before you save. Picking `anton/auto` (`AUTO_MODEL`) in a picker, or as the default, makes `createSession`/`editSession` call `startAuto`. The task starts on the everyday writer with a fresh `AutoState` stored in `sessions.auto_json`. Picking any other model by hand sets it back to null. A task never runs on `anton/auto` itself.
 2. Before the first message reaches the agent, `routeAutoTask` asks the decision model to class the request. This happens in the POST route (`routeFirstMessage` in `src/routes/agents.ts`) and in `sendToAgent`. When `p(risky) ≥ 0.5`, the task moves to the strong writer. A task is classed only once. Without a decision model, the request counts as contained.
 3. The Coder mounts `consult` for tasks on Auto that allow advisor calls (`useConsult`). The tool list stays the same for the whole task, and the system prompt does not change, so tasks not on Auto keep identical prompts. An answer starts with PLAN, CORRECTION, STOP or HAND OVER. HAND OVER escalates.
 4. Each send-back from the `check` or `completion` gate counts one strike (`noteStrike`). At `escalateAfter` strikes the strong writer takes over, and the send-back tells the agent so (`escalationNote`).

@@ -6,7 +6,7 @@ import { FloatingLayerContainer, Icon, Spinner } from '@/components/kit/signal';
 import type { ModelPickerBodyProps, PickerMemory } from '@/components/composer/model-picker-body';
 import { ModelMark, ProviderSvg, ReasoningMeter } from '@/components/marks/model-marks';
 import { api } from '@/lib/api';
-import type { ModelChoice, ModelInfo, ModelRoute, RouteSort } from '@/lib/api/plans';
+import type { AutoView, ModelChoice, ModelInfo, ModelRoute, RouteSort } from '@/lib/api/plans';
 import { useHostLogo } from '@/lib/logo-registry';
 import { effectiveReasoning, type Filter, optionsOf, REASONING_LABEL, reasoningStrength, shortName, tokens, vendorHue } from '@/lib/model-catalog';
 import { useModels } from '@/lib/models';
@@ -98,6 +98,7 @@ export const ModelPicker = memo(function ModelPicker({
 	emptyLabel,
 	offerAuto = false,
 	inAuto = false,
+	autoView,
 }: {
 	value: ModelChoice;
 	onChange: (change: Partial<ModelChoice>) => void;
@@ -116,6 +117,8 @@ export const ModelPicker = memo(function ModelPicker({
 	offerAuto?: boolean;
 	/** The task runs on Auto: the value is its writer of the moment. */
 	inAuto?: boolean;
+	/** Auto's roles as a form has them before it is saved; the row then shows even before Auto is set up. */
+	autoView?: AutoView;
 }) {
 	const container = useContext(FloatingLayerContainer);
 	const parsed = parseRouted(storedValue.model);
@@ -161,6 +164,9 @@ export const ModelPicker = memo(function ModelPicker({
 	const reasoning = effectiveReasoning(selected, value.reasoning);
 	const autoPicked = value.model === AUTO_MODEL;
 	const onAuto = autoPicked || inAuto;
+	const auto = autoView ?? models.data?.auto;
+	// Elsewhere Auto is offered only once it is set up, or while a task or default is on it.
+	const showAuto = offerAuto && (Boolean(autoView) || Boolean(auto?.ready) || onAuto);
 	const pickAuto = useCallback(() => {
 		onStoredChange({ model: AUTO_MODEL, reasoning: null });
 		setOpen(false);
@@ -237,9 +243,9 @@ export const ModelPicker = memo(function ModelPicker({
 					data-keyboard={keyboardOpen || undefined}
 					className="model-picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(424px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
 				>
-					{offerAuto && (open || openCount > 0) ? (
+					{showAuto && (open || openCount > 0) ? (
 						<Suspense fallback={null}>
-							<LazyAutoRow auto={models.data?.auto} catalog={models.data?.models ?? EMPTY_MODELS} chosen={onAuto} onPick={pickAuto} />
+							<LazyAutoRow auto={auto} catalog={models.data?.models ?? EMPTY_MODELS} chosen={onAuto} onPick={pickAuto} />
 						</Suspense>
 					) : null}
 					{open || openCount > 0 ? (

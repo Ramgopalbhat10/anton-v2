@@ -215,6 +215,11 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 	}, [dirty]);
 	const model = settings.model ?? models.data?.default ?? '';
 	// What a helper or an Auto role starts on when switched on: never Auto itself.
+	// The picker above offers Auto as this form has it, so turning the writers on makes it pickable before saving.
+	const roles = settings.autoModels;
+	const draftAuto = roles
+		? { ready: Boolean(roles.everyday && roles.strong), everyday: roles.everyday?.model ?? null, strong: roles.strong?.model ?? null, advisor: (roles.advisor ?? roles.strong)?.model ?? null }
+		: undefined;
 	const plainModel = model === AUTO_MODEL ? (settings.autoModels?.everyday?.model ?? settings.autoModels?.strong?.model ?? models.data?.models[0]?.id ?? '') : model;
 	const background = useQuery({ queryKey: ['background-models'], queryFn: api.backgroundModelDefaults, staleTime: 5 * 60_000 });
 	// A server from before these were set one by one sends neither.
@@ -235,6 +240,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 						height={28}
 						side="bottom"
 						offerAuto
+						autoView={draftAuto}
 					/>
 				</SettingRow>
 				{settings.autoModels ? (

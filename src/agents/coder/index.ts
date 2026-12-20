@@ -119,6 +119,7 @@ import { useConsult } from './tools/consult.ts';
 import { advisorOf } from '../../core/auto-models.ts';
 import { autoTaskFor, noteStrike } from '../../services/models/auto.ts';
 import { loadedModels } from '../../services/models/models.ts';
+import { advisesDirectly } from '../../services/models/general.ts';
 import { finishConsults, startConsults } from '../../services/replies/consults.ts';
 import { finishReadLedger, startReadLedger } from '../../services/context/read-ledger.ts';
 import { noteSkillRequests } from '../../services/insights/skill-usage.ts';
@@ -272,7 +273,7 @@ export function Coder({ id }: AgentProps) {
 	// Auto: mounted from the task's first call to its last, after an escalation too, so the tool list never changes.
 	const auto = incognito ? null : autoTaskFor(id);
 	const advisor = auto ? advisorOf(auto.models) : null;
-	if (auto && advisor && auto.models.advisorCalls > 0) {
+	if (auto && advisor && auto.models.advisorCalls > 0 && advisesDirectly(advisor.model)) {
 		useConsult(id, advisor, loadedModels().find((info) => info.id === advisor.model)?.name ?? advisor.model, auto.models.advisorCalls);
 	}
 	// An unreachable server leaves its tools out rather than failing the reply.
