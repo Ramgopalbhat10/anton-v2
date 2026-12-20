@@ -128,6 +128,8 @@ test('insights rank by build credit, count requests followed, hold lift back on 
 	assert.deepEqual(tdd.lift.used, { hits: 1, of: 1 });
 	const design = insights.skills[1]!;
 	assert.equal(design.repos, 2);
+	assert.deepEqual(design.repoNames, ['acme/api', 'acme/web']);
+	assert.deepEqual(tdd.repoNames, ['acme/api']);
 	assert.deepEqual(design.coUsed, ['tdd']);
 	assert.equal(design.closedShaped, 1);
 	assert.equal(design.problems, 1);
@@ -137,7 +139,7 @@ test('insights rank by build credit, count requests followed, hold lift back on 
 	assert.deepEqual({ ...insights.totals, credit: Math.round(insights.totals.credit * 10) / 10 }, { tasks: 3, tasksWithSkills: 2, mergedPrs: 1, mergedWithSkills: 1, credit: 0.9, spend: 0, idleListingTokens: 25 * 7 + 40 * 11 });
 	const one = detail('design');
 	assert.deepEqual(one.funnel, { offered: 3, requested: 0, invoked: 2, used: 0, shaped: 1 });
-	assert.deepEqual(one.pulls.map((pull) => [pull.title, pull.outcome]), [['One', 'merged'], ['Two', 'closed']]);
+	assert.deepEqual(one.pulls.map((pull) => [pull.title, pull.outcome, pull.sharedWith]), [['One', 'merged', ['tdd']], ['Two', 'closed', []]], 'the unattributed share is no skill to share with');
 	assert.deepEqual(one.problems.map((problem) => problem.text), ['npm is missing']);
 	assert.equal(one.weekly.at(-1)!.week, weekOf('2026-12-16T00:00:00.000Z'));
 });

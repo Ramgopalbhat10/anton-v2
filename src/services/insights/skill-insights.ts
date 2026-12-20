@@ -45,7 +45,9 @@ export type SkillRow = {
 	subagent: number;
 	requests: Ratio;
 	repos: number;
-	weeksActive: number;
+	/** The repositories of the tasks that loaded it, most used first. */
+	repoNames: string[];
+weeksActive: number;
 	weeks: number;
 	coUsed: string[];
 	credit: number;
@@ -81,7 +83,8 @@ export type SkillInsights = {
 	dormant: DormantSkill[];
 };
 
-export type SkillPull = { url: string; title: string; repo: string; outcome: 'merged' | 'closed'; share: number; lines: number; byFile: boolean; decidedAt: string };
+/** `sharedWith`: other skills credited with lines of the same pull request; a line written while several were loaded is split between them. */
+export type SkillPull = { url: string; title: string; repo: string; outcome: 'merged' | 'closed'; share: number; lines: number; byFile: boolean; decidedAt: string; sharedWith: string[] };
 
 export type SkillDetail = {
 	skill: string;
@@ -198,6 +201,12 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 		const coUse = new Map<string, number>();
 		for (const session of used) for (const other of skillsOf.get(session) ?? []) if (other !== skill) coUse.set(other, (coUse.get(other) ?? 0) + 1);
 		const first = firstActivation.get(skill);
+		const repoUse = new Map<string, number>();
+		for (const session of used) {
+			const repo = repos.get(session);
+			if (repo) repoUse.set(repo, (repoUse.get(repo) ?? 0) + 1);
+		}
+		const repoNames = [...repoUse].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([repo]) => repo);
 		const credit = merged.reduce((sum, link) => sum + link.share, 0);
 		const cost = spent.get(skill);
 		rows.push({
@@ -211,7 +220,8 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 			named: fired.filter((event) => event.trigger === 'user_named').length,
 			subagent: fired.filter((event) => event.trigger === 'subagent').length,
 			requests: { hits: followed, of: asked.length },
-			repos: new Set([...used].map((session) => repos.get(session)).filter(Boolean)).size,
+			repos: repoNames.length,
+			repoNames,
 			weeksActive: weeksActive.get(skill)?.size ?? 0,
 			weeks: first ? Math.max(1, Math.ceil((now.getTime() - Date.parse(weekOf(first))) / (7 * DAY_MS))) : 0,
 			coUsed: [...coUse].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name),
@@ -310,7 +320,17 @@ export function buildSkillInsights(input: InsightInputs): { insights: SkillInsig
 				.sort((a, b) => (b.firstSeen ?? '').localeCompare(a.firstSeen ?? '')),
 			pulls: mine
 				.filter((link) => link.lines > 0)
-				.map((link) => ({ url: link.prUrl, title: pullByUrl.get(link.prUrl)?.title ?? link.prUrl, repo: link.repo, outcome: link.outcome, share: link.share, lines: link.lines, byFile: link.byFile, decidedAt: link.decidedAt })),
+				.map((link) => ({
+					url: link.prUrl,
+					title: pullByUrl.get(link.prUrl)?.title ?? link.prUrl,
+					repo: link.repo,
+					outcome: link.outcome,
+					share: link.share,
+					lines: link.lines,
+					byFile: link.byFile,
+					decidedAt: link.decidedAt,
+					sharedWith: links.filter((other) => other.prUrl === link.prUrl && other.skill && other.skill !== skill && other.lines > 0).map((other) => other.skill),
+				})),
 			problems: (problems.get(skill) ?? []).slice(-20).reverse().map((event) => ({ text: event.detail?.text ?? '', at: event.at, sessionId: event.sessionId })),
 		};
 	};

@@ -85,6 +85,7 @@ export type SkillRow = {
 	subagent: number;
 	requests: Ratio;
 	repos: number;
+	repoNames: string[];
 	weeksActive: number;
 	weeks: number;
 	coUsed: string[];
@@ -123,7 +124,7 @@ export type SkillDetail = {
 	funnel: { offered: number; requested: number; invoked: number; used: number; shaped: number };
 	weekly: Array<{ week: string; activations: number; credit: number }>;
 	versions: Array<{ version: string; firstSeen: string | null; tasks: number; activations: number; credit: number; mergedShaped: number }>;
-	pulls: Array<{ url: string; title: string; repo: string; outcome: 'merged' | 'closed'; share: number; lines: number; byFile: boolean; decidedAt: string }>;
+	pulls: Array<{ url: string; title: string; repo: string; outcome: 'merged' | 'closed'; share: number; lines: number; byFile: boolean; decidedAt: string; sharedWith: string[] }>;
 	problems: Array<{ text: string; at: string; sessionId: string }>;
 };
 

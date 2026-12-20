@@ -324,7 +324,7 @@ describe('home: activity and outcomes', () => {
 		api.skillInsights.mockResolvedValue({ days: 30, totals: {}, skills: [row('tdd', 2.4), row('pdf', 0.5), row('unused', 0)], dormant: [] });
 		const router = mount([asking]);
 		const card = within(await screen.findByRole('region', { name: 'Skills that shipped' }));
-		expect(card.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['tdd2.4 PRs', 'pdf0.5 PRs']);
+		expect(card.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['tdd2.4 of 3 PRs', 'pdf0.5 of 1 PR']);
 		await userEvent.click(card.getByRole('link', { name: /All skills/ }));
 		await waitFor(() => expect(router.state.location.pathname).toBe('/settings/skills'));
 		expect(router.state.location.search).toMatchObject({ tab: 'usage' });

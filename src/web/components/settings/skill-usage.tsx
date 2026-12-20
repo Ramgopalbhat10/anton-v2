@@ -5,7 +5,7 @@ import { Caption, Card, CardSection, Segmented, SegmentedItem } from '@/componen
 import { Badge, EmptyState, Icon, InfoTip, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
 import type { SkillDetail, SkillInsights, SkillRow } from '@/lib/api/plugins';
-import { creditText, dollars, tokens } from '@/lib/format';
+import { creditText, dollars, mergedText, tokens } from '@/lib/format';
 import { SkillEvals } from './skill-evals';
 import { cn } from '@/lib/utils';
 
@@ -29,6 +29,35 @@ export function liftText(row: SkillRow): { text: string; title: string } {
 	if (value === null) return { text: '–', title: `${counts}. Shown from ${LIFT_MIN_TASKS} tasks each way.` };
 	const points = Math.round(value * 100);
 	return { text: `${points > 0 ? '+' : ''}${points} pts`, title: `${counts}. A skill picked for harder tasks can show a smaller boost while still helping.` };
+}
+
+const CODE_MERGED_INFO =
+	"Its share of the new lines in merged pull requests, added up. Each line goes to the skills loaded when it was written, split equally when several were loaded, so skills always loaded together show the same numbers. 0.15 of 1 PR means 15% of one pull request's lines.";
+const SPEND_INFO = 'What the model calls cost while it was loaded. When several skills were loaded at once, each is charged an equal part, so four loaded together each show a quarter.';
+
+function Head({ label, info, right, first, last }: { label: string; info: string; right?: boolean; first?: boolean; last?: boolean }) {
+	return (
+		<th className={cn('pb-1.5 font-medium', first ? 'pl-4' : 'pl-2', last ? 'pr-4' : 'pr-2', right && 'text-right')}>
+			<span className="inline-flex items-center gap-1">
+				{label}
+				<InfoTip label={`About ${label.toLowerCase()}`}>{info}</InfoTip>
+			</span>
+		</th>
+	);
+}
+
+const repoName = (fullName: string) => fullName.split('/').pop() ?? fullName;
+
+/** A repository skill names its repository; an installed one says so. */
+export function sourceText(row: Pick<SkillRow, 'source' | 'repoNames'>): string {
+	if (row.source !== 'repo') return 'installed';
+	if (!row.repoNames.length) return 'repo';
+	return row.repoNames.length === 1 ? repoName(row.repoNames[0]!) : `${repoName(row.repoNames[0]!)} +${row.repoNames.length - 1}`;
+}
+
+function sharedText(names: string[]): string {
+	const shown = names.slice(0, 3).join(', ');
+	return `shared with ${shown}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
 }
 
 function Funnel({ funnel }: { funnel: SkillDetail['funnel'] }) {
@@ -64,7 +93,7 @@ function Facts({ row, skill }: { row: SkillRow; skill: string }) {
 			? { label: 'You asked for it', value: plural(row.requests.of, 'time'), sub: `loaded ${percent(row.requests)} of those`, info: `Messages where you typed /${skill}, and how often that actually loaded it.` }
 			: null,
 		row.subagent ? { label: 'Loaded by a subagent', value: plural(row.subagent, 'time'), info: 'Times a subagent loaded it on its own while working on part of a task.' } : null,
-		{ label: 'Repositories', value: String(row.repos), sub: `active ${row.weeksActive} of the last ${plural(row.weeks, 'week')}`, info: 'Repositories where a task loaded it, and the weeks it was loaded at least once.' },
+		{ label: row.repos === 1 ? 'Repository' : 'Repositories', value: row.repoNames.map(repoName).join(', ') || '–', sub: `active ${row.weeksActive} of the last ${plural(row.weeks, 'week')}`, info: `Where tasks loaded it${row.repoNames.length ? `: ${row.repoNames.join(', ')}` : ''}, and in how many weeks it was loaded at least once.` },
 		row.coUsed.length ? { label: 'Often loaded with', value: row.coUsed.join(', '), info: 'Skills most often loaded in the same tasks.' } : null,
 		row.scriptRuns ? { label: 'Scripts run', value: String(row.scriptRuns), sub: row.failedScripts ? `${row.failedScripts} failed` : 'none failed', info: 'Times the agent ran a script that ships with the skill.' } : null,
 		row.spend
@@ -115,7 +144,7 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 			{row ? <Facts row={row} skill={skill} /> : null}
 			{data.pulls.length ? (
 				<div className="flex flex-col gap-1.5">
-					<Caption>Merged pull requests with its code, and its share of each</Caption>
+					<Caption>Merged pull requests with its code, and its share of each one's new lines</Caption>
 					<ul className="m-0 flex list-none flex-col gap-1 p-0">
 						{data.pulls.map((pull) => (
 							<li key={pull.url} className="flex min-w-0 items-center gap-2 text-small">
@@ -123,7 +152,12 @@ function Detail({ skill, days }: { skill: string; days: number }) {
 								<a href={pull.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-(--text) hover:underline">
 									{pull.title}
 								</a>
-								<span className="in-num shrink-0 text-(--text-3)" title={`${pull.lines} surviving lines written while it was active${pull.byFile ? ', some credited by file' : ''}`}>
+								{pull.sharedWith.length ? (
+									<span className="max-w-[45%] shrink truncate text-micro text-(--text-3)" title={`The lines written while it was loaded were split equally with ${pull.sharedWith.join(', ')}`}>
+										{sharedText(pull.sharedWith)}
+									</span>
+								) : null}
+								<span className="in-num shrink-0 text-(--text-3)" title={`${pull.lines} of its new lines written while it was loaded${pull.byFile ? ', some counted by file' : ''}`}>
 									{Math.round(pull.share * 100)}%
 								</span>
 								<Icon icon={ExternalLink} size={12} className="shrink-0 text-(--text-4)" />
@@ -184,17 +218,14 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 					<table className="w-full min-w-[800px] border-collapse text-small">
 						<thead>
 							<tr className="in-caption text-left">
-								<th className="px-4 pb-1.5 font-medium">Skill</th>
-								<th className="px-2 pb-1.5 font-medium" title="How much merged code was written while this skill was loaded, counted in whole pull requests: 1.5 PRs is one and a half pull requests' worth of lines">
-									Code merged
-</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Merged pull requests with at least one line written while it was loaded">Merged PRs</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Tasks that loaded it">Tasks</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="How often the agent loaded it when it was available">Pick rate</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="Times you asked for it by typing /name">You asked</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="How much more often tasks that used it got merged than tasks that could have and didn't">Merge boost</th>
-								<th className="px-2 pb-1.5 text-right font-medium" title="High and critical review findings on merged pull requests with its code">Findings</th>
-								<th className="px-4 pb-1.5 text-right font-medium" title="Model calls while it was loaded, split with any other skills loaded at the same time">Spend</th>
+								<Head label="Skill" info="Where it comes from: the repository whose .agents/skills folder holds it, or installed for skills you added as plugins, which any repository can use." first />
+								<Head label="Code merged" info={CODE_MERGED_INFO} />
+								<Head label="Tasks" info="Tasks that loaded it." right />
+								<Head label="Pick rate" info="How often the agent loaded it when it was available to a task." right />
+								<Head label="You asked" info="Times you asked for it by typing /name in a message." right />
+								<Head label="Merge boost" info="How much more often tasks that used it got merged than tasks that could have used it and didn't. Shown once each side has 10 tasks." right />
+								<Head label="Findings" info="High and critical review findings on the merged pull requests it has code in." right />
+								<Head label="Spend" info={SPEND_INFO} right last />
 							</tr>
 						</thead>
 						<tbody>
@@ -213,8 +244,12 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 													className="flex max-w-full items-center gap-1.5 rounded-inner text-left text-(--text) outline-none focus-visible:shadow-(--focus)"
 												>
 													<Icon icon={ChevronDown} size={12} className={cn('shrink-0 text-(--text-3) transition-transform', expanded && 'rotate-180')} />
-													<span className="truncate">{row.skill}</span>
-													{row.source ? <span className="shrink-0 text-micro text-(--text-3)">{row.source === 'repo' ? 'repo' : 'installed'}</span> : null}
+													<span className="shrink-0">{row.skill}</span>
+													{row.source ? (
+														<span className="min-w-0 shrink truncate text-micro text-(--text-3)" title={row.source === 'repo' ? `In ${row.repoNames.join(', ') || 'a repository'}` : 'Installed, for any repository'}>
+															{sourceText(row)}
+														</span>
+													) : null}
 												</button>
 											</td>
 											<td className="px-2 py-2">
@@ -222,12 +257,11 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 													<span aria-hidden className="h-1.5 w-20 shrink-0 rounded-full bg-(--bg-active)">
 														<span className="block h-full rounded-full bg-(--accent)" style={{ width: `${(100 * row.credit) / top}%` }} />
 													</span>
-													<span className="in-num text-(--text)" title={`${row.linesMerged} merged lines written while it was loaded${row.byFile ? ', some counted by file' : ''}`}>
-														{creditText(row.credit)} PRs
-</span>
+													<span className="in-num whitespace-nowrap text-(--text)" title={`${row.linesMerged} merged lines written while it was loaded${row.byFile ? ', some counted by file' : ''}`}>
+														{mergedText(row)}
+													</span>
 												</span>
 											</td>
-											<td className="in-num px-2 py-2 text-right text-(--text-2)">{row.mergedShaped}</td>
 											<td className="in-num px-2 py-2 text-right text-(--text-2)">{row.tasksUsing}</td>
 											<td className="in-num px-2 py-2 text-right text-(--text-2)" title={`${row.tasksUsing} of ${row.tasksOffered} tasks`}>
 												{percent({ hits: row.tasksUsing, of: row.tasksOffered })}
@@ -246,7 +280,7 @@ function Leaderboard({ data, days }: { data: SkillInsights; days: number }) {
 										</tr>
 										{expanded ? (
 											<tr className="bg-(--bg-hover)">
-												<td colSpan={9} className="px-4 pt-1 pb-4">
+												<td colSpan={8} className="px-4 pt-1 pb-4">
 													<Detail skill={row.skill} days={days} />
 												</td>
 											</tr>

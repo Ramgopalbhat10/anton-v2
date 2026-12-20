@@ -92,9 +92,15 @@ export function plainPreview(markdown: string): string {
 		.trim();
 }
 
-/** Build credit, in pull request equivalents: whole merged pull requests' worth of surviving lines. */
+/** Build credit, in pull request equivalents: whole merged pull requests' worth of surviving lines; two places below one so a 15% share does not read as 0.1. */
 export function creditText(credit: number): string {
 	if (credit <= 0) return '0';
-	if (credit < 0.05) return '<0.1';
-	return credit.toFixed(1);
+	if (credit < 0.01) return '<0.01';
+	return credit < 1 ? String(Math.round(credit * 100) / 100) : credit.toFixed(1);
+}
+
+/** "0.15 of 1 PR": build credit out of the merged pull requests the skill has any lines in. */
+export function mergedText({ credit, mergedShaped }: { credit: number; mergedShaped: number }): string {
+	if (!mergedShaped) return '–';
+	return `${creditText(credit)} of ${mergedShaped} ${mergedShaped === 1 ? 'PR' : 'PRs'}`;
 }
