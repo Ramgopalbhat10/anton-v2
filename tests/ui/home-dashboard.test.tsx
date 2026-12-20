@@ -319,12 +319,12 @@ describe('home: activity and outcomes', () => {
 		expect(screen.queryByRole('region', { name: 'Skills that shipped' })).toBeNull();
 	});
 
-	it('ranks the skills that wrote the most of what merged, linking to their usage', async () => {
-		const row = (skill: string, credit: number) => ({ skill, credit, mergedShaped: Math.ceil(credit), linesMerged: 100 });
-		api.skillInsights.mockResolvedValue({ days: 30, totals: {}, skills: [row('tdd', 2.4), row('pdf', 0.5), row('unused', 0)], dormant: [] });
+	it('ranks the skills by merged pull requests, linking to their usage', async () => {
+		const row = (skill: string, mergedPrs: number) => ({ skill, mergedPrs, tasksUsing: mergedPrs + 1 });
+		api.skillInsights.mockResolvedValue({ days: 30, totals: {}, skills: [row('tdd', 3), row('pdf', 1), row('unused', 0)], dormant: [] });
 		const router = mount([asking]);
 		const card = within(await screen.findByRole('region', { name: 'Skills that shipped' }));
-		expect(card.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['tdd2.4 of 3 PRs', 'pdf0.5 of 1 PR']);
+		expect(card.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['tdd3 merged PRs', 'pdf1 merged PR']);
 		await userEvent.click(card.getByRole('link', { name: /All skills/ }));
 		await waitFor(() => expect(router.state.location.pathname).toBe('/settings/skills'));
 		expect(router.state.location.search).toMatchObject({ tab: 'usage' });

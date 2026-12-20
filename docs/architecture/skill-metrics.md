@@ -39,10 +39,15 @@ Linked from [AGENTS.md](../../AGENTS.md). Which skills a task was offered, asked
 - A replay is weak when, with at least `WEAK_MIN_JUDGED` pairs judged, the skill did not win more than it lost. Draft a fix asks the text model for a revised SKILL.md from the pairs it did not win; the user copies it, Anton never writes skills.
 - `GET|POST /api/insights/skills/:name/evals`, golden cases at `/golden`, and `/api/skill-evals/:id/stop|draft-fix`, `/api/skill-evals/runs/:id/judge`; `announce({ kind: 'skill-evals', skill })` refreshes the section (`src/web/components/settings/skill-evals.tsx`, "Prove it" in each skill's detail).
 
-## Wording in the UI
+## What the pages show
 
-- The pages avoid the design's terms. Build credit is shown as "Code merged", written as "0.15 of 1 PR": credit out of the merged pull requests the skill has lines in (`mergedText`, also on Home and mobile). Credit below one keeps two places, so a 15% share does not round to 0.1. Offered, activated and used become "Available", "Loaded" and "Changed code". Lift is "Merge boost". Golden cases are "Your test tasks". Every column header has an info icon. Each skill's numbers are KPI cards with an info icon that says what each counts (`Facts` in `skill-usage.tsx`), and a card with nothing to report is left out.
-- Credit and spend measure which skills were loaded, not which one shaped a line. Skills always loaded together get identical numbers, and the pages say so: the Code merged and Spend info, and "shared with …" beside each pull request (`sharedWith`, from the other skills' links to it).
-- A repository skill's tag names its repository (`repoNames`, the repositories of the tasks that loaded it, most used first), and the Repositories card lists them.
-- The PR card's skill chips show the merged share ("tdd · 62%") once the pull request merges, as on mobile. The hover text spells out how the skill took part.
+- Plain counts, not line shares. Line attribution measures which skills were loaded when a line was written, not which one shaped it, and skills that load together got identical, misleading numbers. So the pages count instead:
+  - Tasks that loaded a skill.
+  - Merged PRs: `SkillRow.mergedPrs`, the merged pull requests of those tasks, each counted whole. The leaderboard and Home rank by it.
+  - You asked, pick rate, findings on those PRs.
+  - Spend while loaded, and spend per merged PR.
+  - The never-used list.
+- Build credit, link shares and `mergedShare` are still computed. They only pick replay candidates (`realCandidates`).
+- Offered, activated and used read as "Available", "Loaded" and "Changed code". Golden cases are "Your test tasks". Every column header has an info icon. Each skill's numbers are KPI cards (`Facts` in `skill-usage.tsx`), and a card with nothing to report is left out.
+- A repository skill's tag names its repository (`repoNames`, the repositories of the tasks that loaded it, most used first).
 - "Does it help?" (the replays) stays hidden until a skill has `REPLAY_MIN_PRS` (5) merged pull requests to sample, or has run a replay before.

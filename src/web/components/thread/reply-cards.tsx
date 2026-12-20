@@ -216,7 +216,6 @@ function ChatMerge({ sessionId, url }: { sessionId: string; url: string }) {
 export function skillUsageTitle(item: TaskSkillUsage): string {
   const how = !item.activated ? 'You asked for it, but it never loaded' : item.trigger === 'user_named' ? 'You asked for it with /' + item.skill : item.trigger === 'subagent' ? 'A subagent loaded it' : 'The agent chose it';
   const parts = [how];
-  if (item.mergedShare !== null && item.activated) parts.push(`${Math.round(item.mergedShare * 100)}% of the merged code was written while it was loaded`);
   if (item.linesAdded) parts.push(`${item.linesAdded} line${item.linesAdded === 1 ? '' : 's'} written in ${item.files} file${item.files === 1 ? '' : 's'} while it was loaded`);
   if (item.resourceReads) parts.push(`read ${item.resourceReads} of its file${item.resourceReads === 1 ? '' : 's'}`);
   if (item.scriptRuns) parts.push(`ran its scripts ${item.scriptRuns} time${item.scriptRuns === 1 ? '' : 's'}${item.failedScripts ? `, ${item.failedScripts} failed` : ''}`);
@@ -238,7 +237,6 @@ function PrSkills({ sessionId }: { sessionId: string }) {
             {item.skill}
             {item.trigger === 'user_named' ? <span className="text-(--text-3)">· asked</span> : null}
             {!item.activated ? <span>· not used</span> : null}
-            {item.activated && item.mergedShare !== null ? <span className="in-num text-(--text-2)">· {Math.round(item.mergedShare * 100)}%</span> : null}
           </Badge>
         </span>
       ))}
