@@ -9,6 +9,29 @@ type PiGoogleModel = (typeof GOOGLE_MODELS)[keyof typeof GOOGLE_MODELS];
 
 const piModels = new Map<string, PiGoogleModel>(Object.values(GOOGLE_MODELS).map((model) => [model.id, model]));
 
+/**
+ * Models the Gemini API serves before pi's catalog lists them, each from the sibling pi knows with the same wire
+ * protocol, and Google's own figures. One is dropped here once pi lists it, since pi's entry wins.
+ */
+const AHEAD_OF_PI: Array<{ from: string; model: Omit<Partial<PiGoogleModel>, 'id' | 'name'> & { id: string; name: string } }> = [
+	{
+		// ai.google.dev "What's new in Gemini Helium", GA 18 Dec 2026: $1.50/$7.50, $0.075 cached; minimal to xhigh, high by default.
+		from: 'gemini-4-hydrogen',
+		model: {
+			id: 'gemini-helium',
+			name: 'Gemini Helium',
+			cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+			contextWindow: 1_048_576,
+			maxTokens: 65_536,
+			thinkingLevelMap: { off: null, minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: null },
+		},
+	},
+];
+for (const { from, model } of AHEAD_OF_PI) {
+	const sibling = piModels.get(from);
+	if (sibling && !piModels.has(model.id)) piModels.set(model.id, { ...sibling, ...model } as unknown as PiGoogleModel);
+}
+
 export function piGeminiModel(id: string): PiGoogleModel | undefined {
 	return piModels.get(id);
 }

@@ -99,6 +99,16 @@ test('Gemini model filtering keeps only pi-known direct generateContent chat mod
 	assert.equal(isAgentModel(listed('deep-research-preview-04-2026')), false);
 });
 
+test("Gemini Helium is offered before pi lists it, at Google's prices and thinking levels, and the provider runs it", () => {
+	assert.equal(isAgentModel(listed('gemini-helium')), true);
+	const helium = toModelInfo(listed('gemini-helium'));
+	assert.deepEqual(helium.price, { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 });
+	assert.deepEqual(helium.reasoning, ['minimal', 'low', 'medium', 'high', 'xhigh']);
+	const registry = createModels();
+	registry.setProvider(liveGoogleProvider(() => [helium], async () => 'key'));
+	assert.equal(registry.getModel('google', 'gemini-helium')?.id, 'gemini-helium');
+});
+
 test('the direct provider uses the settings key and Gemini 4 thinkingLevel, not a budget', async () => {
 	const info = toModelInfo(listed('gemini-4-neon'));
 	const provider = liveGoogleProvider(() => [info], async () => 'settings-key');
