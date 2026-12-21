@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cacheVerdict, type ModelSpan } from '../src/core/trace.ts';
-import { finishTrace, recordTraceEvent, startTrace } from '../src/services/context/response-trace.ts';
+import { finishTrace, recordSideCall, recordTraceEvent, startTrace } from '../src/services/context/response-trace.ts';
 
 /** Events as the runtime sends them, which the recorder reads only in part. */
 const record = (event: Record<string, unknown>) => recordTraceEvent(event as Parameters<typeof recordTraceEvent>[0]);
@@ -162,4 +162,21 @@ test('a reply resumed after a restart, which ran no start hook, is traced from i
 	startTrace('fresh');
 	record({ ...base, instanceId: 'fresh', type: 'turn_request', turnId: 'f1', purpose: 'agent', request: request([{ role: 'user', content: 'Hi' }]), timestamp: at(0) });
 	assert.equal(finishTrace('fresh')?.resumed, undefined);
+});
+
+test("Auto's routing before the reply and the advisor during it are calls on the reply's trace", () => {
+	const id = 'trace-auto';
+	const base = { instanceId: id, agentName: 'Coder', session: 'default' };
+	const routedAt = Date.now() - 2000;
+	recordSideCall(id, { purpose: 'route', model: 'openrouter/~typesafe/jev-latest', startedAt: routedAt, durationMs: 900, usage: { input: 500, output: 0, cost: 0.0001 }, asked: 'Redesign the picker', answer: 'Classed risky.' });
+	startTrace(id);
+	record({ ...base, type: 'turn_request', turnId: 't1', purpose: 'agent', request: request([{ role: 'user', content: 'Redesign the picker' }]), timestamp: at(0) });
+	record({ ...base, type: 'turn', turnId: 't1', purpose: 'agent', durationMs: 1000, timestamp: at(0), request: { providerId: 'openrouter', requestedModel: 'anthropic/claude-sonnet-5.5' }, response: { usage: usage(2000, 50) } });
+	recordSideCall(id, { purpose: 'advisor', model: 'openrouter/anthropic/claude-opus-5.5', startedAt: Date.now(), durationMs: 3000, usage: { input: 4000, output: 200, cost: 0.02 }, asked: 'Which approach?', answer: 'PLAN: keep the list.' });
+	const trace = finishTrace(id)!;
+	assert.equal(trace.startedAt, new Date(routedAt).toISOString(), "the reply's clock starts with the routing that held it up");
+	const [routing, call, advisor] = trace.spans as ModelSpan[];
+	assert.deepEqual([routing.purpose, routing.start, routing.durationMs, routing.usage?.input, routing.output.text], ['route', 0, 900, 500, 'Classed risky.']);
+	assert.ok(call.start >= 1000, 'the conversation starts after the routing');
+	assert.deepEqual([advisor.purpose, advisor.added[0].text, advisor.output.text, advisor.usage?.output], ['advisor', 'Which approach?', 'PLAN: keep the list.', 200]);
 });

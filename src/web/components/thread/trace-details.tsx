@@ -18,7 +18,21 @@ import {
 	traceStats,
 } from '@/lib/trace-view';
 import { cn } from '@/lib/utils';
-import { type AgentSpan, cacheShare, cacheVerdict, type CompactionSpan, type ModelSpan, PART_LABELS, type ToolSpan, type Trace, TRACE_PARTS, type TraceMessage, type TracePart } from '../../../core/trace';
+import {
+	type AgentSpan,
+	cacheShare,
+	cacheVerdict,
+	type CompactionSpan,
+	isSideCall,
+	type ModelSpan,
+	PART_LABELS,
+	type ToolSpan,
+	type Trace,
+	type TraceAuto,
+	TRACE_PARTS,
+	type TraceMessage,
+	type TracePart,
+} from '../../../core/trace';
 import { type ModelNames, Provider, RowIcon, rowText } from '@/components/thread/trace-timeline';
 
 const PART_COLORS: Record<TracePart, string> = {
@@ -142,6 +156,8 @@ function ModelDetail({ span, trace, names, onSelect }: { span: ModelSpan; trace:
 	const tools = trace.toolsets[span.toolset] ?? [];
 	const prompt = trace.prompts[span.prompt] ?? '';
 	const totalParts = TRACE_PARTS.reduce((sum, part) => sum + span.parts[part], 0);
+	// Auto's routing and advisor calls are one question and its answer, outside the conversation: no context split or cache to judge.
+	const side = isSideCall(span);
 	return (
 		<>
 			<Facts
@@ -166,7 +182,7 @@ function ModelDetail({ span, trace, names, onSelect }: { span: ModelSpan; trace:
 					<Chip>
 						<Provider gateway={gatewayOf(span.model)} size={11} />
 					</Chip>
-					<Chip mono>call {callNumber(trace, span)}</Chip>
+					{side ? null : <Chip mono>call {callNumber(trace, span)}</Chip>}
 					{span.finish ? <Chip mono>{span.finish}</Chip> : null}
 				</div>
 				{changed ? (
@@ -176,48 +192,52 @@ function ModelDetail({ span, trace, names, onSelect }: { span: ModelSpan; trace:
 					</div>
 				) : null}
 			</div>
-			<Section title="Context" hint={totalParts ? `${tokens(totalParts)} tokens` : undefined}>
-				<SplitBar
-					label="What the request held, by part"
-					format={(part) => tokens(part.value)}
-					parts={TRACE_PARTS.filter((part) => span.parts[part] > 0).map((part) => ({ key: part, label: PART_LABELS[part], value: span.parts[part], color: PART_COLORS[part] }))}
-				/>
-				<p className="m-0 text-micro leading-[16px] text-pretty text-(--text-4)">The total is the provider's count. The split is estimated from each part's length.</p>
-				<div className="flex flex-col">
-					<Fold label="System prompt" hint={prompt ? `${prompt.length.toLocaleString()} chars${previous && previous.prompt !== span.prompt ? ' · changed' : ''}` : undefined}>
-						<Pre text={prompt} tall />
-					</Fold>
-					<Fold label="Tools offered" hint={`${tools.length}${previous && previous.toolset !== span.toolset ? ' · changed' : ''}`}>
-						<div className="flex flex-wrap gap-1">
-							{tools.map((tool) => (
-								<Chip key={tool.name} mono title={`About ${tokens(tool.tokens)} tokens`}>
-									{tool.name}
-								</Chip>
-							))}
+			{side ? null : (
+				<>
+					<Section title="Context" hint={totalParts ? `${tokens(totalParts)} tokens` : undefined}>
+						<SplitBar
+							label="What the request held, by part"
+							format={(part) => tokens(part.value)}
+							parts={TRACE_PARTS.filter((part) => span.parts[part] > 0).map((part) => ({ key: part, label: PART_LABELS[part], value: span.parts[part], color: PART_COLORS[part] }))}
+						/>
+						<p className="m-0 text-micro leading-[16px] text-pretty text-(--text-4)">The total is the provider's count. The split is estimated from each part's length.</p>
+						<div className="flex flex-col">
+							<Fold label="System prompt" hint={prompt ? `${prompt.length.toLocaleString()} chars${previous && previous.prompt !== span.prompt ? ' · changed' : ''}` : undefined}>
+								<Pre text={prompt} tall />
+							</Fold>
+							<Fold label="Tools offered" hint={`${tools.length}${previous && previous.toolset !== span.toolset ? ' · changed' : ''}`}>
+								<div className="flex flex-wrap gap-1">
+									{tools.map((tool) => (
+										<Chip key={tool.name} mono title={`About ${tokens(tool.tokens)} tokens`}>
+											{tool.name}
+										</Chip>
+									))}
+								</div>
+							</Fold>
 						</div>
-					</Fold>
-				</div>
-			</Section>
-			<Section title="Cache">
-				<div className="flex items-start gap-2">
-					<Chip tone={verdict.tone === 'neutral' ? 'neutral' : verdict.tone} icon={Zap}>
-						{verdict.label}
-					</Chip>
-					<p className="m-0 min-w-0 flex-1 text-small leading-[17px] text-(--text-2)">{verdict.why}</p>
-				</div>
-				{share && share.total ? (
-					<SplitBar
-						label="Where the input came from"
-						format={(part) => tokens(part.value)}
-						parts={[
-							{ key: 'read', label: 'Read from cache', value: share.read, color: 'var(--ok)' },
-							{ key: 'write', label: 'Written to cache', value: share.write, color: 'var(--warn)' },
-							{ key: 'fresh', label: 'Uncached', value: share.fresh, color: 'var(--text-4)' },
-						]}
-					/>
-				) : null}
-			</Section>
-			<Section title="Added to the context" hint={span.added.length ? `${span.added.length + span.addedMore} message${span.added.length + span.addedMore === 1 ? '' : 's'}` : undefined}>
+					</Section>
+					<Section title="Cache">
+						<div className="flex items-start gap-2">
+							<Chip tone={verdict.tone === 'neutral' ? 'neutral' : verdict.tone} icon={Zap}>
+								{verdict.label}
+							</Chip>
+							<p className="m-0 min-w-0 flex-1 text-small leading-[17px] text-(--text-2)">{verdict.why}</p>
+						</div>
+						{share && share.total ? (
+							<SplitBar
+								label="Where the input came from"
+								format={(part) => tokens(part.value)}
+								parts={[
+									{ key: 'read', label: 'Read from cache', value: share.read, color: 'var(--ok)' },
+									{ key: 'write', label: 'Written to cache', value: share.write, color: 'var(--warn)' },
+									{ key: 'fresh', label: 'Uncached', value: share.fresh, color: 'var(--text-4)' },
+								]}
+							/>
+						) : null}
+					</Section>
+				</>
+			)}
+			<Section title={side ? 'Asked' : 'Added to the context'} hint={span.added.length ? `${span.added.length + span.addedMore} message${span.added.length + span.addedMore === 1 ? '' : 's'}` : undefined}>
 				{span.addedMore ? <span className="text-small text-(--text-4)">{span.addedMore} earlier not shown</span> : null}
 				{span.added.length ? (
 					span.added.map((message, index) => (
@@ -357,6 +377,7 @@ function ReplyDetail({ trace, names, onSelect }: { trace: Trace; names: ModelNam
 					{ label: 'Cache', value: stats.input ? `${Math.round(stats.hit * 100)}%` : '—' },
 				]}
 			/>
+			{trace.auto ? <AutoSection auto={trace.auto} trace={trace} names={names} onSelect={onSelect} /> : null}
 			<Section title="Models" hint={changes.length ? `changed ${changes.length} time${changes.length === 1 ? '' : 's'}` : undefined}>
 				{used.map((use) => (
 					<div key={use.model} className="flex items-center gap-2.5 text-small">
@@ -440,5 +461,72 @@ function ReplyDetail({ trace, names, onSelect }: { trace: Trace; names: ModelNam
 				Every call sends the whole conversation again, so input adds up fast; a provider's cache reads the unchanged start of it at a lower price. Pick a model call to see what it held and why its cache hit or missed.
 			</p>
 		</>
+	);
+}
+
+const ROLES = [
+	{ key: 'everyday', label: 'Everyday writer' },
+	{ key: 'strong', label: 'Strong writer' },
+	{ key: 'advisor', label: 'Advisor' },
+] as const;
+
+/** Why the reply ran on the model it did: Auto's class for the request, its three roles, and which of them this reply used. */
+function AutoSection({ auto, trace, names, onSelect }: { auto: TraceAuto; trace: Trace; names: ModelNames; onSelect: (key: string) => void }) {
+	const used = new Set(trace.spans.flatMap((span) => (span.kind === 'model' && span.purpose === 'agent' ? [span.model] : [])));
+	const asked = trace.spans.filter((span) => span.kind === 'model' && span.purpose === 'advisor').length;
+	const route = trace.spans.find((span): span is ModelSpan => span.kind === 'model' && span.purpose === 'route');
+	const why = auto.escalation
+		? `The strong writer took over from ${names.name(auto.escalation.from)}: ${auto.escalation.reason}.`
+		: auto.class === null
+			? 'The request has not been classed yet, so the everyday writer runs the task.'
+			: auto.by === 'default'
+				? 'The decision model gave no class, so the request counts as contained and the everyday writer runs it.'
+				: auto.class === 'risky'
+					? 'The decision model classed the request risky, so the strong writer runs the task from its first call and the everyday writer does not run.'
+					: `The decision model classed the request ${auto.class}, so the everyday writer runs it. The strong writer takes over after repeated send-backs, or when the advisor hands over.`;
+	return (
+		<Section title="Auto" hint={auto.class ? `classed ${auto.class}` : undefined}>
+			{ROLES.map((role) => {
+				const model = auto[role.key];
+				if (!model) return null;
+				return (
+					<div key={role.key} className="flex items-center gap-2.5 text-small">
+						<ModelLogo model={model} size={20} />
+						<div className="flex min-w-0 flex-1 flex-col">
+							<span className="truncate text-(--text)">{names.name(model)}</span>
+							<span className="truncate text-micro text-(--text-3)">{role.label}</span>
+						</div>
+						{role.key === auto.writer ? (
+							<Chip tone="accent">Writes</Chip>
+						) : role.key === 'advisor' ? (
+							asked ? (
+								<Chip>
+									Asked {asked} time{asked === 1 ? '' : 's'}
+								</Chip>
+							) : (
+								<span className="text-micro text-(--text-4)">Not asked in this reply</span>
+							)
+						) : used.has(model) ? (
+							<Chip>Wrote part</Chip>
+						) : (
+							<span className="text-micro text-(--text-4)">Not in this reply</span>
+						)}
+					</div>
+				);
+			})}
+			<p className="m-0 text-small leading-[17px] text-pretty text-(--text-2)">{why}</p>
+			{route ? (
+				<button
+					type="button"
+					onClick={() => onSelect(`model:${route.id}`)}
+					className="flex items-center gap-1.5 self-start rounded-control px-1 py-0.5 text-left text-small text-(--accent) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+				>
+					<Icon icon={ChevronRight} size={11} />
+					See the routing step
+				</button>
+			) : auto.class ? (
+				<p className="m-0 text-micro leading-[16px] text-(--text-4)">The routing step is on the trace of the task's first reply.</p>
+			) : null}
+		</Section>
 	);
 }

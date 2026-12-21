@@ -27,7 +27,7 @@ import {
 } from '@/lib/trace-view';
 import { useElementSize } from '@/lib/use-element-size';
 import { cn } from '@/lib/utils';
-import { cacheShare, cacheVerdict, type ModelSpan, type Trace } from '../../../core/trace';
+import { cacheShare, cacheVerdict, type ModelSpan, type Trace, type TraceAuto } from '../../../core/trace';
 
 export const TONE_FILL: Record<Tone, string> = {
 	neutral: 'var(--text-3)',
@@ -272,6 +272,17 @@ export function Provider({ gateway, size = 13 }: { gateway: string; size?: numbe
 	);
 }
 
+/** Which of Auto's writers ran the reply. */
+export const writerLabel = (auto: TraceAuto) => (auto.writer === 'strong' ? 'strong writer' : 'everyday writer');
+
+/** A model call's step, by what it was for: the conversation's own, Auto's routing or advisor, or a compaction's summary. */
+export function callLabel(span: ModelSpan): string {
+	if (span.purpose === 'agent') return 'Model call';
+	if (span.purpose === 'route') return 'Auto routing';
+	if (span.purpose === 'advisor') return 'Advisor';
+	return 'Summarized the conversation';
+}
+
 export function ReplyModels({ trace, names, when }: { trace: Trace; names: ModelNames; when: string }) {
 	const used = modelsUsed(trace);
 	const main = used.find((use) => use.model === trace.model) ?? used[0];
@@ -283,6 +294,11 @@ export function ReplyModels({ trace, names, when }: { trace: Trace; names: Model
 			<span className="truncate text-(--text-2)">{names.name(main.model)}</span>
 			<span className="text-(--text-4)">via</span>
 			<Provider gateway={main.gateway} />
+			{trace.auto ? (
+				<Chip tone="accent" title={`Auto ran this reply on its ${writerLabel(trace.auto)}`}>
+					Auto · {writerLabel(trace.auto)}
+				</Chip>
+			) : null}
 			{others.length ? (
 				<HoverPeek
 					width={300}
@@ -341,14 +357,17 @@ export function RowIcon({ node }: { node: TraceNode }) {
 
 export function rowText(node: TraceNode, trace: Trace, names?: ModelNames): { label: ReactNode; sub: string } {
 	const span = node.span;
-	if (!span) return { label: 'Anton', sub: trace.model ? (names?.name(trace.model) ?? shortModel(trace.model)) : '' };
+	if (!span) {
+		const model = trace.model ? (names?.name(trace.model) ?? shortModel(trace.model)) : '';
+		return { label: 'Anton', sub: [model, trace.auto ? `Auto, ${writerLabel(trace.auto)}` : null].filter(Boolean).join(' · ') };
+	}
 	switch (span.kind) {
 		case 'model': {
 			// The model is named only where it differs from the agent's; what the call led to says more.
 			const calls = span.output.toolCalls.map((call) => call.name);
 			const did = calls.length ? `→ ${calls.length > 2 ? `${calls.slice(0, 2).join(', ')} +${calls.length - 2}` : calls.join(', ')}` : span.output.text ? 'answered' : null;
 			return {
-				label: span.purpose === 'agent' ? 'Model call' : 'Summarized the conversation',
+				label: callLabel(span),
 				sub: [span.model !== trace.model ? (names?.short(span) ?? shortModel(span.model)) : null, did, span.usage ? `${tokens(cacheShare(span.usage).total)} in` : null].filter(Boolean).join(' · '),
 			};
 		}

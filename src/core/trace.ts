@@ -17,6 +17,7 @@ type SpanBase = {
 
 export type ModelSpan = SpanBase & {
 	kind: 'model';
+	/** `agent` for a conversation's own calls; `route` and `advisor` for Auto's calls beside it (`isSideCall`); else a compaction's summary. */
 	purpose: string;
 	model: string;
 	served: string | null;
@@ -63,6 +64,22 @@ export type CompactionSpan = SpanBase & {
 
 export type TraceSpan = ModelSpan | ToolSpan | AgentSpan | CompactionSpan;
 
+/** Auto's calls outside the conversation: the decision model classing the request, and the advisor answering `consult`. */
+export const SIDE_PURPOSES = ['route', 'advisor'] as const;
+export const isSideCall = (span: Pick<ModelSpan, 'purpose'>): boolean => (SIDE_PURPOSES as readonly string[]).includes(span.purpose);
+
+/** Where a reply on Auto stood when it finished. Models are ids without a route. */
+export type TraceAuto = {
+	class: 'easy' | 'contained' | 'risky' | null;
+	by: 'model' | 'default' | null;
+	writer: 'everyday' | 'strong';
+	everyday: string | null;
+	strong: string | null;
+	/** The model that answers `consult`. */
+	advisor: string | null;
+	escalation: { from: string; to: string; reason: string } | null;
+};
+
 export type Trace = {
 	id: string;
 	sessionId: string;
@@ -75,6 +92,8 @@ export type Trace = {
 	dropped: number;
 	/** A reply the runtime resumed after a restart: what came before is not in it. */
 	resumed?: boolean;
+	/** A reply on Auto: which writer ran it and why. */
+	auto?: TraceAuto;
 	/** A reply that failed or was stopped: its finish hook never ran, so what it would have put on the reply's message is kept here, found by the submissions it settled. */
 	settled?: SettledReply;
 };
