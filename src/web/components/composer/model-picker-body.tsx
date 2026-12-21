@@ -3,7 +3,7 @@ import { Toolbar } from 'radix-ui';
 import { ArrowUpDown, Check, ChevronDown, Clock, GitBranch, type IconComponent, LayoutGrid, Pin, Search, SlidersHorizontal, Sparkles, X, Zap } from '@/lib/icons';
 import { type CSSProperties, type KeyboardEvent, memo, type MutableRefObject, type PointerEvent, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
-import { EmptyLine, Icon, Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Spinner } from '@/components/kit/signal';
+import { EmptyLine, Icon, Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { type AutoOffer, AutoPage, AutoSummary } from '@/components/composer/auto-panel';
 import { api } from '@/lib/api';
@@ -354,30 +354,17 @@ function FilterMenu({
 			</MenuTrigger>
 			<MenuContent align="end" collisionPadding={8} className="max-h-[min(380px,var(--radix-dropdown-menu-content-available-height))] min-w-[232px] overflow-y-auto">
 				<MenuGroup>
-					<div className="flex items-center justify-between pr-1">
-						<MenuLabel>Can do</MenuLabel>
-						{chosen.length ? (
-							<button
-								type="button"
-								onClick={onClear}
-								className="rounded-control px-1.5 py-0.5 text-micro text-(--text-3) outline-none hover:bg-(--bg-hover) hover:text-(--text) focus-visible:shadow-(--focus)"
-							>
-								Clear {chosen.length}
-							</button>
-						) : null}
-					</div>
+					<MenuLabel>Can do</MenuLabel>
 					{capabilities.map(({ filter, count }) => (
-						<MenuItem
+						<MenuCheckboxItem
 							key={filter}
 							checked={filters.has(filter)}
 							hint={count}
-							onSelect={(event) => {
-								event.preventDefault();
-								onFilter(filter);
-							}}
+							onSelect={(event) => event.preventDefault()}
+							onCheckedChange={() => onFilter(filter)}
 						>
 							{CAPABILITY_LABEL[filter]}
-						</MenuItem>
+						</MenuCheckboxItem>
 					))}
 				</MenuGroup>
 				{providers.length > 1 ? (
@@ -386,22 +373,29 @@ function FilterMenu({
 						<MenuGroup>
 							<MenuLabel>Maker</MenuLabel>
 							{providers.map((entry) => (
-								<MenuItem
+								<MenuCheckboxItem
 									key={entry.vendor}
 									checked={vendors.has(entry.vendor)}
 									hint={entry.count}
-									onSelect={(event) => {
-										event.preventDefault();
-										onVendor(entry.vendor);
-									}}
+									onSelect={(event) => event.preventDefault()}
+									onCheckedChange={() => onVendor(entry.vendor)}
 								>
 									<span className="flex min-w-0 items-center gap-2">
 										<ModelMark model={{ ...entry.model, subscription: undefined }} size={14} bare />
 										<span className="truncate">{entry.vendor}</span>
 									</span>
-								</MenuItem>
+								</MenuCheckboxItem>
 							))}
 						</MenuGroup>
+					</>
+				) : null}
+				{chosen.length ? (
+					<>
+						<MenuSeparator />
+						{/* Closes the menu, so focus returns to the trigger rather than to an item that no longer exists. */}
+						<MenuItem icon={X} hint={chosen.length} onSelect={onClear}>
+							Clear filters
+						</MenuItem>
 					</>
 				) : null}
 			</MenuContent>
@@ -413,6 +407,19 @@ type RailItem = { key: string; label: string; icon?: IconComponent; logo?: strin
 
 /** The picker's sources down its side: everything, pins and recents, each plan and gateway, and Auto apart at the foot. */
 function SourceRail({ lead, sources, auto, active, onSelect }: { lead: RailItem[]; sources: RailItem[]; auto?: RailItem; active: string; onSelect: (key: string) => void }) {
+	const rail = useRef<HTMLDivElement>(null);
+	const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>('vertical');
+	// A container query lays the rail out as a row in a narrow picker; arrow keys and the announced orientation follow what it drew.
+	useLayoutEffect(() => {
+		const node = rail.current;
+		if (!node) return;
+		const sync = () => setOrientation(getComputedStyle(node).flexDirection === 'row' ? 'horizontal' : 'vertical');
+		sync();
+		if (typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(sync);
+		observer.observe(node.closest('.model-picker') ?? node);
+		return () => observer.disconnect();
+	}, []);
 	const button = (item: RailItem) => (
 		<Tooltip key={item.key}>
 			<TooltipTrigger asChild>
@@ -432,14 +439,14 @@ function SourceRail({ lead, sources, auto, active, onSelect }: { lead: RailItem[
 					{item.lit ? <span aria-hidden className="model-rail-lit" /> : null}
 				</Toolbar.Button>
 			</TooltipTrigger>
-			<TooltipContent side="right" collisionPadding={8}>
+			<TooltipContent side={orientation === 'vertical' ? 'right' : 'bottom'} collisionPadding={8}>
 				{item.label}
 			</TooltipContent>
 		</Tooltip>
 	);
 	return (
 		<TooltipProvider delayDuration={300}>
-			<Toolbar.Root orientation="vertical" aria-label="Model sources" data-noscrollbar className="model-rail">
+			<Toolbar.Root ref={rail} orientation={orientation} aria-label="Model sources" data-noscrollbar className="model-rail">
 				{lead.map(button)}
 				{sources.length ? <span aria-hidden className="model-rail-sep" /> : null}
 				{sources.map(button)}
@@ -698,6 +705,8 @@ export function ModelPickerBody({
 	});
 
 	function togglePin(model: ModelInfo) {
+		// Unpinning in Pinned removes the row whose Unpin button has focus; keep focus in the picker.
+		if (activeSource === PINNED && pinnedSet.has(model.id)) search.current?.focus();
 		pin.mutate(pinnedSet.has(model.id) ? pinnedIds.filter((id) => id !== model.id) : [...pinnedIds, model.id]);
 	}
 

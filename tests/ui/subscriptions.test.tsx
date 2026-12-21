@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -797,22 +797,25 @@ describe('Model picker', () => {
 		openPicker({ model: routed.id, reasoning: null });
 		const list = await screen.findByRole('listbox', { name: 'Models' });
 		let menu = await openFilters();
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /^Reasoning/ }));
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /^Vision/ }));
+		fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /^Reasoning/ }));
+		fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /^Vision/ }));
+		// Each filter says whether it is on.
+		expect(within(menu).getByRole('menuitemcheckbox', { name: /^Vision/ }).getAttribute('aria-checked')).toBe('true');
+		expect(within(menu).getByRole('menuitemcheckbox', { name: /^Free/ }).getAttribute('aria-checked')).toBe('false');
 		await userEvent.keyboard('{Escape}');
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('GPT-6.1-Sol')]);
 		expect(screen.getByRole('button', { name: 'Filters: Reasoning, Vision' })).toBeTruthy();
 		menu = await openFilters();
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /^Vision/ }));
+		fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /^Vision/ }));
+		expect(within(menu).getByRole('menuitemcheckbox', { name: /^Vision/ }).getAttribute('aria-checked')).toBe('false');
 		await userEvent.keyboard('{Escape}');
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		fireEvent.click(within(rail()).getByRole('button', { name: 'OpenRouter' }));
 		expect(within(rail()).getByRole('button', { name: 'OpenRouter' }).getAttribute('aria-pressed')).toBe('true');
 		expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('Fast')]);
 		menu = await openFilters();
-		fireEvent.click(within(menu).getByRole('button', { name: 'Clear 1' }));
-		await userEvent.keyboard('{Escape}');
+		fireEvent.click(within(menu).getByRole('menuitem', { name: /^Clear filters/ }));
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		expect(screen.getByRole('button', { name: 'Filters' })).toBeTruthy();
 		const filter = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
@@ -820,6 +823,34 @@ describe('Model picker', () => {
 		filter('Sort: Cheapest');
 		filter('Sort: Context');
 		expect(screen.getByRole('button', { name: 'Sort: Newest' })).toBeTruthy();
+	});
+
+	it('moves through the rail with the arrows that match its layout, a column or a row', async () => {
+		openPicker({ model: routed.id, reasoning: null });
+		await screen.findByRole('listbox', { name: 'Models' });
+		expect(rail().getAttribute('aria-orientation')).toBe('vertical');
+		within(rail()).getByRole('button', { name: 'All models' }).focus();
+		await userEvent.keyboard('{ArrowDown}');
+		expect(document.activeElement).toBe(within(rail()).getByRole('button', { name: 'Pinned' }));
+		cleanup();
+
+		// A narrow picker's container query draws the rail as a row.
+		const computed = window.getComputedStyle.bind(window);
+		const style = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+			const real = computed(element, pseudo);
+			if (!element.classList.contains('model-rail')) return real;
+			return new Proxy(real, { get: (target, key) => (key === 'flexDirection' ? 'row' : Reflect.get(target, key, target)) });
+		});
+		try {
+			openPicker({ model: routed.id, reasoning: null });
+			await screen.findByRole('listbox', { name: 'Models' });
+			expect(rail().getAttribute('aria-orientation')).toBe('horizontal');
+			within(rail()).getByRole('button', { name: 'All models' }).focus();
+			await userEvent.keyboard('{ArrowRight}');
+			expect(document.activeElement).toBe(within(rail()).getByRole('button', { name: 'Pinned' }));
+		} finally {
+			style.mockRestore();
+		}
 	});
 
 	it('lists each source in the rail by logo, plans first, with a plan not signed in last and dimmed', async () => {
@@ -920,9 +951,12 @@ describe('Model picker', () => {
 		expect(groups()).toEqual(['Pinned']);
 		await userEvent.click(within(list).getByRole('option', { name: /Fast/ }));
 		expect(within(list).getByRole('option', { selected: true }).textContent).toContain('Fast');
-		fireEvent.click(within(list).getByRole('button', { name: 'Unpin Fast' }));
+		// Unpinning by keyboard removes the focused row; focus stays in the picker, on its search.
+		within(list).getByRole('button', { name: 'Unpin Fast' }).focus();
+		await userEvent.keyboard('{Enter}');
 		await waitFor(() => expect(api.setPinnedModels).toHaveBeenLastCalledWith([]));
 		expect(await within(list).findByText('Nothing pinned yet. Pin a model from any list to keep it here.')).toBeTruthy();
+		expect(document.activeElement).toBe(screen.getByLabelText('Search models'));
 	});
 
 	it('keeps pins in the order they were pinned, and searches within them', async () => {
@@ -979,7 +1013,7 @@ describe('Model picker', () => {
 		expect(options[0].textContent).toContain('Free');
 		expect(options[1].textContent).toContain('$0.034 / $0.46');
 		const menu = await openFilters();
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /^Free/ }));
+		fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /^Free/ }));
 		await userEvent.keyboard('{Escape}');
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		fireEvent.change(search, { target: { value: 'Paid' } });
@@ -1021,13 +1055,15 @@ describe('Model picker', () => {
 		const list = await screen.findByRole('listbox', { name: 'Models' });
 		let menu = await openFilters();
 		const makers = ['Acme', 'Anthropic', 'OpenAI'];
-		expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent).filter((text) => makers.some((maker) => text?.endsWith(`${maker}1`)))).toEqual([
+		expect(within(menu).getAllByRole('menuitemcheckbox').map((item) => item.textContent).filter((text) => makers.some((maker) => text?.endsWith(`${maker}1`)))).toEqual([
 			expect.stringMatching(/Acme1$/),
 			expect.stringMatching(/Anthropic1$/),
 			expect.stringMatching(/OpenAI1$/),
 		]);
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /Anthropic/ }));
-		fireEvent.click(within(menu).getByRole('menuitem', { name: /OpenAI/ }));
+		fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /Anthropic/ }));
+		fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: /OpenAI/ }));
+		expect(within(menu).getByRole('menuitemcheckbox', { name: /Anthropic/ }).getAttribute('aria-checked')).toBe('true');
+		expect(within(menu).getByRole('menuitemcheckbox', { name: /Acme/ }).getAttribute('aria-checked')).toBe('false');
 		expect(screen.getByRole('menu')).toBeTruthy();
 		await userEvent.keyboard('{Escape}');
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
@@ -1035,11 +1071,13 @@ describe('Model picker', () => {
 		expect(screen.getByText('2/3')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Filters: Anthropic, OpenAI' })).toBeTruthy();
 
+		// Clear is reachable by keyboard: it is the menu's last item, and choosing it closes the menu onto its trigger.
 		menu = await openFilters();
-		fireEvent.click(within(menu).getByRole('button', { name: 'Clear 2' }));
-		expect(within(menu).queryByRole('button', { name: /Clear/ })).toBeNull();
-		await userEvent.keyboard('{Escape}');
+		await userEvent.keyboard('{End}');
+		expect(document.activeElement?.textContent).toMatch(/^Clear filters/);
+		await userEvent.keyboard('{Enter}');
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
 		expect(within(list).getAllByRole('option')).toHaveLength(3);
 		expect(screen.getByText('3')).toBeTruthy();
 	});
@@ -1057,7 +1095,7 @@ describe('Model picker', () => {
 		expect(list.querySelectorAll('svg [id]').length).toBeGreaterThan(2);
 
 		const menu = await openFilters();
-		const googleFilterItem = within(menu).getByRole('menuitem', { name: /Google/ });
+		const googleFilterItem = within(menu).getByRole('menuitemcheckbox', { name: /Google/ });
 		expect(googleFilterItem.querySelector('svg title')?.textContent).toBe('Google');
 	});
 
@@ -1209,7 +1247,7 @@ describe('Model picker', () => {
 		// 1. Filter to vendor Alpha, then turn Alpha off leaving only Beta.
 		fireEvent.click(trigger());
 		await screen.findByRole('listbox', { name: 'Models' });
-		fireEvent.click(within(await openFilters()).getByRole('menuitem', { name: /Alpha/ }));
+		fireEvent.click(within(await openFilters()).getByRole('menuitemcheckbox', { name: /Alpha/ }));
 		await userEvent.keyboard('{Escape}');
 		let list = screen.getByRole('listbox', { name: 'Models' });
 		expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Nebula')]);
