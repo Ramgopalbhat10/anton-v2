@@ -12,8 +12,10 @@ import { InvalidInputError } from '../../core/errors.ts';
 import { logProblem } from '../../core/log.ts';
 import { parseRouted } from '../../core/model-route.ts';
 import type { Reasoning } from '../../core/ports.ts';
-import type { AgentModel } from '../../core/types.ts';
+import type { AgentModel, SessionRecord } from '../../core/types.ts';
+import { getProject } from '../../db/projects.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
+import { primeSkills, repoSummaryFor } from '../settings/plugins.ts';
 import { getSpace } from '../../db/spaces.ts';
 import { choiceOf, consult } from './decisions.ts';
 import { generalSettings } from './general.ts';
@@ -90,7 +92,7 @@ export { isAutoModel };
  * prototypes at 95% risky.
  */
 const CLASS_QUESTION =
-	"How risky is this request for a coding agent in the repository: how likely is a cheaper model to get it wrong or break something? Judge what the agent must change in the product's code, not how big or open the topic sounds. A prototype, mockup, sketch, plan, review or answer that leaves the product's code as it is counts as easy or contained, however open-ended.";
+	"How risky is this request for a coding agent in the repository: how likely is a cheaper model to get it wrong or break something? Judge what the agent must change in the product's code, not how big or open the topic sounds. A prototype, mockup, sketch, plan, review or answer that leaves the product's code as it is counts as easy or contained, however open-ended. The project tells you what kind of codebase it is. When there is a latest message, judge the work that message asks for now; the first request and the last reply are only context.";
 const CLASS_OPTIONS: Record<AutoClass, string> = {
 	easy: "A small, exact change the request spells out (a value, copy, a style, a rename, one function or test), or a question, mockup, prototype or plan that changes no product code.",
 	contained:
@@ -100,20 +102,33 @@ const CLASS_OPTIONS: Record<AutoClass, string> = {
 };
 /** Below this the everyday writer starts; escalation catches the rest. */
 const RISKY_AT = 0.5;
+/**
+ * A task on the strong writer moves back only for a message this clearly easy: the everyday writer then reads the whole
+ * conversation without a cache, so a switch has to be worth it (OpenRouter's Auto is restrained for the same reason).
+ */
+const STEP_DOWN_BELOW = 0.2;
 const MAX_REQUEST_CHARS = 6_000;
+/** What is kept of the first request, which every later message is classed against. */
+const MAX_KEPT_REQUEST = 2_000;
+const MAX_EARLIER_CHARS = 1_200;
+/** Each of the README and the agent instructions: a few hundred characters say what kind of project it is; more dilutes a small model. */
+const MAX_PROJECT_PART = 500;
 
 /** The decision model's call, for the reply's trace. */
 export type ClassCall = { model: string; startedAt: number; durationMs: number; inputTokens: number; cost: number; error: string | null };
 export type Classed = { class: AutoClass; by: 'model' | 'default'; probabilities?: Partial<Record<AutoClass, number>>; call?: ClassCall };
 
-export async function classifyRequest(id: string, request: string, signal?: AbortSignal): Promise<Classed> {
+/** What the decision model reads: the project, then the first request alone, or with the last reply and the latest message. */
+export type ClassState = { project?: string; request: string; earlier?: string; latest?: string };
+
+export async function classifyRequest(id: string, asked: ClassState, signal?: AbortSignal): Promise<Classed> {
 	const decisions = getProviders().decisions;
 	if (!decisions || signal?.aborted) return { class: 'contained', by: 'default' };
 	const startedAt = Date.now();
 	const call = (inputTokens: number, cost: number, error: string | null): ClassCall => ({ model: decisions.name, startedAt, durationMs: Date.now() - startedAt, inputTokens, cost, error });
 	let decision: Awaited<ReturnType<typeof consult>>;
 	try {
-		decision = await consult(id, { request: request.slice(0, MAX_REQUEST_CHARS) }, { difficulty: { type: 'choice', instructions: CLASS_QUESTION, options: CLASS_OPTIONS } }, signal);
+		decision = await consult(id, { ...asked }, { difficulty: { type: 'choice', instructions: CLASS_QUESTION, options: CLASS_OPTIONS } }, signal);
 	} catch (error) {
 		if (!signal?.aborted) logProblem('warn', 'The decision model could not answer', error, id);
 		return { class: 'contained', by: 'default', call: call(0, 0, error instanceof Error ? error.message : 'The decision model did not answer') };
@@ -128,22 +143,71 @@ export async function classifyRequest(id: string, request: string, signal?: Abor
 	return { class: answer.choice === 'easy' ? 'easy' : 'contained', by: 'model', probabilities, call: done };
 }
 
+/** Markdown to a few hundred characters of plain prose: code blocks, tables, images, HTML and link targets go. */
+export function condense(markdown: string, max: number): string {
+	const text = markdown
+		.replace(/```[\s\S]*?```/g, ' ')
+		.replace(/<[^>]+>/g, ' ')
+		.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+		.split('\n')
+		.filter((line) => !/^\s*\|/.test(line))
+		.map((line) => line.replace(/^\s*#+\s*/, ''))
+		.join('\n')
+		.replace(/\s+/g, ' ')
+		.trim();
+	if (text.length <= max) return text;
+	const cut = text.lastIndexOf(' ', max);
+	return `${text.slice(0, cut > max / 2 ? cut : max)}…`;
+}
+
+/**
+ * What kind of project the task is in, in a few lines: the same request is risky in a payments API with 50M rows and
+ * contained in a weekend app. The repository's README and agent instructions are read once per base commit and shared with the agent.
+ */
+export async function projectContextFor(id: string, record: SessionRecord): Promise<string> {
+	const [project, space] = await Promise.all([record.projectId ? getProject(record.projectId) : null, record.spaceId ? getSpace(record.spaceId) : null, primeSkills(id, record)]);
+	const { readme, instructions } = repoSummaryFor(id);
+	return [
+		project ? `Repository: ${project.repoFullName}` : '',
+		space ? `Project: ${space.name}${space.goal ? `. Goal: ${condense(space.goal, MAX_PROJECT_PART)}` : ''}` : '',
+		readme ? `README: ${condense(readme, MAX_PROJECT_PART)}` : '',
+		instructions ? `Agent instructions (AGENTS.md, CLAUDE.md): ${condense(instructions, MAX_PROJECT_PART)}` : '',
+	]
+		.filter(Boolean)
+		.join('\n');
+}
+
 const nameOf = (model: string) => {
 	const id = parseRouted(model).model;
 	return loadedModels().find((info) => info.id === id)?.name ?? id;
 };
 const percent = (p: number | undefined) => `${Math.round((p ?? 0) * 100)}%`;
 
+export type RouteMove = 'start' | 'up' | 'down' | 'stay';
+
 /** What the trace's routing step answers: the class, its weights, and which writer that puts on the task. */
-export function routeNote(classed: Classed, models: AutoModels): string {
+export function routeNote(classed: Classed, models: AutoModels, move: RouteMove = 'start', writer: AutoState['writer'] = classed.class === 'risky' ? 'strong' : 'everyday'): string {
 	const weights = classed.probabilities ? ` (${(['risky', 'contained', 'easy'] as const).map((key) => `${key} ${percent(classed.probabilities?.[key])}`).join(', ')})` : '';
-	const why = classed.by === 'default' ? `The decision model gave no class, so the request counts as ${classed.class}.` : `Classed ${classed.class}${weights}.`;
+	const what = move === 'start' ? 'the request' : 'the new message';
+	const why = classed.by === 'default' ? `The decision model gave no class, so ${what} counts as ${classed.class}.` : `${move === 'start' ? 'Classed' : 'The new message was classed'} ${classed.class}${weights}.`;
 	const everyday = models.everyday ? nameOf(models.everyday.model) : 'the everyday writer';
 	const strong = models.strong ? nameOf(models.strong.model) : 'the strong writer';
 	const after = `${models.escalateAfter} send-back${models.escalateAfter === 1 ? '' : 's'}`;
-	return classed.class === 'risky'
-		? `${why}\nA risky request starts on the strong writer, ${strong}, and stays on it, so the everyday writer, ${everyday}, does not run on this task.`
-		: `${why}\nThe everyday writer, ${everyday}, writes this task. The strong writer, ${strong}, takes over after ${after}, or when the advisor hands over.`;
+	switch (move) {
+		case 'up':
+			return `${why}\nThe strong writer, ${strong}, takes over from ${everyday} in the same conversation.`;
+		case 'down':
+			return `${why}\nIt is clearly easy, so the everyday writer, ${everyday}, takes the task back from ${strong} in the same conversation.`;
+		case 'stay':
+			return writer === 'strong'
+				? `${why}\nThe task stays on the strong writer, ${strong}: it moves back to ${everyday} only for a message classed clearly easy (risky under ${percent(STEP_DOWN_BELOW)}).`
+				: `${why}\nThe task stays on the everyday writer, ${everyday}. The strong writer, ${strong}, takes over for a message classed risky, after ${after}, or when the advisor hands over.`;
+		default:
+			return classed.class === 'risky'
+				? `${why}\nA risky request starts on the strong writer, ${strong}. The everyday writer, ${everyday}, takes over only if a later message is classed clearly easy.`
+				: `${why}\nThe everyday writer, ${everyday}, writes this task. The strong writer, ${strong}, takes over for a message classed risky, after ${after}, or when the advisor hands over.`;
+	}
 }
 
 /** The agent renders from the model choices in src/services/tasks/sessions.ts, which re-reads the task here; set there, as it imports this file. */
@@ -164,19 +228,59 @@ async function saveState(id: string, state: AutoState, writer?: AgentModel): Pro
 }
 
 /**
- * Before the first message of a task on Auto reaches the agent: a risky request starts on the strong writer. Only once per
- * task, so a later message never moves a conversation that is under way.
+ * Before each message of a task on Auto reaches the agent, the decision model classes the work it asks for, with the
+ * project and, after the first, the first request and the last reply as context. The first message picks the writer. A
+ * later one classed risky moves the everyday writer's task to the strong writer; one classed clearly easy moves a task
+ * the strong writer took by routing back. A task the gates or the advisor escalated stays on the strong writer.
  */
-export async function routeAutoTask(id: string, request: string, signal?: AbortSignal): Promise<AutoState | null> {
+export async function routeAutoTask(id: string, text: string, signal?: AbortSignal): Promise<AutoState | null> {
 	const record = await getSessionRecord(id);
-	if (!record?.auto || record.auto.class) return record?.auto ?? null;
+	if (!record?.auto) return null;
+	const auto = record.auto;
 	const models = await autoModelsFor(record.spaceId);
-	const classed = await classifyRequest(id, request, signal).catch((error: unknown): Classed => {
+	const first = !auto.class;
+	const latest = text.slice(0, MAX_REQUEST_CHARS);
+	const project = await projectContextFor(id, record).catch((error: unknown) => {
+		logProblem('warn', 'The project was not read for Auto', error, id);
+		return '';
+	});
+	const asked: ClassState = first
+		? { ...(project ? { project } : {}), request: latest }
+		: {
+				...(project ? { project } : {}),
+				request: auto.request ?? '',
+				...(record.lastReply ? { earlier: condense(record.lastReply, MAX_EARLIER_CHARS) } : {}),
+				latest,
+			};
+	const classed = await classifyRequest(id, asked, signal).catch((error: unknown): Classed => {
 		logProblem('warn', 'The request was not classed for Auto', error, id);
 		return { class: 'contained', by: 'default' };
 	});
-	const strong = classed.class === 'risky' && models.strong ? models.strong : null;
-	const state: AutoState = { ...record.auto, class: classed.class, by: classed.by, writer: strong ? 'strong' : record.auto.writer };
+	let state: AutoState = { ...auto, class: classed.class, by: classed.by, routes: auto.routes + 1, ...(first ? { request: latest.slice(0, MAX_KEPT_REQUEST) } : {}) };
+	let writer: AgentModel | undefined;
+	let move: RouteMove = first ? 'start' : 'stay';
+	const runs = (choice: AgentModel | null): choice is AgentModel => Boolean(choice) && parseRouted(choice!.model).model !== record.model;
+	if (first) {
+		if (classed.class === 'risky' && models.strong) {
+			state = { ...state, writer: 'strong' };
+			writer = models.strong;
+		}
+	} else if (auto.writer === 'everyday' && classed.class === 'risky' && runs(models.strong)) {
+		const to = parseRouted(models.strong.model).model;
+		state = { ...state, writer: 'strong', escalation: { at: new Date().toISOString(), from: record.model, to, reason: 'a new message was classed risky', by: 'route' } };
+		writer = models.strong;
+		move = 'up';
+	} else if (
+		auto.writer === 'strong' &&
+		classed.by === 'model' &&
+		(classed.probabilities?.risky ?? 1) < STEP_DOWN_BELOW &&
+		(!auto.escalation || auto.escalation.by === 'route') &&
+		runs(models.everyday)
+	) {
+		state = { ...state, writer: 'everyday', escalation: null, strikes: 0, stepDowns: auto.stepDowns + 1 };
+		writer = models.everyday;
+		move = 'down';
+	}
 	if (classed.call) {
 		const { call } = classed;
 		recordSideCall(id, {
@@ -185,12 +289,12 @@ export async function routeAutoTask(id: string, request: string, signal?: AbortS
 			startedAt: call.startedAt,
 			durationMs: call.durationMs,
 			usage: call.error ? null : { input: call.inputTokens, output: 0, cost: call.cost },
-			asked: request.slice(0, MAX_REQUEST_CHARS),
-			answer: routeNote(classed, models),
+			asked: latest,
+			answer: routeNote(classed, models, move, state.writer),
 			error: call.error,
 		});
 	}
-	await saveState(id, state, strong ?? undefined);
+	await saveState(id, state, writer);
 	return state;
 }
 
@@ -210,14 +314,14 @@ export const escalationNote = (to: string, reason: string) =>
 	`[anton] This task now runs on ${to}: ${reason}. You keep this conversation; continue from where it stands.`;
 
 /** The strong writer takes over the same conversation for the rest of the task. Null when there is nothing to change. */
-export async function escalate(id: string, reason: string): Promise<{ from: string; to: string } | null> {
+export async function escalate(id: string, reason: string, by: 'gate' | 'advisor' = 'gate'): Promise<{ from: string; to: string } | null> {
 	const record = await getSessionRecord(id);
 	if (!record?.auto || record.auto.writer === 'strong') return null;
 	const models = await autoModelsFor(record.spaceId);
 	if (!models.strong) return null;
 	const to = parseRouted(models.strong.model).model;
 	if (to === record.model) return null;
-	const state: AutoState = { ...record.auto, writer: 'strong', escalation: { at: new Date().toISOString(), from: record.model, to, reason } };
+	const state: AutoState = { ...record.auto, writer: 'strong', escalation: { at: new Date().toISOString(), from: record.model, to, reason, by } };
 	await saveState(id, state, models.strong);
 	return { from: record.model, to };
 }

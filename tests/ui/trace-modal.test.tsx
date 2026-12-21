@@ -135,7 +135,7 @@ describe('a reply’s trace', () => {
 		expect(within(card).getByText('Everyday writer')).toBeTruthy();
 		expect(within(card).getByText('Not in this reply')).toBeTruthy();
 		expect(within(card).getByText('Asked 1 time')).toBeTruthy();
-		expect(within(card).getByText(/classed the request risky, so the strong writer runs the task/)).toBeTruthy();
+		expect(within(card).getByText('The latest message was classed risky, so the strong writer runs the task.')).toBeTruthy();
 		fireEvent.click(within(card).getByText('See the routing step'));
 		expect(within(screen.getByRole('complementary', { name: 'Step details' })).getByText('Redesign the model picker')).toBeTruthy();
 	});

@@ -23,6 +23,8 @@ const { primeAgent, setAgentDelivery } = await import('../src/services/tasks/age
 const { routeAutoTask, noteStrike, autoTaskFor, escalationNote, requestText } = await import('../src/services/models/auto.ts');
 const { createSpace, editSpace, startThread } = await import('../src/services/projects/spaces.ts');
 const { finishTrace, startTrace } = await import('../src/services/context/response-trace.ts');
+const { updateSession } = await import('../src/db/sessions.ts');
+const { condense } = await import('../src/services/models/auto.ts');
 
 const model = (id: string): ModelInfo => ({ id, name: id, vendor: 'Test', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'high' });
 const cheap = 'openrouter/test/cheap';
@@ -31,6 +33,8 @@ const other = 'openrouter/test/other';
 const plan = 'claude-code/claude-opus-5-5';
 const acp = 'devin/swe-2';
 let risky = 0.1;
+/** What the decision model was last asked. */
+let asked: Record<string, unknown> = {};
 useDatabase(createClient({ url: `file:${path.join(dir, 'test.db')}` }));
 setProviders({
 	git: {} as GitHost,
@@ -40,7 +44,8 @@ setProviders({
 	text: { runs: (id) => id.startsWith('openrouter/') || id.startsWith('claude-code/'), write: async () => ({ text: 'PLAN: go', inputTokens: 1, outputTokens: 1, cost: 0 }) },
 	decisions: {
 		name: 'fake-decisions',
-		decide: async () => {
+		decide: async (state) => {
+			asked = state;
 			const answer: Answer = { choice: risky >= 0.5 ? 'risky' : 'contained', probabilities: { easy: 0.1, contained: 0.9 - risky, risky } };
 			return { answers: { difficulty: answer }, inputTokens: 1, cost: 0 };
 		},
@@ -63,8 +68,14 @@ test('stored Auto settings are read leniently and clamped', () => {
 	assert.equal(merged.advisorCalls, 0);
 	assert.equal(advisorOf(merged)?.model, other, 'no advisor falls back to the strong writer');
 	assert.equal(autoStateOf(null), null);
-	assert.deepEqual(autoStateOf({ class: 'weird', writer: 'strong', strikes: -3 }), { class: null, by: null, writer: 'strong', escalation: null, strikes: 0 });
+	assert.deepEqual(autoStateOf({ class: 'weird', writer: 'strong', strikes: -3 }), { class: null, by: null, writer: 'strong', escalation: null, strikes: 0, request: null, routes: 0, stepDowns: 0 });
 	assert.deepEqual(autoStateOf(freshAutoState()), freshAutoState());
+});
+
+test("a README is cut to a few hundred characters of prose for the decision model", () => {
+	const readme = '# Shop\n\n![build](https://ci/badge.svg) <img src="x">\nA [Django](https://djangoproject.com) store for 3 bakeries.\n\n| a | b |\n|---|---|\n```sh\nnpm i\n```\n## Run\nUse make.';
+	assert.equal(condense(readme, 500), 'Shop A Django store for 3 bakeries. Run Use make.');
+	assert.equal(condense('one two three four', 9), 'one two…');
 });
 
 test('the first message is read from what the SDK posts and from older shapes', () => {
@@ -173,8 +184,7 @@ test('a task on Auto starts on the everyday writer, routes a risky request and e
 		const routed = await routeAutoTask(hard.id, 'Migrate the database');
 		assert.deepEqual([routed?.class, routed?.writer], ['risky', 'strong']);
 		assert.deepEqual([(await getSession(hard.id)).model, (await getSession(hard.id)).reasoning], [strong, 'high']);
-		risky = 0.1;
-		assert.equal((await routeAutoTask(hard.id, 'Now something small'))?.class, 'risky', 'a request is classed once a task');
+		assert.deepEqual(asked, { request: 'Migrate the database' }, 'a task with no repository or project is classed on its request alone');
 
 		// The routing call waits for the reply it held up, whose trace names the writer that ran it and why.
 		await primeAgent(hard.id, { warm: false });
@@ -186,6 +196,28 @@ test('a task on Auto starts on the everyday writer, routes a risky request and e
 		assert.equal(routing.added[0]?.text, 'Migrate the database');
 		assert.match(routing.output.text, /^Classed risky \(risky 60%, contained 30%, easy 10%\)\.\nA risky request starts on the strong writer/);
 		assert.deepEqual(trace?.auto, { class: 'risky', by: 'model', writer: 'strong', everyday: cheap, strong, advisor: strong, escalation: null });
+
+		// Each later message is classed against the first request and the last reply. One not clearly easy keeps the strong writer.
+		await updateSession(hard.id, { lastReply: 'I added the migration and the backfill job.' });
+		risky = 0.3;
+		const kept = await routeAutoTask(hard.id, 'Now check the backfill');
+		assert.deepEqual(asked, { request: 'Migrate the database', earlier: 'I added the migration and the backfill job.', latest: 'Now check the backfill' });
+		assert.deepEqual([kept?.class, kept?.writer, kept?.routes], ['contained', 'strong', 2]);
+		// A clearly easy one hands the task routed to the strong writer back to the everyday writer.
+		risky = 0.1;
+		const down = await routeAutoTask(hard.id, 'Rename a variable in the job');
+		assert.deepEqual([down?.class, down?.writer, down?.stepDowns, down?.request], ['contained', 'everyday', 1, 'Migrate the database']);
+		assert.equal((await getSession(hard.id)).model, cheap);
+		// A risky one moves it up again, in the same conversation.
+		risky = 0.6;
+		const up = await routeAutoTask(hard.id, 'Now make job claiming safe under concurrency');
+		assert.deepEqual([up?.writer, up?.escalation?.by, up?.escalation?.from, (await getSession(hard.id)).model], ['strong', 'route', cheap, strong]);
+		await primeAgent(hard.id, { warm: false });
+		startTrace(hard.id);
+		const notes = finishTrace(hard.id)?.spans.flatMap((span) => (span.kind === 'model' && span.purpose === 'route' ? [span.output.text.split('\n')[1]] : [])) ?? [];
+		assert.equal(notes.length, 3, 'each message classed before the reply is a routing step on its trace');
+		assert.match(notes[1] ?? '', /^It is clearly easy, so the everyday writer, .* takes the task back/);
+		assert.match(notes[2] ?? '', /^The strong writer, .* takes over from/);
 
 		// Two send-backs move the everyday writer's task to the strong writer, in the same conversation.
 		await primeAgent(calm.id, { warm: false });
@@ -199,6 +231,8 @@ test('a task on Auto starts on the everyday writer, routes a risky request and e
 		assert.deepEqual([moved.model, moved.auto?.writer, moved.auto?.escalation?.from], [strong, 'strong', cheap]);
 		assert.equal(agentModelFor(calm.id).model, strong, 'the next model call runs on the strong writer');
 		assert.equal(await noteStrike(calm.id, 'check'), null, 'a task on the strong writer never escalates again');
+		risky = 0.05;
+		assert.equal((await routeAutoTask(calm.id, 'Fix a typo'))?.writer, 'strong', 'a task the gates escalated never moves back');
 
 		// Picking a model by hand takes a task off Auto; picking Auto puts it back on the everyday writer.
 		const manual = await editSession(calm.id, { model: other });

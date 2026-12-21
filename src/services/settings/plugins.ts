@@ -33,6 +33,7 @@ const DEFAULT_MARKETPLACES = ['anthropics/skills', 'CognitionAI/devin-marketplac
 const CATALOG_TTL_MS = 10 * 60_000;
 /** For a read-only task; a sandbox's agent reads them from its files. */
 const MAX_INSTRUCTIONS = 20_000;
+const MAX_README = 4_000;
 
 export const marketplaces = () => getSetting<string[]>('marketplaces', DEFAULT_MARKETPLACES);
 
@@ -493,7 +494,8 @@ function repacked(plugin: InstalledPlugin): Promise<InstalledPlugin> {
 }
 
 /** `folders` holds where each of the repository's own skills is in it, by name. */
-type RepoContext = { agents: MountedSkill[]; claude: MountedSkill[]; instructions: string; folders?: Record<string, string>; at?: string };
+/** `readme` is the start of the root README, which Auto's routing reads to know what kind of project the repository is. */
+type RepoContext = { agents: MountedSkill[]; claude: MountedSkill[]; instructions: string; readme?: string; folders?: Record<string, string>; at?: string };
 const NO_CONTEXT: RepoContext = { agents: [], claude: [], instructions: '' };
 const repoContexts = new Map<string, Promise<RepoContext>>();
 const KEEP_CONTEXTS = 50;
@@ -507,7 +509,8 @@ const REPO_READS_AT_ONCE = 16;
 async function readRepoContext(repo: string, sha: string): Promise<RepoContext> {
 	const git = getProviders().git;
 	const all = await git.tree(repo, sha);
-	const paths = all.filter((path) => /^\.(agents|claude)\/skills\//.test(path) || path === 'AGENTS.md' || path === 'CLAUDE.md');
+	const readmePath = all.find((path) => /^readme(\.(md|markdown|rst|txt))?$/i.test(path)) ?? null;
+	const paths = all.filter((path) => /^\.(agents|claude)\/skills\//.test(path) || path === 'AGENTS.md' || path === 'CLAUDE.md' || path === readmePath);
 	const fetched = new Map<string, Promise<Uint8Array>>();
 	const fetch = (path: string) => {
 		let pending = fetched.get(path);
@@ -531,9 +534,18 @@ async function readRepoContext(repo: string, sha: string): Promise<RepoContext> 
 		const bytes = await files.read(name);
 		if (bytes) parts.push(new TextDecoder().decode(bytes).trim());
 	}
+	// Only Auto's routing reads it: a README that cannot be read leaves the skills as they are.
+	const readme = readmePath ? await files.read(readmePath).catch(() => null) : null;
 	const folders = Object.fromEntries([...agents, ...claude].filter((skill) => skill.folder).map((skill) => [skill.name, skill.folder!]));
 	await prefetch;
-	return { agents: agents.map(toMounted), claude: claude.map(toMounted), instructions: parts.join('\n\n').slice(0, MAX_INSTRUCTIONS), folders, at: `${repo}@${sha}` };
+	return {
+		agents: agents.map(toMounted),
+		claude: claude.map(toMounted),
+		instructions: parts.join('\n\n').slice(0, MAX_INSTRUCTIONS),
+		readme: readme ? new TextDecoder().decode(readme).slice(0, MAX_README) : '',
+		folders,
+		at: `${repo}@${sha}`,
+	};
 }
 
 function repoContext(repo: string, sha: string): Promise<RepoContext> {
@@ -662,6 +674,12 @@ export function offeredSkills(id: string): OfferedSkill[] {
 /** For a task without a sandbox; one with a sandbox reads them from its files. */
 export function repoInstructionsFor(id: string): string {
 	return primed.get(id)?.repo.instructions ?? '';
+}
+
+/** What Auto's routing reads about the repository: its agent instructions and the start of its README. Empty until primed. */
+export function repoSummaryFor(id: string): { instructions: string; readme: string } {
+	const repo = primed.get(id)?.repo;
+	return { instructions: repo?.instructions ?? '', readme: repo?.readme ?? '' };
 }
 
 /** A skill's name, description and instructions as this task is offered it; null when it is not. */

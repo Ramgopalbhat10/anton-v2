@@ -268,7 +268,7 @@ export function launched(threadId: string): void {
 
 async function sendWithPictures(spaceId: string, threadId: string, message: string, model: string): Promise<void> {
 	const { images, note } = await projectPictures(spaceId, threadId, message, model);
-	await sendToAgent(threadId, note ? `${message}\n\n${note}` : message, 'coder', images);
+	await sendToAgent(threadId, note ? `${message}\n\n${note}` : message, 'coder', images, { fromPerson: true });
 }
 
 const draining = new Map<string, Promise<unknown>>();
