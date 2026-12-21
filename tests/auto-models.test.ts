@@ -22,6 +22,7 @@ const { createSession, editSession, getSession, primeModel, agentModelFor } = aw
 const { primeAgent, setAgentDelivery } = await import('../src/services/tasks/agent-runner.ts');
 const { routeAutoTask, noteStrike, autoTaskFor, escalationNote, requestText } = await import('../src/services/models/auto.ts');
 const { createSpace, editSpace, startThread } = await import('../src/services/projects/spaces.ts');
+const { finishTrace, startTrace } = await import('../src/services/context/response-trace.ts');
 
 const model = (id: string): ModelInfo => ({ id, name: id, vendor: 'Test', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'high' });
 const cheap = 'openrouter/test/cheap';
@@ -174,6 +175,17 @@ test('a task on Auto starts on the everyday writer, routes a risky request and e
 		assert.deepEqual([(await getSession(hard.id)).model, (await getSession(hard.id)).reasoning], [strong, 'high']);
 		risky = 0.1;
 		assert.equal((await routeAutoTask(hard.id, 'Now something small'))?.class, 'risky', 'a request is classed once a task');
+
+		// The routing call waits for the reply it held up, whose trace names the writer that ran it and why.
+		await primeAgent(hard.id, { warm: false });
+		startTrace(hard.id);
+		const trace = finishTrace(hard.id);
+		const routing = trace?.spans.find((span) => span.kind === 'model' && span.purpose === 'route');
+		assert.ok(routing?.kind === 'model');
+		assert.equal(routing.model, 'fake-decisions');
+		assert.equal(routing.added[0]?.text, 'Migrate the database');
+		assert.match(routing.output.text, /^Classed risky \(risky 60%, contained 30%, easy 10%\)\.\nA risky request starts on the strong writer/);
+		assert.deepEqual(trace?.auto, { class: 'risky', by: 'model', writer: 'strong', everyday: cheap, strong, advisor: strong, escalation: null });
 
 		// Two send-backs move the everyday writer's task to the strong writer, in the same conversation.
 		await primeAgent(calm.id, { warm: false });

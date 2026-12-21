@@ -1,4 +1,4 @@
-import { type AgentSpan, type ModelSpan, reusable, type ToolSpan, type Trace, type TraceSpan } from '../../core/trace';
+import { type AgentSpan, isSideCall, type ModelSpan, reusable, type ToolSpan, type Trace, type TraceSpan } from '../../core/trace';
 
 /** Each conversation's hue: the agent's is Anton's blue, subagents take the next data hues in the order they started. */
 const LANE_HUES = ['var(--data-1)', 'var(--data-2)', 'var(--data-3)', 'var(--data-5)', 'var(--data-4)', 'var(--data-6)'];
@@ -163,7 +163,9 @@ export function previousCall(trace: Trace, span: ModelSpan): ModelSpan | null {
 }
 
 export function callNumber(trace: Trace, span: ModelSpan): number {
-	return trace.spans.filter((other) => other.kind === 'model' && other.lane === span.lane && other.start <= span.start).length;
+	// Auto's routing and advisor calls are numbered apart from the conversation's own.
+	const counted = (other: ModelSpan) => (isSideCall(span) ? other.purpose === span.purpose : !isSideCall(other));
+	return trace.spans.filter((other) => other.kind === 'model' && other.lane === span.lane && other.start <= span.start && counted(other)).length;
 }
 
 /** A duration at a glance: "640ms", "1.4s", "12s", "3m 4s". */

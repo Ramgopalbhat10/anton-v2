@@ -11,6 +11,7 @@ import { modelFor } from '../../../services/tasks/sessions.ts';
 import { countReplySpend } from '../../../services/models/response-usage.ts';
 import { recordUsage } from '../../../services/models/usage.ts';
 import { noteConsult, consultsThisReply } from '../../../services/replies/consults.ts';
+import { recordSideCall } from '../../../services/context/response-trace.ts';
 
 const ADVISOR_PROMPT = (question: string) =>
 	'You advise a coding agent (the writer) that is working on a task in a repository. Below is its conversation so far: the request, what it read and ran, and what it did. ' +
@@ -52,6 +53,16 @@ export function useConsult(id: string, advisor: AgentModel, name: string, limit:
 				const started = Date.now();
 				try {
 					const answer = await text.write({ model: advisor.model, prompt, maxTokens: MAX_TOKENS, reasoning: textEffort(advisor.reasoning), timeoutMs: TIMEOUT_MS }, signal);
+					// The runtime sees only the consult tool: the advisor's own call goes on the reply's trace beside it.
+					recordSideCall(id, {
+						purpose: 'advisor',
+						model: parseRouted(advisor.model).model,
+						startedAt: started,
+						durationMs: Date.now() - started,
+						usage: { input: answer.inputTokens, output: answer.outputTokens, cost: answer.cost },
+						asked: data.question,
+						answer: answer.text,
+					});
 					void recordUsage(id, { inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, cost: answer.cost }, advisor.model);
 					countReplySpend(id, answer.cost);
 					const handOver = HAND_OVER.test(answer.text);
@@ -66,6 +77,16 @@ export function useConsult(id: string, advisor: AgentModel, name: string, limit:
 				} catch (error) {
 					if (signal?.aborted) throw error;
 					logProblem('warn', 'The advisor did not answer', error, id);
+					recordSideCall(id, {
+						purpose: 'advisor',
+						model: parseRouted(advisor.model).model,
+						startedAt: started,
+						durationMs: Date.now() - started,
+						usage: null,
+						asked: data.question,
+						answer: '',
+						error: error instanceof Error ? error.message : 'The advisor did not answer',
+					});
 					noteConsult(id, { model: advisor.model, inputTokens: 0, outputTokens: 0, cost: 0, ms: Date.now() - started, handOver: false, failed: true });
 					return { output: 'The advisor did not answer; carry on yourself.' };
 				}

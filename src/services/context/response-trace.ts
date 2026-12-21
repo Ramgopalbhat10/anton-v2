@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isIncognitoId } from '../../core/incognito.ts';
 import { unrouted } from '../../core/model-route.ts';
-import type { AgentSpan, CompactionSpan, ModelSpan, ToolSpan, Trace, TraceMessage, TracePart, TraceSpan } from '../../core/trace.ts';
+import type { AgentSpan, CompactionSpan, ModelSpan, ToolSpan, Trace, TraceAuto, TraceMessage, TracePart, TraceSpan } from '../../core/trace.ts';
 import { type HeldParts, measureRequest, scaleParts, steadyParts } from './context-usage.ts';
 import { innerCall } from '../../core/deferred-calls.ts';
 
@@ -70,11 +70,44 @@ const heldState = globalThis as typeof globalThis & { [heldKey]?: Map<string, He
 const mainHeld = (heldState[heldKey] ??= new Map<string, HeldParts>());
 const MAX_HELD = 500;
 
+/**
+ * A model call Anton makes beside the conversation, which the runtime never sees: Auto's decision model classing the
+ * request, and the advisor answering `consult`.
+ */
+export type SideCall = {
+	purpose: 'route' | 'advisor';
+	model: string;
+	/** Epoch milliseconds. */
+	startedAt: number;
+	durationMs: number;
+	usage: { input: number; output: number; cost: number } | null;
+	asked: string;
+	answer: string;
+	error?: string | null;
+};
+
+/** Auto classes a task's first request before its reply starts: the call waits here for that reply's trace. */
+const pendingKey = Symbol.for('anton.response-trace-pending');
+const pendingState = globalThis as typeof globalThis & { [pendingKey]?: Map<string, SideCall[]> };
+const pending = (pendingState[pendingKey] ??= new Map<string, SideCall[]>());
+const PENDING_MS = 5 * 60_000;
+
+/** What a reply on Auto ran on, read as its trace finishes; set by src/services/models/auto.ts, which imports this file. */
+let autoOf: (id: string) => TraceAuto | null = () => null;
+export function traceAutoWith(describe: (id: string) => TraceAuto | null): void {
+	autoOf = describe;
+}
+
 /** `resumed` marks one begun mid-reply, after a restart. */
 export function startTrace(id: string, resumed = false): void {
-	open.set(id, {
-		trace: { id: randomUUID(), sessionId: id, startedAt: new Date().toISOString(), durationMs: 0, model: null, spans: [], prompts: {}, toolsets: {}, dropped: 0, ...(resumed ? { resumed } : {}) },
-		started: Date.now(),
+	const now = Date.now();
+	const before = (pending.get(id) ?? []).filter((call) => now - call.startedAt <= PENDING_MS);
+	pending.delete(id);
+	// The reply's clock starts at the first call made for it, so the routing that held it up shows on the timeline.
+	const started = Math.min(now, ...before.map((call) => call.startedAt));
+	const state: Open = {
+		trace: { id: randomUUID(), sessionId: id, startedAt: new Date(started).toISOString(), durationMs: 0, model: null, spans: [], prompts: {}, toolsets: {}, dropped: 0, ...(resumed ? { resumed } : {}) },
+		started,
 		requests: new Map(),
 		tools: new Map(),
 		agents: new Map(),
@@ -82,7 +115,46 @@ export function startTrace(id: string, resumed = false): void {
 		sent: new Map(),
 		held: new Map(),
 		delegating: new Map(),
-	});
+	};
+	open.set(id, state);
+	for (const call of before) push(state, sideSpan(state, call));
+}
+
+/** Into the open reply's trace, or kept for the reply about to start. Incognito tasks keep no trace. */
+export function recordSideCall(id: string, call: SideCall): void {
+	if (isIncognitoId(id)) return;
+	const state = open.get(id);
+	if (state) {
+		push(state, sideSpan(state, call));
+		return;
+	}
+	const now = Date.now();
+	for (const [key, calls] of pending) if (calls.every((kept) => now - kept.startedAt > PENDING_MS)) pending.delete(key);
+	pending.set(id, [...(pending.get(id) ?? []).filter((kept) => now - kept.startedAt <= PENDING_MS), call]);
+}
+
+function sideSpan(state: Open, call: SideCall): ModelSpan {
+	const usage = call.usage ? { input: call.usage.input, output: call.usage.output, cacheRead: 0, cacheWrite: 0, cost: call.usage.cost } : null;
+	return {
+		kind: 'model',
+		id: `${call.purpose}-${randomUUID().slice(0, 8)}`,
+		lane: 'main',
+		start: Math.max(0, call.startedAt - state.started),
+		durationMs: Math.max(0, call.durationMs),
+		error: call.error ?? null,
+		purpose: call.purpose,
+		model: call.model,
+		served: null,
+		usage,
+		parts: { systemPrompt: 0, skills: 0, tools: 0, mcpTools: 0, messages: usage?.input || estimate(call.asked) },
+		messages: 1,
+		added: [{ role: 'user', text: cut(call.asked, MESSAGE_CHARS), chars: call.asked.length }],
+		addedMore: 0,
+		prompt: '',
+		toolset: '',
+		output: { text: cut(call.answer, OUTPUT_CHARS), thinking: '', toolCalls: [] },
+		finish: null,
+	};
 }
 
 const cut = (text: string, chars: number) => (text.length > chars ? `${text.slice(0, chars)}…` : text);
@@ -325,5 +397,7 @@ export function finishTrace(id: string): Trace | null {
 		span.error ??= 'Unfinished: the reply ended first';
 	}
 	state.trace.durationMs = Math.max(end, ...state.trace.spans.map((span) => span.start + span.durationMs));
+	const auto = autoOf(id);
+	if (auto) state.trace.auto = auto;
 	return state.trace;
 }

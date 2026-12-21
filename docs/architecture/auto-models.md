@@ -36,3 +36,5 @@ The `harness` field of each reply's metadata records:
 `npm run harness:report -- --runs a.jsonl --runs b.jsonl` compares runs side by side, per task. It reports cost, tokens and cached share, model and subagent calls, minutes, read-again rates, advisor calls and cost, escalations and send-backs. Use it with `anton:run` output, or with task ids.
 
 The read ledger only measures. It never shortens a read.
+
+Each reply's trace shows Auto too. The decision model's call that classed the request is an **Auto routing** step at the start of the first reply's trace: it runs before the reply starts, so `recordSideCall` holds it until `startTrace` and the reply's clock starts with it. Each advisor answer is an **Advisor** step beside its `consult` tool call. `finishTrace` adds `trace.auto` (class, writer, the three roles, escalation), which the trace's header and its Anton card show, so a risky task that never ran on the everyday writer reads as routed rather than missing.

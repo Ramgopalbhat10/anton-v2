@@ -15,15 +15,36 @@ import type { Reasoning } from '../../core/ports.ts';
 import type { AgentModel } from '../../core/types.ts';
 import { getSessionRecord, updateSession } from '../../db/sessions.ts';
 import { getSpace } from '../../db/spaces.ts';
-import { choiceOf, decide } from './decisions.ts';
+import { choiceOf, consult } from './decisions.ts';
 import { generalSettings } from './general.ts';
+import { loadedModels } from './models.ts';
+import { getProviders } from '../../providers/index.ts';
 import { forgetFork, keepForksFor } from '../context/conversation-fork.ts';
+import { recordSideCall, traceAutoWith } from '../context/response-trace.ts';
 
 /** What the agent's render reads synchronously: the task's roles and state, filled when it is primed. */
 type AutoTask = { models: AutoModels; state: AutoState };
 const tasks = new Map<string, AutoTask>();
 
 keepForksFor((id) => tasks.has(id));
+
+const bare = (model: string | null | undefined) => (model ? parseRouted(model).model : null);
+
+// Each reply's trace says which writer ran it and why, so a reply the everyday writer never touched reads as routed, not lost.
+traceAutoWith((id) => {
+	const task = tasks.get(id);
+	if (!task) return null;
+	const { state, models } = task;
+	return {
+		class: state.class,
+		by: state.by,
+		writer: state.writer,
+		everyday: bare(models.everyday?.model),
+		strong: bare(models.strong?.model),
+		advisor: bare(advisorOf(models)?.model),
+		escalation: state.escalation ? { from: state.escalation.from, to: state.escalation.to, reason: state.escalation.reason } : null,
+	};
+});
 
 export const autoTaskFor = (id: string): AutoTask | null => tasks.get(id) ?? null;
 export const isAutoTask = (id: string): boolean => tasks.has(id);
@@ -75,14 +96,48 @@ const CLASS_OPTIONS: Record<AutoClass, string> = {
 const RISKY_AT = 0.5;
 const MAX_REQUEST_CHARS = 6_000;
 
-export async function classifyRequest(id: string, request: string, signal?: AbortSignal): Promise<{ class: AutoClass; by: 'model' | 'default' }> {
-	const raw = (await decide(id, { request: request.slice(0, MAX_REQUEST_CHARS) }, { difficulty: { type: 'choice', instructions: CLASS_QUESTION, options: CLASS_OPTIONS } }, undefined, signal))
-		?.difficulty;
+/** The decision model's call, for the reply's trace. */
+export type ClassCall = { model: string; startedAt: number; durationMs: number; inputTokens: number; cost: number; error: string | null };
+export type Classed = { class: AutoClass; by: 'model' | 'default'; probabilities?: Partial<Record<AutoClass, number>>; call?: ClassCall };
+
+export async function classifyRequest(id: string, request: string, signal?: AbortSignal): Promise<Classed> {
+	const decisions = getProviders().decisions;
+	if (!decisions || signal?.aborted) return { class: 'contained', by: 'default' };
+	const startedAt = Date.now();
+	const call = (inputTokens: number, cost: number, error: string | null): ClassCall => ({ model: decisions.name, startedAt, durationMs: Date.now() - startedAt, inputTokens, cost, error });
+	let decision: Awaited<ReturnType<typeof consult>>;
+	try {
+		decision = await consult(id, { request: request.slice(0, MAX_REQUEST_CHARS) }, { difficulty: { type: 'choice', instructions: CLASS_QUESTION, options: CLASS_OPTIONS } }, signal);
+	} catch (error) {
+		if (!signal?.aborted) logProblem('warn', 'The decision model could not answer', error, id);
+		return { class: 'contained', by: 'default', call: call(0, 0, error instanceof Error ? error.message : 'The decision model did not answer') };
+	}
+	const raw = decision.answers.difficulty;
 	const answer = choiceOf(raw);
-	if (!raw || !answer || !('probabilities' in raw)) return { class: 'contained', by: 'default' };
+	const done = call(decision.inputTokens, decision.cost, null);
+	if (!raw || !answer || !('probabilities' in raw)) return { class: 'contained', by: 'default', call: done };
+	const probabilities: Partial<Record<AutoClass, number>> = raw.probabilities;
 	// The weight on risky, whichever choice is on top.
-	if ((raw.probabilities.risky ?? 0) >= RISKY_AT) return { class: 'risky', by: 'model' };
-	return { class: answer.choice === 'easy' ? 'easy' : 'contained', by: 'model' };
+	if ((probabilities.risky ?? 0) >= RISKY_AT) return { class: 'risky', by: 'model', probabilities, call: done };
+	return { class: answer.choice === 'easy' ? 'easy' : 'contained', by: 'model', probabilities, call: done };
+}
+
+const nameOf = (model: string) => {
+	const id = parseRouted(model).model;
+	return loadedModels().find((info) => info.id === id)?.name ?? id;
+};
+const percent = (p: number | undefined) => `${Math.round((p ?? 0) * 100)}%`;
+
+/** What the trace's routing step answers: the class, its weights, and which writer that puts on the task. */
+export function routeNote(classed: Classed, models: AutoModels): string {
+	const weights = classed.probabilities ? ` (${(['risky', 'contained', 'easy'] as const).map((key) => `${key} ${percent(classed.probabilities?.[key])}`).join(', ')})` : '';
+	const why = classed.by === 'default' ? `The decision model gave no class, so the request counts as ${classed.class}.` : `Classed ${classed.class}${weights}.`;
+	const everyday = models.everyday ? nameOf(models.everyday.model) : 'the everyday writer';
+	const strong = models.strong ? nameOf(models.strong.model) : 'the strong writer';
+	const after = `${models.escalateAfter} send-back${models.escalateAfter === 1 ? '' : 's'}`;
+	return classed.class === 'risky'
+		? `${why}\nA risky request starts on the strong writer, ${strong}, and stays on it, so the everyday writer, ${everyday}, does not run on this task.`
+		: `${why}\nThe everyday writer, ${everyday}, writes this task. The strong writer, ${strong}, takes over after ${after}, or when the advisor hands over.`;
 }
 
 /** The agent renders from the model choices in src/services/tasks/sessions.ts, which re-reads the task here; set there, as it imports this file. */
@@ -110,12 +165,25 @@ export async function routeAutoTask(id: string, request: string, signal?: AbortS
 	const record = await getSessionRecord(id);
 	if (!record?.auto || record.auto.class) return record?.auto ?? null;
 	const models = await autoModelsFor(record.spaceId);
-	const classed = await classifyRequest(id, request, signal).catch((error: unknown) => {
+	const classed = await classifyRequest(id, request, signal).catch((error: unknown): Classed => {
 		logProblem('warn', 'The request was not classed for Auto', error, id);
-		return { class: 'contained' as const, by: 'default' as const };
+		return { class: 'contained', by: 'default' };
 	});
 	const strong = classed.class === 'risky' && models.strong ? models.strong : null;
 	const state: AutoState = { ...record.auto, class: classed.class, by: classed.by, writer: strong ? 'strong' : record.auto.writer };
+	if (classed.call) {
+		const { call } = classed;
+		recordSideCall(id, {
+			purpose: 'route',
+			model: call.model,
+			startedAt: call.startedAt,
+			durationMs: call.durationMs,
+			usage: call.error ? null : { input: call.inputTokens, output: 0, cost: call.cost },
+			asked: request.slice(0, MAX_REQUEST_CHARS),
+			answer: routeNote(classed, models),
+			error: call.error,
+		});
+	}
 	await saveState(id, state, strong ?? undefined);
 	return state;
 }
