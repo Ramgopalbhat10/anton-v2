@@ -8,13 +8,12 @@ import { ModelMark, ProviderSvg, ReasoningMeter } from '@/components/marks/model
 import { api } from '@/lib/api';
 import type { AutoView, ModelChoice, ModelInfo, ModelRoute, RouteSort } from '@/lib/api/plans';
 import { useHostLogo } from '@/lib/logo-registry';
-import { effectiveReasoning, type Filter, optionsOf, REASONING_LABEL, reasoningStrength, shortName, tokens, vendorHue } from '@/lib/model-catalog';
+import { effectiveReasoning, type Filter, optionsOf, PICKER_VIEW, REASONING_LABEL, reasoningStrength, shortName, tokens, vendorHue } from '@/lib/model-catalog';
 import { useModels } from '@/lib/models';
 import { cn } from '@/lib/utils';
 import { parseRouted, routable, routedId, routeForModel } from '../../../core/model-route';
 import { AUTO_MODEL } from '../../../core/auto-models';
 
-const ALL = 'All';
 const EMPTY_MODELS: ModelInfo[] = [];
 
 const TRIGGER_ROUTE_SORT: Record<RouteSort, { label: string; icon: IconComponent }> = {
@@ -81,9 +80,6 @@ function TriggerRouteBadge({ model, route, size }: { model: ModelInfo; route: Mo
 	);
 }
 
-// Loaded with the panel, like its body, so the home page's bundle does not carry it.
-const LazyAutoRow = lazy(() => import('@/components/composer/auto-row'));
-
 /** Picking a model keeps the panel open so its effort can be set; Enter picks and closes. Saved choices carry the route in the model id; tasks pass `onRoute` to keep their separate route field. */
 export const ModelPicker = memo(function ModelPicker({
 	value: storedValue,
@@ -113,7 +109,7 @@ export const ModelPicker = memo(function ModelPicker({
 	label?: string;
 	/** An intentionally unset choice, not a model waiting for the catalog. */
 	emptyLabel?: string;
-	/** Lists Auto first; picking it sends `anton/auto`. */
+	/** Offers Auto at the foot of the picker's rail; picking it sends `anton/auto`. */
 	offerAuto?: boolean;
 	/** The task runs on Auto: the value is its writer of the moment. */
 	inAuto?: boolean;
@@ -141,7 +137,8 @@ export const ModelPicker = memo(function ModelPicker({
 		query: '',
 		filters: new Set<Filter>(),
 		sort: 'newest',
-		source: ALL,
+		// A choice already on Auto opens on Auto's page.
+		source: offerAuto && storedValue.model === AUTO_MODEL ? PICKER_VIEW.auto : PICKER_VIEW.all,
 		vendors: new Set<string>(),
 	});
 	const onKeyDownRef = useRef<((event: KeyboardEvent) => void) | null>(null);
@@ -171,6 +168,7 @@ export const ModelPicker = memo(function ModelPicker({
 		onStoredChange({ model: AUTO_MODEL, reasoning: null });
 		setOpen(false);
 	}, [onStoredChange]);
+	const autoOffer = useMemo(() => (showAuto ? { view: auto, chosen: onAuto, picked: autoPicked, onPick: pickAuto } : undefined), [showAuto, auto, onAuto, autoPicked, pickAuto]);
 
 	const routed = selected && !selected.subscription && routable(selected.id) ? selected : undefined;
 	// Loading, the trigger is about as wide as a name with its reasoning meter, so the controls beside it do not move when the catalog arrives.
@@ -241,13 +239,8 @@ export const ModelPicker = memo(function ModelPicker({
 					collisionPadding={12}
 					onKeyDown={(event) => onKeyDownRef.current?.(event)}
 					data-keyboard={keyboardOpen || undefined}
-					className="model-picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(424px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
+					className="model-picker z-[var(--z-popover)] flex h-[min(516px,var(--radix-popover-content-available-height))] min-h-[240px] w-[min(480px,calc(100vw-24px))] in-pop flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
 				>
-					{showAuto && (open || openCount > 0) ? (
-						<Suspense fallback={null}>
-							<LazyAutoRow auto={auto} catalog={models.data?.models ?? EMPTY_MODELS} chosen={onAuto} onPick={pickAuto} />
-						</Suspense>
-					) : null}
 					{open || openCount > 0 ? (
 						<Suspense
 							fallback={
@@ -269,6 +262,7 @@ export const ModelPicker = memo(function ModelPicker({
 								route={route}
 								reasoning={reasoning}
 								effort={effort}
+								auto={autoOffer}
 								memoryRef={memoryRef}
 								onChange={onChange}
 								setRoute={setRoute}

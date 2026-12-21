@@ -764,7 +764,7 @@
 .model-free {
 	color: color-mix(in srgb, var(--ok) 69%, var(--text));
 }
-.model-filters, .model-pins, .model-row {
+.model-row {
 	display: flex;
 }
 .model-row {
@@ -832,8 +832,90 @@
 .model-providers {
 	max-height: clamp(60px, 100cqh - 196px, 180px);
 }
-@container picker (height < 420px) {
-	.model-picker:has(.model-footer[data-routing]) :is(.model-pins, .model-filters) {
+/* Icons sized up inside a tight hover tile, so the rail reads at a glance without heavy blocks. */
+.model-rail {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	width: 44px;
+	padding: 8px 0;
+	overflow-y: auto;
+	border-right: 1px solid var(--line);
+	background: var(--bg-raised);
+}
+.model-rail-item {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: var(--r-6);
+	color: var(--text-3);
+	outline: none;
+}
+.model-rail-item:hover {
+	background: var(--bg-hover);
+	color: var(--text);
+}
+.model-rail-item[aria-pressed='true'] {
+	background: var(--bg-active);
+	color: var(--text);
+}
+.model-rail-item:focus-visible {
+	box-shadow: var(--focus-inset);
+}
+.model-rail-item[data-muted] > :first-child {
+	opacity: 0.45;
+}
+.model-rail-lit {
+	position: absolute;
+	top: 3px;
+	right: 3px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--accent);
+	box-shadow: 0 0 0 1.5px var(--bg-raised);
+}
+.model-rail-sep {
+	flex: none;
+	width: 16px;
+	height: 1px;
+	margin: 4px 0;
+	background: var(--line);
+}
+.model-rail-gap {
+	flex: 1 0 8px;
+}
+/* A phone has no width to spare: the rail becomes a row above the search. */
+@container picker (width < 420px) {
+	.model-body {
+		flex-direction: column;
+	}
+	.model-rail {
+		flex-direction: row;
+		width: auto;
+		padding: 4px 6px;
+		overflow-x: auto;
+		overflow-y: hidden;
+		border-right: 0;
+		border-bottom: 1px solid var(--line);
+	}
+	.model-rail-sep {
+		width: 1px;
+		height: 16px;
+		margin: 0 4px;
+	}
+	.model-rail-gap {
+		flex-basis: 4px;
+	}
+}
+@container picker (width < 420px) and (height < 420px) {
+	.model-picker:has(.model-footer[data-routing]) .model-rail {
 		display: none;
 	}
 }

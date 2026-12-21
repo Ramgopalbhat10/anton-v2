@@ -11,8 +11,14 @@ export function ProviderSvg({ svg, className, style }: { svg: string; className?
 	return <span aria-hidden className={className} style={style} dangerouslySetInnerHTML={{ __html: scoped }} />;
 }
 
-/** Its logo when the set has one, else two letters in the vendor's hue; a model on your plan gets a lit corner. */
-export function ModelMark({ model, size = 16 }: { model: ModelInfo; size?: number }) {
+function logoStyle(size: number, bare: boolean, scale: number): CSSProperties {
+	return bare
+		? { width: size, height: size, fontSize: Math.round(size * 0.875) }
+		: { width: size, height: size, fontSize: Math.round(size * scale), background: 'var(--bg-active)', boxShadow: 'inset 0 0 0 1px var(--line)' };
+}
+
+/** Its logo when the set has one, else two letters in the vendor's hue; a model on your plan gets a lit corner. `bare` drops the logo's tile. */
+export function ModelMark({ model, size = 16, bare = false }: { model: ModelInfo; size?: number; bare?: boolean }) {
 	const logo = useModelLogo(model);
 	const hue = vendorHue(model.vendor);
 	return (
@@ -22,7 +28,7 @@ export function ModelMark({ model, size = 16 }: { model: ModelInfo; size?: numbe
 			className="relative inline-flex shrink-0 items-center justify-center rounded-control font-semibold uppercase"
 			style={
 				logo
-					? { width: size, height: size, fontSize: Math.round(size * 0.72), background: 'var(--bg-active)', boxShadow: 'inset 0 0 0 1px var(--line)' }
+					? logoStyle(size, bare, 0.72)
 					: { width: size, height: size, fontSize: size * 0.45, color: hue, background: `${hue}1f`, boxShadow: `inset 0 0 0 1px ${hue}33` }
 			}
 		>
@@ -37,7 +43,7 @@ export function ModelMark({ model, size = 16 }: { model: ModelInfo; size?: numbe
 	);
 }
 
-export function ModelLogo({ model, size = 16, title }: { model: string; size?: number; title?: string }) {
+export function ModelLogo({ model, size = 16, title, bare = false }: { model: string; size?: number; title?: string; bare?: boolean }) {
 	const logo = useModelLogo({ id: model });
 	const vendor = vendorSlug({ id: model });
 	const hue = vendorHue(vendor);
@@ -48,7 +54,7 @@ export function ModelLogo({ model, size = 16, title }: { model: string; size?: n
 			className="inline-flex shrink-0 items-center justify-center rounded-control font-semibold uppercase"
 			style={
 				logo
-					? { width: size, height: size, fontSize: Math.round(size * 0.68), background: 'var(--bg-active)', boxShadow: 'inset 0 0 0 1px var(--line)' }
+					? logoStyle(size, bare, 0.68)
 					: { width: size, height: size, fontSize: size * 0.45, color: hue, background: `${hue}1f`, boxShadow: `inset 0 0 0 1px ${hue}33` }
 			}
 		>
