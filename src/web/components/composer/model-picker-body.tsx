@@ -3,7 +3,7 @@ import { Toolbar } from 'radix-ui';
 import { ArrowUpDown, Check, ChevronDown, Clock, GitBranch, type IconComponent, LayoutGrid, Pin, Search, SlidersHorizontal, Sparkles, X, Zap } from '@/lib/icons';
 import { type CSSProperties, type KeyboardEvent, memo, type MutableRefObject, type PointerEvent, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
-import { EmptyLine, Icon, Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Spinner } from '@/components/kit/signal';
+import { EmptyLine, Icon, Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Spinner } from '@/components/kit/signal';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { type AutoOffer, AutoPage, AutoSummary } from '@/components/composer/auto-panel';
 import { api } from '@/lib/api';
@@ -314,6 +314,22 @@ const CAPABILITY_LABEL: Record<Filter, string> = { reasoning: 'Reasoning', visio
 
 type Provider = { vendor: string; count: number; model: ModelInfo };
 
+/**
+ * A menu item announced as a checkbox that keeps the menu open. Radix's CheckboxItem is this same item with the role and
+ * state set; using it would add its code to the shared Radix chunk the home page loads.
+ */
+function toggle(checked: boolean, onToggle: () => void) {
+	return {
+		role: 'menuitemcheckbox',
+		'aria-checked': checked,
+		checked,
+		onSelect: (event: Event) => {
+			event.preventDefault();
+			onToggle();
+		},
+	} as const;
+}
+
 /** What a model can do and who made it, in one menu; several can be chosen, so it stays open. */
 function FilterMenu({
 	capabilities,
@@ -356,15 +372,13 @@ function FilterMenu({
 				<MenuGroup>
 					<MenuLabel>Can do</MenuLabel>
 					{capabilities.map(({ filter, count }) => (
-						<MenuCheckboxItem
+						<MenuItem
 							key={filter}
-							checked={filters.has(filter)}
+							{...toggle(filters.has(filter), () => onFilter(filter))}
 							hint={count}
-							onSelect={(event) => event.preventDefault()}
-							onCheckedChange={() => onFilter(filter)}
 						>
 							{CAPABILITY_LABEL[filter]}
-						</MenuCheckboxItem>
+						</MenuItem>
 					))}
 				</MenuGroup>
 				{providers.length > 1 ? (
@@ -373,18 +387,16 @@ function FilterMenu({
 						<MenuGroup>
 							<MenuLabel>Maker</MenuLabel>
 							{providers.map((entry) => (
-								<MenuCheckboxItem
+								<MenuItem
 									key={entry.vendor}
-									checked={vendors.has(entry.vendor)}
+									{...toggle(vendors.has(entry.vendor), () => onVendor(entry.vendor))}
 									hint={entry.count}
-									onSelect={(event) => event.preventDefault()}
-									onCheckedChange={() => onVendor(entry.vendor)}
 								>
 									<span className="flex min-w-0 items-center gap-2">
 										<ModelMark model={{ ...entry.model, subscription: undefined }} size={14} bare />
 										<span className="truncate">{entry.vendor}</span>
 									</span>
-								</MenuCheckboxItem>
+								</MenuItem>
 							))}
 						</MenuGroup>
 					</>

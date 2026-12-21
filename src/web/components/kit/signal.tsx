@@ -276,26 +276,6 @@ export function MenuItem({
 	);
 }
 
-/** A MenuItem that is on or off, announced as a checkbox; `onSelect` with preventDefault keeps the menu open. */
-export function MenuCheckboxItem({
-	hint,
-	className,
-	children,
-	...props
-}: ComponentProps<typeof MenuPrimitive.CheckboxItem> & { hint?: ReactNode }) {
-	return (
-		<MenuPrimitive.CheckboxItem className={cn('sg-menu-item outline-none', className)} {...props}>
-			<span className="sg-menu-item__label">{children}</span>
-			<span className="sg-menu-item__trail">
-				<MenuPrimitive.ItemIndicator>
-					<Icon icon={Check} size={13} className="sg-menu-item__check" />
-				</MenuPrimitive.ItemIndicator>
-				{hint !== undefined ? <span className="min-w-4 text-right text-small text-(--text-3) tabular-nums">{hint}</span> : null}
-			</span>
-		</MenuPrimitive.CheckboxItem>
-	);
-}
-
 /** Items that belong together, under a MenuLabel, so a screen reader says the group's name. */
 export const MenuGroup = MenuPrimitive.Group;
 
