@@ -84,13 +84,19 @@ export async function startAuto(spaceId: string | null | undefined): Promise<Aut
 
 export { isAutoModel };
 
+/**
+ * The class is about risk to the product's code, not the size of the topic: an open-ended request for mockups, a plan or an
+ * answer changes no code, so the everyday writer takes it. Worded "a design to choose" as risky, Jev put a request for three
+ * prototypes at 95% risky.
+ */
 const CLASS_QUESTION =
-	'How hard is this request for a coding agent working in the repository? Judge the work it asks for, not how it is worded.';
+	"How risky is this request for a coding agent in the repository: how likely is a cheaper model to get it wrong or break something? Judge what the agent must change in the product's code, not how big or open the topic sounds. A prototype, mockup, sketch, plan, review or answer that leaves the product's code as it is counts as easy or contained, however open-ended.";
 const CLASS_OPTIONS: Record<AutoClass, string> = {
-	easy: 'A small, exact change the request spells out: a value, copy, a style, a rename, one function or test.',
-	contained: 'A clear change to a few files whose behaviour the request describes, or a question about the code.',
+	easy: "A small, exact change the request spells out (a value, copy, a style, a rename, one function or test), or a question, mockup, prototype or plan that changes no product code.",
+	contained:
+		"A clear change to a few files whose behaviour the request describes, or open-ended exploration, design options or prototypes that the person will review before any product code changes.",
 	risky:
-		'Open-ended, ambiguous or wide: many files or subsystems, a design to choose, a bug with no known cause, concurrency, security, data migrations or performance.',
+		"A change to the product's code that is wide or uncertain: many files or subsystems, a bug with no known cause, concurrency, security, data migrations or performance.",
 };
 /** Below this the everyday writer starts; escalation catches the rest. */
 const RISKY_AT = 0.5;
