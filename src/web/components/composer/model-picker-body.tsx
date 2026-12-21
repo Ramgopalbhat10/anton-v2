@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Toolbar } from 'radix-ui';
-import { ArrowUpDown, Brain, Building2, Check, ChevronDown, Eye, GitBranch, Pin, Search, X, Zap } from '@/lib/icons';
+import { ArrowUpDown, Check, ChevronDown, Clock, GitBranch, type IconComponent, LayoutGrid, Pin, Search, SlidersHorizontal, Sparkles, X, Zap } from '@/lib/icons';
 import { type CSSProperties, type KeyboardEvent, memo, type MutableRefObject, type PointerEvent, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
-import { EmptyLine, Icon, Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Spinner } from '@/components/kit/signal';
+import { EmptyLine, Icon, Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Spinner } from '@/components/kit/signal';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { type AutoOffer, AutoPage, AutoSummary } from '@/components/composer/auto-panel';
 import { api } from '@/lib/api';
 import { type ModelChoice, type ModelInfo, type ModelRoute, type Reasoning, REASONING_LEVELS } from '@/lib/api/plans';
 import { RouteDrawer } from '@/components/composer/route-drawer';
-import { useDragScroll } from '@/lib/drag-scroll';
 import { routable } from '../../../core/model-route';
 import {
 	dollars,
@@ -17,6 +18,7 @@ import {
 	type ModelOptions,
 	NEXT_SORT,
 	optionsOf,
+	PICKER_VIEW,
 	REASONING_LABEL,
 	reasoningStrength,
 	recentModels,
@@ -30,13 +32,14 @@ import {
 	visibleModels,
 } from '@/lib/model-catalog';
 import { cn } from '@/lib/utils';
-import { ModelMark, ReasoningMeter } from '@/components/marks/model-marks';
+import { ModelLogo, ModelMark, ReasoningMeter } from '@/components/marks/model-marks';
 import { useModels } from '@/lib/models';
 import { liveStaleTime } from '@/lib/live-updates';
 
 const PAGE_SIZE = 60;
 
-const ALL = 'All';
+const { all: ALL, pinned: PINNED, recent: RECENT, auto: AUTO } = PICKER_VIEW;
+const EMPTY_MODELS: ModelInfo[] = [];
 const LIST_FORMAT = new Intl.ListFormat('en', { type: 'conjunction' });
 const EMPTY_IDS: string[] = [];
 
@@ -79,7 +82,7 @@ const ROW_ACTION = cn(PILL, 'pointer-coarse:size-9 pointer-coarse:border-0 point
 type RouteTarget = { id: string; trigger?: HTMLButtonElement };
 
 const ModelRow = memo(function ModelRow({
-	model, index, listId, selected, active, pinned, onPick, onHover, onPin, onRoute,
+	model, index, listId, selected, active, pinned, mixed, where, onPick, onHover, onPin, onRoute,
 }: {
 	model: ModelInfo;
 	index: number;
@@ -87,6 +90,10 @@ const ModelRow = memo(function ModelRow({
 	selected: boolean;
 	active: boolean;
 	pinned: boolean;
+	/** In a section that mixes sources, so a plan model says it is included. */
+	mixed: boolean;
+	/** Its source, when another listed model has the same name. */
+	where?: string;
 	onPick: (model: ModelInfo) => void;
 	onHover: (index: number) => void;
 	onPin: (model: ModelInfo) => void;
@@ -107,12 +114,15 @@ const ModelRow = memo(function ModelRow({
 				onClick={() => onPick(model)}
 				className="min-w-0 flex-1 cursor-pointer items-center px-1.5 pointer-coarse:pr-1"
 			>
-				<span className="pointer-events-none inline-flex shrink-0"><ModelMark model={model} /></span>
-				<span className={cn('min-w-0 flex-1 truncate text-body', selected && 'font-medium')}>{shortName(model)}</span>
+				<span className="pointer-events-none inline-flex shrink-0"><ModelMark model={model} bare /></span>
+				<span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-body">
+					<span className={cn('min-w-0 truncate', selected && 'font-medium')}>{shortName(model)}</span>
+					{where ? <span className="shrink-0 text-micro text-(--text-3)">{where}</span> : null}
+				</span>
 				<span className="model-meta in-num flex shrink-0 items-center gap-1.5 text-micro whitespace-nowrap text-(--text-3)">
 					<span>{tokens(model.contextLength)}</span>
 					{model.subscription ? (
-						<span>Plan</span>
+						mixed ? <span>Included</span> : null
 					) : model.unpriced ? (
 						<span>Unpriced</span>
 					) : FILTERS.free.test(model) ? (
@@ -300,92 +310,170 @@ function FastToggle({ on, note, onChange }: { on: boolean; note?: string; onChan
 	);
 }
 
-function MakerFilter({
+const CAPABILITY_LABEL: Record<Filter, string> = { reasoning: 'Reasoning', vision: 'Vision', free: 'Free', long: 'Long context (256K+)' };
+
+type Provider = { vendor: string; count: number; model: ModelInfo };
+
+/**
+ * A menu item announced as a checkbox that keeps the menu open. Radix's CheckboxItem is this same item with the role and
+ * state set; using it would add its code to the shared Radix chunk the home page loads.
+ */
+function toggle(checked: boolean, onToggle: () => void) {
+	return {
+		role: 'menuitemcheckbox',
+		'aria-checked': checked,
+		checked,
+		onSelect: (event: Event) => {
+			event.preventDefault();
+			onToggle();
+		},
+	} as const;
+}
+
+/** What a model can do and who made it, in one menu; several can be chosen, so it stays open. */
+function FilterMenu({
+	capabilities,
+	filters,
+	onFilter,
 	providers,
-	chosen,
-	onToggle,
+	vendors,
+	onVendor,
 	onClear,
 }: {
-	providers: Array<{ vendor: string; count: number; model: ModelInfo }>;
-	chosen: Set<string>;
-	onToggle: (vendor: string) => void;
+	capabilities: Array<{ filter: Filter; count: number }>;
+	filters: Set<Filter>;
+	onFilter: (filter: Filter) => void;
+	providers: Provider[];
+	vendors: Set<string>;
+	onVendor: (vendor: string) => void;
 	onClear: () => void;
 }) {
-	const picked = providers.filter((entry) => chosen.has(entry.vendor));
+	const chosen = [
+		...capabilities.filter(({ filter }) => filters.has(filter)).map(({ filter }) => CAPABILITY_LABEL[filter]),
+		...providers.filter((entry) => vendors.has(entry.vendor)).map((entry) => entry.vendor),
+	];
 	return (
-		<span className={cn('flex shrink-0 items-center rounded-control', picked.length && 'in-chosen')}>
-			<Menu>
-				<MenuTrigger asChild>
-					<button
-						type="button"
-						aria-label={picked.length ? `Makers: ${picked.map((entry) => entry.vendor).join(', ')}` : 'Filter by maker'}
-						title={picked.length ? picked.map((entry) => entry.vendor).join(', ') : 'Filter by maker'}
-						className={cn(CHIP, 'data-[state=open]:bg-(--bg-hover)')}
-					>
-						{picked.length ? (
-							<>
-								<span className="pointer-events-none flex items-center @max-[355px]/picker:[&>*:not(:first-child)]:hidden">
-									{picked.slice(0, 3).map((entry, index) => (
-										<span key={entry.vendor} className={cn('flex rounded-control shadow-[0_0_0_1.5px_var(--bg-overlay)]', index > 0 && '-ml-1')}>
-											<ModelMark model={{ ...entry.model, subscription: undefined }} size={15} />
-										</span>
-									))}
-								</span>
-								{picked.length > 3 ? <span className="in-num text-nano">+{picked.length - 3}</span> : null}
-							</>
-						) : (
-							<><span className="inline-flex items-center gap-1 @max-[355px]/picker:hidden">Maker <Icon icon={ChevronDown} size={11} /></span><Icon icon={Building2} size={14} className="@min-[355px]/picker:hidden" /></>
-						)}
-					</button>
-				</MenuTrigger>
-				<MenuContent align="end" collisionPadding={8} className="max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] min-w-[220px] overflow-y-auto">
-					<div className="flex items-center justify-between pr-1">
-						<MenuLabel>Model makers</MenuLabel>
-						{picked.length ? (
-							<button
-								type="button"
-								onClick={onClear}
-								className="rounded-control px-1.5 py-0.5 text-micro text-(--text-3) outline-none hover:bg-(--bg-hover) hover:text-(--text) focus-visible:shadow-(--focus)"
-							>
-								Clear {picked.length}
-							</button>
-						) : null}
-					</div>
-					{providers.map((entry) => (
-						<MenuItem
-							key={entry.vendor}
-							checked={chosen.has(entry.vendor)}
-							hint={entry.count}
-							onSelect={(event) => {
-								// Several can be chosen, so the menu stays open.
-								event.preventDefault();
-								onToggle(entry.vendor);
-							}}
-						>
-							<span className="flex min-w-0 items-center gap-2">
-								<ModelMark model={{ ...entry.model, subscription: undefined }} size={14} />
-								<span className="truncate">{entry.vendor}</span>
-							</span>
-						</MenuItem>
-					))}
-				</MenuContent>
-			</Menu>
-			{picked.length ? (
+		<Menu>
+			<MenuTrigger asChild>
 				<button
 					type="button"
-					aria-label="Clear the maker filter"
-					title="Clear"
-					onClick={onClear}
-					className="inline-flex size-6 items-center justify-center rounded-control text-(--accent-text) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+					aria-label={chosen.length ? `Filters: ${chosen.join(', ')}` : 'Filters'}
+					title={chosen.length ? chosen.join(', ') : 'Filter by what a model can do or who made it'}
+					className={cn(CHIP, chosen.length && 'in-chosen', 'data-[state=open]:bg-(--bg-hover)')}
 				>
-					<Icon icon={X} size={11} />
+					<Icon icon={SlidersHorizontal} size={14} />
+					<span className="@max-[355px]/picker:hidden">Filters</span>
+					{chosen.length ? (
+						<span className="in-num inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--accent) px-1 text-nano font-semibold text-(--accent-fg)">{chosen.length}</span>
+					) : null}
 				</button>
-			) : null}
-		</span>
+			</MenuTrigger>
+			<MenuContent align="end" collisionPadding={8} className="max-h-[min(380px,var(--radix-dropdown-menu-content-available-height))] min-w-[232px] overflow-y-auto">
+				<MenuGroup>
+					<MenuLabel>Can do</MenuLabel>
+					{capabilities.map(({ filter, count }) => (
+						<MenuItem
+							key={filter}
+							{...toggle(filters.has(filter), () => onFilter(filter))}
+							hint={count}
+						>
+							{CAPABILITY_LABEL[filter]}
+						</MenuItem>
+					))}
+				</MenuGroup>
+				{providers.length > 1 ? (
+					<>
+						<MenuSeparator />
+						<MenuGroup>
+							<MenuLabel>Maker</MenuLabel>
+							{providers.map((entry) => (
+								<MenuItem
+									key={entry.vendor}
+									{...toggle(vendors.has(entry.vendor), () => onVendor(entry.vendor))}
+									hint={entry.count}
+								>
+									<span className="flex min-w-0 items-center gap-2">
+										<ModelMark model={{ ...entry.model, subscription: undefined }} size={14} bare />
+										<span className="truncate">{entry.vendor}</span>
+									</span>
+								</MenuItem>
+							))}
+						</MenuGroup>
+					</>
+				) : null}
+				{chosen.length ? (
+					<>
+						<MenuSeparator />
+						{/* Closes the menu, so focus returns to the trigger rather than to an item that no longer exists. */}
+						<MenuItem icon={X} hint={chosen.length} onSelect={onClear}>
+							Clear filters
+						</MenuItem>
+					</>
+				) : null}
+			</MenuContent>
+		</Menu>
 	);
 }
 
-type Section = { title: string; models: ModelInfo[] };
+type RailItem = { key: string; label: string; icon?: IconComponent; logo?: string; muted?: boolean; lit?: boolean };
+
+/** The picker's sources down its side: everything, pins and recents, each plan and gateway, and Auto apart at the foot. */
+function SourceRail({ lead, sources, auto, active, onSelect }: { lead: RailItem[]; sources: RailItem[]; auto?: RailItem; active: string; onSelect: (key: string) => void }) {
+	const rail = useRef<HTMLDivElement>(null);
+	const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>('vertical');
+	// A container query lays the rail out as a row in a narrow picker; arrow keys and the announced orientation follow what it drew.
+	useLayoutEffect(() => {
+		const node = rail.current;
+		if (!node) return;
+		const sync = () => setOrientation(getComputedStyle(node).flexDirection === 'row' ? 'horizontal' : 'vertical');
+		sync();
+		if (typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(sync);
+		observer.observe(node.closest('.model-picker') ?? node);
+		return () => observer.disconnect();
+	}, []);
+	const button = (item: RailItem) => (
+		<Tooltip key={item.key}>
+			<TooltipTrigger asChild>
+				<Toolbar.Button
+					type="button"
+					aria-label={item.label}
+					aria-pressed={item.key === active}
+					data-muted={item.muted || undefined}
+					onClick={() => onSelect(item.key)}
+					className="model-rail-item"
+				>
+					{item.logo ? (
+						<ModelLogo model={item.logo} size={18} bare />
+					) : item.icon ? (
+						<Icon icon={item.icon} size={18} className={cn(item.key === AUTO && 'text-(--accent-text)')} />
+					) : null}
+					{item.lit ? <span aria-hidden className="model-rail-lit" /> : null}
+				</Toolbar.Button>
+			</TooltipTrigger>
+			<TooltipContent side={orientation === 'vertical' ? 'right' : 'bottom'} collisionPadding={8}>
+				{item.label}
+			</TooltipContent>
+		</Tooltip>
+	);
+	return (
+		<TooltipProvider delayDuration={300}>
+			<Toolbar.Root ref={rail} orientation={orientation} aria-label="Model sources" data-noscrollbar className="model-rail">
+				{lead.map(button)}
+				{sources.length ? <span aria-hidden className="model-rail-sep" /> : null}
+				{sources.map(button)}
+				{auto ? (
+					<>
+						<span aria-hidden className="model-rail-gap" />
+						{button(auto)}
+					</>
+				) : null}
+			</Toolbar.Root>
+		</TooltipProvider>
+	);
+}
+
+type Section = { key: string; title: string; label: string; plan: boolean; mixed: boolean; models: ModelInfo[] };
 
 function indexById(models: ModelInfo[]): Map<string, ModelInfo> {
 	const map = new Map<string, ModelInfo>();
@@ -393,10 +481,17 @@ function indexById(models: ModelInfo[]): Map<string, ModelInfo> {
 	return map;
 }
 
-function sectionsFor(visible: ModelInfo[], browsing: boolean, recentIds: string[]): Section[] {
-	if (!browsing) return [{ title: 'Matches', models: visible }];
-	const byId = indexById(visible);
-	const recent = recentIds.flatMap((id) => byId.get(id) ?? []);
+function inOrder(ids: string[], models: ModelInfo[]): ModelInfo[] {
+	const byId = indexById(models);
+	return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
+function sectionsFor(visible: ModelInfo[], browsing: boolean, view: string, recentIds: string[], pinnedIds: string[]): Section[] {
+	const mixed = (key: string, title: string, models: ModelInfo[]): Section => ({ key, title, label: title, plan: false, mixed: true, models });
+	if (!browsing) return [mixed('matches', 'Matches', visible)];
+	if (view === PINNED) return [mixed('pinned', 'Pinned', inOrder(pinnedIds, visible))].filter((section) => section.models.length > 0);
+	if (view === RECENT) return [mixed('recent', 'Recent', inOrder(recentIds, visible))].filter((section) => section.models.length > 0);
+	const recent = inOrder(recentIds, visible);
 	const recentSet = new Set(recent);
 	const rest = visible.filter((model) => !recentSet.has(model));
 	// Each source is a section, plans first: their calls cost nothing more.
@@ -411,15 +506,15 @@ function sectionsFor(visible: ModelInfo[], browsing: boolean, recentIds: string[
 			bySource.set(group, { plan: Boolean(model.subscription), models: [model] });
 		}
 	}
-	const planGroups: [string, { plan: boolean; models: ModelInfo[] }][] = [];
-	const otherGroups: [string, { plan: boolean; models: ModelInfo[] }][] = [];
-	for (const entry of bySource) {
-		(entry[1].plan ? planGroups : otherGroups).push(entry);
-	}
+	const groups = [...bySource];
 	return [
-		{ title: 'Recent', models: recent },
-		...[...planGroups, ...otherGroups].map(([group, { plan, models: members }]) => ({
-			title: plan ? `${group} plan` : group,
+		mixed('recent', 'Recent', recent),
+		...[...groups.filter(([, entry]) => entry.plan), ...groups.filter(([, entry]) => !entry.plan)].map(([group, { plan, models: members }]) => ({
+			key: group,
+			title: group,
+			label: plan ? `${group} plan` : group,
+			plan,
+			mixed: false,
 			models: members,
 		})),
 	].filter((section) => section.models.length > 0);
@@ -450,6 +545,7 @@ export type PickerMemory = {
 	query: string;
 	filters: Set<Filter>;
 	sort: Sort;
+	/** A source's name, or one of the rail's other views (`PICKER_VIEW`). */
 	source: string;
 	vendors: Set<string>;
 };
@@ -465,6 +561,8 @@ export type ModelPickerBodyProps = {
 	route: ModelRoute | null;
 	reasoning: Reasoning;
 	effort: boolean;
+	/** Offered only where Auto can be picked; it is then the rail's last view. */
+	auto?: AutoOffer;
 	memoryRef: MutableRefObject<PickerMemory>;
 	onChange: (change: Partial<ModelChoice>) => void;
 	setRoute: (next: ModelRoute | null, picked?: string) => void;
@@ -483,13 +581,14 @@ export function ModelPickerBody({
 	route,
 	reasoning,
 	effort,
+	auto,
 	memoryRef,
 	onChange,
 	setRoute,
 	onClose,
 	onKeyDownRef,
 }: ModelPickerBodyProps) {
-	// A plan you could connect has a source chip even before it has models.
+	// A plan you could connect has a source even before it has models.
 	const plans = useQuery({ queryKey: ['subscriptions'], queryFn: () => api.subscriptions(), enabled: open, staleTime: (query) => liveStaleTime(query, 60_000) });
 	const [query, setQuery] = useState(() => memoryRef.current.query);
 	const [filters, setFilters] = useState(() => memoryRef.current.filters);
@@ -501,8 +600,6 @@ export function ModelPickerBody({
 	const [limit, setLimit] = useState(PAGE_SIZE);
 	const [expanded, setExpanded] = useState(true);
 	const [routeTarget, setRouteTarget] = useState<RouteTarget>();
-	const pinScroll = useDragScroll();
-	const sourceScroll = useDragScroll();
 	const listId = useId();
 	const search = useRef<HTMLInputElement>(null);
 	const list = useRef<HTMLDivElement>(null);
@@ -526,12 +623,23 @@ export function ModelPickerBody({
 			),
 		[all, plans.data],
 	);
-	const activeSource = source === ALL || sources.some((entry) => entry.name === source) ? source : ALL;
-	const sourceNames = useMemo(() => [ALL, ...sources.filter((entry) => entry.count).map((entry) => entry.name), ...sources.filter((entry) => !entry.count).map((entry) => entry.name)], [sources]);
+	const pinnedIds = models.data?.pinned ?? EMPTY_IDS;
+	const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+	// Read once per opening, so picking or pinning does not reshuffle the row under the pointer.
+	const [recentIds] = useState(recentModels);
+	const hasRecent = useMemo(() => inOrder(recentIds, all).length > 0, [recentIds, all]);
+	const activeSource =
+		source === ALL || source === PINNED || (source === RECENT && hasRecent) || (source === AUTO && auto) || sources.some((entry) => entry.name === source) ? source : ALL;
+	const onAutoPage = activeSource === AUTO && Boolean(auto);
 	const unconnected = sources.filter((entry) => entry.plan && !entry.connected && (activeSource === ALL || activeSource === entry.name));
-	const fromSource = useMemo(() => (activeSource === ALL ? all : all.filter((model) => sourceOf(model) === activeSource)), [all, activeSource]);
+	const fromSource = useMemo(() => {
+		if (activeSource === PINNED) return inOrder(pinnedIds, all);
+		if (activeSource === RECENT) return inOrder(recentIds, all);
+		if (activeSource === ALL || activeSource === AUTO) return all;
+		return all.filter((model) => sourceOf(model) === activeSource);
+	}, [all, activeSource, pinnedIds, recentIds]);
 	const providers = useMemo(() => {
-		const byVendor = new Map<string, { vendor: string; count: number; model: ModelInfo }>();
+		const byVendor = new Map<string, Provider>();
 		for (const model of fromSource) {
 			const entry = byVendor.get(model.vendor);
 			if (entry) {
@@ -558,27 +666,24 @@ export function ModelPickerBody({
 	const ofVendor = useCallback((model: ModelInfo) => activeVendors.size === 0 || activeVendors.has(model.vendor), [activeVendors]);
 	const inSource = useMemo(() => fromSource.filter(ofVendor), [fromSource, ofVendor]);
 	const capabilities = useMemo(() => (Object.keys(FILTERS) as Filter[]).map((filter) => ({
-		filter, label: FILTERS[filter].label, count: inSource.filter(FILTERS[filter].test).length,
+		filter, count: inSource.filter(FILTERS[filter].test).length,
 	})), [inSource]);
 	const deferredQuery = useDeferredValue(query);
 	const browsing = !deferredQuery && filters.size === 0 && sort === 'newest';
 	const matching = useMemo(() => visibleModels(inSource, deferredQuery, filters, sort), [inSource, deferredQuery, filters, sort]);
-	const pinnedIds = models.data?.pinned ?? EMPTY_IDS;
-	const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
-	const pinned = useMemo(() => {
-		const byId = indexById(matching);
-		return pinnedIds.flatMap((id) => byId.get(id) ?? []);
-	}, [matching, pinnedIds]);
-	// Do not reshuffle the row under the pointer when pinning or picking.
-	const [recentIds] = useState(() => recentModels().filter((id) => !pinnedSet.has(id)));
-	const sections = useMemo(() => sectionsFor(matching, browsing, recentIds), [matching, browsing, recentIds]);
+	const sections = useMemo(() => (onAutoPage ? [] : sectionsFor(matching, browsing, activeSource, recentIds, pinnedIds)), [onAutoPage, matching, browsing, activeSource, recentIds, pinnedIds]);
+	// A name two sources share says which one a row is, wherever rows from both can meet.
+	const sharedNames = useMemo(() => {
+		const counts = new Map<string, number>();
+		for (const model of all) counts.set(shortName(model), (counts.get(shortName(model)) ?? 0) + 1);
+		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
+	}, [all]);
 	const flat = useMemo(() => sections.flatMap((section) => section.models), [sections]);
 	const selectedIndex = useMemo(() => flat.findIndex((item) => item.id === shown?.id), [flat, shown]);
 	const activeIndex = Math.min(cursor ?? Math.max(0, selectedIndex), flat.length - 1);
 	const active = flat[activeIndex];
 	const drawn = Math.max(limit, activeIndex + 1);
 	const more = drawn < flat.length;
-	const newPin = useRef<string | null>(null);
 	useLayoutEffect(() => {
 		setLimit(PAGE_SIZE);
 		if (list.current) list.current.scrollTop = 0;
@@ -586,17 +691,10 @@ export function ModelPickerBody({
 	useLayoutEffect(() => {
 		if (!pointer) list.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' });
 	}, [activeIndex, pointer, flat]);
-	useLayoutEffect(() => {
-		if (newPin.current && pinned.at(-1)?.id === newPin.current) {
-			const strip = document.getElementById(`${listId}-pins`);
-			if (strip) strip.scrollLeft = strip.scrollWidth;
-			newPin.current = null;
-		}
-	}, [pinned, listId]);
 
 	const queryClient = useQueryClient();
 	const pinSeq = useRef(0);
-	// Update the strip optimistically; only the most recent write may roll it back.
+	// Update the pins optimistically; only the most recent write may roll them back.
 	const pin = useMutation({
 		mutationFn: (pinned: string[]) => api.setPinnedModels(pinned),
 		onMutate: async (pinned) => {
@@ -619,7 +717,8 @@ export function ModelPickerBody({
 	});
 
 	function togglePin(model: ModelInfo) {
-		newPin.current = pinnedSet.has(model.id) ? null : model.id;
+		// Unpinning in Pinned removes the row whose Unpin button has focus; keep focus in the picker.
+		if (activeSource === PINNED && pinnedSet.has(model.id)) search.current?.focus();
 		pin.mutate(pinnedSet.has(model.id) ? pinnedIds.filter((id) => id !== model.id) : [...pinnedIds, model.id]);
 	}
 
@@ -661,6 +760,12 @@ export function ModelPickerBody({
 		});
 	}
 
+	function clearFilters() {
+		setFilters(new Set());
+		setVendors(new Set());
+		resetCursor();
+	}
+
 	const keys: Record<string, () => void> = {
 		ArrowDown: () => active && setCursor(Math.min(activeIndex + 1, flat.length - 1)),
 		ArrowUp: () => setCursor(Math.max(activeIndex - 1, 0)),
@@ -694,6 +799,28 @@ export function ModelPickerBody({
 	const effortModel = effort && selected?.reasoning.length ? selected : undefined;
 	const hasModelOptions = options && (options.contexts.length > 1 || options.fast);
 
+	const railLead: RailItem[] = [
+		{ key: ALL, label: 'All models', icon: LayoutGrid },
+		{ key: PINNED, label: 'Pinned', icon: Pin },
+		...(hasRecent ? [{ key: RECENT, label: 'Recent', icon: Clock }] : []),
+	];
+	const railSources: RailItem[] = [...sources.filter((entry) => entry.count), ...sources.filter((entry) => !entry.count)].map((entry) => {
+		const sample = all.find((model) => sourceOf(model) === entry.name);
+		const gateway = sample?.id.split('/')[0] ?? plans.data?.subscriptions.find((plan) => plan.name === entry.name)?.gateway ?? entry.name.toLowerCase();
+		return {
+			key: entry.name,
+			label: entry.plan ? `${entry.name} plan${entry.connected ? '' : ', not connected'}` : entry.name,
+			// A custom endpoint's models list under their vendor, whose logo the vendor's slug finds.
+			logo: gateway === 'custom' ? `${entry.name.toLowerCase()}/` : `${gateway}/`,
+			muted: !entry.count,
+		};
+	});
+	const railAuto: RailItem | undefined = auto ? { key: AUTO, label: auto.chosen ? 'Auto, chosen' : 'Auto', icon: Sparkles, lit: auto.chosen } : undefined;
+	function selectView(key: string) {
+		setSource(key);
+		resetCursor(key === ALL);
+	}
+
 	let offset = 0;
 
 	// Opening another row's drawer is only a preview. Submit its model and route together on selection.
@@ -709,203 +836,175 @@ export function ModelPickerBody({
 
 	return (
 		<>
-			<div className="model-search flex h-10 shrink-0 items-center gap-1.5 border-b border-(--line) pr-1.5 pl-3">
-				<Icon icon={Search} size={13} className="text-(--text-3)" />
-				<input
-					ref={search}
-					autoFocus
-					role="combobox"
-					aria-expanded={open}
-					aria-controls={listId}
-					aria-activedescendant={active && activeIndex < drawn ? `${listId}-${activeIndex}` : undefined}
-					value={query}
-					onChange={(event) => {
-						setQuery(event.target.value);
-						resetCursor(!event.target.value.trim());
-					}}
-					placeholder="Jump to model…"
-					aria-label="Search models"
-					className="min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ellipsis text-(--text) outline-none placeholder:text-(--text-3)!"
-				/>
-				{query ? (
-					<button type="button" aria-label="Clear search" className={CHIP} onClick={() => {
-						setQuery('');
-						resetCursor(true);
-						search.current?.focus();
-					}}><Icon icon={X} size={12} /></button>
-				) : null}
-				{models.isPending ? null : <Count className="text-(--text-3) @max-[355px]/picker:hidden">{matching.length === fromSource.length ? fromSource.length : `${matching.length}/${fromSource.length}`}</Count>}
-				{providers.length > 1 ? (
-					<MakerFilter
-						providers={providers}
-						chosen={activeVendors}
-						onToggle={toggleVendor}
-						onClear={() => {
-							setVendors(new Set());
-							resetCursor();
-						}}
-					/>
-				) : null}
-				<button
-					type="button"
-					className={cn(CHIP, sort !== 'newest' && 'in-chosen')}
-					aria-label={`Sort: ${SORTS[sort].label}`}
-					title={`Sort by ${SORTS[NEXT_SORT[sort]].label.toLowerCase()}`}
-					onClick={() => { setSort(NEXT_SORT[sort]); resetCursor(); }}
-				>
-					<Icon icon={ArrowUpDown} size={14} /> <span className="@max-[355px]/picker:hidden">{SORTS[sort].label}</span>
-				</button>
-			</div>
-
-			{pinned.length ? (
-				<Toolbar.Root {...pinScroll} id={`${listId}-pins`} data-noscrollbar aria-label="Pinned models" className="model-pins sg-fade-x shrink-0 gap-1.5 overflow-x-auto border-b border-(--line) bg-(--bg-raised) px-3 py-1.5">
-					{pinned.map((model) => (
-						<Toolbar.Button
-							key={model.id}
+			<div className="model-body flex min-h-0 flex-1">
+				<SourceRail lead={railLead} sources={railSources} auto={railAuto} active={activeSource} onSelect={selectView} />
+				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+					<div className="model-search flex h-10 shrink-0 items-center gap-1.5 border-b border-(--line) pr-1.5 pl-3">
+						<Icon icon={Search} size={13} className="text-(--text-3)" />
+						<input
+							ref={search}
+							autoFocus
+							role="combobox"
+							aria-expanded={open}
+							aria-controls={onAutoPage ? undefined : listId}
+							aria-activedescendant={active && activeIndex < drawn ? `${listId}-${activeIndex}` : undefined}
+							value={query}
+							onChange={(event) => {
+								setQuery(event.target.value);
+								// Searching from Auto's page searches every model.
+								if (onAutoPage && event.target.value.trim()) setSource(ALL);
+								resetCursor(!event.target.value.trim());
+							}}
+							placeholder="Jump to model…"
+							aria-label="Search models"
+							className="min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-ellipsis text-(--text) outline-none placeholder:text-(--text-3)!"
+						/>
+						{query ? (
+							<button type="button" aria-label="Clear search" className={CHIP} onClick={() => {
+								setQuery('');
+								resetCursor(true);
+								search.current?.focus();
+							}}><Icon icon={X} size={12} /></button>
+						) : null}
+						{models.isPending || onAutoPage ? null : <Count className="text-(--text-3) @max-[355px]/picker:hidden">{matching.length === fromSource.length ? fromSource.length : `${matching.length}/${fromSource.length}`}</Count>}
+						<FilterMenu
+							capabilities={capabilities}
+							filters={filters}
+							onFilter={toggle}
+							providers={providers}
+							vendors={activeVendors}
+							onVendor={toggleVendor}
+							onClear={clearFilters}
+						/>
+						<button
 							type="button"
-							aria-pressed={model.id === shown?.id}
-							title={`${model.name} · ${sourceOf(model)}`}
-							onClick={() => pick(model, false)}
-							className={cn(PILL, 'max-w-44 gap-1.5 [&>*]:pointer-events-none')}
+							className={cn(CHIP, sort !== 'newest' && 'in-chosen')}
+							aria-label={`Sort: ${SORTS[sort].label}`}
+							title={`Sort by ${SORTS[NEXT_SORT[sort]].label.toLowerCase()}`}
+							onClick={() => { setSort(NEXT_SORT[sort]); resetCursor(); }}
 						>
-							<ModelMark model={model} size={14} />
-							<span className="truncate">{shortName(model)}</span>
-						</Toolbar.Button>
-					))}
-				</Toolbar.Root>
-			) : matching.length ? (
-				<div className="model-pins h-[37px] shrink-0 items-center gap-1.5 border-b border-(--line) bg-(--bg-raised) px-3 text-micro text-(--text-3)">
-					<Icon icon={Pin} size={12} className="rotate-45" /> Pin models for quick access
-				</div>
-			) : null}
-
-			{pin.isError ? <div role="alert" className="px-3 py-1 text-small text-(--bad)">Couldn’t save pinned models. Try again.</div> : null}
-			<Toolbar.Root aria-label="Model filters" className="model-filters shrink-0 items-center gap-1 border-b border-(--line) px-1.5 py-1.5">
-				<div {...sourceScroll} data-noscrollbar role="group" aria-label="Source" className="sg-fade-x flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
-					{sourceNames.map((name) => (
-						<Toolbar.Button
-							key={name}
-							type="button"
-							aria-pressed={name === activeSource}
-							className={CHIP}
-							onClick={() => { setSource(name); resetCursor(); }}
-						>
-							{name}
-						</Toolbar.Button>
-					))}
-				</div>
-				{capabilities.map(({ filter, label, count }) => (
-					<Toolbar.Button
-						key={filter}
-						type="button"
-						aria-label={label}
-						aria-pressed={filters.has(filter)}
-						title={`${label} · ${count} models`}
-						className={CHIP}
-						onClick={() => toggle(filter)}
-					>
-						{filter === 'reasoning' || filter === 'vision' ? <Icon icon={filter === 'vision' ? Eye : Brain} size={15} /> : label}
-					</Toolbar.Button>
-				))}
-			</Toolbar.Root>
-
-			<div
-				id={listId}
-				ref={list}
-				role="listbox"
-				aria-label="Models"
-				data-pointer={pointer || undefined}
-				onScroll={({ currentTarget }) => {
-					if (more && currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 160) setLimit(drawn + PAGE_SIZE);
-				}}
-				className="min-h-0 flex-1 scroll-pt-7 overflow-y-auto px-1.5 pb-1.5"
-			>
-				{/* One line for every plan not signed in to, so they do not push the models off a phone's screen. */}
-				{unconnected.length ? (
-					<p className="m-0 mx-1 mt-1.5 flex items-start gap-2 px-1 py-1 text-micro leading-[15px] text-(--text-3)">
-						<span className="mt-[4.5px] size-1.5 shrink-0 rounded-full border border-(--track)" />
-						<span>
-							{LIST_FORMAT.format(unconnected.map((entry) => entry.name))} {unconnected.length === 1 ? 'is' : 'are'} not
-							connected. Sign in under Settings › Subscriptions.
-						</span>
-					</p>
-				) : null}
-				{models.isPending ? (
-					<div className="flex h-16 items-center justify-center gap-2 text-small text-(--text-3)">
-						<Spinner size={12} />
-						Loading models
+							<Icon icon={ArrowUpDown} size={14} /> <span className="@max-[355px]/picker:hidden">{SORTS[sort].label}</span>
+						</button>
 					</div>
-				) : models.isError ? (
-					<div className="px-2 py-4 text-small text-(--bad)">Could not load models: {models.error.message}</div>
-				) : flat.length === 0 ? (
-					all.length === 0 && enabledIds ? (
-						!unconnected.length || (plans.data?.subscriptions ?? []).some((plan) => plan.state === 'connected') ? (
-							<EmptyLine className="px-2 py-6 text-center">No models enabled. Turn models on under Settings › Subscriptions.</EmptyLine>
-						) : null
-					) : fromSource.length === 0 && activeSource !== ALL && enabledIds && !unconnected.length ? (
-						<EmptyLine className="px-2 py-6 text-center">No models enabled for {activeSource}. Turn models on under Settings › Subscriptions.</EmptyLine>
-					) : unconnected.length && !fromSource.length ? null : (
-						<div className="flex h-full flex-col items-center justify-center gap-2">
-							<EmptyLine>No models match.</EmptyLine>
-							{query || filters.size || vendors.size || source !== ALL ? (
-								<button type="button" className={PILL} onClick={() => {
-									setQuery('');
-									setFilters(new Set());
-									setVendors(new Set());
-									setSource(ALL);
-									resetCursor(true);
-									search.current?.focus();
-								}}>Clear filters</button>
+
+					{pin.isError ? <div role="alert" className="px-3 py-1 text-small text-(--bad)">Couldn’t save pinned models. Try again.</div> : null}
+
+					{onAutoPage && auto ? (
+						<AutoPage offer={auto} catalog={models.data?.models ?? EMPTY_MODELS} />
+					) : (
+						<div
+							id={listId}
+							ref={list}
+							role="listbox"
+							aria-label="Models"
+							data-pointer={pointer || undefined}
+							onScroll={({ currentTarget }) => {
+								if (more && currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 160) setLimit(drawn + PAGE_SIZE);
+							}}
+							className="min-h-0 flex-1 scroll-pt-7 overflow-y-auto px-1.5 pb-1.5"
+						>
+							{/* One line for every plan not signed in to, so they do not push the models off a phone's screen. */}
+							{unconnected.length ? (
+								<p className="m-0 mx-1 mt-1.5 flex items-start gap-2 px-1 py-1 text-micro leading-[15px] text-(--text-3)">
+									<span className="mt-[4.5px] size-1.5 shrink-0 rounded-full border border-(--track)" />
+									<span>
+										{LIST_FORMAT.format(unconnected.map((entry) => entry.name))} {unconnected.length === 1 ? 'is' : 'are'} not
+										connected. Sign in under Settings › Subscriptions.
+									</span>
+								</p>
+							) : null}
+							{models.isPending ? (
+								<div className="flex h-16 items-center justify-center gap-2 text-small text-(--text-3)">
+									<Spinner size={12} />
+									Loading models
+								</div>
+							) : models.isError ? (
+								<div className="px-2 py-4 text-small text-(--bad)">Could not load models: {models.error.message}</div>
+							) : flat.length === 0 ? (
+								all.length === 0 && enabledIds ? (
+									!unconnected.length || (plans.data?.subscriptions ?? []).some((plan) => plan.state === 'connected') ? (
+										<EmptyLine className="px-2 py-6 text-center">No models enabled. Turn models on under Settings › Subscriptions.</EmptyLine>
+									) : null
+								) : activeSource === PINNED && !fromSource.length ? (
+									<EmptyLine className="px-4 py-6 text-center">Nothing pinned yet. Pin a model from any list to keep it here.</EmptyLine>
+								) : fromSource.length === 0 && activeSource !== ALL && enabledIds && !unconnected.length ? (
+									<EmptyLine className="px-2 py-6 text-center">No models enabled for {activeSource}. Turn models on under Settings › Subscriptions.</EmptyLine>
+								) : unconnected.length && !fromSource.length ? null : (
+									<div className="flex h-full flex-col items-center justify-center gap-2">
+										<EmptyLine>No models match.</EmptyLine>
+										{query || filters.size || vendors.size || source !== ALL ? (
+											<button type="button" className={PILL} onClick={() => {
+												setQuery('');
+												setFilters(new Set());
+												setVendors(new Set());
+												setSource(ALL);
+												resetCursor(true);
+												search.current?.focus();
+											}}>Clear filters</button>
+										) : null}
+									</div>
+								)
+							) : (
+								sections.map((section) => {
+									const start = offset;
+									if (start >= drawn) return null;
+									offset += section.models.length;
+									const paid = section.models.some((item) => !item.subscription && !FILTERS.free.test(item));
+									return (
+										<div key={section.key} role="group" aria-label={section.label} className="flex flex-col">
+											<div className="sticky-veil sticky top-0 z-[1] flex items-center gap-1.5 px-1.5 pt-2 pb-1 text-micro text-(--text-3)">
+												<span className="truncate font-medium">{section.title}</span>
+												<span className="in-num">{section.models.length}</span>
+												{paid ? (
+													<span className="ml-auto shrink-0" title="US dollars per million input / output tokens">Input / Output per 1M</span>
+												) : section.plan ? (
+													<span className="ml-auto shrink-0">Included in plan</span>
+												) : null}
+											</div>
+											{section.models.slice(0, Math.max(0, drawn - start)).map((model, index) => (
+												<ModelRow
+													key={`${section.key}-${model.id}`}
+													model={model}
+													index={start + index}
+													listId={listId}
+													selected={model.id === shown?.id && !auto?.picked}
+													active={start + index === activeIndex}
+													pinned={pinnedSet.has(model.id)}
+													mixed={section.mixed}
+													where={section.mixed && sharedNames.has(shortName(model)) ? sourceOf(model) : undefined}
+													onPick={onPickRow}
+													onHover={onHover}
+													onPin={onPinRow}
+													onRoute={setRouteTarget}
+												/>
+											))}
+										</div>
+									);
+								})
+							)}
+							{more ? (
+								<button type="button" className={cn(CHIP, 'w-full')} onClick={() => setLimit(drawn + PAGE_SIZE)}>
+									Show more · {drawn} of {flat.length}
+								</button>
 							) : null}
 						</div>
-					)
-				) : (
-					sections.map((section) => {
-						const start = offset;
-						if (start >= drawn) return null;
-						offset += section.models.length;
-						return (
-							<div key={section.title} role="group" aria-label={section.title} className="flex flex-col">
-								<div className="sticky-veil sticky top-0 z-[1] flex items-center gap-1.5 px-1.5 pt-2 pb-1 text-micro text-(--text-3)">
-									<span className="truncate font-medium">{section.title}</span>
-									<span className="in-num">{section.models.length}</span>
-									{section.models.some((item) => !item.subscription && !FILTERS.free.test(item)) ? (
-										<span className="ml-auto shrink-0" title="US dollars per million input / output tokens">Input / Output per 1M</span>
-									) : null}
-								</div>
-								{section.models.slice(0, Math.max(0, drawn - start)).map((model, index) => (
-									<ModelRow
-										key={`${section.title}-${model.id}`}
-										model={model}
-										index={start + index}
-										listId={listId}
-										selected={model.id === shown?.id}
-										active={start + index === activeIndex}
-										pinned={pinnedSet.has(model.id)}
-										onPick={onPickRow}
-										onHover={onHover}
-										onPin={onPinRow}
-										onRoute={setRouteTarget}
-									/>
-								))}
-							</div>
-						);
-					})
-				)}
-				{more ? (
-					<button type="button" className={cn(CHIP, 'w-full')} onClick={() => setLimit(drawn + PAGE_SIZE)}>
-						Show more · {drawn} of {flat.length}
-					</button>
-				) : null}
+					)}
+				</div>
 			</div>
 
-			{drawerModel ? (
+			{auto?.picked && !target ? (
+				<div className="model-footer shrink-0 border-t border-(--line) bg-(--bg-raised)">
+					<AutoSummary view={auto.view} catalog={models.data?.models ?? EMPTY_MODELS} />
+				</div>
+			) : drawerModel ? (
 				<div className="model-footer shrink-0 border-t border-(--line) bg-(--bg-raised)" data-routing={routing || undefined}>
 					<div className="flex flex-wrap items-center gap-x-1.5 px-3 py-2">
-						<ModelMark model={drawerModel} />
-						<span className="min-w-0 flex-1 truncate text-small font-medium" title={about(target ?? selected ?? drawerModel)}>
+						<ModelMark model={drawerModel} bare />
+						<span className="min-w-0 truncate text-small font-medium" title={about(target ?? selected ?? drawerModel)}>
 							{target ? 'Route ' : null}{shortName(drawerModel)}
 						</span>
+						<span className="shrink-0 text-micro text-(--text-3)">{sourceOf(drawerModel)}</span>
+						<span className="flex-1" />
 						{!target && (effortModel || hasModelOptions) ? (
 							<button type="button" className={PILL} aria-expanded={settingsOpen} onClick={toggleOptions}>
 								{settingsOpen ? 'Options' : (

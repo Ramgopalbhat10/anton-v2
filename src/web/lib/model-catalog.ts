@@ -1,6 +1,9 @@
 import type { ModelInfo, Reasoning } from './api/plans';
 
 export type Filter = 'reasoning' | 'vision' | 'free' | 'long';
+
+/** The picker rail's views besides a source's name; the colon keeps them from matching a plan or gateway. */
+export const PICKER_VIEW = { all: 'All', pinned: ':pinned', recent: ':recent', auto: ':auto' } as const;
 export type Sort = 'newest' | 'cheapest' | 'context';
 
 export const FILTERS: Record<Filter, { label: string; test: (model: ModelInfo) => boolean }> = {
