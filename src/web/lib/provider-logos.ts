@@ -1,6 +1,9 @@
 /* Model vendors' logos from LobeHub's MIT set (@lobehub/icons-static-svg), inlined as SVG text so monochrome marks inherit currentColor unless tinted to their brand colour; only the files listed are bundled. */
 import ai21 from '@lobehub/icons-static-svg/icons/ai21.svg?raw';
+import ai302 from '@lobehub/icons-static-svg/icons/ai302-color.svg?raw';
+import aihubmix from '@lobehub/icons-static-svg/icons/aihubmix-color.svg?raw';
 import alibaba from '@lobehub/icons-static-svg/icons/alibaba-color.svg?raw';
+import amdradeoncloud from '@lobehub/icons-static-svg/icons/amdradeoncloud-color.svg?raw';
 import antigravity from '@lobehub/icons-static-svg/icons/antigravity-color.svg?raw';
 import anthropic from '@lobehub/icons-static-svg/icons/anthropic.svg?raw';
 import arcee from '@lobehub/icons-static-svg/icons/arcee-color.svg?raw';
@@ -15,32 +18,47 @@ import devin from '@lobehub/icons-static-svg/icons/devin-color.svg?raw';
 import dotsstudio from '@lobehub/icons-static-svg/icons/dotsstudio.svg?raw';
 import fireworks from '@lobehub/icons-static-svg/icons/fireworks-color.svg?raw';
 import google from '@lobehub/icons-static-svg/icons/google-color.svg?raw';
+import huawei from '@lobehub/icons-static-svg/icons/huawei-color.svg?raw';
+import huggingface from '@lobehub/icons-static-svg/icons/huggingface-color.svg?raw';
 import ibm from '@lobehub/icons-static-svg/icons/ibm.svg?raw';
 import inception from '@lobehub/icons-static-svg/icons/inception.svg?raw';
+import inceptron from '@lobehub/icons-static-svg/icons/inceptron-color.svg?raw';
+import kimi from '@lobehub/icons-static-svg/icons/kimi-color.svg?raw';
 import liquid from '@lobehub/icons-static-svg/icons/liquid.svg?raw';
 import longcat from '@lobehub/icons-static-svg/icons/longcat-color.svg?raw';
 import meta from '@lobehub/icons-static-svg/icons/meta-color.svg?raw';
 import microsoft from '@lobehub/icons-static-svg/icons/microsoft-color.svg?raw';
 import minimax from '@lobehub/icons-static-svg/icons/minimax-color.svg?raw';
 import mistral from '@lobehub/icons-static-svg/icons/mistral-color.svg?raw';
+import modelscope from '@lobehub/icons-static-svg/icons/modelscope-color.svg?raw';
 import moonshot from '@lobehub/icons-static-svg/icons/moonshot.svg?raw';
+import morph from '@lobehub/icons-static-svg/icons/morph-color.svg?raw';
+import nova from '@lobehub/icons-static-svg/icons/nova-color.svg?raw';
 import nvidia from '@lobehub/icons-static-svg/icons/nvidia-color.svg?raw';
 import opencode from '@lobehub/icons-static-svg/icons/opencode.svg?raw';
 import openai from '@lobehub/icons-static-svg/icons/openai.svg?raw';
 import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg?raw';
 import perceptron from '@lobehub/icons-static-svg/icons/perceptron.svg?raw';
 import perplexity from '@lobehub/icons-static-svg/icons/perplexity-color.svg?raw';
+import phala from '@lobehub/icons-static-svg/icons/phala-color.svg?raw';
+import poe from '@lobehub/icons-static-svg/icons/poe-color.svg?raw';
 import poolside from '@lobehub/icons-static-svg/icons/poolside-color.svg?raw';
+import qiniu from '@lobehub/icons-static-svg/icons/qiniu-color.svg?raw';
 import qwen from '@lobehub/icons-static-svg/icons/qwen-color.svg?raw';
 import reka from '@lobehub/icons-static-svg/icons/reka.svg?raw';
 import relace from '@lobehub/icons-static-svg/icons/relace.svg?raw';
 import sakana from '@lobehub/icons-static-svg/icons/sakana-color.svg?raw';
+import sensenova from '@lobehub/icons-static-svg/icons/sensenova-color.svg?raw';
+import snowflake from '@lobehub/icons-static-svg/icons/snowflake-color.svg?raw';
 import stepfun from '@lobehub/icons-static-svg/icons/stepfun-color.svg?raw';
+import submodel from '@lobehub/icons-static-svg/icons/submodel-color.svg?raw';
 import tencent from '@lobehub/icons-static-svg/icons/tencent-color.svg?raw';
 import upstage from '@lobehub/icons-static-svg/icons/upstage-color.svg?raw';
+import volcengine from '@lobehub/icons-static-svg/icons/volcengine-color.svg?raw';
 import xai from '@lobehub/icons-static-svg/icons/xai.svg?raw';
 import xiaomi from '@lobehub/icons-static-svg/icons/xiaomimimo.svg?raw';
 import zai from '@lobehub/icons-static-svg/icons/zai.svg?raw';
+import zhipu from '@lobehub/icons-static-svg/icons/zhipu-color.svg?raw';
 import atlascloud from '@lobehub/icons-static-svg/icons/atlascloud.svg?raw';
 import azure from '@lobehub/icons-static-svg/icons/azure-color.svg?raw';
 import baseten from '@lobehub/icons-static-svg/icons/baseten.svg?raw';
@@ -124,6 +142,11 @@ const LOGOS: Record<string, string> = {
 
 /** The companies that host models, as a gateway's routes name them, where they are not also a maker above. */
 const HOSTS: Record<string, string> = {
+	'302ai': ai302,
+	aihubmix,
+	amd: amdradeoncloud,
+	'amd-tokenlab': amdradeoncloud,
+	arcee,
 	'atlas-cloud': tint(atlascloud, 'var(--logo-atlascloud, #8F5BFF)'),
 	azure,
 	baseten: tint(baseten, 'var(--logo-baseten, #19E76E)'),
@@ -140,31 +163,60 @@ const HOSTS: Record<string, string> = {
 	friendli,
 	gmicloud,
 	'google-vertex': vertex,
+	'google-vertex-anthropic': vertex,
 	'google-ai-studio': google,
 	groq: tint(groq, '#F55036'),
+	huawei,
+	'huawei-maas': huawei,
+	huggingface,
 	hyperbolic,
+	inceptron,
+	kimi,
 	lambda,
+	longcat,
+	modelscope,
+	morph,
 	nebius: tint(nebius, 'var(--logo-nebius, #DAFF33)'),
+	nova,
 	novita,
 	parasail,
+	phala,
+	poe,
+	qiniu,
 	sambanova,
+	sensenova,
 	siliconflow: siliconcloud,
+	'siliconflow-cn': siliconcloud,
+	snowflake,
+	submodel,
 	together,
 	togetherai: together,
 	venice,
 	vertex,
+	volcengine,
+	zhipu,
 };
 
 registerLogos(LOGOS, HOSTS);
 
-/** A hosting provider's logo by the slug a route names it with (`deepinfra/fp4` is DeepInfra's), or undefined when the set has none. */
+const PROVIDER_SUFFIX = /-(?:ai-gateway|workers-ai|cognitive-services|coding-plan(?:-cn)?|code-plan-(?:cn|global)|token-plan(?:-(?:cn|intl|ams|sgp))?|tokenhub|step-plan|maas|cortex|agent|cn|ai)$/;
+
+/** A hosting provider's logo by the slug a route names it with (`deepinfra/fp4` is DeepInfra's, `alibaba-coding-plan-cn` is Alibaba's), or undefined when the set has none. */
 export function hostLogo(slug: string): string | undefined {
-	const name = slug.split('/')[0].toLowerCase();
-	return HOSTS[name] ?? LOGOS[name] ?? LOGOS[name.replace(/ai$/, '')];
+	let name = slug.split('/')[0].toLowerCase();
+	for (let i = 0; i < 3; i++) {
+		const found = HOSTS[name] ?? LOGOS[name] ?? LOGOS[name.replace(/ai$/, '')] ?? HOSTS[name.replace(/ai$/, '')];
+		if (found) return found;
+		const next = name.replace(PROVIDER_SUFFIX, '');
+		if (next === name) return undefined;
+		name = next;
+	}
+	return undefined;
 }
 
-/** How to draw a logo's SVG text: any currentColor means it expects the text colour (a mask); otherwise explicit colours mean it carries its own (an image). No colour at all paints default black, so it is masked too. */
+/** How to draw a logo's SVG text: embedded raster images and explicit-colour SVGs render as <img> so their colours and inner detail survive; any currentColor expects the text colour (a mask); no colour at all paints default black, so it is masked too. */
 export function logoPaint(svg: string): 'mask' | 'image' {
+	if (/<image\b/i.test(svg)) return 'image';
 	if (/currentcolor/i.test(svg)) return 'mask';
 	const colours = [...svg.matchAll(/(?:fill|stroke|stop-color)\s*[=:]\s*["']?\s*([^"';\s>]+)/gi)].map((match) => match[1].toLowerCase());
 	return colours.some((colour) => !['none', 'transparent', 'inherit'].includes(colour)) ? 'image' : 'mask';
