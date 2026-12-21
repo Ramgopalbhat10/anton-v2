@@ -14,7 +14,7 @@ import { parseRouted } from '../../core/model-route.ts';
 import type { Reasoning } from '../../core/ports.ts';
 import type { AgentModel, SessionRecord } from '../../core/types.ts';
 import { getProject } from '../../db/projects.ts';
-import { getSessionRecord, updateSession } from '../../db/sessions.ts';
+import { getSessionRecord, largestTurnSince, updateSession } from '../../db/sessions.ts';
 import { primeSkills, repoSummaryFor } from '../settings/plugins.ts';
 import { getSpace } from '../../db/spaces.ts';
 import { choiceOf, consult } from './decisions.ts';
@@ -107,6 +107,13 @@ const RISKY_AT = 0.5;
  * conversation without a cache, so a switch has to be worth it (OpenRouter's Auto is restrained for the same reason).
  */
 const STEP_DOWN_BELOW = 0.2;
+/**
+ * A move down also waits until it costs little: the everyday writer sends the whole conversation uncached on its first
+ * call, which is nearly free when the strong writer's own cache has expired too (Anthropic's lasts 5 minutes unless
+ * refreshed) or the conversation is still small.
+ */
+const CACHE_COLD_MS = 5 * 60_000;
+const SMALL_CONVERSATION_TOKENS = 20_000;
 const MAX_REQUEST_CHARS = 6_000;
 /** What is kept of the first request, which every later message is classed against. */
 const MAX_KEPT_REQUEST = 2_000;
@@ -184,10 +191,17 @@ const nameOf = (model: string) => {
 };
 const percent = (p: number | undefined) => `${Math.round((p ?? 0) * 100)}%`;
 
-export type RouteMove = 'start' | 'up' | 'down' | 'stay';
+/** `hold`: clearly easy, but the strong writer's cache of a large conversation is still warm, so the task stays on it. */
+export type RouteMove = 'start' | 'up' | 'down' | 'stay' | 'hold';
+
+/** Null when a move down costs little now; else the tokens the strong writer's warm cache holds. */
+export async function warmCache(id: string, model: string, now = Date.now()): Promise<number | null> {
+	const most = await largestTurnSince(id, model, new Date(now - CACHE_COLD_MS));
+	return most !== null && most >= SMALL_CONVERSATION_TOKENS ? most : null;
+}
 
 /** What the trace's routing step answers: the class, its weights, and which writer that puts on the task. */
-export function routeNote(classed: Classed, models: AutoModels, move: RouteMove = 'start', writer: AutoState['writer'] = classed.class === 'risky' ? 'strong' : 'everyday'): string {
+export function routeNote(classed: Classed, models: AutoModels, move: RouteMove = 'start', writer: AutoState['writer'] = classed.class === 'risky' ? 'strong' : 'everyday', held = 0): string {
 	const weights = classed.probabilities ? ` (${(['risky', 'contained', 'easy'] as const).map((key) => `${key} ${percent(classed.probabilities?.[key])}`).join(', ')})` : '';
 	const what = move === 'start' ? 'the request' : 'the new message';
 	const why = classed.by === 'default' ? `The decision model gave no class, so ${what} counts as ${classed.class}.` : `${move === 'start' ? 'Classed' : 'The new message was classed'} ${classed.class}${weights}.`;
@@ -199,6 +213,8 @@ export function routeNote(classed: Classed, models: AutoModels, move: RouteMove 
 			return `${why}\nThe strong writer, ${strong}, takes over from ${everyday} in the same conversation.`;
 		case 'down':
 			return `${why}\nIt is clearly easy, so the everyday writer, ${everyday}, takes the task back from ${strong} in the same conversation.`;
+		case 'hold':
+			return `${why}\nIt is clearly easy, but ${strong} still holds this ${Math.round(held / 1000)}K-token conversation in its cache, and ${everyday} would send it all uncached, so the task stays on ${strong}. It moves back once the cache has expired (${CACHE_COLD_MS / 60_000} minutes idle).`;
 		case 'stay':
 			return writer === 'strong'
 				? `${why}\nThe task stays on the strong writer, ${strong}: it moves back to ${everyday} only for a message classed clearly easy (risky under ${percent(STEP_DOWN_BELOW)}).`
@@ -259,6 +275,7 @@ export async function routeAutoTask(id: string, text: string, signal?: AbortSign
 	let state: AutoState = { ...auto, class: classed.class, by: classed.by, routes: auto.routes + 1, ...(first ? { request: latest.slice(0, MAX_KEPT_REQUEST) } : {}) };
 	let writer: AgentModel | undefined;
 	let move: RouteMove = first ? 'start' : 'stay';
+	let held: number | null = null;
 	const runs = (choice: AgentModel | null): choice is AgentModel => Boolean(choice) && parseRouted(choice!.model).model !== record.model;
 	if (first) {
 		if (classed.class === 'risky' && models.strong) {
@@ -277,9 +294,13 @@ export async function routeAutoTask(id: string, text: string, signal?: AbortSign
 		(!auto.escalation || auto.escalation.by === 'route') &&
 		runs(models.everyday)
 	) {
-		state = { ...state, writer: 'everyday', escalation: null, strikes: 0, stepDowns: auto.stepDowns + 1 };
-		writer = models.everyday;
-		move = 'down';
+		held = await warmCache(id, record.model).catch(() => null);
+		if (held) move = 'hold';
+		else {
+			state = { ...state, writer: 'everyday', escalation: null, strikes: 0, stepDowns: auto.stepDowns + 1 };
+			writer = models.everyday;
+			move = 'down';
+		}
 	}
 	if (classed.call) {
 		const { call } = classed;
@@ -290,7 +311,7 @@ export async function routeAutoTask(id: string, text: string, signal?: AbortSign
 			durationMs: call.durationMs,
 			usage: call.error ? null : { input: call.inputTokens, output: 0, cost: call.cost },
 			asked: latest,
-			answer: routeNote(classed, models, move, state.writer),
+			answer: routeNote(classed, models, move, state.writer, held ?? 0),
 			error: call.error,
 		});
 	}

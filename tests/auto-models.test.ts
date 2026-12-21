@@ -23,7 +23,7 @@ const { primeAgent, setAgentDelivery } = await import('../src/services/tasks/age
 const { routeAutoTask, noteStrike, autoTaskFor, escalationNote, requestText } = await import('../src/services/models/auto.ts');
 const { createSpace, editSpace, startThread } = await import('../src/services/projects/spaces.ts');
 const { finishTrace, startTrace } = await import('../src/services/context/response-trace.ts');
-const { updateSession } = await import('../src/db/sessions.ts');
+const { addSessionUsage, updateSession } = await import('../src/db/sessions.ts');
 const { condense } = await import('../src/services/models/auto.ts');
 
 const model = (id: string): ModelInfo => ({ id, name: id, vendor: 'Test', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'high' });
@@ -218,6 +218,23 @@ test('a task on Auto starts on the everyday writer, routes a risky request and e
 		assert.equal(notes.length, 3, 'each message classed before the reply is a routing step on its trace');
 		assert.match(notes[1] ?? '', /^It is clearly easy, so the everyday writer, .* takes the task back/);
 		assert.match(notes[2] ?? '', /^The strong writer, .* takes over from/);
+
+		// A move down waits while the strong writer's cache of a large conversation is warm: it would be sent again uncached.
+		const usage = (inputTokens: number) => ({ inputTokens, outputTokens: 100, cost: 0, cachedTokens: inputTokens - 500 });
+		await addSessionUsage(hard.id, usage(145_000), new Date(Date.now() - 6 * 60_000), strong, 'turn-old');
+		await addSessionUsage(hard.id, usage(12_000), new Date(), strong, 'turn-subagent');
+		risky = 0.1;
+		assert.equal((await routeAutoTask(hard.id, 'Fix a typo'))?.writer, 'everyday', 'a cache older than 5 minutes, or a small conversation, costs little to leave');
+		risky = 0.6;
+		await routeAutoTask(hard.id, 'Now redesign the job scheduler');
+		await addSessionUsage(hard.id, usage(145_000), new Date(), strong, 'turn-warm');
+		risky = 0.1;
+		const held = await routeAutoTask(hard.id, 'Fix another typo');
+		assert.equal(held?.writer, 'strong');
+		await primeAgent(hard.id, { warm: false });
+		startTrace(hard.id);
+		const holding = finishTrace(hard.id)?.spans.findLast((span) => span.kind === 'model' && span.purpose === 'route');
+		assert.match(holding?.kind === 'model' ? holding.output.text : '', /still holds this 145K-token conversation in its cache/);
 
 		// Two send-backs move the everyday writer's task to the strong writer, in the same conversation.
 		await primeAgent(calm.id, { warm: false });
