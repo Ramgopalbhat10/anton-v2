@@ -219,6 +219,27 @@ test('one the server was handing over as it stopped waits for you, rather than g
 	assert.deepEqual(await texts(id), []);
 });
 
+test('editing one that may already have gone keeps it waiting until you send it again', async () => {
+	const id = await task();
+	await add(id, 'message');
+	await add(id, 'later');
+	const [first] = (await queue.messageQueue(id)).messages;
+	await markQueuedSending(first!.id);
+	await end(id);
+	assert.equal((await queue.messageQueue(id)).messages[0]!.unsure, true);
+	await queue.holdForEdit(id, first!.id, true);
+	await queue.editQueued(id, first!.id, { ...nothing, text: 'message revised', message: 'message revised' });
+	await soon();
+	const view = await queue.messageQueue(id);
+	assert.equal(sent.length, 0);
+	assert.deepEqual([view.held, view.messages[0]!.text, view.messages[0]!.unsure], ['unsent', 'message revised', true]);
+	assert.match(view.messages[0]!.error!, /may already be in the chat/);
+	await queue.sendQueued(id, first!.id);
+	await soon();
+	assert.deepEqual(sent.map((message) => message.text), ['message revised']);
+	assert.deepEqual(await texts(id), ['later']);
+});
+
 test('one queued during a review goes once the review ends', async () => {
 	const id = await task();
 	await end(id);

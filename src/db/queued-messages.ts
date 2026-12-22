@@ -56,13 +56,13 @@ export async function insertQueued(row: Omit<QueuedRow, 'error' | 'unsure'>, ima
 	);
 }
 
-/** Replaces what it says and carries; it keeps its place. */
+/** Replaces what it says and carries; it keeps its place, and one that may already have gone still may have. */
 export async function updateQueued(row: Omit<QueuedRow, 'error' | 'unsure' | 'createdAt'>, keepImages: string[], images: QueuedImage[]): Promise<void> {
 	const db = await appDb();
 	await db.batch(
 		[
 			{
-				sql: 'UPDATE queued_messages SET text = ?, message = ?, context = ?, files_json = ?, error = NULL, sending = 0 WHERE id = ?',
+				sql: 'UPDATE queued_messages SET text = ?, message = ?, context = ?, files_json = ?, error = NULL WHERE id = ?',
 				args: [row.text, row.message, row.context, JSON.stringify(row.files), row.id],
 			},
 			{ sql: 'DELETE FROM queued_message_images WHERE message_id = ? AND id NOT IN (SELECT value FROM json_each(?))', args: [row.id, JSON.stringify(keepImages)] },
