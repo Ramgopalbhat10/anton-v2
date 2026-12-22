@@ -9,7 +9,7 @@ import { getProviders } from '../../providers/index.ts';
 import { findModel } from './models.ts';
 import { isAgentProgram, runsInBackground } from '../../core/background-gateways.ts';
 import { fixSeveritiesFrom, type Severity } from '../../core/findings.ts';
-import { advisorOf, autoModelsOf, autoReady, type AutoModels, isAutoModel } from '../../core/auto-models.ts';
+import { advisorOf, autoModelsOf, autoReady, type AutoModels, isAutoModel, NO_AUTO_MODELS } from '../../core/auto-models.ts';
 
 export type GeneralSettings = {
 	/** Null uses ANTON_MODEL. */
@@ -175,9 +175,10 @@ type Profile = { id: string; name: string; settings: GeneralSettings };
 type Directory = { activeId: string; revision: number; profiles: Array<{ id: string; name: string; settings: StoredSettings | null }> };
 type Profiles = { activeId: string; revision: number; profiles: Profile[] };
 
+type GeneralInput = Omit<GeneralSettings, 'autoModels'> & { autoModels?: AutoModels };
 type ProfileChange =
-	| { action: 'create'; name: string; settings: GeneralSettings }
-	| { action: 'save'; id?: string; settings: GeneralSettings }
+	| { action: 'create'; name: string; settings: GeneralInput }
+	| { action: 'save'; id?: string; settings: GeneralInput }
 	| { action: 'rename'; id: string; name: string }
 	| { action: 'activate' | 'delete'; id: string };
 
@@ -216,7 +217,7 @@ export function changeGeneralProfile(change: ProfileChange, revision?: number): 
 		let next: GeneralSettings | undefined;
 		if (change.action === 'create') {
 			if (state.profiles.length >= 50) throw new InvalidInputError('Delete a profile before adding another. You can save up to 50.');
-			const settings = normalizeSettings(change.settings);
+			const settings = normalizeSettings({ ...change.settings, autoModels: change.settings.autoModels ?? NO_AUTO_MODELS });
 			await validateSettings(settings);
 			state.profiles.push({ id: crypto.randomUUID(), name: change.name.trim(), settings });
 		} else {
@@ -231,7 +232,8 @@ export function changeGeneralProfile(change: ProfileChange, revision?: number): 
 					state.profiles = state.profiles.filter((p) => p !== profile);
 					break;
 				case 'save':
-					profile.settings = normalizeSettings(change.settings);
+					// Clients predating Auto omit the roles. Only the target profile can supply them.
+					profile.settings = normalizeSettings({ ...change.settings, autoModels: change.settings.autoModels ?? profile.settings.autoModels });
 					await validateSettings(profile.settings);
 					if (profile.id === state.activeId) next = profile.settings;
 					break;
@@ -256,7 +258,7 @@ export function changeGeneralProfile(change: ProfileChange, revision?: number): 
 	});
 }
 
-export async function setGeneralSettings(settings: GeneralSettings): Promise<GeneralSettings> {
+export async function setGeneralSettings(settings: GeneralInput): Promise<GeneralSettings> {
 	const state = await changeGeneralProfile({ action: 'save', settings });
 	return state.profiles.find((p) => p.id === state.activeId)!.settings;
 }

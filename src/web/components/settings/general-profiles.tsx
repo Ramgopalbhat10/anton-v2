@@ -25,13 +25,16 @@ export function useProfileEditor(latest: GeneralProfiles) {
 	const save = useMutation({
 		mutationFn: (change: GeneralProfileChange) => api.changeGeneralProfile(view.revision, change),
 		onSuccess: (saved, change) => {
-			client.setQueryData(PROFILE_KEY, saved);
+			// A live refresh from another tab can overtake this PUT response.
+			const directory = client.setQueryData<GeneralProfiles>(PROFILE_KEY, (cached) =>
+				cached && cached.revision > saved.revision ? cached : saved,
+			);
 			if (change.action === 'activate' || (change.action === 'save' && change.id === saved.activeId)) {
-				const current = saved.profiles.find((p) => p.id === saved.activeId)!;
-				client.setQueryData(['general-settings'], { ...current.settings, titleModelDefault: saved.titleModelDefault });
+				void client.invalidateQueries({ queryKey: ['general-settings'], exact: true });
 				void client.invalidateQueries({ queryKey: ['models'] });
 			}
-			select(change.action === 'create' ? saved.profiles.at(-1)!.id : change.action === 'delete' ? null : change.id);
+			if (change.action === 'delete' || change.action === 'activate' || directory?.revision !== saved.revision) select(null);
+			else select(change.action === 'create' ? saved.profiles.at(-1)!.id : change.id);
 			setDraft(null);
 			setOperation(null);
 		},
@@ -121,9 +124,9 @@ export function ProfileControls({ editor }: { editor: Editor }) {
 						<MenuTrigger asChild disabled={locked}>
 							<PickerChip icon={Settings2} label={selected.name} height={28} aria-label={`Choose profile: ${selected.name}`} title={selected.name} />
 						</MenuTrigger>
-						<MenuContent align="end" className="max-w-[min(320px,85vw)]">
+						<MenuContent align="end" className="max-h-(--radix-dropdown-menu-content-available-height) max-w-[min(320px,85vw)] overflow-y-auto">
 							{view.profiles.map((p) => (
-								<MenuItem key={p.id} title={p.name} checked={p === selected} hint={p === active ? 'Active' : undefined} onSelect={() => { save.reset(); select(p.id); }}>
+								<MenuItem key={p.id} className="shrink-0" title={p.name} checked={p === selected} hint={p === active ? 'Active' : undefined} onSelect={() => { save.reset(); select(p.id); }}>
 									{p.name}
 								</MenuItem>
 							))}

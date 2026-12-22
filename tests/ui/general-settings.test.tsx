@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithQueries } from './render';
@@ -20,6 +20,7 @@ const general = {
 };
 
 const api = vi.hoisted(() => ({
+	generalSettings: vi.fn(),
 	generalProfiles: vi.fn(),
 	changeGeneralProfile: vi.fn(),
 	models: vi.fn(),
@@ -32,11 +33,17 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 
-const { GeneralPage } = await import('@/components/settings/general');
+const { GeneralPage, useGeneralSettings } = await import('@/components/settings/general');
+
+function ActiveDefaults() {
+	const general = useGeneralSettings();
+	return <output data-testid="active-model">{general.data?.model}</output>;
+}
 
 function page(settings: object = general, models: object[] = []) {
 	let view = { activeId: 'default', revision: 0, profiles: [{ id: 'default', name: 'Default', settings }], modelDefault: 'openrouter/acme/model', titleModelDefault: '' };
 	api.generalProfiles.mockImplementation(async () => view);
+	api.generalSettings.mockImplementation(async () => view.profiles.find((p) => p.id === view.activeId)!.settings);
 	api.models.mockResolvedValue({ models, default: 'openrouter/acme/model' });
 	api.subscriptions.mockResolvedValue({ subscriptions: [] });
 	api.imageModels.mockResolvedValue({
@@ -56,10 +63,42 @@ function page(settings: object = general, models: object[] = []) {
 		if (change.action === 'activate') view.activeId = change.id;
 		return view;
 	});
-	return renderWithQueries(<GeneralPage />);
+	return renderWithQueries(<><GeneralPage /><ActiveDefaults /></>);
 }
 
 describe('General settings', () => {
+	it('does not roll back a newer live activation when an earlier activation response arrives late', async () => {
+		const { client } = page();
+		const key = ['general-settings', 'profiles'];
+		const profiles = [
+			{ id: 'default', name: 'Default', settings: general },
+			{ id: 'a', name: 'First', settings: { ...general, model: 'openrouter/test/first' } },
+			{ id: 'b', name: 'Second', settings: { ...general, model: 'openrouter/test/second', planMode: true } },
+		];
+		await screen.findByText('Active profile');
+		const initial = { ...client.getQueryData<object>(key), profiles };
+		client.setQueryData(key, initial);
+		await userEvent.click(screen.getByRole('button', { name: 'Choose profile: Default' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'First' }));
+		let finish!: () => void;
+		api.changeGeneralProfile.mockImplementationOnce(() => new Promise((resolve) => {
+			finish = () => resolve({ ...initial, activeId: 'a', revision: 1 });
+		}));
+		await userEvent.click(screen.getByRole('button', { name: 'Make active' }));
+		await screen.findByText('Applying…');
+		const newer = { ...initial, activeId: 'b', revision: 2 };
+		api.generalSettings.mockResolvedValue(profiles[2].settings);
+		client.setQueryData(key, newer);
+		client.setQueryData(['general-settings'], profiles[2].settings);
+		await act(async () => finish());
+		await screen.findByText(/Saved\./);
+		expect(client.getQueryData(key)).toEqual(newer);
+		expect(client.getQueryData(['general-settings'])).toEqual(profiles[2].settings);
+		expect(screen.getByTestId('active-model').textContent).toBe('openrouter/test/second');
+		expect(screen.getByRole('button', { name: 'Choose profile: Second' })).toBeTruthy();
+		expect(screen.getByRole('switch', { name: 'Start in plan mode' }).getAttribute('aria-checked')).toBe('true');
+	});
+
 	it('saves the draft as a named profile and updates app defaults only on activation', async () => {
 		const { client } = page();
 		const plan = await screen.findByRole('switch', { name: 'Start in plan mode' });
@@ -77,12 +116,12 @@ describe('General settings', () => {
 		fireEvent.click(create);
 		const activate = await controls.findByRole('button', { name: 'Make active' });
 		expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'create', name: 'Planning', settings: { ...general, planMode: true } });
-		expect(client.getQueryData(['general-settings'])).toBeUndefined();
+		expect(client.getQueryData(['general-settings'])).toMatchObject({ planMode: false });
 		expect(controls.getByText(/Default.*still active/)).toBeTruthy();
 		fireEvent.click(activate);
 		await controls.findByText('Active profile');
 		expect(api.changeGeneralProfile).toHaveBeenCalledWith(1, { action: 'activate', id: 'new' });
-		expect(client.getQueryData(['general-settings'])).toMatchObject({ planMode: true });
+		await waitFor(() => expect(client.getQueryData(['general-settings'])).toMatchObject({ planMode: true }));
 		await userEvent.click(controls.getByRole('button', { name: 'Choose profile: Planning' }));
 		await userEvent.click(await screen.findByRole('menuitem', { name: 'Default' }));
 		expect(plan.getAttribute('aria-checked')).toBe('false');

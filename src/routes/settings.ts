@@ -121,17 +121,17 @@ const GENERAL = v.object({
 		{ webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null },
 	),
 });
-async function generalInput(next: v.InferOutput<typeof GENERAL>): Promise<GeneralSettings> {
+function generalInput(next: v.InferOutput<typeof GENERAL>) {
 	const { fixLowFindings, prePushReview, fixSeverities, autoModels, ...rest } = next;
 	return {
 		...rest,
-		autoModels: autoModels ? autoModelsOf(autoModels) : (await generalSettings()).autoModels,
+		...(autoModels && { autoModels: autoModelsOf(autoModels) }),
 		prePushReview: prePushReview ?? next.reviewPullRequests,
 		fixSeverities: fixSeveritiesFrom({ fixSeverities, fixLowFindings }),
 	};
 }
 app.put('/api/settings/general', async (c) => {
-	const settings = await generalInput(await body(c, GENERAL));
+	const settings = generalInput(await body(c, GENERAL));
 	return c.json(await generalView(await setGeneralSettings(settings)));
 });
 
@@ -150,7 +150,7 @@ app.put('/api/settings/general/profiles', async (c) => {
 			v.object({ action: v.literal('delete'), id }),
 		]),
 	}));
-	const input = 'settings' in change ? { ...change, settings: await generalInput(change.settings) } : change;
+	const input = 'settings' in change ? { ...change, settings: generalInput(change.settings) } : change;
 	return c.json(profileView(await changeGeneralProfile(input, revision)));
 });
 app.get('/api/settings/background-models', (c) => c.json({ defaults: backgroundDefaults() }));

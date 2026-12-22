@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import { Hono } from 'hono';
 import type { GitHost, ModelInfo } from '../src/core/ports.ts';
 import { statusOf } from '../src/core/errors.ts';
+import { NO_AUTO_MODELS } from '../src/core/auto-models.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'anton-profiles-'));
 process.env.ANTON_DATA_DIR = dir;
@@ -103,4 +104,26 @@ test('an unavailable model blocks activation but the profile can be repaired wit
 	assert.equal((await generalProfiles()).activeId, available.id);
 	assert.equal((await put(active.revision + 1, { action: 'activate', id })).status, 200);
 	assert.deepEqual(await generalSettings(), initial);
+});
+
+test('omitting Auto on save preserves the target profile’s writers, not the active ones', async () => {
+	const roles = (model: string) => ({ ...NO_AUTO_MODELS, everyday: { model, reasoning: 'low' }, strong: { model, reasoning: 'high' }, advisorCalls: 1 });
+	const initial = await generalSettings();
+	const { autoModels, ...settings } = initial;
+	const before = await generalProfiles();
+	const { revision, activeId } = before;
+	assert.equal((await put(revision, { action: 'save', id: activeId, settings: { ...settings, autoModels: roles(first) } })).status, 200);
+	const created = await put(revision + 1, { action: 'create', name: 'Second', settings: { ...settings, autoModels: roles(second) } });
+	const id = (await created.json() as Profiles).profiles.at(-1)!.id;
+	const saved = await put(revision + 2, { action: 'save', id, settings: { ...settings, planMode: true } });
+	assert.equal(saved.status, 200);
+	const profile = (await saved.json() as Profiles).profiles.find((p) => p.id === id)!;
+	assert.deepEqual(profile.settings.autoModels, roles(second));
+	assert.equal(profile.settings.planMode, true);
+	assert.deepEqual((await generalSettings()).autoModels, roles(first));
+	const plain = await put(revision + 3, { action: 'create', name: 'Plain', settings });
+	assert.deepEqual((await plain.json() as Profiles).profiles.at(-1)!.settings.autoModels, NO_AUTO_MODELS);
+	const legacy = await app.request('/api/settings/general', { method: 'PUT', body: JSON.stringify(settings) });
+	assert.equal(legacy.status, 200);
+	assert.deepEqual((await generalSettings()).autoModels, roles(first));
 });
