@@ -35,15 +35,10 @@ test('a row with short texts is the task as it is', () => {
 	assert.equal('cut' in row, false);
 });
 
-test('a project’s newest threads keep their last reply whole, for copied file links', () => {
-	const threads = Array.from({ length: WHOLE_REPLY_THREADS + 2 }, (_, i) => task({ id: `t${i}`, spaceId: 's1', lastReply: long('reply') }));
-	const other = task({ id: 'other', spaceId: 's2', lastReply: long('reply') });
+test('a project’s threads cut their last reply like every other row; the project page reads them whole on its own', () => {
+	const threads = Array.from({ length: 3 }, (_, i) => task({ id: `t${i}`, spaceId: 's1', lastReply: long('reply') }));
 	const chat = task({ id: 'chat', lastReply: long('reply') });
-	const rows = taskRows([...threads, other, chat]);
-	assert.ok(rows.slice(0, WHOLE_REPLY_THREADS).every((row) => row.lastReply === long('reply') && !row.cut));
-	assert.deepEqual(rows[WHOLE_REPLY_THREADS].cut, ['lastReply']);
-	assert.equal(rows.find((row) => row.id === 'other')!.lastReply, long('reply'));
-	assert.deepEqual(rows.find((row) => row.id === 'chat')!.cut, ['lastReply']);
+	for (const row of taskRows([...threads, chat])) assert.deepEqual(row.cut, ['lastReply']);
 });
 
 test('a cut never splits a character in two', () => {
@@ -111,9 +106,15 @@ test('listSessionRows SQL substr projection matches listSessions + taskRows bit-
 	assert.equal(projected.length, inserts.length);
 	assert.deepEqual(projected, full);
 	assert.equal(JSON.stringify(projected), JSON.stringify(full));
-	// Confirm newest 24 threads in sp1 stayed whole while older sp1 threads got cut.
 	const sp1 = projected.filter((row) => row.spaceId === 'sp1');
-	assert.equal(sp1.slice(0, WHOLE_REPLY_THREADS).every((row) => row.lastReply === bigReply), true);
-	assert.ok(sp1[WHOLE_REPLY_THREADS]!.cut?.includes('lastReply'));
+	assert.ok(sp1.every((row) => row.cut?.includes('lastReply') && row.lastReply === bigReply.slice(0, ROW_TEXT_CHARS.lastReply)));
 	assert.equal(sp1[0]!.lastInput, 'a'.repeat(ROW_TEXT_CHARS.lastInput - 1));
+
+	// The project page reads its newest threads' replies whole, in the list's order.
+	const { listThreadReplies } = await import('../src/db/sessions.ts');
+	const replies = await listThreadReplies('sp1');
+	assert.equal(replies.length, WHOLE_REPLY_THREADS);
+	assert.deepEqual(replies.map((reply) => reply.id), full.filter((row) => row.spaceId === 'sp1').slice(0, WHOLE_REPLY_THREADS).map((row) => row.id));
+	assert.ok(replies.every((reply) => reply.lastReply === bigReply));
+	assert.deepEqual(await listThreadReplies('sp2'), [...full.filter((row) => row.spaceId === 'sp2')].map((row) => ({ id: row.id, lastReply: row.id === 'short-1' ? 'short reply' : bigReply })));
 });

@@ -121,7 +121,7 @@ export function mobileApi(agents: AgentRouter, coordinators?: AgentRouter) {
 	const app = new Hono();
 
 	app.get('/sessions', async (c) =>
-		c.json({ sessions: (await listSessionRows({ replyChars: LIST_REPLY_CHARS, textChars: 1, wholeReplyThreads: 0 })).map(listRow) }),
+		c.json({ sessions: (await listSessionRows({ replyChars: LIST_REPLY_CHARS, textChars: 1 })).map(listRow) }),
 	);
 
 	app.get('/sessions/:id', async (c) => {

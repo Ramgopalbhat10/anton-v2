@@ -97,6 +97,12 @@ const incognitoRoute = createRoute({
 	component: IncognitoPage,
 });
 
+/** A task page's reads start as its route loads, beside its scripts, rather than each when its component mounts. */
+function prefetchTask(id: string) {
+	void queryClient.prefetchQuery({ ...taskQueries.session(id), staleTime: 15_000 });
+	void import('@/lib/early-reads').then((early) => early.prefetchTaskReads(queryClient, id));
+}
+
 const sessionRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: '/agents/$sessionId',
@@ -107,9 +113,7 @@ const sessionRoute = createRoute({
 		app: search.app === 'closed' ? 'closed' : 'code',
 		panel: panels.find((panel) => panel.name === search.panel)?.name,
 	}),
-	loader: ({ params }) => {
-		void queryClient.prefetchQuery({ ...taskQueries.session(params.sessionId), staleTime: 15_000 });
-	},
+	loader: ({ params }) => prefetchTask(params.sessionId),
 	component: SessionPage,
 });
 
@@ -135,10 +139,12 @@ const projectRoute = createRoute({
 		view: isWorkspaceView(search.view) ? search.view : undefined,
 		channel: search.view === 'channels' && typeof search.channel === 'string' ? search.channel : undefined,
 	}),
-	loader: ({ params }) => {
+	loader: ({ params, location }) => {
 		void preloadProjectSidebar();
 		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
 		void queryClient.prefetchQuery({ queryKey: ['space-todos', params.spaceId], queryFn: () => api.spaceTodos(params.spaceId), staleTime: 15_000 });
+		// A channel's own feed opens on that channel's coordinator, which the page picks once its channels are read.
+		if (!(location.search as { channel?: string }).channel) void import('@/lib/early-window').then((early) => early.prefetchWindow(`/api/agents/coordinator/${params.spaceId}`));
 	},
 	component: ProjectPage,
 });
@@ -151,7 +157,7 @@ const threadRoute = createRoute({
 	validateSearch: (search: Record<string, unknown>): { panel?: PanelName } => ({ panel: panels.find((panel) => panel.name === search.panel)?.name }),
 	loader: ({ params }) => {
 		void preloadProjectSidebar();
-		void queryClient.prefetchQuery({ ...taskQueries.session(params.threadId), staleTime: 15_000 });
+		prefetchTask(params.threadId);
 		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
 	},
 	component: ThreadPage,

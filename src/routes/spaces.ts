@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { isSingleByteRange } from '../core/byte-range.ts';
 import { InvalidInputError, NotFoundError } from '../core/errors.ts';
 import { getSpace } from '../db/spaces.ts';
+import { listThreadReplies } from '../db/sessions.ts';
 import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
 import { listThreads } from '../services/tasks/sessions.ts';
 import { createSpace, editSpace, MAX_INSTRUCTIONS, MAX_SPACE_MEMORY, nudgeThread, removeSpace, spaceUsage, spacesView, spaceView, startThread } from '../services/projects/spaces.ts';
@@ -140,6 +141,8 @@ app.delete('/api/spaces/:id/file', async (c) => {
 	return c.json({ ok: true });
 });
 
+// The task list cuts last replies; the project page matches copied file links against its newest threads' whole ones.
+app.get('/api/spaces/:id/replies', async (c) => c.json({ replies: await listThreadReplies(c.req.param('id')) }));
 app.get('/api/spaces/:id/todos', async (c) => c.json({ todos: await listTodos(c.req.param('id')) }));
 app.post('/api/spaces/:id/todos', async (c) => {
 	const input = await body(c, CREATE_TODO);

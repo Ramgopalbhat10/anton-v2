@@ -235,32 +235,10 @@ export async function existingSessionIds(ids: string[]): Promise<Set<string>> {
 const SESSION_FIXED_COLUMNS =
 	's.id, s.project_id, s.title, s.model, s.reasoning, s.route_json, s.branch, s.base_branch, s.base_sha, s.pushed_sha, s.pr_url, s.error_message, s.checkpoint_at, s.created_at, s.status, s.machine_state, s.follow_json, s.input_tokens, s.output_tokens, s.cost_usd, s.cached_tokens, s.legacy_setup, s.plan_mode, s.pinned_at, s.pr_json, s.last_input_at, s.asking, s.space_id, s.resolved_at, s.stopped_at, s.reported_state, s.review_json, s.automation_id, s.run_on, s.review_skip_json, s.auto_json';
 
-export async function listSessionRowRecords(options: { replyChars?: number; textChars?: number; wholeReplyThreads?: number } = {}): Promise<SessionRecord[]> {
+export async function listSessionRowRecords(options: { replyChars?: number; textChars?: number } = {}): Promise<SessionRecord[]> {
 	const db = await appDb();
 	const replyChars = options.replyChars ?? ROW_TEXT_CHARS.lastReply;
 	const textChars = options.textChars ?? ROW_TEXT_CHARS.lastInput;
-	const whole = options.wholeReplyThreads ?? WHOLE_REPLY_THREADS;
-	if (whole > 0) {
-		const sql = `WITH ranked AS (
-				SELECT s.rowid AS rid, ROW_NUMBER() OVER (PARTITION BY s.space_id ORDER BY s.created_at DESC, s.rowid ASC) AS rn
-				FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
-				WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.space_id IS NOT NULL AND s.base_sha IS NOT NULL
-			)
-			SELECT ${SESSION_FIXED_COLUMNS},
-				substr(s.last_input, 1, ?) AS last_input,
-				substr(s.plan, 1, ?) AS plan,
-				substr(s.brief, 1, ?) AS brief,
-				substr(s.handing_brief, 1, ?) AS handing_brief,
-				CASE WHEN r.rn <= ? THEN s.last_reply ELSE substr(s.last_reply, 1, ?) END AS last_reply,
-				p.repo_full_name AS repo
-			FROM sessions s
-			LEFT JOIN ranked r ON r.rid = s.rowid
-			LEFT JOIN projects p ON p.id = s.project_id
-			WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.base_sha IS NOT NULL
-			ORDER BY s.created_at DESC, s.rowid ASC`;
-		const result = await db.execute({ sql, args: [textChars + 1, textChars + 1, textChars + 1, textChars + 1, whole, replyChars + 1] });
-		return result.rows.map((row) => toRecord(row as Row));
-	}
 	const sql = `SELECT ${SESSION_FIXED_COLUMNS},
 			substr(s.last_input, 1, ?) AS last_input,
 			substr(s.plan, 1, ?) AS plan,
@@ -273,6 +251,18 @@ export async function listSessionRowRecords(options: { replyChars?: number; text
 		ORDER BY s.created_at DESC, s.rowid ASC`;
 	const result = await db.execute({ sql, args: [textChars + 1, textChars + 1, textChars + 1, textChars + 1, replyChars + 1] });
 	return result.rows.map((row) => toRecord(row as Row));
+}
+
+/** The whole last replies of a project's newest threads that have one, newest first; the task list cuts them. */
+export async function listThreadReplies(spaceId: string): Promise<Array<{ id: string; lastReply: string }>> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT s.id, s.last_reply FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+			WHERE (s.project_id = '' OR p.id IS NOT NULL) AND s.space_id = ? AND s.base_sha IS NOT NULL
+			ORDER BY s.created_at DESC, s.rowid ASC LIMIT ?`,
+		args: [spaceId, WHOLE_REPLY_THREADS],
+	});
+	return result.rows.filter((row) => typeof row.last_reply === 'string' && row.last_reply).map((row) => ({ id: String(row.id), lastReply: String(row.last_reply) }));
 }
 
 export async function listSessionRecords(): Promise<SessionRecord[]> {

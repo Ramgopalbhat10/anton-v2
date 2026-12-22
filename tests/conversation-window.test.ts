@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FlueConversationSnapshot } from '@flue/sdk';
 import { Hono } from 'hono';
-import { type HistoryMessage, type OlderPage, type WindowInfo, latestTurns, turnsBefore, turnsFrom, turnsParam } from '../src/core/conversation-window.ts';
+import { type HistoryMessage, type OlderPage, type WindowInfo, latestTurns, turnsBefore, turnsFrom, turnsParam, withoutUnshownOutputs } from '../src/core/conversation-window.ts';
 import { conversationWindow } from '../src/routes/conversation-window.ts';
 
 /** `turns` turns of a message you sent and a reply; turn 3 also has a message that joined its reply. */
@@ -133,6 +133,34 @@ test('the routes read Flue’s history in-process and pass other reads on', asyn
 	assert.deepEqual(await (await app.request('/api/agents/coder/t1?view=history')).json(), { flue: true });
 	assert.deepEqual(await (await app.request('/api/agents/coder/t1?view=history&turns=0')).json(), { flue: true });
 	assert.equal((await app.request('/api/agents/reviewer/t1?view=history&turns=3')).status, 404);
+});
+
+test('windows and older pages leave out the outputs no page draws, and keep every other part whole', async () => {
+	const full = history(4);
+	const long = 'line of a file\n'.repeat(100);
+	const reply = full.messages.find((message) => message.id === 'a1')!;
+	reply.parts = [
+		{ type: 'dynamic-tool', toolName: 'read', toolCallId: 'r1', state: 'output-available', input: { path: 'src/a.ts' }, output: long },
+		{ type: 'dynamic-tool', toolName: 'grep', toolCallId: 'g1', state: 'output-available', input: { pattern: 'x' }, output: { output: long } },
+		{ type: 'dynamic-tool', toolName: 'glob', toolCallId: 'g2', state: 'output-available', input: { pattern: '*.ts' }, output: 'a.ts' },
+		{ type: 'dynamic-tool', toolName: 'bash', toolCallId: 'b1', state: 'output-available', input: { command: 'npm test' }, output: long },
+		{ type: 'dynamic-tool', toolName: 'read', toolCallId: 'r2', state: 'output-error', input: { path: 'gone.ts' }, errorText: 'No such file' },
+		{ type: 'text', state: 'done', text: long },
+	] as never;
+	const { app } = server(full);
+	for (const path of ['/api/agents/coder/t1?view=history&turns=10', '/api/agents/coder/t1/older?before=u2&turns=10']) {
+		const sent = ((await (await app.request(path)).json()) as { messages: Array<{ id: string; parts: Array<{ toolCallId?: string; output?: unknown; text?: string }> }> }).messages;
+		const parts = sent.find((message) => message.id === 'a1')!.parts;
+		const by = (id: string) => parts.find((part) => part.toolCallId === id)!;
+		assert.equal(by('r1').output, `[${long.length} characters not sent]`);
+		assert.match(String(by('g1').output), /^\[\d+ characters not sent\]$/);
+		assert.equal(by('g2').output, 'a.ts', 'a short output costs nothing to send');
+		assert.equal(by('b1').output, long, 'a command’s output is drawn when its step opens');
+		assert.deepEqual(by('r2'), reply.parts[4], 'a failed call keeps its error');
+		assert.equal(parts[5].text, long);
+		assert.equal(sent.length, path.includes('older') ? 4 : full.messages.length);
+	}
+	assert.equal(withoutUnshownOutputs(full.messages)[0], full.messages[0], 'a message with nothing to leave out is the same object');
 });
 
 test('a conversation Flue does not have stays a 404', async () => {

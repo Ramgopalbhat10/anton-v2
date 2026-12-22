@@ -2,6 +2,7 @@ import type { UseFlueAgentResult } from '@flue/react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useOlderTurns, WINDOW_TURNS, windowedFetch } from '@/lib/conversation-window';
+import { prefetchWindow } from '@/lib/early-window';
 import type { FlueClient } from '@flue/sdk';
 
 type Message = UseFlueAgentResult['messages'][number];
@@ -15,6 +16,35 @@ const client = { attachmentUrl: (id: string) => `/files/${id}` } as unknown as F
 afterEach(() => vi.unstubAllGlobals());
 
 describe('opening a conversation', () => {
+	it('takes the window its route started reading, once, and reads again itself after that', async () => {
+		const early = vi.fn(async (_input: RequestInfo | URL) => json({ messages: [message('u7'), message('a7')], window: { before: 'u7', total: 20 } }));
+		prefetchWindow('/api/agents/coder/early', early as typeof fetch);
+		prefetchWindow('/api/agents/coder/early', early as typeof fetch);
+		expect(early.mock.calls.map(([input]) => String(input))).toEqual([`/api/agents/coder/early?view=history&turns=${WINDOW_TURNS}`]);
+		const base = vi.fn(async (_input: RequestInfo | URL) => json({ messages: [message('u7'), message('a7'), message('u8')], window: { before: 'u7', total: 21 } }));
+		const fetcher = windowedFetch('/api/agents/coder/early', base as typeof fetch);
+		const first = (await (await fetcher('http://localhost/api/agents/coder/early?view=history')).json()) as { messages: Message[] };
+		expect(first.messages.map((each) => each.id)).toEqual(['u7', 'a7']);
+		expect(base).not.toHaveBeenCalled();
+		await fetcher('http://localhost/api/agents/coder/early?view=history');
+		expect(base.mock.calls.map(([input]) => String(input))).toEqual([`http://localhost/api/agents/coder/early?view=history&turns=${WINDOW_TURNS}&from=u7`]);
+	});
+
+	it('starts no early read once the page has read the window itself', async () => {
+		const base = vi.fn(async (_input: RequestInfo | URL) => json({ messages: [message('u1')], window: { before: null, total: 1 } }));
+		await windowedFetch('/api/agents/coder/late', base as typeof fetch)('http://localhost/api/agents/coder/late?view=history');
+		const early = vi.fn(async (_input: RequestInfo | URL) => json({}));
+		prefetchWindow('/api/agents/coder/late', early as typeof fetch);
+		expect(early).not.toHaveBeenCalled();
+	});
+
+	it('reads for itself when the early read failed', async () => {
+		prefetchWindow('/api/agents/coder/failed', (async () => json({ error: 'busy' }, 503)) as typeof fetch);
+		const base = vi.fn(async (_input: RequestInfo | URL) => json({ messages: [message('u1')], window: { before: null, total: 1 } }));
+		await windowedFetch('/api/agents/coder/failed', base as typeof fetch)('http://localhost/api/agents/coder/failed?view=history');
+		expect(base).toHaveBeenCalledTimes(1);
+	});
+
 	it('asks for the latest turns, then starts a read again at the same message', async () => {
 		const asked: string[] = [];
 		const base = vi.fn(async (input: RequestInfo | URL) => {

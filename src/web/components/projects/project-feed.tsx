@@ -1301,7 +1301,7 @@ export function ProjectFeed({
 		() => aboutDeletedOnly(messages, agent.settlements, answered.carried, threadsLoaded(threads) ? everyTask : undefined, liveAssistant, unconfirmed),
 		[messages, agent.settlements, answered.carried, threads, everyTask, liveAssistant, unconfirmed],
 	);
-	const resolveFile = useThreadFileResolver(threads);
+	const resolveFile = useThreadFileResolver(space.id, threads);
 	const { pending, onPending, rises } = useSends();
 	const sendingTodo = handoffs.findLast((entry) => entry.state === 'sending');
 	const waiting = handoffs.filter((entry) => entry.state === 'sending' || (entry.state === 'accepted' && !messages.some((message) => message.submissionId === entry.submissionId)));
