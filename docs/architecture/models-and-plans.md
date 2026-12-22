@@ -2,6 +2,10 @@
 
 Linked from [AGENTS.md](../../AGENTS.md).
 
+## General profiles
+
+Settings → General edits named profiles at `/api/settings/general/profiles`. The active profile's values live in the original `general` setting; existing installations start with those values under **Default**. Only the editor reads the directory (`general-profiles`), which stores names, a revision to reject stale writes, the active ID and inactive values. Activation revalidates the selected models, swaps both rows in one transaction, refreshes the synchronous background and compaction settings, and announces `general`. Saving an inactive profile doesn't change runtime choices. A profile supplies app-wide defaults, not overrides of explicit project, automation or task choices. Provider credentials and picker visibility stay with subscriptions.
+
 ## Plans and gateways
 
 - `src/services/models/subscriptions.ts` keeps and renews each plan's sign-in or key, adds the plan's models (marked PLAN in the picker) and counts use (`planUsage`). Plan calls are recorded at $0, or at API prices toward the spending caps when that option is on. Connected subscriptions keep `enabledModels` (all off by default) so `ModelPicker` only shows toggled-on base models (and their variants) while `listModels()`/`loadedModels()` keep the full active catalog for running tasks, validation, and selected-model controls.

@@ -48,7 +48,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'catalog') return [['catalog']];
 	if (change.kind === 'notifications') return [['notifications'], ['recap']];
 	if (change.kind === 'projects') return [['projects']];
-	if (change.kind === 'general') return [['general-settings']];
+	if (change.kind === 'general') return [['general-settings'], ['models']];
 	if (change.kind === 'connectors') return [['connectors'], ['connections'], ['sealed-secrets'], ['mcp-tools']];
 	if (change.kind === 'automations') return [['automations'], ['space-automations']];
 	// Projects count their threads by state, and Reviews lists tasks by their pull request, so a change to any task can move them.

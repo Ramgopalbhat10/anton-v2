@@ -5,7 +5,7 @@ import { getProviders } from '../providers/index.ts';
 import { deleteSealedSecret, saveSealedSecret, sealedSecretsView } from '../services/secrets/sealed-secrets.ts';
 import { profileName } from '../services/settings/profile.ts';
 import { REGIONS, sandboxSettings, setSandboxSettings } from '../services/sandbox/sandbox-settings.ts';
-import { backgroundDefaults, COMPACT_AT, DEFAULT_CLAUDE_CODE_COMPACT_AT, DEFAULT_COMPACT_AT, type GeneralSettings, generalSettings, MAX_REVIEW_RUNS, DEFAULT_MAX_REVIEWS, setGeneralSettings, VISUAL_REPLIES } from '../services/models/general.ts';
+import { backgroundDefaults, changeGeneralProfile, COMPACT_AT, DEFAULT_CLAUDE_CODE_COMPACT_AT, DEFAULT_COMPACT_AT, type GeneralSettings, generalProfiles, generalSettings, MAX_REVIEW_RUNS, DEFAULT_MAX_REVIEWS, setGeneralSettings, VISUAL_REPLIES } from '../services/models/general.ts';
 import { guardrails, secretsView, setGuardrails, setSharedEnv } from '../services/secrets/secrets.ts';
 import { commands, setCommands } from '../services/settings/commands.ts';
 import { usageView } from '../services/models/usage.ts';
@@ -84,58 +84,74 @@ app.put('/api/settings/acp/:agent', async (c) => {
 const generalView = async (settings: GeneralSettings) => ({ ...settings, titleModelDefault: config.titleModel });
 app.get('/api/settings/general', async (c) => c.json(await generalView(await generalSettings())));
 const BACKGROUND_MODEL = v.optional(v.nullable(v.pipe(v.string(), v.minLength(1))), null);
-app.put('/api/settings/general', async (c) => {
-	const next = await body(
-		c,
+const GENERAL = v.object({
+	model: v.nullable(v.pipe(v.string(), v.minLength(1))),
+	reasoning: v.nullable(REASONING),
+	planMode: v.boolean(),
+	prePushReview: v.optional(v.boolean()),
+	reviewPullRequests: v.boolean(),
+	maxReviews: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_REVIEW_RUNS)), DEFAULT_MAX_REVIEWS),
+	fixSeverities: v.optional(v.pipe(v.array(v.picklist(SEVERITIES)), v.maxLength(SEVERITIES.length))),
+	// Sent by clients from before severities could be picked one by one.
+	fixLowFindings: v.optional(v.boolean()),
+	codeMode: v.boolean(),
+	visualReplies: v.optional(v.picklist(VISUAL_REPLIES), 'some'),
+	pageNetwork: v.optional(v.boolean(), true),
+	skillsFooter: v.optional(v.boolean(), false),
+	imageModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1))), null),
+	titleModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1))), null),
+	compactAt: v.optional(v.nullable(v.picklist(COMPACT_AT)), DEFAULT_COMPACT_AT),
+	claudeCodeCompactAt: v.optional(v.nullable(v.picklist(COMPACT_AT)), DEFAULT_CLAUDE_CODE_COMPACT_AT),
+	agentModels: v.object({ explorer: AGENT_MODEL, tester: AGENT_MODEL, browser: v.optional(AGENT_MODEL, null), computer: v.optional(AGENT_MODEL, null), reviewer: AGENT_MODEL, prePushReviewer: v.optional(AGENT_MODEL, null) }),
+	// Clients from before Auto leave it out, which keeps what is stored.
+	autoModels: v.optional(AUTO_MODELS),
+	backgroundModels: v.optional(
+		v.object({ webDigest: BACKGROUND_MODEL, vision: BACKGROUND_MODEL, compaction: BACKGROUND_MODEL, replyCheck: BACKGROUND_MODEL, reviewBrief: BACKGROUND_MODEL, secondOpinion: BACKGROUND_MODEL }),
+		{ webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null },
+	),
+	backgroundReasoning: v.optional(
 		v.object({
-			model: v.nullable(v.pipe(v.string(), v.minLength(1))),
-			reasoning: v.nullable(REASONING),
-			planMode: v.boolean(),
-			prePushReview: v.optional(v.boolean()),
-			reviewPullRequests: v.boolean(),
-			maxReviews: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_REVIEW_RUNS)), DEFAULT_MAX_REVIEWS),
-			fixSeverities: v.optional(v.pipe(v.array(v.picklist(SEVERITIES)), v.maxLength(SEVERITIES.length))),
-			// Sent by clients from before severities could be picked one by one.
-			fixLowFindings: v.optional(v.boolean()),
-			codeMode: v.boolean(),
-			visualReplies: v.optional(v.picklist(VISUAL_REPLIES), 'some'),
-			pageNetwork: v.optional(v.boolean(), true),
-			skillsFooter: v.optional(v.boolean(), false),
-			imageModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1))), null),
-			titleModel: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1))), null),
-			compactAt: v.optional(v.nullable(v.picklist(COMPACT_AT)), DEFAULT_COMPACT_AT),
-			claudeCodeCompactAt: v.optional(v.nullable(v.picklist(COMPACT_AT)), DEFAULT_CLAUDE_CODE_COMPACT_AT),
-			agentModels: v.object({ explorer: AGENT_MODEL, tester: AGENT_MODEL, browser: v.optional(AGENT_MODEL, null), computer: v.optional(AGENT_MODEL, null), reviewer: AGENT_MODEL, prePushReviewer: v.optional(AGENT_MODEL, null) }),
-			// Clients from before Auto leave it out, which keeps what is stored.
-			autoModels: v.optional(AUTO_MODELS),
-			backgroundModels: v.optional(
-				v.object({ webDigest: BACKGROUND_MODEL, vision: BACKGROUND_MODEL, compaction: BACKGROUND_MODEL, replyCheck: BACKGROUND_MODEL, reviewBrief: BACKGROUND_MODEL, secondOpinion: BACKGROUND_MODEL }),
-				{ webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null },
-			),
-			backgroundReasoning: v.optional(
-				v.object({
-					webDigest: v.optional(v.nullable(REASONING), null),
-					vision: v.optional(v.nullable(REASONING), null),
-					compaction: v.optional(v.nullable(REASONING), null),
-					replyCheck: v.optional(v.nullable(REASONING), null),
-					reviewBrief: v.optional(v.nullable(REASONING), null),
-					secondOpinion: v.optional(v.nullable(REASONING), null),
-				}),
-				{ webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null },
-			),
+			webDigest: v.optional(v.nullable(REASONING), null),
+			vision: v.optional(v.nullable(REASONING), null),
+			compaction: v.optional(v.nullable(REASONING), null),
+			replyCheck: v.optional(v.nullable(REASONING), null),
+			reviewBrief: v.optional(v.nullable(REASONING), null),
+			secondOpinion: v.optional(v.nullable(REASONING), null),
 		}),
-	);
+		{ webDigest: null, vision: null, compaction: null, replyCheck: null, reviewBrief: null, secondOpinion: null },
+	),
+});
+async function generalInput(next: v.InferOutput<typeof GENERAL>): Promise<GeneralSettings> {
 	const { fixLowFindings, prePushReview, fixSeverities, autoModels, ...rest } = next;
-	return c.json(
-		await generalView(
-			await setGeneralSettings({
-				...rest,
-				autoModels: autoModels ? autoModelsOf(autoModels) : (await generalSettings()).autoModels,
-				prePushReview: prePushReview ?? next.reviewPullRequests,
-				fixSeverities: fixSeveritiesFrom({ fixSeverities, fixLowFindings }),
-			}),
-		),
-	);
+	return {
+		...rest,
+		autoModels: autoModels ? autoModelsOf(autoModels) : (await generalSettings()).autoModels,
+		prePushReview: prePushReview ?? next.reviewPullRequests,
+		fixSeverities: fixSeveritiesFrom({ fixSeverities, fixLowFindings }),
+	};
+}
+app.put('/api/settings/general', async (c) => {
+	const settings = await generalInput(await body(c, GENERAL));
+	return c.json(await generalView(await setGeneralSettings(settings)));
+});
+
+const profileView = (state: Awaited<ReturnType<typeof generalProfiles>>) => ({ ...state, modelDefault: config.model, titleModelDefault: config.titleModel });
+app.get('/api/settings/general/profiles', async (c) => c.json(profileView(await generalProfiles())));
+app.put('/api/settings/general/profiles', async (c) => {
+	const id = v.pipe(v.string(), v.minLength(1), v.maxLength(64));
+	const name = v.string();
+	const { revision, change } = await body(c, v.object({
+		revision: v.pipe(v.number(), v.integer(), v.minValue(0)),
+		change: v.variant('action', [
+			v.object({ action: v.literal('create'), name, settings: GENERAL }),
+			v.object({ action: v.literal('save'), id, settings: GENERAL }),
+			v.object({ action: v.literal('rename'), id, name }),
+			v.object({ action: v.literal('activate'), id }),
+			v.object({ action: v.literal('delete'), id }),
+		]),
+	}));
+	const input = 'settings' in change ? { ...change, settings: await generalInput(change.settings) } : change;
+	return c.json(profileView(await changeGeneralProfile(input, revision)));
 });
 app.get('/api/settings/background-models', (c) => c.json({ defaults: backgroundDefaults() }));
 

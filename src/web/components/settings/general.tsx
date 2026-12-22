@@ -1,7 +1,7 @@
 import { unrouted } from '../../../core/model-route';
 import { isAgentProgram, runsInBackground } from '../../../core/background-gateways';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { Bot, Braces, Cpu, RotateCcw, GitPullRequest, ImagePlus, LayoutPanelTop, ListChecks, Workflow } from '@/lib/icons';
 import { Segmented, SegmentedItem, StatusDot } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
@@ -10,9 +10,10 @@ import { Btn, FilterChip, IconBtn, Menu, MenuContent, MenuItem, MenuSub, MenuSub
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import type { Severity } from '@/lib/api/findings';
 import { api } from '@/lib/api';
-import type { BackgroundTask, GeneralSettings } from '@/lib/api/settings';
+import type { BackgroundTask, GeneralProfiles, GeneralSettings } from '@/lib/api/settings';
 import type { ImageModelInfo, ModelInfo, Reasoning } from '@/lib/api/plans';
 import { useGeneralSettings } from './general-settings';
+import { PROFILE_KEY, ProfileControls, useProfileEditor } from './general-profiles';
 import { Block, HelperModel, HELPERS, PageHeading, ReviewRulesLink, SaveState, SettingRow, SubBlock } from './parts';
 import { AutoRoles } from './auto-models';
 import { AUTO_MODEL } from '../../../core/auto-models';
@@ -191,21 +192,10 @@ export { useGeneralSettings };
 const SEVERITY_CHOICES = (['critical', 'high', 'medium', 'low'] as Severity[]).map((value) => ({ value, ...SEVERITY[value] }));
 
 /** Changes gather in a draft until Save; Cancel puts the page back as saved. */
-function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
-	const queryClient = useQueryClient();
-	const models = useModels();
-	const [draft, setDraft] = useState<GeneralSettings | null>(null);
-	const settings = draft ?? savedSettings;
-	const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(savedSettings);
-	const edit = (patch: Partial<GeneralSettings>) => setDraft({ ...settings, ...patch });
-	const save = useMutation({
-		mutationFn: (next: GeneralSettings) => api.saveGeneralSettings(next),
-		onSuccess: (saved) => {
-			queryClient.setQueryData(['general-settings'], saved);
-			void queryClient.invalidateQueries({ queryKey: ['models'] });
-			setDraft(null);
-		},
-	});
+function Form({ profiles }: { profiles: GeneralProfiles }) {
+	const editor = useProfileEditor(profiles);
+	const { action } = editor;
+	const dirty = editor.dirty || action === 'create';
 	// Leaving the page with changes not saved asks first.
 	useEffect(() => {
 		if (!dirty) return;
@@ -213,7 +203,19 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 		window.addEventListener('beforeunload', warn);
 		return () => window.removeEventListener('beforeunload', warn);
 	}, [dirty]);
-	const model = settings.model ?? models.data?.default ?? '';
+	return (
+		<div className="flex flex-col gap-6">
+			<ProfileControls editor={editor} />
+			<ProfileSettings editor={editor} />
+		</div>
+	);
+}
+
+function ProfileSettings({ editor }: { editor: ReturnType<typeof useProfileEditor> }) {
+	const models = useModels();
+	const { settings, view: profiles, edit, save, action, cancel, submit, canSubmit } = editor;
+	const dirty = editor.dirty || action === 'create';
+	const model = settings.model ?? profiles.modelDefault;
 	// What a helper or an Auto role starts on when switched on: never Auto itself.
 	// The picker above offers Auto as this form has it, so turning the writers on makes it pickable before saving.
 	const roles = settings.autoModels;
@@ -227,7 +229,7 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 	const fixingSet = new Set(fixing);
 	const nameOf = (id: string) => models.data?.models.find((info) => info.id === unrouted(id))?.name ?? unrouted(id).replace(/^openrouter\//, '');
 	return (
-		<div className="flex flex-col gap-6">
+		<div className="flex flex-col gap-6" inert={action === 'rename' || action === 'delete' || save.isPending}>
 			<Block title="Models" icon={Cpu}>
 				<SettingRow
 					title="Default model"
@@ -291,11 +293,11 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 					info="From the first message, in the background; until it answers, the title is the start of the message. Any OpenRouter model works; a fast, cheap one is best. Its few tokens count toward the task's spend."
 				>
 					<ModelPicker
-						value={{ model: settings.titleModel ?? settings.titleModelDefault ?? '', reasoning: null }}
+						value={{ model: settings.titleModel ?? profiles.titleModelDefault, reasoning: null }}
 						only={onOpenRouter}
 						effort={false}
 						onChange={(change) => {
-							if (change.model) edit({ titleModel: change.model === settings.titleModelDefault ? null : change.model });
+							if (change.model) edit({ titleModel: change.model === profiles.titleModelDefault ? null : change.model });
 						}}
 						height={28}
 						side="bottom"
@@ -477,32 +479,23 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 			<div
 				role="group"
 				aria-label="Save changes"
-				className="flex items-center gap-3 self-stretch border-t border-(--line) pt-4"
+				className="flex flex-wrap items-center gap-3 self-stretch border-t border-(--line) pt-4"
 			>
-				<span className="min-w-0 flex-1 text-small">
+				<span className="min-w-0 flex-1 basis-32 text-small wrap-anywhere" role="status">
 					{dirty ? (
 						<span className="inline-flex items-center gap-1.5 text-(--text-2)">
 							<StatusDot tone="accent" />
-							Unsaved changes
+							{action === 'create' ? `New profile: ${editor.name.trim() || 'Enter a name above'}` : 'Unsaved changes'}
 						</span>
 					) : (
-						<SaveState pending={save.isPending} success={save.isSuccess} error={save.error} saved="Saved." />
+						<SaveState pending={save.isPending} success={save.isSuccess} error={null} saved={editor.selected === editor.active ? 'Saved.' : `Saved. “${editor.active.name}” is still active.`} />
 					)}
 				</span>
-				{dirty && save.error ? <span className="text-small text-(--bad)">{save.error.message}</span> : null}
-				<Btn
-					size="sm"
-					variant="ghost"
-					disabled={!dirty || save.isPending}
-					onClick={() => {
-						setDraft(null);
-						save.reset();
-					}}
-				>
-					Cancel
-				</Btn>
-				<Btn size="sm" variant="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate(settings)}>
-					{save.isPending ? 'Saving…' : 'Save'}
+				{dirty && save.error ? <span role="alert" className="text-small text-(--bad) wrap-anywhere">{save.error.message}</span> : null}
+				{editor.dirty && !action && <Btn size="sm" disabled={save.isPending} onClick={() => editor.begin('create')}>Save as new profile</Btn>}
+				<Btn size="sm" variant="ghost" disabled={!dirty || save.isPending} onClick={cancel}>Cancel</Btn>
+				<Btn size="sm" variant="primary" disabled={!dirty || !canSubmit} onClick={submit}>
+					{save.isPending ? 'Saving…' : action === 'create' ? 'Save profile' : 'Save'}
 				</Btn>
 			</div>
 		</div>
@@ -510,11 +503,11 @@ function Form({ settings: savedSettings }: { settings: GeneralSettings }) {
 }
 
 export function GeneralPage() {
-	const settings = useGeneralSettings();
+	const profiles = useQuery({ queryKey: PROFILE_KEY, queryFn: api.generalProfiles });
 	return (
 		<>
 			<PageHeading title="General">How new tasks start and how the agent works.</PageHeading>
-			{settings.data ? <Form settings={settings.data} /> : <Spinner size={12} />}
+			{profiles.data ? <Form profiles={profiles.data} /> : profiles.error ? <span role="alert" className="text-small text-(--bad)">{profiles.error.message}</span> : <Spinner size={12} />}
 		</>
 	);
 }

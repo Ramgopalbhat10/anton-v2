@@ -20,8 +20,8 @@ const general = {
 };
 
 const api = vi.hoisted(() => ({
-	generalSettings: vi.fn(),
-	saveGeneralSettings: vi.fn(),
+	generalProfiles: vi.fn(),
+	changeGeneralProfile: vi.fn(),
 	models: vi.fn(),
 	subscriptions: vi.fn(),
 	setPinnedModels: vi.fn(),
@@ -35,7 +35,8 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/
 const { GeneralPage } = await import('@/components/settings/general');
 
 function page(settings: object = general, models: object[] = []) {
-	api.generalSettings.mockResolvedValue(settings);
+	let view = { activeId: 'default', revision: 0, profiles: [{ id: 'default', name: 'Default', settings }], modelDefault: 'openrouter/acme/model', titleModelDefault: '' };
+	api.generalProfiles.mockImplementation(async () => view);
 	api.models.mockResolvedValue({ models, default: 'openrouter/acme/model' });
 	api.subscriptions.mockResolvedValue({ subscriptions: [] });
 	api.imageModels.mockResolvedValue({
@@ -48,11 +49,68 @@ function page(settings: object = general, models: object[] = []) {
 		],
 	});
 	api.backgroundModelDefaults.mockResolvedValue({ defaults: { webDigest: 'openrouter/acme/model', vision: null, compaction: null, replyCheck: 'openrouter/acme/model', reviewBrief: 'openrouter/acme/model', secondOpinion: 'openrouter/acme/model' } });
-	api.saveGeneralSettings.mockImplementation(async (settings: typeof general) => settings);
+	api.changeGeneralProfile.mockImplementation(async (revision, change) => {
+		view = { ...view, revision: revision + 1 };
+		if (change.action === 'create') view.profiles = [...view.profiles, { id: 'new', name: change.name, settings: change.settings }];
+		if (change.action === 'save') view.profiles = view.profiles.map((p) => p.id === change.id ? { ...p, settings: change.settings } : p);
+		if (change.action === 'activate') view.activeId = change.id;
+		return view;
+	});
 	return renderWithQueries(<GeneralPage />);
 }
 
 describe('General settings', () => {
+	it('saves the draft as a named profile and updates app defaults only on activation', async () => {
+		const { client } = page();
+		const plan = await screen.findByRole('switch', { name: 'Start in plan mode' });
+		const controls = within(screen.getByRole('region', { name: 'Profiles' }));
+		fireEvent.click(plan);
+		expect(controls.getByRole('button', { name: 'Choose profile: Default' })).toHaveProperty('disabled', true);
+		fireEvent.click(screen.getByRole('button', { name: 'Save as new profile' }));
+		const input = controls.getByRole('textbox', { name: 'Profile name' });
+		const create = controls.getByRole('button', { name: 'Save profile' });
+		expect(create).toHaveProperty('disabled', true);
+		fireEvent.change(input, { target: { value: ' default ' } });
+		expect(controls.getByRole('alert').textContent).toMatch(/already exists/);
+		expect(create).toHaveProperty('disabled', true);
+		fireEvent.change(input, { target: { value: ' Planning ' } });
+		fireEvent.click(create);
+		const activate = await controls.findByRole('button', { name: 'Make active' });
+		expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'create', name: 'Planning', settings: { ...general, planMode: true } });
+		expect(client.getQueryData(['general-settings'])).toBeUndefined();
+		expect(controls.getByText(/Default.*still active/)).toBeTruthy();
+		fireEvent.click(activate);
+		await controls.findByText('Active profile');
+		expect(api.changeGeneralProfile).toHaveBeenCalledWith(1, { action: 'activate', id: 'new' });
+		expect(client.getQueryData(['general-settings'])).toMatchObject({ planMode: true });
+		await userEvent.click(controls.getByRole('button', { name: 'Choose profile: Planning' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: 'Default' }));
+		expect(plan.getAttribute('aria-checked')).toBe('false');
+		expect(controls.getByText(/Planning.*still active/)).toBeTruthy();
+		expect(api.changeGeneralProfile).toHaveBeenCalledTimes(2);
+	});
+
+	it('cancels a new profile without changing the original and keeps a failed save editable', async () => {
+		page();
+		const controls = within(await screen.findByRole('region', { name: 'Profiles' }));
+		const plan = screen.getByRole('switch', { name: 'Start in plan mode' });
+		fireEvent.click(controls.getByRole('button', { name: 'New profile' }));
+		fireEvent.click(plan);
+		fireEvent.keyDown(controls.getByRole('textbox', { name: 'Profile name' }), { key: 'Escape' });
+		expect(plan.getAttribute('aria-checked')).toBe('false');
+		fireEvent.click(plan);
+		fireEvent.click(controls.getByRole('button', { name: 'Save as new' }));
+		const input = controls.getByRole('textbox', { name: 'Profile name' });
+		fireEvent.change(input, { target: { value: 'Work' } });
+		api.changeGeneralProfile.mockRejectedValueOnce(new Error('Unknown model'));
+		fireEvent.click(controls.getByRole('button', { name: 'Save profile' }));
+		expect(await controls.findByText('Unknown model')).toBeTruthy();
+		expect(input).toHaveProperty('value', 'Work');
+		fireEvent.click(controls.getByRole('button', { name: 'Cancel' }));
+		expect(plan.getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByText('Unsaved changes')).toBeTruthy();
+	});
+
 	const gateway = { id: 'openrouter/acme/model', name: 'Gateway', vendor: 'Acme', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: ['low', 'high'], defaultReasoning: 'high' };
 	const callers = ['default', 'title', 'explorer', 'tester', 'browser', 'computer', 'reviewer', 'prePushReviewer', 'webDigest', 'vision', 'compaction', 'replyCheck', 'reviewBrief', 'secondOpinion'];
 	it.each(callers)('round-trips routing in the %s picker without changing adjacent settings', async (caller) => {
@@ -72,13 +130,13 @@ describe('General settings', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'Routing: Auto' }));
 		await userEvent.click(screen.getByRole('button', { name: /Latency/ }));
 		await userEvent.keyboard('{Escape}');
-		expect(api.saveGeneralSettings).not.toHaveBeenCalled();
+		expect(api.changeGeneralProfile).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 		const routed = `${gateway.id}#sort=latency`;
 		const patch = caller === 'default' ? { model: routed } : caller === 'title' ? { titleModel: routed }
 			: callers.slice(2, 8).includes(caller) ? { agentModels: { ...helpers, [caller]: { model: routed, reasoning: 'low' } } }
 			: { backgroundModels: { ...settings.backgroundModels, [caller]: routed } };
-		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, ...patch }));
+		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'save', id: 'default', settings: { ...settings, ...patch } }));
 	});
 	it("runs the pre-push review on its own model, shown as the Reviewer's until one is picked", async () => {
 		const cheap = { ...gateway, id: 'openrouter/acme/cheap', name: 'Cheap' };
@@ -87,8 +145,8 @@ describe('General settings', () => {
 		expect(await screen.findByText("Reviewer's model")).toBeTruthy();
 		fireEvent.click(screen.getByRole('switch', { name: 'Pre-push reviewer uses its own model' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledTimes(1));
-		const saved = api.saveGeneralSettings.mock.calls[0]![0].agentModels;
+		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledTimes(1));
+		const saved = api.changeGeneralProfile.mock.calls[0]![1].settings.agentModels;
 		expect(saved.prePushReviewer).toEqual({ model: gateway.id, reasoning: null });
 		expect(saved.reviewer).toEqual(reviewer);
 	});
@@ -99,7 +157,7 @@ describe('General settings', () => {
 		fireEvent.click(chip);
 		fireEvent.click(await screen.findByRole('button', { name: 'Web results: use the default' }));
 		expect(await screen.findByRole('button', { name: 'Default · Gateway' })).toBeTruthy();
-		expect(api.saveGeneralSettings).not.toHaveBeenCalled();
+		expect(api.changeGeneralProfile).not.toHaveBeenCalled();
 	});
 	it('keeps Reply check, Pull request briefs and Second opinion off until turned on', async () => {
 		const gatewayModel = { id: 'openrouter/acme/model', name: 'Gateway', vendor: 'Acme', description: '', createdAt: 0, contextLength: 128000, maxOutput: null, price: { input: 1, output: 2 }, vision: true, reasoning: [], defaultReasoning: null };
@@ -107,9 +165,9 @@ describe('General settings', () => {
 		for (const title of ['Reply check', 'Pull request briefs', 'Second opinion']) expect((await screen.findByRole('switch', { name: title })).getAttribute('aria-checked')).toBe('false');
 		fireEvent.click(screen.getByRole('switch', { name: 'Reply check' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledTimes(1));
-		expect(api.saveGeneralSettings.mock.calls[0]![0].backgroundModels.replyCheck).toBe('openrouter/acme/model');
-		expect(api.saveGeneralSettings.mock.calls[0]![0].backgroundModels.secondOpinion).toBeNull();
+		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledTimes(1));
+		expect(api.changeGeneralProfile.mock.calls[0]![1].settings.backgroundModels.replyCheck).toBe('openrouter/acme/model');
+		expect(api.changeGeneralProfile.mock.calls[0]![1].settings.backgroundModels.secondOpinion).toBeNull();
 	});
 	it('retains helper effort when changing context and Fast variants', async () => {
 		const base = { ...gateway, id: 'openai/plan', name: 'Plan', subscription: 'ChatGPT' };
@@ -123,7 +181,7 @@ describe('General settings', () => {
 		await userEvent.click(screen.getByRole('switch', { name: 'Fast mode' }));
 		await userEvent.keyboard('{Escape}');
 		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, agentModels: { ...settings.agentModels, explorer: { model: `${base.id}[1m][fast]`, reasoning: 'low' } } }));
+		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'save', id: 'default', settings: { ...settings, agentModels: { ...settings.agentModels, explorer: { model: `${base.id}[1m][fast]`, reasoning: 'low' } } } }));
 	});
 
 	it('keeps changes until Save sends them together', async () => {
@@ -141,12 +199,12 @@ describe('General settings', () => {
 		expect(claudeCode.getByRole('radio', { name: '200K' }).getAttribute('aria-checked')).toBe('true');
 		fireEvent.click(compactAt.getByRole('radio', { name: 'Full' }));
 		fireEvent.click(claudeCode.getByRole('radio', { name: '400K' }));
-		expect(api.saveGeneralSettings).not.toHaveBeenCalled();
+		expect(api.changeGeneralProfile).not.toHaveBeenCalled();
 		expect(screen.getByText('Unsaved changes')).toBeTruthy();
 
 		fireEvent.click(save);
 		await waitFor(() =>
-			expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...general, planMode: true, visualReplies: 'more', compactAt: null, claudeCodeCompactAt: 400_000 }),
+			expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'save', id: 'default', settings: { ...general, planMode: true, visualReplies: 'more', compactAt: null, claudeCodeCompactAt: 400_000 } }),
 		);
 		expect(await screen.findByText('Saved.')).toBeTruthy();
 		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
@@ -163,7 +221,7 @@ describe('General settings', () => {
 		fireEvent.click(severities.getByRole('button', { name: 'Medium' }));
 		fireEvent.click(severities.getByRole('button', { name: 'Low' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, prePushReview: false, fixSeverities: ['critical', 'high', 'low'] }));
+		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'save', id: 'default', settings: { ...settings, prePushReview: false, fixSeverities: ['critical', 'high', 'low'] } }));
 	});
 
 	it('puts the page back as saved on Cancel', async () => {
@@ -174,7 +232,7 @@ describe('General settings', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(codeMode.getAttribute('aria-checked')).toBe('false');
 		expect(screen.queryByText('Unsaved changes')).toBeNull();
-		expect(api.saveGeneralSettings).not.toHaveBeenCalled();
+		expect(api.changeGeneralProfile).not.toHaveBeenCalled();
 	});
 
 	it('picks the image model the agent draws with, by maker, or leaves the default', async () => {
@@ -184,7 +242,7 @@ describe('General settings', () => {
 		fireEvent.keyDown(await screen.findByRole('menuitem', { name: /Google/ }), { key: 'ArrowRight' });
 		fireEvent.click(await screen.findByRole('menuitem', { name: 'Gemini 3.1 Flash Image' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...general, imageModel: 'openrouter/google/gemini-3.1-flash-image' }));
+		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'save', id: 'default', settings: { ...general, imageModel: 'openrouter/google/gemini-3.1-flash-image' } }));
 		expect(await screen.findByRole('button', { name: 'Gemini 3.1 Flash Image' })).toBeTruthy();
 	});
 
@@ -218,7 +276,7 @@ describe('General settings', () => {
 		expect(effort.getAttribute('aria-valuetext')).toBe('Low');
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await waitFor(() =>
-			expect(api.saveGeneralSettings).toHaveBeenCalledWith({ ...settings, backgroundReasoning: { webDigest: null, vision: null, compaction: 'low', replyCheck: null, reviewBrief: null, secondOpinion: null } }),
+			expect(api.changeGeneralProfile).toHaveBeenCalledWith(0, { action: 'save', id: 'default', settings: { ...settings, backgroundReasoning: { webDigest: null, vision: null, compaction: 'low', replyCheck: null, reviewBrief: null, secondOpinion: null } } }),
 		);
 	});
 
