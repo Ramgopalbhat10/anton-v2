@@ -9,12 +9,17 @@ export function age(iso: string, now = Date.now()): string {
 	return `${Math.floor(hours / 24)}d`;
 }
 
+// One formatter each, made once: `toLocale…String` builds a new one per call, which showed in long lists' first draw.
+const SAME_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const OTHER_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+let clockFormat: Intl.DateTimeFormat | undefined;
+
 /** A list row's time: its age for the past week ("now", "4m", "2h", "6d"), then the date ("Oct 13", or "Oct 13, 2024" in another year). */
 export function when(iso: string, now = Date.now()): string {
 	const at = new Date(iso);
 	if (now - at.getTime() < 7 * 86_400_000) return age(iso, now);
 	const sameYear = at.getFullYear() === new Date(now).getFullYear();
-	return at.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+	return (sameYear ? SAME_YEAR : OTHER_YEAR).format(at);
 }
 
 /** The same time in a sentence: "just now", "4m ago", "6d ago", then "on Oct 13". */
@@ -34,7 +39,8 @@ export function elapsed(ms: number): string {
 }
 
 export function clock(iso: string): string {
-	return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+	clockFormat ??= new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12: false });
+	return clockFormat.format(new Date(iso));
 }
 
 /** Token counts at a glance: "840", "12.3K", "2K", "1.2M", "100M"; a round count drops its ".0". */

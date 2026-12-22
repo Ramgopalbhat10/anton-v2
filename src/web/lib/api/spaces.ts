@@ -68,6 +68,7 @@ export const spacesApi = {
 	startThread: (id: string, input: ThreadInput) => post<Session>(`/api/spaces/${id}/threads`, input),
 	nudgeThread: (id: string, threadId: string, text: string) => post<Session>(`/api/spaces/${id}/threads/${threadId}/nudge`, { text }),
 	spaceTodos: (id: string) => json<{ todos: SpaceTodo[] }>(`/api/spaces/${id}/todos`),
+	spaceReplies: (id: string) => json<{ replies: Array<{ id: string; lastReply: string }> }>(`/api/spaces/${id}/replies`),
 	createSpaceTodo: (id: string, input: { title: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; channelId?: string | null }) => post<SpaceTodo>(`/api/spaces/${id}/todos`, input),
 	editSpaceTodo: (id: string, todoId: string, change: { title?: string; description?: string; attachments?: TodoAttachment[]; threadModel?: SpaceTodo['threadModel']; repos?: string[]; runOn?: RunOn; status?: 'open' | 'done'; channelId?: string | null }) =>
 		json<SpaceTodo>(`/api/spaces/${id}/todos/${todoId}`, { method: 'PATCH', body: JSON.stringify(change) }),

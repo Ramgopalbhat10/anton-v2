@@ -31,15 +31,48 @@ import { primeSkills } from '../settings/plugins.ts';
 import { forgetAutoTask, isAutoModel, onWriterChange, startAuto } from '../models/auto.ts';
 import type { AutoState } from '../../core/auto-models.ts';
 
-/** The sandbox provider is the source of truth for what is running; cached for a few seconds. */
-let runningCache: { at: number; keys: Promise<Set<string>> } | undefined;
+/**
+ * The sandbox provider is the source of truth for what is running; cached for a few seconds. Past that, a read is
+ * answered from the last set while it is asked again in the background (with Modal, a round trip or more), and pages
+ * are told if the set moved. Anton's own starts and stops call `invalidateRunning`, so the read after one waits for a
+ * fresh set.
+ */
+type RunningCache = { at: number; keys: Promise<Set<string>>; known?: Set<string>; refreshing?: boolean };
+let runningCache: RunningCache | undefined;
 const RUNNING_CACHE_MS = 5_000;
+/** A set older than this is not served while a new one is asked for: the read waits. */
+const RUNNING_STALE_MAX_MS = 10 * 60_000;
+
+function askRunning(): RunningCache {
+	const entry: RunningCache = { at: Date.now(), keys: runningOnAll() };
+	void entry.keys.then((keys) => (entry.known = keys)).catch(() => undefined);
+	return entry;
+}
+
+const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((key) => b.has(key));
 
 export function runningKeys(): Promise<Set<string>> {
-	if (!runningCache || Date.now() - runningCache.at > RUNNING_CACHE_MS) {
-		runningCache = { at: Date.now(), keys: runningOnAll() };
+	const now = Date.now();
+	const cached = runningCache;
+	if (cached && now - cached.at <= RUNNING_CACHE_MS) return cached.keys;
+	if (!cached?.known || now - cached.at > RUNNING_STALE_MAX_MS) {
+		runningCache = askRunning();
+		return runningCache.keys;
 	}
-	return runningCache.keys;
+	if (!cached.refreshing) {
+		cached.refreshing = true;
+		const next = askRunning();
+		void next.keys
+			.then((keys) => {
+				// An invalidation since then has already replaced the cache with a newer read.
+				if (runningCache !== cached) return;
+				runningCache = next;
+				if (!sameSet(keys, cached.known!)) announce({ kind: 'sessions' });
+			})
+			.catch(() => undefined)
+			.finally(() => (cached.refreshing = false));
+	}
+	return Promise.resolve(cached.known);
 }
 
 export function invalidateRunning(): void {

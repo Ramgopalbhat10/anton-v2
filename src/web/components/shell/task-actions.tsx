@@ -14,14 +14,6 @@ import { cn } from '@/lib/utils';
 import { useModelName } from '@/lib/models';
 import { deleteInBackground } from '@/lib/deleting';
 
-export function PullRequestChip({ session }: { session: Session }) {
-	const pull = useQuery({ queryKey: ['pull-request', session.id, session.prUrl], queryFn: () => api.pullRequest(session.id), enabled: Boolean(session.prUrl), staleTime: 60_000 });
-	const state = pull.data?.state;
-	const snapshot = session.pullRequest;
-	const pullRequest = state ? { ...(snapshot ?? { checks: null, runs: [] }), state } : snapshot;
-	return <PrStatus thread={{ prUrl: session.prUrl, pullRequest }} link showConflicts={false} showFailing={false} />;
-}
-
 function mergeSession(queryClient: ReturnType<typeof useQueryClient>, id: string, patch: Partial<Session>) {
 	queryClient.setQueryData<Session>(['session', id], (current) => (current ? { ...current, ...patch } : current));
 	queryClient.setQueryData<{ sessions: Session[] }>(['sessions'], (current) =>
@@ -99,20 +91,6 @@ export function TitleInput({ session, onDone, className }: { session: Session; o
 			}}
 			className={cn('h-7 rounded-control bg-(--bg-surface) px-2 text-body text-(--text) outline-none focus-visible:shadow-(--focus)', className)}
 		/>
-	);
-}
-
-export function TaskTitle({ session, editing, onEditingChange }: { session?: Session; editing: boolean; onEditingChange: (next: boolean) => void }) {
-	if (editing && session) return <TitleInput session={session} onDone={() => onEditingChange(false)} className="min-w-[100px] flex-auto font-medium" />;
-	return (
-		<button
-			type="button"
-			onClick={() => session && onEditingChange(true)}
-			title="Rename task"
-			className="min-w-[60px] flex-initial truncate rounded-inner text-left text-body font-medium text-(--text) outline-none focus-visible:shadow-(--focus)"
-		>
-			{session?.title ?? 'Task'}
-		</button>
 	);
 }
 

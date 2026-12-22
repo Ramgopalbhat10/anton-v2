@@ -2,9 +2,9 @@ import { createFlueClient, type FlueClient } from '@flue/sdk';
 import type { UseFlueAgentResult } from '@flue/react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { withInnerCalls } from '../../core/deferred-calls';
+import { takeEarly, WINDOW_TURNS } from './early-window';
 
-/** Turns a conversation opens with, and fetched per page as you scroll up. */
-export const WINDOW_TURNS = 10;
+export { WINDOW_TURNS };
 
 type Message = UseFlueAgentResult['messages'][number];
 
@@ -39,7 +39,7 @@ export function windowedFetch(path: string, base: typeof fetch = (...args) => fe
 		if ((init?.method ?? 'GET') !== 'GET' || url.pathname !== path || url.searchParams.get('view') !== 'history') return base(input, init);
 		url.searchParams.set('turns', String(WINDOW_TURNS));
 		if (start) url.searchParams.set('from', start);
-		let response = await base(url.href, init);
+		let response = (!start && (await takeEarly(path))) || (await base(url.href, init));
 		if (response.status >= 500) response = await base(input, init);
 		if (!response.ok) return response;
 		const text = await response.text();

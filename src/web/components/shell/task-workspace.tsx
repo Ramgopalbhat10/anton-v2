@@ -6,7 +6,8 @@ import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffe
 import { ReadNotificationsOf } from '@/components/shell/notifications';
 import { MenuButton } from '@/components/kit/nav';
 import { Badge, DiffStat, Icon, IconBtn } from '@/components/kit/signal';
-import { PullRequestChip, TaskMenu, TaskTitle } from '@/components/shell/task-actions';
+import { TaskMenu } from '@/components/shell/task-actions';
+import { PullRequestChip, TaskTitle } from '@/components/shell/task-header';
 import { Thread } from '@/components/thread/thread';
 import { VmPanel } from '@/components/workspace/vm-panel';
 import { type PanelName, panels } from '@/components/workspace/panels';

@@ -47,7 +47,7 @@ test('mobile listSessionRows SQL projection preserves threadState and matches un
 		args: [project.id, 'Long queued brief '.repeat(50)],
 	});
 
-	const projected = (await listSessionRows({ replyChars: LIST_REPLY_CHARS, textChars: 1, wholeReplyThreads: 0 })).map(listRow);
+	const projected = (await listSessionRows({ replyChars: LIST_REPLY_CHARS, textChars: 1 })).map(listRow);
 	const full = (await listSessions()).map(listRow);
 	assert.deepEqual(projected, full);
 	assert.equal(JSON.stringify(projected), JSON.stringify(full));

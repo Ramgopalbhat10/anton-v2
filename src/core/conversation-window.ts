@@ -71,6 +71,36 @@ export function turnsBefore(history: HistorySnapshot, before: string, turns: num
 	return { messages: history.messages.slice(start, end), before: start > 0 ? history.messages[start].id : null, incarnation: history.incarnation ?? null };
 }
 
+/**
+ * Tools whose output neither the web nor the Android app draws: a step shows only what was read, searched or listed,
+ * from the call's input. Their outputs are most of a long conversation's bytes.
+ */
+export const UNSHOWN_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read', 'read_file', 'grep', 'search_code', 'glob', 'list_files']);
+/** Outputs this short go as they are: cutting them saves nothing. */
+const KEPT_OUTPUT_CHARS = 256;
+
+type ToolPart = { type?: string; toolName?: string; state?: string; output?: unknown };
+
+/**
+ * The messages with the outputs of `UNSHOWN_OUTPUT_TOOLS` left out of their settled calls, for the pages that read a
+ * conversation to draw it. Messages without such an output are passed through as they are.
+ */
+export function withoutUnshownOutputs<T extends HistoryMessage>(messages: T[]): T[] {
+	return messages.map((message) => {
+		const parts = (message as { parts?: unknown }).parts;
+		if (!Array.isArray(parts)) return message;
+		let changed = false;
+		const kept = parts.map((part: ToolPart) => {
+			if (part?.type !== 'dynamic-tool' || part.state !== 'output-available' || !UNSHOWN_OUTPUT_TOOLS.has(part.toolName ?? '')) return part;
+			const size = typeof part.output === 'string' ? part.output.length : (JSON.stringify(part.output ?? null)?.length ?? 0);
+			if (size <= KEPT_OUTPUT_CHARS) return part;
+			changed = true;
+			return { ...part, output: `[${size} characters not sent]` };
+		});
+		return changed ? { ...message, parts: kept } : message;
+	});
+}
+
 /** A count of turns from a query: a whole number from 1 to the cap, or null. */
 export function turnsParam(value: string | undefined): number | null {
 	if (!value || !/^\d+$/.test(value)) return null;

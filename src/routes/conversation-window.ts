@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { InvalidInputError } from '../core/errors.ts';
-import { type HistorySnapshot, latestTurns, turnsBefore, turnsFrom, turnsParam, WINDOW_TURNS } from '../core/conversation-window.ts';
+import { type HistorySnapshot, latestTurns, turnsBefore, turnsFrom, turnsParam, WINDOW_TURNS, withoutUnshownOutputs } from '../core/conversation-window.ts';
 
 export type HistoryRouter = { request: (path: string) => Response | Promise<Response> };
 
@@ -10,7 +10,8 @@ const CONVERSATION = '/api/agents/:kind{coder|coordinator|incognito}/:id';
  * `?view=history&turns=N`: Flue's history with only its latest turns, so a long conversation opens at the cost of a
  * short one; with `from=<id>` as well, from that message on (or its host turn if the input joined a reply).
  * Without `turns` the request goes on to Flue's router untouched. `/older?before=<id>&turns=N`: the turns
- * before a message, as the page scrolls up; 409 when that message is gone (rewound or compacted since).
+ * before a message, as the page scrolls up; 409 when that message is gone (rewound or compacted since). Both leave out
+ * the outputs no page draws (`withoutUnshownOutputs`); the full history, without `turns`, keeps them.
  */
 export function conversationWindow(routerFor: (kind: string) => HistoryRouter): Hono {
 	const app = new Hono();
@@ -27,7 +28,8 @@ export function conversationWindow(routerFor: (kind: string) => HistoryRouter): 
 		headers.set('cache-control', 'private, no-cache');
 		const snapshot = (await response.json()) as HistorySnapshot;
 		const from = c.req.query('from');
-		return new Response(JSON.stringify(from ? turnsFrom(snapshot, from, turns) : latestTurns(snapshot, turns)), { status: 200, headers });
+		const window = from ? turnsFrom(snapshot, from, turns) : latestTurns(snapshot, turns);
+		return new Response(JSON.stringify({ ...window, messages: withoutUnshownOutputs(window.messages) }), { status: 200, headers });
 	});
 	app.get(`${CONVERSATION}/older`, async (c) => {
 		const before = c.req.query('before');
@@ -36,7 +38,7 @@ export function conversationWindow(routerFor: (kind: string) => HistoryRouter): 
 		if (!response.ok) return response;
 		const page = turnsBefore((await response.json()) as HistorySnapshot, before, turnsParam(c.req.query('turns')) ?? WINDOW_TURNS);
 		if (!page) return c.json({ error: 'That message is no longer in the conversation' }, 409);
-		return c.json(page);
+		return c.json({ ...page, messages: withoutUnshownOutputs(page.messages) });
 	});
 	return app;
 }
