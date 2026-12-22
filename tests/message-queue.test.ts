@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, test } from 'node:test';
+
+const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-queue-'));
+process.env.ANTON_DATA_DIR = dir;
+after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+
+const { deleteSessionRecord, insertSession, updateSession } = await import('../src/db/sessions.ts');
+const { markQueuedSending } = await import('../src/db/queued-messages.ts');
+const { appDb } = await import('../src/db/client.ts');
+const { onChange } = await import('../src/core/changes.ts');
+const { recordAgentEvent, isWorking } = await import('../src/services/tasks/activity.ts');
+const { setAgentDelivery } = await import('../src/services/tasks/agent-runner.ts');
+const queue = await import('../src/services/tasks/message-queue.ts');
+const { sessionRoutes } = await import('../src/routes/sessions.ts');
+
+type Sent = { id: string; text: string; images: number };
+let sent: Sent[] = [];
+let refuse: string | null = null;
+let submission = 0;
+/** As the runtime does: a delivered message starts a reply, or joins the one in progress. */
+setAgentDelivery(async (id, text, images) => {
+	if (refuse) throw new Error(refuse);
+	sent.push({ id, text, images: images?.length ?? 0 });
+	begin(id);
+});
+const running = new Map<string, string[]>();
+function begin(id: string) {
+	const submissionId = `sub_${++submission}`;
+	running.set(id, [...(running.get(id) ?? []), submissionId]);
+	recordAgentEvent({ type: 'submission_running', instanceId: id, submissionId });
+}
+function settle(id: string) {
+	for (const submissionId of running.get(id) ?? []) recordAgentEvent({ type: 'submission_settled', instanceId: id, submissionId });
+	running.delete(id);
+}
+/** A reply ending as the coder ends one: it settles, is judged, and what it asks is saved before the queue moves. */
+async function end(id: string, asking: string | null = null) {
+	queue.noteJudging(id);
+	settle(id);
+	if (asking) await updateSession(id, { asking });
+	await queue.replyJudged(id);
+}
+
+let count = 0;
+async function task() {
+	const id = `task-${++count}`;
+	await insertSession({ id, title: 'Task', projectId: null, model: 'x', reasoning: null, branch: 'b', baseBranch: 'main', baseSha: 'abc', planMode: false });
+	begin(id);
+	return id;
+}
+const add = (id: string, text: string, extra: Partial<Parameters<typeof queue.queueMessage>[1]> = {}) => queue.queueMessage(id, { text, message: text, context: '', files: [], images: [], ...extra });
+const texts = async (id: string) => (await queue.messageQueue(id)).messages.map((message) => message.text);
+const soon = () => new Promise((resolve) => setTimeout(resolve, 100));
+const nothing = { context: '', files: [], images: [], keepFiles: [], keepImages: [], keepElement: false };
+
+beforeEach(() => {
+	sent = [];
+	refuse = null;
+});
+
+test('messages wait while the agent works, then go one at a time as each reply ends', async () => {
+	const id = await task();
+	await add(id, 'first');
+	await add(id, 'second');
+	await soon();
+	assert.equal(sent.length, 0);
+	assert.deepEqual(await queue.messageQueue(id).then((view) => [view.messages.length, view.held]), [2, null]);
+
+	await end(id);
+	assert.deepEqual(sent.map((message) => message.text), ['first']);
+	assert.deepEqual(await texts(id), ['second']);
+	assert.equal(isWorking(id), true);
+	await end(id);
+	assert.deepEqual(sent.map((message) => message.text), ['first', 'second']);
+	assert.deepEqual(await texts(id), []);
+});
+
+test('a queue never answers what Anton asked, nor goes after a stop or a failure, until you say', async () => {
+	const id = await task();
+	await add(id, 'next job');
+	await add(id, 'after it');
+	await end(id, 'Postgres or SQLite?');
+	assert.equal(sent.length, 0);
+	assert.equal((await queue.messageQueue(id)).held, 'asked');
+
+	const [first] = (await queue.messageQueue(id)).messages;
+	await queue.sendQueued(id, first!.id);
+	assert.deepEqual(sent.map((message) => message.text), ['next job']);
+
+	await updateSession(id, { asking: null, stoppedAt: new Date().toISOString() });
+	await end(id);
+	assert.equal((await queue.messageQueue(id)).held, 'stopped');
+	await updateSession(id, { stoppedAt: null, failure: 'reply', errorMessage: 'No credit' });
+	assert.equal((await queue.messageQueue(id)).held, 'failed');
+	assert.equal(await queue.advanceQueue(id), false);
+	assert.equal(sent.length, 1);
+});
+
+test('one queued while the reply is being judged waits for the verdict; one queued once it is free goes at once', async () => {
+	const id = await task();
+	queue.noteJudging(id);
+	settle(id);
+	await add(id, 'do more');
+	await soon();
+	assert.equal(sent.length, 0, 'nobody knows yet whether the reply asks something');
+	await updateSession(id, { asking: 'Which one?' });
+	await queue.replyJudged(id);
+	assert.equal(sent.length, 0);
+
+	const free = await task();
+	await end(free);
+	await add(free, 'late');
+	await soon();
+	assert.deepEqual(sent.map((message) => message.text), ['late']);
+});
+
+test('send now joins the reply in progress, once however often it is pressed', async () => {
+	const id = await task();
+	await add(id, 'a');
+	await add(id, 'b');
+	const b = (await queue.messageQueue(id)).messages[1]!;
+	const pressed = await Promise.allSettled([queue.sendQueued(id, b.id), queue.sendQueued(id, b.id)]);
+	assert.equal(pressed.filter((press) => press.status === 'fulfilled').length, 1);
+	assert.deepEqual(sent.map((message) => message.text), ['b']);
+	assert.deepEqual(await texts(id), ['a']);
+});
+
+test('an open edit holds the next message, and saving sends what it now says', async () => {
+	const id = await task();
+	const file = { name: 'a.txt', path: 'uploads/a.txt', size: 1, kind: 'Text', text: 'hello', cut: null };
+	const image = { data: Buffer.from('png').toString('base64'), mimeType: 'image/png', filename: 'a.png' };
+	await add(id, 'draft', { context: '<selected_element>', files: [file, { ...file, name: 'b.txt', path: 'uploads/b.txt' }], images: [image, { ...image, filename: 'b.png' }] });
+	const [queued] = (await queue.messageQueue(id)).messages;
+	assert.deepEqual([queued!.files.length, queued!.images.length, queued!.element], [2, 2, true]);
+	assert.equal('text' in queued!.files[0]!, false, "a file's text stays on the server");
+	assert.equal(Buffer.from((await queue.queuedImage(id, queued!.images[0]!.id))!.data).toString(), 'png');
+
+	await queue.holdForEdit(id, queued!.id, true);
+	await end(id);
+	assert.equal(sent.length, 0);
+	await queue.editQueued(id, queued!.id, { ...nothing, text: 'final', message: 'final', keepFiles: ['uploads/b.txt'], keepImages: [queued!.images[1]!.id], keepElement: true, images: [{ ...image, filename: 'c.png' }] });
+	await soon();
+	assert.equal(sent.length, 1);
+	assert.match(sent[0]!.text, /^final\n\n<selected_element>\n\n<attachment name="b\.txt"[^>]*>\nhello\n<\/attachment>$/);
+	assert.equal(sent[0]!.images, 2);
+	await assert.rejects(queue.editQueued(id, queued!.id, { ...nothing, text: 'x', message: 'x' }), /no longer in the queue/);
+	assert.equal(Number((await (await appDb()).execute('SELECT COUNT(*) AS n FROM queued_message_images')).rows[0]!.n), 0, 'its pictures go with it');
+});
+
+test('cancelling an edit, or removing the message, lets the queue move', async () => {
+	const id = await task();
+	await add(id, 'a');
+	await add(id, 'b');
+	const [a] = (await queue.messageQueue(id)).messages;
+	await queue.holdForEdit(id, a!.id, true);
+	await end(id);
+	await queue.removeQueued(id, a!.id);
+	await soon();
+	assert.deepEqual(sent.map((message) => message.text), ['b']);
+});
+
+test('a refused message stays, says why, and is tried again when the next reply ends', async () => {
+	const id = await task();
+	await add(id, 'a');
+	refuse = "Today's spending cap of $1 is reached.";
+	await end(id);
+	const view = await queue.messageQueue(id);
+	assert.deepEqual([view.held, view.messages[0]!.error, view.messages[0]!.sending], ['unsent', `Not sent: ${refuse}`, false]);
+	assert.equal(isWorking(id), false);
+	assert.equal(await queue.advanceQueue(id), false, 'it is not tried over and over');
+	refuse = null;
+	await queue.resumeQueues(path.join(dir, 'no-flue.db'));
+	assert.deepEqual(sent.map((message) => message.text), ['a'], 'a restart picks up a queue with no reply left to end');
+});
+
+test('one removed or moved as it is about to go is not sent in its old place', async () => {
+	const id = await task();
+	await add(id, 'a');
+	await add(id, 'b');
+	await add(id, 'c');
+	const [a, b, c] = (await queue.messageQueue(id)).messages;
+	queue.noteJudging(id);
+	settle(id);
+	await Promise.all([queue.removeQueued(id, a!.id), queue.orderQueue(id, [c!.id, b!.id]), queue.replyJudged(id)]);
+	await soon();
+	assert.deepEqual(sent.map((message) => message.text), ['c']);
+	assert.deepEqual(await texts(id), ['b']);
+});
+
+test('one the server was handing over as it stopped waits for you, rather than going twice', async () => {
+	const id = await task();
+	await add(id, 'a');
+	settle(id);
+	const [a] = (await queue.messageQueue(id)).messages;
+	await markQueuedSending(a!.id);
+	await queue.resumeQueues(path.join(dir, 'no-flue.db'));
+	const view = await queue.messageQueue(id);
+	assert.equal(sent.length, 0);
+	assert.equal(view.held, 'unsent');
+	assert.match(view.messages[0]!.error!, /may already be in the chat/);
+	await queue.sendQueued(id, a!.id);
+	assert.deepEqual(sent.map((message) => message.text), ['a']);
+	assert.deepEqual(await texts(id), []);
+});
+
+test('the routes add, order, edit and remove, announce it, and a deleted task keeps nothing', async () => {
+	const id = await task();
+	const changes: unknown[] = [];
+	const stop = onChange((change) => changes.push(change));
+	const call = async (method: string, at: string, body?: unknown) => {
+		const response = await sessionRoutes.request(`/api/sessions/${id}/queue${at}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+		return { status: response.status, view: (await response.json()) as Awaited<ReturnType<typeof queue.messageQueue>> };
+	};
+	await call('POST', '', { text: 'a', message: 'a' });
+	const { view } = await call('POST', '', { text: 'b', message: 'b', images: [{ data: 'cG5n', mimeType: 'image/png', filename: 'b.png' }] });
+	assert.deepEqual(view.messages.map((message) => message.text), ['a', 'b']);
+	assert.ok(changes.some((change) => JSON.stringify(change) === JSON.stringify({ kind: 'task', id, what: 'queue' })));
+	const [a, b] = view.messages;
+	assert.deepEqual((await call('PUT', '/order', { ids: [b!.id, a!.id] })).view.messages.map((message) => message.text), ['b', 'a']);
+	assert.deepEqual((await call('PATCH', `/${a!.id}`, { text: 'a2', message: 'a2', keepFiles: [], keepImages: [], keepElement: false })).view.messages.map((message) => message.text), ['b', 'a2']);
+	const image = await sessionRoutes.request(`/api/sessions/${id}/queue/images/${b!.images[0]!.id}`);
+	assert.deepEqual([image.headers.get('content-type'), await image.text()], ['image/png', 'png']);
+	assert.deepEqual((await call('DELETE', `/${a!.id}`)).view.messages.map((message) => message.text), ['b']);
+	stop();
+
+	await deleteSessionRecord(id);
+	await add(id, 'too late');
+	const db = await appDb();
+	for (const table of ['queued_messages', 'queued_message_images']) assert.equal(Number((await db.execute({ sql: `SELECT COUNT(*) AS n FROM ${table} WHERE session_id = ?`, args: [id] })).rows[0]!.n), 0);
+});

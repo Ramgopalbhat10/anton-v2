@@ -86,9 +86,10 @@ describe('Thread opening preview', () => {
 		);
 		await waitFor(() => expect(openingPrompt('s1')).toBe(brief));
 
-		const box = screen.getByRole('textbox', { name: 'Add to what the agent is doing' });
+		const box = screen.getByRole('textbox', { name: 'Queue a message for after this reply' });
 		await userEvent.type(box, 'Also check refunds');
-		await userEvent.click(screen.getByRole('button', { name: 'Send message' }));
+		await userEvent.click(screen.getByRole('button', { name: 'More ways to send' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /^Send now/ }));
 		await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('Also check refunds', { images: [] }));
 
 		const localFollowUp = {

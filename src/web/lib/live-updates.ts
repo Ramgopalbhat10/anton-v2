@@ -6,7 +6,7 @@ import { taskQueries } from '@/lib/task-queries';
 
 type Change =
 	| { kind: 'sessions' }
-	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' | 'skills' }
+	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' | 'skills' | 'queue' }
 	| { kind: 'subscriptions' }
 	| { kind: 'skill-insights' }
 	| { kind: 'skill-evals'; skill: string }
@@ -66,6 +66,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'task' && change.what === 'subagents') return [['subagents', change.id]];
 	if (change.kind === 'task' && change.what === 'scripts') return [['scripts', change.id]];
 	if (change.kind === 'task' && change.what === 'todos') return [['todos', change.id]];
+	if (change.kind === 'task' && change.what === 'queue') return [['queue', change.id]];
 	if (change.kind === 'task' && change.what === 'joins') return [['joins', change.id]];
 	if (change.kind === 'task' && change.what === 'mail') return [['mail', change.id]];
 	if (change.kind === 'task' && change.what === 'approvals') return [['tool-approvals', change.id]];
@@ -98,6 +99,8 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 		['session', change.id],
 		// A reply starting or ending reads the messages waiting for it, or drops them on a Stop.
 		['waiting', change.id],
+		// Why the queue waits follows the reply: stopped, failed, or ended on a question.
+		['queue', change.id],
 		['context', change.id],
 		['checkpoints', change.id],
 		['pull-request', change.id],
@@ -183,6 +186,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'health',
 	'context',
 	'waiting',
+	'queue',
 	'checkpoints',
 	'joins',
 	'todos',

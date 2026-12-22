@@ -9,6 +9,7 @@ import type { Source } from '@/lib/api/workspace';
 export const taskQueries = {
 	session: (id: string) => queryOptions({ queryKey: ['session', id], queryFn: () => api.session(id) }),
 	waiting: (id: string) => queryOptions({ queryKey: ['waiting', id], queryFn: () => api.waiting(id) }),
+	queue: (id: string) => queryOptions({ queryKey: ['queue', id], queryFn: () => api.queue(id) }),
 	joins: (id: string) => queryOptions({ queryKey: ['joins', id], queryFn: () => api.joins(id) }),
 	files: (id: string) => queryOptions({ queryKey: ['files', id], queryFn: () => api.files(id) }),
 	file: (id: string, path: string) => ({ queryKey: ['file', id, path], queryFn: () => api.file(id, path) }),

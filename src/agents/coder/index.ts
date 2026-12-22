@@ -63,6 +63,7 @@ import { completionGate, evaluateCompletion, startCompletionGate } from '../../s
 import { jobsGate, startJobsGate, stopReplyJobs } from '../../services/sandbox/background-jobs.ts';
 import { checkGate, startCheckGate, stopRepoCheck, watchRepoCheck } from '../../services/sandbox/repo-check.ts';
 import { whenIdle } from '../../services/tasks/activity.ts';
+import { noteJudging, replyJudged } from '../../services/tasks/message-queue.ts';
 import { replyNotice } from '../../services/notify/push.ts';
 import { replyNotification } from '../../services/notify/notifications.ts';
 import { threadFinished } from '../../services/projects/thread-reports.ts';
@@ -183,6 +184,8 @@ async function followUp(id: string): Promise<void> {
 	// The message's write clears what the task was asking; what this reply asks is written after it.
 	await bookkeeping.get(id);
 	const reply = await checkReply(id);
+	// Before it is judged done, so a task with more queued is not closed in between.
+	await replyJudged(id);
 	await threadFinished(id, reply).catch((error: unknown) => logProblem('warn', 'Could not report the thread', error, id));
 	// After it is judged done or not, so the row says Done rather than Replied.
 	await replyNotification(id, reply);
@@ -413,6 +416,7 @@ export function Coder({ id }: AgentProps) {
 			// Replies that end together are judged once, by the last.
 			if (followingUp.has(id)) return;
 			followingUp.add(id);
+			noteJudging(id);
 			whenIdle(id, () => {
 				followingUp.delete(id);
 				void followUp(id);

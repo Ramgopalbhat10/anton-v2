@@ -276,7 +276,8 @@ describe('Composer', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
 		expect(onStop).toHaveBeenCalled();
 		expect(screen.getByText("Today's spending cap of $1 is reached.")).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'Queue message' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'More ways to send' }) as HTMLButtonElement).disabled).toBe(true);
 	});
 });
 

@@ -1,24 +1,28 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, FileDiff, Wrench, X } from '@/lib/icons';
+import { ArrowUp, ArrowUpRight, FileDiff, ListPlus, Wrench, X } from '@/lib/icons';
 import { type KeyboardEvent, memo, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
 import { DiffBars, PathName } from '@/components/kit/instrument';
 import { Btn, DiffStat, Icon, IconBtn } from '@/components/kit/signal';
 import { FileIcon, FileIcons } from '@/components/marks/file-icons';
+import { QueuedMessages, queueLine } from '@/components/composer/queued-messages';
 import { TodoItems, TodoProgress } from '@/components/composer/todo-list';
 import { FindingRow, SeverityBars, useFindings, useFixQueueSender } from '@/components/workspace/bugs';
+import { api } from '@/lib/api';
 import type { Finding, Severity } from '@/lib/api/findings';
 import { isChat } from '@/lib/api/sessions';
 import { useChangesSummary } from '@/lib/changes';
 import { clearQueuedFixes, toggleQueuedFix } from '@/lib/fix-queue';
+import { useMessageQueue, useQueueChange } from '@/lib/message-queue';
 import { taskQueries } from '@/lib/task-queries';
 import { cn } from '@/lib/utils';
 import { focusChange, focusPullSection, ShowPanel } from '@/lib/workspace';
+import type { QueuedMessage } from '../../../core/queued-messages';
 
 /*
  * What the task has in hand sits on the composer, not at the end of each reply or in the header: its unpushed changes,
- * the agent's to-dos, the review's findings that are open, and fixes queued for the next reply. A ledge tucked under the
- * composer carries them: the step under way leads on the left, the counts sit on the right. Each opens a drawer that
- * floats over the chat, so neither the chat nor the composer moves.
+ * the agent's to-dos, the review's findings that are open, and the messages and fixes queued for the next reply. A ledge
+ * tucked under the composer carries them: the step under way leads on the left, the counts sit on the right. Each opens
+ * a drawer that floats over the chat, so neither the chat nor the composer moves.
  */
 
 type Section = 'changes' | 'todos' | 'bugs' | 'queue';
@@ -116,7 +120,7 @@ function ChangedFiles({ sessionId }: { sessionId: string }) {
 	);
 }
 
-export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, asking, children }: { sessionId: string; busy: boolean; idle: boolean; asking: boolean; children: ReactNode }) {
+export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, asking, onEditQueued, children }: { sessionId: string; busy: boolean; idle: boolean; asking: boolean; onEditQueued?: (message: QueuedMessage) => void; children: ReactNode }) {
 	const showPanel = useContext(ShowPanel);
 	const drawerId = useId();
 	const root = useRef<HTMLDivElement>(null);
@@ -126,7 +130,11 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 	const { files } = useChangesSummary(sessionId, 'unpushed', { enabled: !chat });
 	const todos = useQuery({ ...taskQueries.todos(sessionId), staleTime: Infinity }).data?.list?.todos ?? [];
 	const findings = useFindings(sessionId).data?.findings ?? [];
-	const fixes = useFixQueueSender(sessionId, idle, asking);
+	const queue = useMessageQueue(sessionId);
+	const messages = queue.messages.length;
+	// Your messages go first; the fixes follow once they are through.
+	const fixes = useFixQueueSender(sessionId, idle && messages === 0, asking);
+	const held = queue.held !== null || fixes.waiting;
 	const [picked, setOpen] = useState<Section | null>(null);
 
 	const changed = chat ? [] : files;
@@ -136,7 +144,7 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 	const current = todos.find((todo) => todo.status === 'in_progress');
 	const bugs = findings.filter((finding) => finding.status === 'open').sort(bySeverity);
 	const fixing = working ? bugs.filter((finding) => finding.claimedAt).length : 0;
-	const shown: Record<Section, boolean> = { changes: changed.length > 0, todos: todos.length > 0, bugs: bugs.length > 0, queue: fixes.queue.length > 0 };
+	const shown: Record<Section, boolean> = { changes: changed.length > 0, todos: todos.length > 0, bugs: bugs.length > 0, queue: messages + fixes.queue.length > 0 };
 	const any = Object.values(shown).some(Boolean);
 	// A drawer whose contents went (the changes were pushed, the queue sent) closes with them.
 	const open = picked && shown[picked] ? picked : null;
@@ -159,6 +167,28 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 		}
 	};
 	const review = shown.bugs || shown.queue;
+	const changeQueue = useQueueChange(sessionId);
+	// One refused stays in the list with why, so there is nothing more to show here.
+	const sendNext = () => void changeQueue(() => api.sendQueued(sessionId, queue.messages[0]!.id)).catch(() => undefined);
+	const total = messages + fixes.queue.length;
+	const queuedLabel = messages
+		? `Queued: ${messages} ${messages === 1 ? 'message' : 'messages'}${fixes.queue.length ? `, ${fixes.queue.length} ${fixes.queue.length === 1 ? 'fix' : 'fixes'}` : ''}${held ? ', waiting for you' : ''}`
+		: `Queued fixes: ${fixes.queue.length}${fixes.waiting ? ', waiting for you' : ''}`;
+	const fixList = (
+		<ul aria-label="Queued fixes" className="m-0 flex list-none flex-col gap-px p-0">
+			{fixes.queue.map((number) => {
+				const finding = findings.find((item) => item.number === number);
+				return (
+					<li key={number} className="flex h-8 items-center gap-2.5 rounded-control px-2.5 hover:bg-(--bg-hover)">
+						{finding ? <SeverityBars severity={finding.severity} /> : null}
+						<span className="in-num shrink-0 text-micro text-(--text-3)">bug-{number}</span>
+						<span className="min-w-0 flex-1 truncate text-small text-(--text)">{finding?.title}</span>
+						<IconBtn icon={X} size="xs" label={`Take bug-${number} out of the queue`} onClick={() => toggleQueuedFix(sessionId, number)} />
+					</li>
+				);
+			})}
+		</ul>
+	);
 	return (
 		// The composer stays at one place in the tree whether or not the dock shows: moving it would remount it and lose its draft.
 		<div ref={root} role={any ? 'group' : undefined} aria-label={any ? 'What the task has in hand' : undefined} onKeyDown={escape} className={any ? '@container/dock relative' : undefined}>
@@ -231,6 +261,35 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 								</ul>
 							</DrawerBody>
 						</>
+					) : messages ? (
+						<>
+							<DrawerHead title={<span className={cn(held && 'text-(--warn)')}>{queueLine(queue, busy, working)}</span>} onClose={close} className="h-9 pr-1.5 pl-2.5">
+								{held ? (
+									<Btn size="xs" variant="ghost" icon={ArrowUp} disabled={queue.messages[0]!.sending} onClick={sendNext}>
+										Send next
+									</Btn>
+								) : null}
+							</DrawerHead>
+							<DrawerBody>
+								<QueuedMessages
+									sessionId={sessionId}
+									messages={queue.messages}
+									onEdit={(message) => {
+										close();
+										onEditQueued?.(message);
+									}}
+								/>
+								{fixes.queue.length ? (
+									<div className="flex h-8 items-center gap-2 pr-1 pl-2.5">
+										<span className="min-w-0 flex-1 truncate text-small text-(--text-3)">Then these fixes, as one message</span>
+										<Btn size="xs" variant="ghost" onClick={() => clearQueuedFixes(sessionId)}>
+											Clear fixes
+										</Btn>
+									</div>
+								) : null}
+								{fixes.queue.length ? fixList : null}
+							</DrawerBody>
+						</>
 					) : (
 						<>
 							<DrawerHead title={fixes.waiting ? 'Anton asked you something first' : 'Queued for the next reply'} onClose={close}>
@@ -247,19 +306,7 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 								<p className="m-0 px-2.5 pb-1 text-small text-(--text-3)">
 									{fixes.waiting ? 'Answer it, or send these now.' : busy || !idle ? 'They go to Anton as one message when this reply ends.' : 'Sending…'}
 								</p>
-								<ul aria-label="Queued fixes" className="m-0 flex list-none flex-col gap-px p-0">
-									{fixes.queue.map((number) => {
-										const finding = findings.find((item) => item.number === number);
-										return (
-											<li key={number} className="flex h-8 items-center gap-2.5 rounded-control px-2.5 hover:bg-(--bg-hover)">
-												{finding ? <SeverityBars severity={finding.severity} /> : null}
-												<span className="in-num shrink-0 text-micro text-(--text-3)">bug-{number}</span>
-												<span className="min-w-0 flex-1 truncate text-small text-(--text)">{finding?.title}</span>
-												<IconBtn icon={X} size="xs" label={`Take bug-${number} out of the queue`} onClick={() => toggleQueuedFix(sessionId, number)} />
-											</li>
-										);
-									})}
-								</ul>
+								{fixList}
 							</DrawerBody>
 						</>
 					)}
@@ -305,12 +352,12 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 								open={open}
 								controls={drawerId}
 								onToggle={toggle}
-								tone={fixes.waiting ? 'attention' : 'accent'}
-								label={`Queued fixes: ${fixes.queue.length}${fixes.waiting ? ', waiting for you' : ''}`}
+								tone={held ? 'attention' : 'accent'}
+								label={queuedLabel}
 							>
-								<Icon icon={Wrench} size={13} />
+								<Icon icon={messages ? ListPlus : Wrench} size={13} />
 								<span className="in-num">
-									{fixes.queue.length}
+									{total}
 									<span className="hidden @lg/dock:inline"> queued</span>
 								</span>
 							</Chip>
