@@ -356,7 +356,7 @@ export function ProjectsPage() {
 					) : null}
 					{spaces.data && list.length === 0 ? (
 						<EmptyState
-							art={<ProjectArt className="w-full max-w-[360px]" />}
+							art={<ProjectArt className="w-full max-w-[220px]" />}
 							title="Run several threads at once"
 							body="A project groups work under one goal, with or without repositories. Its coordinator splits the work into threads that run in parallel, each in its own sandbox, and tells you which need you."
 						>

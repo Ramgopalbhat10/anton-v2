@@ -514,7 +514,7 @@ export function AgentsTab({ sessionId }: { sessionId: string }) {
 	if (!runs.length) {
 		return (
 			<EmptyState
-				art={<AgentsArt className="w-full max-w-[360px]" />}
+				art={<AgentsArt className="w-full max-w-[200px]" />}
 				title="No subagents yet"
 				body="When the agent hands work to a subagent (to browse a site, explore the code or run the tests), it shows here, step by step, as it works."
 			/>

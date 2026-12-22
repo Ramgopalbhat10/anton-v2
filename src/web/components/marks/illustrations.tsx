@@ -1,285 +1,346 @@
-import { Check, GitPullRequest, ListTodo, type IconComponent, Rows3 } from '@/lib/icons';
-import { type CSSProperties, createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
-import { ProviderSvg } from '@/components/marks/model-marks';
+import { type CSSProperties, type ReactNode, useId } from 'react';
+import { Check, FlaskConical, GitPullRequest, Globe, type IconComponent, Image, ListTodo, Rows3, Search } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 
-/* Drawn in the text colour at a low strength with hairline edges; only the accent marks what is lit or at work. */
+/*
+ * One family with Anton's mark: everything is a solid in the mark's own projection, neutral but for the one piece that
+ * is lit, which takes the mark's three faces. Sheets fanned under a piece show where it came from. Colours are the
+ * --art-* tokens, so a drawing holds on either theme.
+ */
+
+/* ——— Projection: u runs down to the right, v down to the left, z up ——— */
+
+const COS = Math.sqrt(3) / 2;
+const SIN = 0.5;
+const n = (value: number) => Math.round(value * 100) / 100;
+const at = (u: number, v: number, z = 0) => `${n((u - v) * COS)} ${n((u + v) * SIN - z)}`;
+/** A circle lying on the floor is an ellipse with level axes, so a rounded corner is one arc. */
+const arc = (r: number, sweep: 0 | 1, to: string) => `A${n(r * COS * Math.SQRT2)} ${n(r * SIN * Math.SQRT2)} 0 0 ${sweep} ${to}`;
+
+type Plate = { u: number; v: number; z?: number; w: number; d: number; r?: number };
+type Solid = Plate & { h: number };
+
+function platePath({ u, v, z = 0, w, d, r = 0 }: Plate) {
+	const [u1, v1] = [u + w, v + d];
+	return `M${at(u + r, v, z)}L${at(u1 - r, v, z)}${arc(r, 1, at(u1, v + r, z))}L${at(u1, v1 - r, z)}${arc(r, 1, at(u1 - r, v1, z))}L${at(u + r, v1, z)}${arc(r, 1, at(u, v1 - r, z))}L${at(u, v + r, z)}${arc(r, 1, at(u + r, v, z))}Z`;
+}
+
+/** The two walls that face you, as one shape: down at the outline's leftmost point, along the foot, up at its rightmost, back along the top. */
+function wallPath({ u, v, z = 0, w, d, h, r = 0 }: Solid) {
+	const [u1, v1, top] = [u + w, v + d, z + h];
+	const k = r * (1 - Math.SQRT1_2);
+	return (
+		`M${at(u + k, v1 - k, top)}L${at(u + k, v1 - k, z)}${arc(r, 0, at(u + r, v1, z))}L${at(u1 - r, v1, z)}${arc(r, 0, at(u1, v1 - r, z))}L${at(u1, v + r, z)}${arc(r, 0, at(u1 - k, v + k, z))}` +
+		`L${at(u1 - k, v + k, top)}${arc(r, 1, at(u1, v + r, top))}L${at(u1, v1 - r, top)}${arc(r, 1, at(u1 - r, v1, top))}L${at(u + r, v1, top)}${arc(r, 1, at(u + k, v1 - k, top))}Z`
+	);
+}
+
+/** A line along the floor, its corners eased. */
+function runPath(points: Array<[number, number]>, z = 0, ease = 5) {
+	return points
+		.map(([u, v], index) => {
+			const before = points[index - 1];
+			const after = points[index + 1];
+			if (!before) return `M${at(u, v, z)}`;
+			if (!after) return `L${at(u, v, z)}`;
+			const toward = ([a, b]: [number, number]) => {
+				const length = Math.hypot(a - u, b - v);
+				const step = Math.min(ease, length / 2) / length;
+				return at(u + (a - u) * step, v + (b - v) * step, z);
+			};
+			return `L${toward(before)}Q${at(u, v, z)} ${toward(after)}`;
+		})
+		.join('');
+}
 
 /* ——— Parts ——— */
 
-/** The text colour at a strength, so a drawing holds on either theme. */
-const ink = (percent: number) => `color-mix(in srgb, var(--text) ${percent}%, transparent)`;
-const EDGE = ink(9);
-const RULE = ink(16);
-const RULE_FAINT = ink(8);
-const WIRE = ink(16);
-const ACCENT = 'var(--accent)';
+const INK = 'var(--line-art)';
+const FAINT = 'var(--line-art-faint)';
+const LIT_INK = 'var(--art-lit-ink)';
+const hairline = { vectorEffect: 'non-scaling-stroke' } as const;
 
-/** The drawing's own gradient ids, so two drawings on a page never share them. */
-const Ids = createContext('art');
-
-function Art({ w, h, label, className, children }: { w: number; h: number; label: string; className?: string; children: ReactNode }) {
-	const id = `fa${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+/** `view` is the drawing's bounds around the projection's origin: left, top, width, height. */
+function Art({ view, label, className, children }: { view: [number, number, number, number]; label: string; className?: string; children: ReactNode }) {
 	return (
-		<svg role="img" aria-label={label} viewBox={`0 0 ${w} ${h}`} width={w} height={h} fill="none" className={cn('fa-art block h-auto max-w-full overflow-visible', className)}>
-			<defs>
-				<linearGradient id={`${id}-tile`} x1="0" y1="0" x2="0" y2="1">
-					<stop offset="0" style={{ stopColor: 'var(--text)', stopOpacity: 0.1 }} />
-					<stop offset="1" style={{ stopColor: 'var(--text)', stopOpacity: 0.035 }} />
-				</linearGradient>
-				<linearGradient id={`${id}-lit`} x1="0" y1="0" x2="0" y2="1">
-					<stop offset="0" style={{ stopColor: 'var(--accent-text)', stopOpacity: 0.34 }} />
-					<stop offset="1" style={{ stopColor: 'var(--accent-text)', stopOpacity: 0.1 }} />
-				</linearGradient>
-				<radialGradient id={`${id}-glow`} cx="0.5" cy="0.5" r="0.5">
-					<stop offset="0" style={{ stopColor: 'var(--accent)', stopOpacity: 0.28 }} />
-					<stop offset="1" style={{ stopColor: 'var(--accent)', stopOpacity: 0 }} />
-				</radialGradient>
-				<filter id={`${id}-blur`} x="-100%" y="-100%" width="300%" height="300%">
-					<feGaussianBlur stdDeviation="3" />
-				</filter>
-				<linearGradient id={`${id}-screen`} x1="0" y1="0" x2="0" y2="1">
-					<stop offset="0" style={{ stopColor: 'var(--bg-app)', stopOpacity: 0.9 }} />
-					<stop offset="1" style={{ stopColor: 'var(--bg-app)', stopOpacity: 0.6 }} />
-				</linearGradient>
-			</defs>
-			<Ids.Provider value={id}>{children}</Ids.Provider>
+		<svg role="img" aria-label={label} viewBox={view.join(' ')} width={view[2]} height={view[3]} fill="none" strokeLinecap="round" strokeLinejoin="round" className={cn('fa-art block h-auto max-w-full', className)}>
+			{children}
 		</svg>
 	);
 }
 
-function Tray({ x, y, w, h, r = 10 }: { x: number; y: number; w: number; h: number; r?: number }) {
-	return <rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx={r} fill={ink(2.5)} stroke={ink(7)} />;
-}
-
-function Slot({ x, y, w, h, r = 4 }: { x: number; y: number; w: number; h: number; r?: number }) {
-	return <rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx={r} stroke={ink(11)} strokeDasharray="1.5 2.5" />;
-}
-
-function Tile({ x, y, w, h, r = 4, lit, className, style }: { x: number; y: number; w: number; h: number; r?: number; lit?: boolean; className?: string; style?: CSSProperties }) {
-	const id = useContext(Ids);
-	return (
-		<g className={className} style={style}>
-			<rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx={r} fill={`url(#${id}-${lit ? 'lit' : 'tile'})`} stroke={lit ? 'var(--accent-line)' : EDGE} />
-		</g>
-	);
-}
-
-function Screen({ x, y, w, h, r = 5 }: { x: number; y: number; w: number; h: number; r?: number }) {
-	const id = useContext(Ids);
-	return <rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx={r} fill={`url(#${id}-screen)`} stroke={EDGE} />;
-}
-
-function Glow({ cx, cy, r }: { cx: number; cy: number; r: number }) {
-	const id = useContext(Ids);
-	return <circle cx={cx} cy={cy} r={r} fill={`url(#${id}-glow)`} />;
-}
-
-function Meter({ x, y, cells = 8, level, on }: { x: number; y: number; cells?: number; level: number; on: boolean }) {
+function Block({ lit, ...solid }: Solid & { lit?: boolean }) {
+	const { u, v, z = 0, w, d, h, r = 0 } = solid;
+	const id = `fa${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+	// The walls meet at the front corner; a rounded corner turns from one tone to the other across its width.
+	const front = (u + w - (v + d)) * COS;
+	const turn = Math.max(0.01, r * 0.75);
+	const tone = (face: string) => `var(--art-${lit ? 'lit-' : ''}${face})`;
 	return (
 		<g>
-			{Array.from({ length: cells }, (_, index) => (
-				<rect
-					key={index}
-					x={x + index * 5}
-					y={y}
-					width={3.5}
-					height={6}
-					rx={0.8}
-					fill={index < level ? (on ? ACCENT : 'var(--text-4)') : ink(7)}
-					fillOpacity={index < level && on ? 0.55 + (index / cells) * 0.45 : 1}
-				/>
-			))}
+			<linearGradient id={id} gradientUnits="userSpaceOnUse" x1={n(front - turn)} x2={n(front + turn)} y1={0} y2={0}>
+				<stop offset="0" style={{ stopColor: tone('left') }} />
+				<stop offset="1" style={{ stopColor: tone('right') }} />
+			</linearGradient>
+			<path d={wallPath(solid)} fill={`url(#${id})`} stroke={lit ? undefined : 'var(--art-line)'} {...hairline} />
+			<path d={platePath({ u, v, z: z + h, w, d, r })} fill={tone('top')} stroke={tone('edge')} {...hairline} />
 		</g>
 	);
 }
 
-function Rules({ x, y, w, n = 3, gap = 3.5, faint, lit }: { x: number; y: number; w: number | number[]; n?: number; gap?: number; faint?: boolean; lit?: boolean }) {
-	const widths = Array.isArray(w) ? w : Array.from({ length: n }, () => w);
-	return (
-		<g stroke={lit ? 'var(--a-200)' : faint ? RULE_FAINT : RULE} strokeOpacity={lit ? 0.7 : 1}>
-			{widths.map((width, index) => (
-				<line key={index} x1={x} x2={x + width} y1={y + index * gap + 0.5} y2={y + index * gap + 0.5} />
-			))}
-		</g>
-	);
+/** Where a piece goes, or went from: its outline on the floor. */
+function Slot({ lit, ...plate }: Plate & { lit?: boolean }) {
+	return <path d={platePath(plate)} stroke={lit ? 'var(--art-lit-left)' : INK} strokeDasharray="2 3" {...hairline} />;
 }
 
-function Light({ x, y, size = 5, on, live }: { x: number; y: number; size?: number; on?: boolean; live?: boolean }) {
-	return <rect x={x - size / 2} y={y - size / 2} width={size} height={size} rx={1} fill={on || live ? ACCENT : 'var(--track)'} className={live ? 'in-pulse' : undefined} />;
+/** The way a lifted piece came, as sheets that fade towards where it left. */
+function Trail({ from, to, count = 4, ...plate }: Omit<Plate, 'z'> & { from: number; to: number; count?: number }) {
+	return Array.from({ length: count }, (_, index) => {
+		const part = index / count;
+		return <path key={index} d={platePath({ ...plate, z: from + (to - from) * part })} stroke="var(--art-lit-left)" strokeOpacity={n(0.2 + part * 0.6)} {...hairline} />;
+	});
+}
+
+type Face = { u: number; v: number; z?: number; children: ReactNode };
+const plane = (matrix: string, { u, v, z = 0 }: Face) => `matrix(${matrix} ${at(u, v, z)})`;
+/** What is drawn on a top, from its back corner: x along u, y along v. */
+const OnTop = (face: Face) => <g transform={plane(`${COS} ${SIN} ${-COS} ${SIN}`, face)}>{face.children}</g>;
+/** On the wall facing left: x along u, y down. */
+const OnLeft = (face: Face) => <g transform={plane(`${COS} ${SIN} 0 1`, face)}>{face.children}</g>;
+/** On the wall facing right, from the front corner: x back along v, y down. */
+const OnRight = (face: Face) => <g transform={plane(`${COS} ${-SIN} 0 1`, face)}>{face.children}</g>;
+
+function Rules({ x, y, w, gap = 5, color = INK }: { x: number; y: number; w: number[]; gap?: number; color?: string }) {
+	return <path d={w.map((width, index) => `M${x} ${n(y + index * gap)}h${width}`).join('')} stroke={color} strokeWidth={1.5} />;
 }
 
 function Wire({ d, lit, broken }: { d: string; lit?: boolean; broken?: boolean }) {
 	return lit ? (
 		<g>
-			<path d={d} stroke="var(--accent-line)" strokeLinecap="round" />
-			<path d={d} stroke={ACCENT} strokeDasharray="3 3" className="fa-flow" />
+			<path d={d} stroke="var(--accent-line)" strokeWidth={1.5} />
+			<path d={d} stroke="var(--art-lit-left)" strokeWidth={1.5} strokeLinecap="butt" strokeDasharray="4 4" className="fa-flow" />
 		</g>
 	) : (
-		<path d={d} stroke={WIRE} strokeDasharray={broken ? '2 3' : undefined} strokeLinecap="round" />
+		<path d={d} stroke={broken ? INK : FAINT} strokeWidth={broken ? 1 : 1.5} strokeDasharray={broken ? '2 3' : undefined} />
 	);
 }
 
-function Caption({ x, y, children, accent, anchor = 'start' }: { x: number; y: number; children: ReactNode; accent?: boolean; anchor?: 'start' | 'middle' | 'end' }) {
-	return (
-		<text x={x} y={y} textAnchor={anchor} fontFamily="var(--font)" fontSize={9} letterSpacing="0.02em" fill={accent ? 'var(--accent-text)' : 'var(--text-3)'}>
-			{children}
-		</text>
-	);
-}
-
-function Blade({ x, y, h = 56, lit, live, on }: { x: number; y: number; h?: number; lit?: boolean; live?: boolean; on?: boolean }) {
+/** Anton's mark standing on the floor at `u`, `v`: the agent itself. Asleep, it is neutral with its eyes shut. */
+function Mark({ u, v, z = 0, size, asleep }: { u: number; v: number; z?: number; size: number; asleep?: boolean }) {
 	return (
 		<g>
-			<Tile x={x} y={y} w={15} h={h} lit={lit} />
-			<Rules x={x + 4} y={y + 7} w={7} lit={lit} gap={3} />
-			<Light x={x + 7.5} y={y + h - 8} on={on} live={live} />
+			<Block u={u} v={v} z={z} w={size} d={size} h={size} lit={!asleep} />
+			{[0.3, 0.7].map((eye) =>
+				asleep ? (
+					<path key={eye} d={`M${at(u + size * (eye - 0.1), v + size, z + size * 0.46)}L${at(u + size * (eye + 0.1), v + size, z + size * 0.46)}`} stroke={INK} strokeWidth={n(size * 0.08)} />
+				) : (
+					<path key={eye} d={`M${at(u + size * eye, v + size, z + size * 0.64)}v${n(size * 0.26)}`} stroke="var(--art-eye)" strokeWidth={n(size * 0.21)} />
+				),
+			)}
 		</g>
+	);
+}
+
+/** An icon lying centred on a top, turned to stand upright on the screen. */
+function TopIcon({ icon: Glyph, u, v, z, size = 14, color = 'var(--text-2)' }: { icon: IconComponent; u: number; v: number; z: number; size?: number; color?: string }) {
+	return (
+		<OnTop u={u} v={v} z={z}>
+			<g transform="rotate(-45)">
+				<Glyph x={-size / 2} y={-size / 2} width={size} height={size} strokeWidth={1.8} color={color} />
+			</g>
+		</OnTop>
 	);
 }
 
 /* ——— Empty and quiet states ——— */
 
-export function TasksArt({ className }: { className?: string }) {
-	const xs = Array.from({ length: 8 }, (_, index) => 26 + index * 22);
-	return (
-		<Art w={220} h={104} label="A rack of task tiles, the next one arriving" className={className}>
-			<Tray x={12} y={20} w={196} h={76} />
-			{xs.map((x, index) =>
-				index < 3 ? <Blade key={x} x={x} y={32} /> : index === 3 ? <Blade key={x} x={x} y={24} lit live /> : <Slot key={x} x={x} y={32} w={15} h={56} />,
-			)}
-		</Art>
-	);
-}
-
-export function ProjectArt({ className }: { className?: string }) {
-	return (
-		<Art w={240} h={124} label="A coordinator wired to three threads running side by side" className={className}>
-			<Wire d="M120 38 V54 H58 V76" />
-			<Wire d="M120 38 V76" lit />
-			<Wire d="M120 54 H182 V76" />
-			<Tile x={88} y={10} w={64} h={28} r={6} lit />
-			<Rules x={98} y={18} w={[26, 18]} lit gap={4} />
-			<Light x={140} y={24} on />
-			<Caption x={160} y={27}>
-				coordinator
-			</Caption>
-			{[38, 100, 162].map((x, index) => (
-				<g key={x}>
-					<Tile x={x} y={76} w={40} h={34} r={5} />
-					<Rules x={x + 8} y={85} w={[18, 12]} gap={4} />
-					<Light x={x + 32} y={102} live={index === 1} />
-				</g>
-			))}
-		</Art>
-	);
-}
-
+/** A sandbox: a glass chamber on a compute unit. Empty when none runs, Anton awake in it when ready, asleep when stopped. */
 export function SandboxArt({ className, label = 'idle' }: { className?: string; label?: string }) {
 	const on = label === 'ready' || label === 'running';
-	const prompt = on ? ACCENT : 'var(--text-4)';
+	const chamber = { u: 8, v: 8, z: 12, w: 56, d: 56, r: 5 };
+	const top = chamber.z + 35;
+	const lid = platePath({ ...chamber, z: top });
+	// The chamber's upright edges, at its left, right and front corners.
+	const uprights = [
+		[9.5, 62.5],
+		[62.5, 9.5],
+		[62.5, 62.5],
+	].map(([u, v]) => `M${at(u!, v!, chamber.z)}L${at(u!, v!, top)}`);
 	return (
-		<Art w={260} h={116} label={`A terminal on a compute unit, ${label}`} className={className}>
-			{on ? <Glow cx={208} cy={58} r={56} /> : null}
-			<Tile x={10} y={10} w={150} h={96} r={9} />
-			{[21, 28, 35].map((x) => (
-				<circle key={x} cx={x} cy={21} r={2} fill={RULE} />
-			))}
-			<Rules x={64} y={20.5} w={[42]} n={1} faint />
-			<Screen x={16} y={30} w={138} h={70} />
-			<path d="M24 41 l3.5 3 l-3.5 3" stroke={prompt} strokeLinecap="round" strokeLinejoin="round" />
-			<Rules x={33} y={43.5} w={[46]} n={1} />
-			<Rules x={24} y={55} w={[104, 82, 94, 60]} faint gap={6} />
-			<path d="M24 82 l3.5 3 l-3.5 3" stroke={prompt} strokeLinecap="round" strokeLinejoin="round" />
-			<rect x={33} y={81.5} width={5} height={8} rx={1} fill={on ? ACCENT : 'var(--track)'} className={on ? 'fa-blink' : undefined} />
-			<Wire d="M160 46 H180" lit={on} broken={!on} />
-			<Wire d="M160 70 H180" lit={on} broken={!on} />
-			<Tile x={180} y={14} w={68} h={88} r={9} lit={on} />
-			<Rules x={190} y={24} w={[22, 14]} gap={4} lit={on} />
-			<Light x={238} y={26} on={on} live={on} />
-			{(
-				[
-					['cpu', on ? 6 : 1],
-					['mem', on ? 4 : 2],
-					['disk', on ? 3 : 3],
-				] as const
-			).map(([name, level], index) => (
-				<g key={name}>
-					<text x={190} y={46 + index * 14} fontFamily="var(--font)" fontSize={6.5} letterSpacing="0.04em" fill="var(--text-4)">
-						{name}
-					</text>
-					<Meter x={208} y={40.5 + index * 14} cells={7} level={level} on={on} />
-				</g>
-			))}
-			<line x1={190} x2={238} y1={84.5} y2={84.5} stroke={on ? 'var(--accent-line)' : EDGE} />
-			<Caption x={214} y={96} anchor="middle" accent={on}>
-				{label}
-			</Caption>
-		</Art>
-	);
-}
-
-export function BranchArt({ className }: { className?: string }) {
-	const commit = (x: number, y: number, lit?: boolean) => <rect key={`${x}-${y}`} x={x - 3.5} y={y - 3.5} width={7} height={7} rx={2} fill={lit ? ACCENT : 'var(--bg-active)'} stroke={lit ? 'var(--accent-line)' : ink(22)} />;
-	return (
-		<Art w={250} h={96} label="A branch leaving main, its newest commit lit, headed for a pull request" className={className}>
-			<Wire d="M10 70 H240" />
-			<Wire d="M64 70 C 80 70, 82 38, 100 38 H170" lit />
-			<Wire d="M206 50 V70" broken />
-			{commit(30, 70)}
-			{commit(64, 70)}
-			{commit(120, 70)}
-			{commit(222, 70)}
-			{commit(112, 38)}
-			{commit(140, 38)}
-			{commit(166, 38, true)}
-			<Tile x={176} y={24} w={44} h={26} r={6} lit />
-			<Rules x={185} y={32} w={[24, 16]} lit gap={4} />
-			<Caption x={10} y={88}>
-				main
-			</Caption>
+		<Art view={[-61, -40, 150, 128]} label={`A sandbox on a compute unit, ${label}`} className={className}>
+			<Block u={0} v={0} w={104} d={72} h={12} r={8} />
+			<OnLeft u={0} v={72} z={12}>
+				<path d="M11 4l2.5 2.5L11 9" stroke={on ? 'var(--accent-text)' : INK} strokeWidth={1.4} />
+				<rect x={17} y={4} width={3.5} height={5} rx={0.6} fill={on ? 'var(--accent-text)' : FAINT} className={on ? 'fa-blink' : undefined} />
+				<Rules x={74} y={6.5} w={[18]} color={FAINT} />
+			</OnLeft>
+			<OnRight u={104} v={72} z={12}>
+				<path d="M12 4v5M17 4v5M22 4v5M27 4v5M32 4v5" stroke={FAINT} strokeWidth={1.5} />
+			</OnRight>
+			<OnTop u={0} v={0} z={12}>
+				{[6, 4, 3].map((level, column) =>
+					Array.from({ length: 8 }, (_, cell) => (
+						<rect key={`${column}-${cell}`} x={73 + column * 8} y={58 - cell * 7} width={5} height={4.5} rx={1} fill={on && cell < level ? 'var(--art-lit-left)' : FAINT} />
+					)),
+				)}
+			</OnTop>
+			<path d={platePath(chamber)} fill="var(--art-hole)" stroke="var(--art-line)" {...hairline} />
+			{label === 'idle' ? <Slot u={23} v={23} z={12} w={26} d={26} /> : <Mark u={23} v={23} z={12} size={26} asleep={!on} />}
+			<path d={wallPath({ ...chamber, h: 35 })} fill="var(--art-glass)" />
+			<path d={uprights.join('')} stroke="var(--art-edge)" {...hairline} />
+			<path d={lid} fill="var(--art-glass)" stroke="var(--art-edge)" {...hairline} />
 		</Art>
 	);
 }
 
 export function StorageArt({ className }: { className?: string }) {
 	return (
-		<Art w={200} h={108} label="A stack of storage drives, one lit" className={className}>
-			{[12, 42, 72].map((y, index) => (
-				<g key={y}>
-					<Tile x={30} y={y} w={140} h={24} r={5} lit={index === 1} />
-					<Rules x={42} y={y + 8} w={[46, 30]} gap={4} lit={index === 1} />
-					{[120, 128, 136].map((x) => (
-						<line key={x} x1={x} x2={x} y1={y + 7} y2={y + 17} stroke={RULE_FAINT} />
-					))}
-					<Light x={156} y={y + 12} on={index === 1} live={index === 1} />
+		<Art view={[-66, -50, 149, 130]} label="A stack of storage drives, one drawn out" className={className}>
+			{[0, 1, 2].map((index) => {
+				const lit = index === 1;
+				const v = lit ? 15 : 0;
+				const z = index * 18;
+				return (
+					<g key={index}>
+						<Block u={0} v={v} z={z} w={96} d={62} h={13} r={6} lit={lit} />
+						{/* The drawn-out drive covers the front of the lowest. */}
+						{index === 0 ? null : (
+							<OnLeft u={0} v={v + 62} z={z + 13}>
+								<Rules x={11} y={5} w={[26, 17]} gap={3.5} color={lit ? 'var(--art-lit-edge)' : INK} />
+								<path d="M58 4v5.5M63 4v5.5M68 4v5.5" stroke={lit ? 'var(--art-lit-edge)' : FAINT} strokeWidth={1.4} strokeOpacity={lit ? 0.5 : 1} />
+								<rect x={80} y={4.5} width={4.5} height={4.5} rx={1} fill={lit ? 'var(--art-lit-edge)' : INK} className={lit ? 'in-pulse' : undefined} />
+							</OnLeft>
+						)}
+					</g>
+				);
+			})}
+			<OnTop u={48} v={31} z={49}>
+				<circle r={21} stroke={FAINT} strokeWidth={1.25} />
+				<circle r={14} stroke={FAINT} strokeWidth={1.25} />
+				<circle r={5} fill="var(--art-hole)" stroke={INK} strokeWidth={1.25} />
+			</OnTop>
+		</Art>
+	);
+}
+
+export function AgentsArt({ className }: { className?: string }) {
+	const size = 26;
+	const sub = (u: number, v: number, icon: IconComponent, live?: boolean) => (
+		<g>
+			<Block u={u - size / 2} v={v - size / 2} w={size} d={size} h={14} r={5} />
+			<TopIcon icon={icon} u={u} v={v} z={14} color={live ? 'var(--accent-text)' : undefined} size={15} />
+			<OnLeft u={u - size / 2} v={v + size / 2} z={14}>
+				<rect x={7} y={5} width={4} height={4} rx={1} fill={live ? 'var(--art-lit-left)' : FAINT} className={live ? 'in-pulse' : undefined} />
+			</OnLeft>
+		</g>
+	);
+	return (
+		<Art view={[-73, -57, 146, 100]} label="Anton wired to three subagents, one at work" className={className}>
+			<Wire d={runPath([[-46, 0], [-13, 0]])} />
+			<Wire d={runPath([[0, -46], [0, -13]])} />
+			<Wire d={runPath([[13, 0], [46, 0]])} lit />
+			{sub(-58, 0, Globe)}
+			{sub(0, -58, Search)}
+			<Mark u={-14} v={-14} size={28} />
+			<Slot u={-13} v={45} w={size} d={size} r={5} />
+			{sub(58, 0, FlaskConical, true)}
+		</Art>
+	);
+}
+
+export function ProjectArt({ className }: { className?: string }) {
+	const lanes: Array<{ v: number; done: number; lit?: boolean }> = [
+		{ v: -40, done: 68 },
+		{ v: -12, done: 46, lit: true },
+		{ v: 16, done: 31 },
+	];
+	return (
+		<Art view={[-59, -61, 176, 130]} label="A coordinator running three threads side by side" className={className}>
+			<Wire d={runPath([[-30, 0], [-14, 0], [-14, -28], [4, -28]])} />
+			<Wire d={runPath([[-30, 0], [-14, 0], [-14, 28], [4, 28]])} />
+			<Wire d={runPath([[-30, 0], [4, 0]])} lit />
+			<Mark u={-52} v={-13} size={26} />
+			{lanes.map(({ v, done, lit }) => (
+				<g key={v}>
+					<Block u={2} v={v} w={94} d={24} h={6} r={6} />
+					<OnTop u={2} v={v} z={6}>
+						<path d="M12 12H82" stroke={FAINT} strokeWidth={2} />
+						<path d={`M12 12H${done}`} stroke={lit ? 'var(--art-lit-left)' : INK} strokeWidth={2} />
+					</OnTop>
+					<Block u={2 + done - 7} v={v + 5} z={6} w={14} d={14} h={11} r={2.5} lit={lit} />
 				</g>
 			))}
 		</Art>
 	);
 }
 
-export function AgentsArt({ className }: { className?: string }) {
-	const subs: Array<[number, number, boolean]> = [
-		[36, 18, false],
-		[184, 14, false],
-		[180, 72, true],
-	];
+export function TasksArt({ className }: { className?: string }) {
 	return (
-		<Art w={240} h={112} label="An agent with three subagents wired to it, one at work" className={className}>
-			<Wire d="M100 50 H74 V31 H62" />
-			<Wire d="M140 46 H160 V27 H184" />
-			<Wire d="M140 62 H160 V85 H180" lit />
-			<Tile x={100} y={34} w={40} h={40} r={7} lit />
-			<Rules x={109} y={45} w={[22, 14, 18]} lit gap={4} />
-			<Light x={131} y={65} on />
-			{subs.map(([x, y, live]) => (
-				<g key={`${x}-${y}`}>
-					<Tile x={x} y={y} w={26} h={26} r={5} />
-					<Rules x={x + 6} y={y + 8} w={[12, 8]} gap={4} />
-					<Light x={x + 19} y={y + 19} size={4} live={live} />
-				</g>
+		<Art view={[-35, -36, 150, 124]} label="A rack of tasks, the next one arriving" className={className}>
+			<Block u={0} v={0} w={134} d={42} h={7} r={7} />
+			{Array.from({ length: 8 }, (_, index) => {
+				const lit = index === 3;
+				const card = { u: 9 + index * 15.5, v: 6, w: 7, d: 30, r: 1.5 };
+				if (index > 3) return <Slot key={index} {...card} z={7} />;
+				const z = lit ? 23 : 7;
+				return (
+					<g key={index}>
+						{lit ? <Trail {...card} from={7} to={z} /> : null}
+						<Block {...card} z={z} h={34} lit={lit} />
+						<OnRight u={card.u + card.w} v={36} z={z + 34}>
+							<circle cx={7} cy={7} r={2.25} stroke={lit ? 'var(--art-lit-edge)' : INK} strokeWidth={1.25} />
+							<Rules x={6} y={15} w={[18, 12]} color={lit ? 'var(--art-lit-edge)' : FAINT} />
+						</OnRight>
+					</g>
+				);
+			})}
+		</Art>
+	);
+}
+
+export function BranchArt({ className }: { className?: string }) {
+	const commit = (u: number, v: number) => <Block key={`${u}-${v}`} u={u - 5} v={v - 5} w={10} d={10} h={5} r={2.5} />;
+	return (
+		<Art view={[-86, -34, 160, 88]} label="A branch leaving main, its newest commit lit, headed for a pull request" className={className}>
+			<Wire d={runPath([[-74, 22], [82, 22]])} />
+			<Wire d={runPath([[-46, 22], [-46, -22], [38, -22]], 0, 12)} lit />
+			<Wire d={runPath([[38, -22], [62, -22], [62, 22]], 0, 12)} broken />
+			{commit(-22, -22)}
+			{commit(4, -22)}
+			<Block u={26} v={-34} w={24} d={24} h={16} r={4} lit />
+			<TopIcon icon={GitPullRequest} u={38} v={-22} z={16} color={LIT_INK} size={13} />
+			{[-66, -46, -14, 18].map((u) => commit(u, 22))}
+			<Slot u={56} v={16} w={12} d={12} r={3} />
+		</Art>
+	);
+}
+
+export function LibraryArt({ className }: { className?: string }) {
+	const chart = { u: 54, v: 0, w: 48, d: 48, r: 5 };
+	return (
+		<Art view={[-88, -14, 176, 117]} label="Saved pages, images and charts, one lifted out" className={className}>
+			{[0, 5, 10].map((z) => (
+				<Block key={z} u={0} v={0} z={z} w={48} d={48} h={3} r={5} />
 			))}
+			<OnTop u={0} v={0} z={13}>
+				<Rules x={10} y={12} w={[16]} />
+				<Rules x={10} y={20} w={[28, 24, 28, 14]} gap={6} color={FAINT} />
+			</OnTop>
+			<Slot {...chart} />
+			<Trail {...chart} from={0} to={18} />
+			<Block {...chart} z={18} h={4} lit />
+			{[10, 22, 15].map((h, index) => (
+				<Block key={h} u={64 + index * 10.5} v={18} z={22} w={7} d={12} h={h} r={1} lit />
+			))}
+			<Block u={0} v={54} w={48} d={48} h={4} r={5} />
+			<OnTop u={0} v={54} z={4}>
+				<path d="M0 12H48" stroke={FAINT} strokeWidth={1.25} />
+				<path d="M8 6.5h.01M13 6.5h.01M18 6.5h.01" stroke={INK} strokeWidth={2.25} />
+				<rect x={8} y={19} width={13} height={21} rx={2} fill={FAINT} />
+				<Rules x={27} y={21} w={[13, 13, 8]} gap={6} />
+			</OnTop>
+			<Block u={54} v={54} w={48} d={48} h={4} r={5} />
+			<TopIcon icon={Image} u={78} v={78} z={4} size={24} />
 		</Art>
 	);
 }
@@ -288,182 +349,79 @@ const shortName = (name: string, max = 34) => (name.length > max ? `${name.slice
 
 export function ChangesArt({ className, branch, base }: { className?: string; branch?: string; base?: string }) {
 	const rows: Array<[number, 'add' | 'keep' | 'drop']> = [
-		[110, 'keep'],
-		[150, 'add'],
-		[124, 'add'],
-		[86, 'drop'],
-		[138, 'keep'],
+		[64, 'keep'],
+		[88, 'add'],
+		[70, 'add'],
+		[52, 'drop'],
+		[76, 'keep'],
 	];
 	return (
-		<Art w={260} h={120} label={branch ? `A file's diff being written on ${branch}` : "A file's diff being written, line by line"} className={className}>
-			<Tile x={10} y={8} w={240} h={104} r={8} />
-			{branch ? (
-				<Caption x={22} y={24} accent>
-					{shortName(base ? `${base} ← ${branch}` : branch)}
-				</Caption>
-			) : (
-				<Rules x={22} y={20} w={[70]} n={1} />
-			)}
-			<line x1={11} x2={249} y1={32.5} y2={32.5} stroke={EDGE} />
+		<Art view={[-78, -6, 182, branch ? 138 : 113]} label={branch ? `A file's diff being written on ${branch}` : "A file's diff being written, line by line"} className={className}>
+			<Block u={0} v={0} w={122} d={92} h={6} r={8} />
+			<OnTop u={0} v={0} z={6}>
+				<Rules x={12} y={10} w={[30]} />
+				<path d="M0 19.5H122" stroke={FAINT} />
+			</OnTop>
 			{rows.map(([width, kind], index) => {
-				const y = 44 + index * 12;
-				return (
-					<g key={y}>
-						<rect x={20} y={y - 4} width={2} height={9} rx={1} fill={kind === 'add' ? ACCENT : kind === 'drop' ? 'var(--text-4)' : 'transparent'} />
-						<Rules x={30} y={y} w={[width]} n={1} faint={kind === 'keep'} lit={kind === 'add'} />
-					</g>
+				const v = 27 + index * 12.5;
+				return kind === 'add' ? (
+					<Block key={v} u={18} v={v} z={6} w={width} d={6} h={5} r={1.5} lit />
+				) : kind === 'drop' ? (
+					<Slot key={v} u={18} v={v} z={6} w={width} d={6} r={1.5} />
+				) : (
+					<path key={v} d={platePath({ u: 18, v, z: 6, w: width, d: 6, r: 1.5 })} fill={FAINT} />
 				);
 			})}
-			<rect x={30} y={101} width={5} height={7} rx={1} fill={ACCENT} className="fa-blink" transform="translate(0 -4)" />
-		</Art>
-	);
-}
-
-function MarkShapes() {
-	return (
-		<>
-			<polygon points="12,6 19.1,10.1 12,14.2 4.9,10.1" fill="#A5A8FF" />
-			<polygon points="4.9,10.1 12,14.2 12,22.4 4.9,18.3" fill="#6E72F7" />
-			<polygon points="12,14.2 19.1,10.1 19.1,18.3 12,22.4" fill="#4547B8" />
-			<path d="M7.03 14.28v2.13M9.87 15.92v2.13" stroke="#0A0A0B" strokeWidth="1.75" strokeLinecap="round" />
-		</>
-	);
-}
-
-function Spark({ cx, cy }: { cx: number; cy: number }) {
-	const id = useContext(Ids);
-	return (
-		<g>
-			<circle className="fa-spark" cx={cx} cy={cy} r={10} fill={ACCENT} filter={`url(#${id}-blur)`} />
-			<circle className="fa-ring" cx={cx} cy={cy} r={7} stroke={ACCENT} strokeWidth={1.25} />
-		</g>
-	);
-}
-
-/** Anton and your plan joined by a plug: pushed in when signed in, pulled out when not. It slides in only when a plan connects on screen. */
-export function PlanLinkArt({ className, linked, plan, noun = 'plan', logo }: { className?: string; linked: boolean; plan: string; noun?: 'plan' | 'account'; logo?: string }) {
-	const was = useRef(linked);
-	const [seating, setSeating] = useState(false);
-	useEffect(() => {
-		// Only a change from not connected to connected, never the first render.
-		const flipped = linked && !was.current;
-		was.current = linked;
-		if (!flipped) return;
-		setSeating(true);
-		const timer = setTimeout(() => setSeating(false), 1000);
-		return () => clearTimeout(timer);
-	}, [linked]);
-	// The plug body's left edge; its prongs reach 25 past it, into the socket at 150 when linked.
-	const plugX = linked ? 128 : 112;
-	const edge = linked ? 'var(--accent-line)' : ink(22);
-	const prong = linked ? 'var(--accent-text)' : 'var(--text-4)';
-	const slot = linked ? 'var(--accent-text)' : ink(20);
-	return (
-		<Art w={280} h={112} label={linked ? `Anton linked to your ${plan} ${noun}` : `Anton, with your ${plan} ${noun} not connected yet`} className={className}>
-			<g className={seating ? 'fa-arrive' : undefined}>
-				<Wire d={`M86 46 H${plugX - 3}`} lit={linked} />
-				<Wire d="M163 46 H194" lit={linked} />
-			</g>
-			{seating ? <Spark cx={150} cy={46} /> : null}
-			{/* The outer group places the plug; the inner one animates. */}
-			<g transform={`translate(${plugX} 0)`}>
-				<g className={seating ? 'fa-seat' : undefined}>
-					<line x1={18} x2={25} y1={42.5} y2={42.5} stroke={prong} strokeWidth={1.5} strokeLinecap="round" />
-					<line x1={18} x2={25} y1={49.5} y2={49.5} stroke={prong} strokeWidth={1.5} strokeLinecap="round" />
-					<rect x={0.5} y={39.5} width={18} height={13} rx={3} fill={linked ? 'var(--accent-soft)' : 'var(--bg-active)'} stroke={edge} />
-					<rect x={-4} y={43.5} width={5} height={5} rx={1.5} fill={linked ? 'var(--accent-line)' : ink(16)} />
-				</g>
-			</g>
-			<rect x={150.5} y={35.5} width={13} height={21} rx={3} fill="var(--bg-app)" stroke={edge} />
-			<line x1={150.5} x2={155} y1={42.5} y2={42.5} stroke={slot} strokeWidth={1.5} />
-			<line x1={150.5} x2={155} y1={49.5} y2={49.5} stroke={slot} strokeWidth={1.5} />
-			<Tile x={30} y={18} w={56} h={56} r={12} lit={linked} />
-			<g transform="translate(40 28) scale(2.15) translate(-3.5 -5.7)">
-				<MarkShapes />
-			</g>
-			<Tile x={194} y={18} w={56} h={56} r={12} lit={linked} />
-			{logo ? (
-				// The vendor's own logo, as its tab shows it; one-colour logos take the text colour.
-				<foreignObject x={194} y={18} width={56} height={56}>
-					<ProviderSvg
-						svg={logo}
-						className={cn('flex size-full items-center justify-center text-[28px] [&_svg]:block', linked ? 'text-(--text)' : 'text-(--text-3)')}
-					/>
-				</foreignObject>
-			) : (
-				<>
-					<Rules x={206} y={32} w={[28, 20, 24]} gap={5} lit={linked} />
-					<Light x={238} y={62} on={linked} />
-				</>
-			)}
-			<Caption x={58} y={92} anchor="middle">
-				Anton
-			</Caption>
-			<Caption x={140} y={92} anchor="middle" accent={linked}>
-				{linked ? 'connected' : 'not connected'}
-			</Caption>
-			<Caption x={222} y={92} anchor="middle" accent={linked}>
-				{shortName(plan, 18)}
-			</Caption>
+			{branch ? (
+				<text x={13} y={127} textAnchor="middle" fontFamily="var(--mono)" fontSize={8.5} fill="var(--text-3)">
+					{shortName(base ? `${base} ← ${branch}` : branch)}
+				</text>
+			) : null}
 		</Art>
 	);
 }
 
 export function LinkArt({ className }: { className?: string }) {
+	const plug = { u: 79, v: 13, w: 16, d: 16, r: 2.5 };
 	return (
-		<Art w={220} h={100} label="A row of ports with a plug lined up to one" className={className}>
-			<Tray x={14} y={56} w={192} h={34} r={9} />
-			<Wire d="M133 34 V64" lit />
-			{[30, 74, 118, 162].map((x) => (
-				<g key={x}>
-					<rect x={x + 0.5} y={64.5} width={29} height={17} rx={4} fill="var(--bg-app)" stroke={EDGE} />
-					<line x1={x + 9} x2={x + 21} y1={73.5} y2={73.5} stroke={x === 118 ? ACCENT : RULE_FAINT} />
-				</g>
+		<Art view={[-35, -14, 157, 106]} label="A row of ports with a plug lined up to one" className={className}>
+			<Block u={0} v={0} w={142} d={42} h={12} r={8} />
+			{[11, 43, 75, 107].map((u) => (
+				<path key={u} d={platePath({ u, v: 9, z: 12, w: 24, d: 24, r: 4 })} fill="var(--art-hole)" stroke={u === 75 ? 'var(--art-lit-left)' : 'var(--art-edge)'} {...hairline} />
 			))}
-			<Tile x={118} y={10} w={30} h={24} r={5} lit />
-			<Rules x={125} y={18} w={[16, 10]} gap={4} lit />
+			<OnLeft u={0} v={42} z={12}>
+				{[23, 55, 87, 119].map((x) => (
+					<rect key={x} x={x - 2} y={4} width={4} height={4} rx={1} fill={x === 87 ? 'var(--accent-text)' : FAINT} />
+				))}
+			</OnLeft>
+			<Trail {...plug} from={12} to={40} count={5} />
+			<Block {...plug} z={40} h={18} lit />
 		</Art>
 	);
 }
 
 export function HistoryArt({ className }: { className?: string }) {
-	const xs = [24, 56, 88, 120, 152, 184];
 	return (
-		<Art w={232} h={104} label="Saved states of the files in a row, an earlier one lifted out" className={className}>
-			<line x1={14} x2={218} y1={92.5} y2={92.5} stroke={WIRE} />
-			{xs.map((x, index) => (
-				<g key={x}>
-					<line x1={x + 12} x2={x + 12} y1={89} y2={96} stroke={index === 2 ? ACCENT : WIRE} />
-					<g opacity={index === 2 ? 1 : 0.45 + index * 0.1}>
-						<Tile x={x} y={index === 2 ? 14 : 26} w={24} h={52} r={4} lit={index === 2} />
-						<Rules x={x + 5} y={(index === 2 ? 14 : 26) + 8} w={[14, 10, 12]} gap={4} lit={index === 2} />
-					</g>
-				</g>
-			))}
-			<Light x={196} y={70} on live />
-		</Art>
-	);
-}
-
-export function LibraryArt({ className }: { className?: string }) {
-	const files: Array<[number, number, number]> = [
-		[28, 22, 48],
-		[54, 26, 56],
-		[84, 20, 42],
-		[108, 30, 52],
-		[142, 22, 46],
-		[168, 26, 54],
-	];
-	return (
-		<Art w={220} h={104} label="Files on a shelf, one lifted out" className={className}>
-			<Tray x={14} y={28} w={192} h={68} />
-			{files.map(([x, w, h], index) => {
-				const lifted = index === 3;
-				const y = 88 - h - (lifted ? 14 : 0);
+		<Art view={[-67, -46, 160, 139]} label="Saved states of the files in a row, an earlier one lifted out" className={className}>
+			<Wire d={runPath([[-4, 70], [110, 70]])} />
+			{Array.from({ length: 7 }, (_, index) => {
+				const u = index * 17;
+				const lit = index === 3;
+				const now = index === 6;
+				const z = lit ? 16 : 0;
 				return (
-					<g key={x}>
-						<Tile x={x} y={y} w={w} h={h} r={4} lit={lifted} />
-						<Rules x={x + 5} y={y + 8} w={[w - 10, w - 14]} gap={4} lit={lifted} />
+					<g key={u}>
+						<path d={`M${at(u + 2, 67)}L${at(u + 2, 73)}`} stroke={lit ? 'var(--art-lit-left)' : INK} strokeWidth={1.5} />
+						{lit ? <Trail u={u} v={0} w={4} d={60} r={1.5} from={0} to={z} /> : null}
+						<g opacity={lit || now ? 1 : n(0.3 + index * 0.1)}>
+							<Block u={u} v={0} z={z} w={4} d={60} h={44} r={1.5} lit={lit} />
+						</g>
+						{lit || now ? (
+							<OnRight u={u + 4} v={60} z={z + 44}>
+								<Rules x={8} y={9} w={[22]} color={lit ? 'var(--art-lit-edge)' : INK} />
+								<Rules x={8} y={17} w={[42, 34, 40]} gap={7} color={lit ? 'var(--art-lit-edge)' : FAINT} />
+							</OnRight>
+						) : null}
 					</g>
 				);
 			})}
@@ -473,34 +431,32 @@ export function LibraryArt({ className }: { className?: string }) {
 
 /* ——— The project's route: four stations on a wire, lit in turn ——— */
 
-const STATIONS: Array<{ icon: IconComponent }> = [{ icon: ListTodo }, { icon: Rows3 }, { icon: GitPullRequest }, { icon: Check }];
+const STATIONS: IconComponent[] = [ListTodo, Rows3, GitPullRequest, Check];
 
 /** The project's route; `active` lights the stages that are under way instead of taking turns. */
 export function ProjectRouteArt({ className, active }: { className?: string; active?: boolean[]; waiting?: boolean }) {
+	// Each station stands over its caption, a quarter of the width each.
 	const centres = [50, 150, 250, 350];
+	const key = { u: -16, v: -16, w: 32, d: 32, h: 9, r: 6 };
 	return (
-		<Art w={400} h={60} label="A project's route: plan, threads, review, done" className={className}>
+		<Art view={[0, 0, 400, 60]} label="A project's route: plan, threads, review, done" className={className}>
 			{[0, 1, 2].map((index) => (
-				<Wire key={index} d={`M${centres[index] + 24} 30 H${centres[index + 1] - 24}`} broken />
+				<path key={index} d={`M${centres[index]! + 32} 28H${centres[index + 1]! - 32}`} stroke={INK} strokeDasharray="2 4" />
 			))}
-			{STATIONS.map(({ icon: Glyph }, index) => {
-				const x = centres[index] - 22;
-				const lit = active?.[index];
-				return (
-					<g key={index}>
-						<Tile x={x} y={8} w={44} h={44} r={9} />
-						<Glyph x={x + 14} y={22} width={16} height={16} strokeWidth={1.6} color="var(--text-3)" />
-						<g
-							className={active ? undefined : 'fa-stage'}
-							data-first={index === 0 ? true : undefined}
-							style={{ '--stage': index, opacity: active ? (lit ? 1 : 0) : undefined } as CSSProperties}
-						>
-							<Tile x={x} y={8} w={44} h={44} r={9} lit />
-							<Glyph x={x + 14} y={22} width={16} height={16} strokeWidth={1.6} color="var(--a-200)" />
-						</g>
+			{STATIONS.map((icon, index) => (
+				<g key={index} transform={`translate(${centres[index]} 32)`}>
+					<Block {...key} />
+					<TopIcon icon={icon} u={0} v={0} z={9} size={17} />
+					<g
+						className={active ? undefined : 'fa-stage'}
+						data-first={index === 0 ? true : undefined}
+						style={{ '--stage': index, opacity: active ? (active[index] ? 1 : 0) : undefined } as CSSProperties}
+					>
+						<Block {...key} lit />
+						<TopIcon icon={icon} u={0} v={0} z={9} size={17} color={LIT_INK} />
 					</g>
-				);
-			})}
+				</g>
+			))}
 		</Art>
 	);
 }

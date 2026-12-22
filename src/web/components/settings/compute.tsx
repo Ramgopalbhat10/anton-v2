@@ -73,7 +73,7 @@ function Running({ view }: { view: ComputeView }) {
 			{count === 0 ? (
 				<CardSection>
 					<Well grid className="flex flex-col items-center gap-3 px-6 pt-5 pb-6 text-center">
-						<SandboxArt className="w-full max-w-[280px]" />
+						<SandboxArt className="w-full max-w-[180px]" />
 						<div className="flex flex-col gap-1">
 							<div className="text-body-lg font-medium">Nothing is running</div>
 							<div className="max-w-[44ch] text-small leading-[18px] text-(--text-3)">A sandbox starts when a task needs to edit or run code.</div>

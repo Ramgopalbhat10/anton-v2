@@ -654,7 +654,7 @@ export function ArtifactsPage() {
 				<EmptyState title="Artifacts unavailable" body={artifacts.error.message} />
 			) : all.length === 0 ? (
 				<EmptyState
-					art={<LibraryArt className="w-full max-w-[320px]" />}
+					art={<LibraryArt className="w-full max-w-[220px]" />}
 					title="Nothing made yet"
 					body="Apps the agent draws in a reply, and the reports, images and data it saves, gather here from every task. Files you add here, such as a skill, can be given to any task from the composer's + menu."
 				/>

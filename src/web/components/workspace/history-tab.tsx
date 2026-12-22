@@ -107,7 +107,7 @@ export function HistoryTab({ sessionId }: { sessionId: string }) {
 	if (timeline.isPending) return <Loading label="Loading the history" />;
 	if (timeline.isError) return <EmptyState title="History unavailable" body={timeline.error.message} />;
 	if (entries.length === 0) {
-		return <EmptyState art={<HistoryArt className="w-full max-w-[340px]" />} title="No checkpoints yet" body="Each time the agent finishes a reply that changed files, the state is saved here." />;
+		return <EmptyState art={<HistoryArt className="w-full max-w-[190px]" />} title="No checkpoints yet" body="Each time the agent finishes a reply that changed files, the state is saved here." />;
 	}
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto">

@@ -1281,7 +1281,7 @@ export function DiffList({
 	const compact = isDiffToolbarCompact(wellSize.width);
 	const tight = isDiffToolbarTight(wellSize.width);
 	if (files.length === 0) {
-		return <EmptyState art={<ChangesArt className="w-full max-w-[400px]" branch={branch} base={base} />} title="No changes yet" body={empty ?? 'Files the agent edits show up here as a diff.'} />;
+		return <EmptyState art={<ChangesArt className="w-full max-w-[230px]" branch={branch} base={base} />} title="No changes yet" body={empty ?? 'Files the agent edits show up here as a diff.'} />;
 	}
 	const changes = (
 		<ChangeList files={files} open={open} sessionId={sessionId} narrow={narrow} foreign={foreign} selected={selected} loadDiffFiles={loadDiffFiles} review={review} viewed={viewed} fold={fold} />

@@ -532,7 +532,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 							<HistorySkeleton />
 						) : messages.length === 0 && !busy ? (
 							<EmptyState
-								art={<SandboxArt className="w-full max-w-[300px]" label="ready" />}
+								art={<SandboxArt className="w-full max-w-[180px]" label="ready" />}
 								title={session.data && isChat(session.data) ? 'Ready to chat' : 'Workspace is ready'}
 								body={
 									session.data && isChat(session.data)

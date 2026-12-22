@@ -643,7 +643,7 @@ export function Library({ library }: { library: LibrarySource }) {
 					</div>
 				) : all.length === 0 ? (
 					<EmptyState
-						art={<LibraryArt className="w-full max-w-[320px]" />}
+						art={<LibraryArt className="w-full max-w-[220px]" />}
 						title="Nothing saved yet"
 						body={library.empty}
 					/>

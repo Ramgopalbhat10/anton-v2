@@ -42,7 +42,7 @@ function Usage() {
 			</CardSection>
 			<CardSection>
 				<Well grid className="flex flex-col items-center gap-3 px-6 pt-5 pb-6 text-center">
-					<StorageArt className="w-full max-w-[320px]" />
+					<StorageArt className="w-full max-w-[180px]" />
 					<div className="flex flex-col gap-1">
 						<div className="text-body-lg font-medium">What cleanup removes</div>
 						<div className="max-w-[52ch] text-small leading-[18px] text-pretty text-(--text-3)">
