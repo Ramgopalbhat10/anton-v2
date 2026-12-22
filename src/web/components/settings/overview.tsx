@@ -106,7 +106,7 @@ function TasksCard() {
 			{/* The drawing keeps its room under the list, so the card is one height whether or not anything runs. */}
 			<CardSection className="grid flex-1 pt-3">
 				<Well grid className={cn('col-start-1 row-start-1 flex min-h-[140px] items-center justify-center py-3', running && 'invisible')}>
-					<SandboxArt className="w-full max-w-[230px]" />
+					<SandboxArt className="w-full max-w-[160px]" />
 				</Well>
 				{running ? (
 					<div className="col-start-1 row-start-1 flex flex-col gap-1 self-start">
@@ -193,7 +193,7 @@ function StorageCard() {
 			</CardSection>
 			<CardSection className="flex-1 pt-3">
 				<Well grid className="flex flex-1 items-center justify-center py-3">
-					<StorageArt className="w-full max-w-[220px]" />
+					<StorageArt className="w-full max-w-[150px]" />
 				</Well>
 			</CardSection>
 		</Card>

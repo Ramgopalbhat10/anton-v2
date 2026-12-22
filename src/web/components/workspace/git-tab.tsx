@@ -199,7 +199,7 @@ export function GitTab({ sessionId }: { sessionId: string }) {
 			/>
 		) : (
 			<div className="p-3">
-				<EmptyState art={<ChangesArt className="w-full max-w-[400px]" branch={branch} base={base} />} title="No changes yet" body="Files the agent edits show up here as a diff." />
+				<EmptyState art={<ChangesArt className="w-full max-w-[230px]" branch={branch} base={base} />} title="No changes yet" body="Files the agent edits show up here as a diff." />
 			</div>
 		);
 

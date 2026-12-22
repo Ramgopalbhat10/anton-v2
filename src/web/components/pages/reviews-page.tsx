@@ -339,7 +339,7 @@ export function ReviewsPage() {
 					) : items.length === 0 ? (
 						<div className="p-4">
 							<EmptyState
-								art={<BranchArt className="w-full max-w-[320px]" />}
+								art={<BranchArt className="w-full max-w-[210px]" />}
 								title="No pull requests yet"
 								body="Pull requests asked of you, the ones you open, and the ones Anton opens or reviews show up here, with Anton's review beside each."
 							/>

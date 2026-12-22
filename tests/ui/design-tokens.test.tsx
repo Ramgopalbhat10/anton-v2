@@ -20,8 +20,8 @@ describe('design tokens', () => {
 	});
 
 	it('sizes text with the type steps only', () => {
-		// The one logo that is sized by its font size, not a text size. A size in em follows the text it sits in, and is fine.
-		expect(found(/(?<![\w-])text-\[[\d.]+(px|rem)\]/g, ['components/marks/illustrations.tsx'])).toEqual([]);
+		// A size in em follows the text it sits in, and is fine.
+		expect(found(/(?<![\w-])text-\[[\d.]+(px|rem)\]/g)).toEqual([]);
 		expect(found(/(?<![\w-])text-(xs|sm|base|lg|xl|[2-9]xl)(?![\w-])/g)).toEqual([]);
 	});
 
@@ -36,7 +36,6 @@ describe('design tokens', () => {
 		const drawn = [
 			'components/marks/brand-marks.tsx',
 			'components/marks/file-icons.tsx',
-			'components/marks/illustrations.tsx',
 			'components/marks/logo.tsx',
 			'components/marks/mascot.tsx',
 			'components/content/mermaid-diagram.tsx',

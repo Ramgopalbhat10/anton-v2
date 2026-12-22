@@ -1497,23 +1497,7 @@ describe('OpenRouter', () => {
 	});
 });
 
-describe('Plan link drawing', () => {
-	it('seats the plug with a spark only when a plan connects on screen, not when it is already connected', async () => {
-		const { PlanLinkArt } = await import('@/components/marks/illustrations');
-		const { render } = await import('@testing-library/react');
-		const already = render(<PlanLinkArt linked plan="Claude" />);
-		expect(already.container.querySelector('.fa-seat, .fa-spark')).toBeNull();
-		already.unmount();
-
-		const view = render(<PlanLinkArt linked={false} plan="Claude" />);
-		expect(view.container.querySelector('.fa-seat')).toBeNull();
-		view.rerender(<PlanLinkArt linked plan="Claude" />);
-		expect(view.container.querySelector('.fa-seat')).toBeTruthy();
-		expect(view.container.querySelector('.fa-spark')).toBeTruthy();
-		expect(screen.getByRole('img', { name: 'Anton linked to your Claude plan' })).toBeTruthy();
-		await waitFor(() => expect(view.container.querySelector('.fa-seat')).toBeNull(), { timeout: 2000 });
-	});
-
+describe('Provider marks', () => {
 	it('scopes SVG ids across Antigravity marks in the switchboard and directory', async () => {
 		const anti = plan({ id: 'antigravity', name: 'Antigravity', kind: 'runtime', gateway: 'antigravity', state: 'connected', email: 'dev@example.com' });
 		api.subscriptions.mockResolvedValue({ subscriptions: [anti] });

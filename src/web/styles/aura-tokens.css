@@ -149,6 +149,21 @@
 	--line-art: rgba(255, 255, 255, 0.34);
 	--line-art-faint: rgba(255, 255, 255, 0.14);
 
+	/* Illustrations: a solid's three faces, neutral or lit. Lit is the mark's own three, the same in both themes. */
+	--art-top: color-mix(in srgb, var(--text) 14.5%, var(--bg-panel));
+	--art-left: color-mix(in srgb, var(--text) 8.5%, var(--bg-panel));
+	--art-right: color-mix(in srgb, var(--text) 4.5%, var(--bg-panel));
+	--art-edge: rgba(255, 255, 255, 0.2);
+	--art-line: rgba(255, 255, 255, 0.1);
+	--art-hole: var(--bg-app);
+	--art-glass: rgba(255, 255, 255, 0.035);
+	--art-lit-top: var(--a-300);
+	--art-lit-left: var(--a-500);
+	--art-lit-right: var(--a-700);
+	--art-lit-edge: var(--a-200);
+	--art-lit-ink: color-mix(in srgb, var(--a-700) 55%, var(--n-50));
+	--art-eye: var(--n-50);
+
 	/* Provider brand marks whose color switches between dark and light backgrounds. */
 	--logo-openrouter: #c8ff00;
 	--logo-ibm: #4589ff;
@@ -227,6 +242,14 @@
 	--grid-mark: rgba(0, 0, 0, 0.16);
 	--line-art: rgba(0, 0, 0, 0.4);
 	--line-art-faint: rgba(0, 0, 0, 0.16);
+
+	--art-top: color-mix(in srgb, var(--text) 3%, var(--bg-panel));
+	--art-left: color-mix(in srgb, var(--text) 9%, var(--bg-panel));
+	--art-right: color-mix(in srgb, var(--text) 16%, var(--bg-panel));
+	--art-edge: rgba(0, 0, 0, 0.2);
+	--art-line: rgba(0, 0, 0, 0.14);
+	--art-hole: color-mix(in srgb, var(--text) 13%, var(--bg-panel));
+	--art-glass: rgba(0, 0, 0, 0.03);
 
 	--logo-openrouter: #7624f4;
 	--logo-ibm: #0f62fe;

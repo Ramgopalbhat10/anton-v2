@@ -221,7 +221,7 @@ export function TasksPage() {
 						<Spinner size={13} />
 					</div>
 				) : all.length === 0 ? (
-					<EmptyState art={<TasksArt className="w-full max-w-[320px]" />} title="No tasks yet" body="Tasks you and your projects start show up here, grouped by what each waits on." />
+					<EmptyState art={<TasksArt className="w-full max-w-[190px]" />} title="No tasks yet" body="Tasks you and your projects start show up here, grouped by what each waits on." />
 				) : flat.length === 0 ? (
 					<EmptyState icon={Search} title="No tasks match" body="Try another search, or clear the filters." />
 				) : (
