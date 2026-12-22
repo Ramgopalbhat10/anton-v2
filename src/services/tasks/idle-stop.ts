@@ -6,7 +6,8 @@ import { userHasControl } from '../browser/computer.ts';
 import { logProblem } from '../../core/log.ts';
 import { notifySandboxStopped } from '../notify/notifications.ts';
 import { sandboxSettings } from '../sandbox/sandbox-settings.ts';
-import { runningKeys, stopSession } from './sessions.ts';
+import { runningNow } from './running.ts';
+import { stopSession } from './sessions.ts';
 import { askedHere, isStarting } from '../sandbox/workspace.ts';
 
 /*
@@ -56,7 +57,7 @@ function quietFrom(record: SessionRecord, now: number): number {
 
 /** Only this Anton's tasks, never another install's sandboxes. */
 export async function stopIdleSandboxes(now = Date.now()): Promise<string[]> {
-	const [running, settings] = await Promise.all([runningKeys(), sandboxSettings()]);
+	const [running, settings] = await Promise.all([runningNow(), sandboxSettings()]);
 	for (const id of quietSince.keys()) if (!running.has(id)) quietSince.delete(id);
 	const idleMs = settings.idleMinutes * 60_000;
 	const stopped: string[] = [];

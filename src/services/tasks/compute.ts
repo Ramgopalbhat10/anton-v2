@@ -1,7 +1,8 @@
 import { config } from '../../config.ts';
 import { listSessionRecords } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
-import { runningKeys, stopSession } from './sessions.ts';
+import { runningKeys, runningNow } from './running.ts';
+import { stopSession } from './sessions.ts';
 import { sparesWaiting } from '../sandbox/spares.ts';
 
 export type RunningTask = { id: string; title: string; repo: string; createdAt: string };
@@ -23,7 +24,8 @@ export async function computeView(): Promise<ComputeView> {
 }
 
 export async function stopAllSandboxes(): Promise<{ stopped: number }> {
-	const { running } = await computeView();
+	const [keys, records] = await Promise.all([runningNow(), listSessionRecords()]);
+	const running = records.filter((record) => keys.has(record.id));
 	await Promise.all(running.map((task) => stopSession(task.id)));
 	return { stopped: running.length };
 }

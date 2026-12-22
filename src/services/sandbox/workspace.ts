@@ -16,6 +16,7 @@ import { sandboxSettings } from './sandbox-settings.ts';
 import { envFor } from '../secrets/secrets.ts';
 import { claimSpare, finishSpare, parseSpareMarker } from './spares.ts';
 import { runnerFor, runnerOf } from '../tasks/runners.ts';
+import { forgetRunning } from '../tasks/running.ts';
 
 export { previewHosts, previewPortsFor } from './machine-setup.ts';
 
@@ -189,6 +190,8 @@ export function machineFor(id: string): Promise<Machine> {
 		.then(expire, () => current() && machines.delete(id))
 		.finally(() => {
 			if (current() || !machines.has(id)) starting.delete(id);
+			// The last running set is from before this start: read from it, the task would show as stopped for a moment.
+			forgetRunning();
 			announce({ kind: 'task', id, what: 'state' });
 		});
 	return pending;

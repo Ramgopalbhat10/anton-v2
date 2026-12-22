@@ -62,3 +62,50 @@ test('a read after a pause is answered from the last running set while the provi
 		mock.timers.reset();
 	}
 });
+
+test('a listing the provider failed keeps the last set, and what acts on the answer asks for it now', async () => {
+	const { setProviders } = await import('../src/providers/index.ts');
+	const { onChange } = await import('../src/core/changes.ts');
+	const { forgetRunning, runningKeys, runningNow } = await import('../src/services/tasks/running.ts');
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	let running = new Set(['a', 'b']);
+	let down = false;
+	let asked = 0;
+	setProviders({
+		sandbox: { name: 'flaky', find: async () => null, running: async () => { asked++; if (down) throw new Error('unavailable'); return new Set(running); } } as never,
+		store: {} as never,
+		git: {} as never,
+		models: { name: 'x', list: async () => [] },
+	});
+	const changes: string[] = [];
+	const stop = onChange((change) => changes.push(change.kind));
+	mock.timers.enable({ apis: ['Date'], now: 2_000_000 });
+	try {
+		forgetRunning();
+		assert.deepEqual([...(await runningKeys())], ['a', 'b']);
+
+		down = true;
+		mock.timers.tick(6_000);
+		await runningKeys();
+		await settle();
+		assert.deepEqual([...(await runningKeys())], ['a', 'b'], 'every task does not read as stopped');
+		assert.equal(asked, 2, 'a provider that is down is asked every few seconds, not on every read');
+		assert.deepEqual(changes, []);
+
+		down = false;
+		running = new Set(['b']);
+		assert.deepEqual([...(await runningNow())], ['b']);
+		assert.deepEqual(changes, ['sessions']);
+
+		// With no set to keep, a failed listing is not trusted for long: the read after it waits.
+		down = true;
+		forgetRunning();
+		assert.deepEqual([...(await runningKeys())], []);
+		down = false;
+		mock.timers.tick(6_000);
+		assert.deepEqual([...(await runningKeys())], ['b']);
+	} finally {
+		mock.timers.reset();
+		if (typeof stop === 'function') stop();
+	}
+});

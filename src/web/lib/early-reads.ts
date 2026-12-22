@@ -12,3 +12,6 @@ export function prefetchTaskReads(queryClient: QueryClient, id: string) {
 	const reads = [taskQueries.waiting, taskQueries.joins, taskQueries.todos, taskQueries.budget, taskQueries.context] as unknown as Array<(id: string) => FetchQueryOptions>;
 	for (const read of reads) void queryClient.prefetchQuery({ ...read(id), staleTime: 15_000 });
 }
+
+/** The project's own conversation, which its page opens on. */
+export const prefetchProjectReads = (spaceId: string) => prefetchWindow(`/api/agents/coordinator/${spaceId}`);

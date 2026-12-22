@@ -9,6 +9,9 @@ export function age(iso: string, now = Date.now()): string {
 	return `${Math.floor(hours / 24)}d`;
 }
 
+/** An unreadable date reads as `toLocale…String` had it; `Intl` throws on one, which would take the page down. */
+const formatted = (format: Intl.DateTimeFormat, at: Date) => (Number.isNaN(+at) ? String(at) : format.format(at));
+
 // One formatter each, made once: `toLocale…String` builds a new one per call, which showed in long lists' first draw.
 const SAME_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 const OTHER_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -19,7 +22,7 @@ export function when(iso: string, now = Date.now()): string {
 	const at = new Date(iso);
 	if (now - at.getTime() < 7 * 86_400_000) return age(iso, now);
 	const sameYear = at.getFullYear() === new Date(now).getFullYear();
-	return (sameYear ? SAME_YEAR : OTHER_YEAR).format(at);
+	return formatted(sameYear ? SAME_YEAR : OTHER_YEAR, at);
 }
 
 /** The same time in a sentence: "just now", "4m ago", "6d ago", then "on Oct 13". */
@@ -40,7 +43,7 @@ export function elapsed(ms: number): string {
 
 export function clock(iso: string): string {
 	clockFormat ??= new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12: false });
-	return clockFormat.format(new Date(iso));
+	return formatted(clockFormat, new Date(iso));
 }
 
 /** Token counts at a glance: "840", "12.3K", "2K", "1.2M", "100M"; a round count drops its ".0". */

@@ -18,7 +18,14 @@ export function prefetchWindow(path: string, base: typeof fetch = (...args) => f
 	if (current && Date.now() - current.at < EARLY_MS) return;
 	if (Date.now() - (readByPage.get(path) ?? 0) < EARLY_MS) return;
 	const response = base(`${path}?view=history&turns=${WINDOW_TURNS}`).catch(() => null);
-	early.set(path, { at: Date.now(), response });
+	const entry = { at: Date.now(), response };
+	early.set(path, entry);
+	// A page left before it read this one: its unread body would hold a connection and its memory.
+	setTimeout(() => {
+		if (early.get(path) !== entry) return;
+		early.delete(path);
+		void response.then((unread) => unread?.body?.cancel()).catch(() => undefined);
+	}, EARLY_MS);
 }
 
 /** The early read of this conversation, once: a stale or failed one is left for an ordinary read. */
