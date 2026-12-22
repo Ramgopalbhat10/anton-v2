@@ -102,7 +102,6 @@ export type ImageModelInfo = { id: string; name: string; vendor: string; descrip
 export const plansApi = {
 	/** `pinned` are the models you pinned to the top of the picker, in the order you pinned them. */
 	models: () => json<{ models: ModelInfo[]; default: string; pinned?: string[]; enabled?: string[]; auto?: AutoView }>('/api/models'),
-	imageModels: () => json<{ models: ImageModelInfo[]; default: string; available: boolean }>('/api/image-models'),
 	modelEndpoints: (model: string) => json<{ endpoints: ModelEndpoint[] }>(`/api/models/endpoints?model=${encodeURIComponent(model)}`),
 	setPinnedModels: (pinned: string[]) => json<{ pinned: string[] }>('/api/models/pinned', { method: 'PUT', body: JSON.stringify({ pinned }) }),
 	providerDirectory: () => json<{ providers: ProviderPreset[] }>('/api/subscriptions/directory'),

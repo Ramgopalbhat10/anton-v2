@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, PickerChip } from '@/components/kit/signal';
-import { api } from '@/lib/api';
-import type { GeneralProfileChange, GeneralProfiles, GeneralSettings } from '@/lib/api/settings';
+import { api, type GeneralProfileChange, type GeneralProfiles } from '@/lib/api/general';
+import type { GeneralSettings } from '@/lib/api/settings';
 import { MoreHorizontal, Pencil, Plus, Settings2, Trash2 } from '@/lib/icons';
 import { Block, FIELD, SettingRow } from './parts';
 

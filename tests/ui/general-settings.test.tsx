@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
+vi.mock('@/lib/api/general', () => ({ api }));
 
 const { GeneralPage, useGeneralSettings } = await import('@/components/settings/general');
 

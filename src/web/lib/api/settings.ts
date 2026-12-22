@@ -94,13 +94,6 @@ export type GeneralSettings = {
 	/** The roles Auto picks among; absent from a server without Auto. */
 	autoModels?: AutoModels;
 };
-export type GeneralProfile = { id: string; name: string; settings: GeneralSettings };
-export type GeneralProfiles = { revision: number; activeId: string; profiles: GeneralProfile[]; modelDefault: string; titleModelDefault: string };
-export type GeneralProfileChange =
-	| { action: 'create'; name: string; settings: GeneralSettings }
-	| { action: 'save'; id: string; settings: GeneralSettings }
-	| { action: 'rename'; id: string; name: string }
-	| { action: 'activate' | 'delete'; id: string };
 export type AutoModelChoice = { model: string; reasoning: Reasoning | null };
 /** Auto's roles: one writer at a time, everyday or strong, and an advisor the writer can consult (null: the strong writer). */
 export type AutoModels = {
@@ -141,10 +134,6 @@ export const settingsApi = {
 	setAcpIsolation: (agent: string, isolation: AcpIsolation) =>
 		json<{ isolation: AcpIsolation }>(`/api/settings/acp/${encodeURIComponent(agent)}`, { method: 'PUT', body: JSON.stringify({ isolation }) }),
 	generalSettings: () => json<GeneralSettings>('/api/settings/general'),
-	backgroundModelDefaults: () => json<{ defaults: Record<BackgroundTask, string | null> }>('/api/settings/background-models'),
-	generalProfiles: () => json<GeneralProfiles>('/api/settings/general/profiles'),
-	changeGeneralProfile: (revision: number, change: GeneralProfileChange) =>
-		json<GeneralProfiles>('/api/settings/general/profiles', { method: 'PUT', body: JSON.stringify({ revision, change }) }),
 	guardrails: () => json<Guardrails>('/api/settings/guardrails'),
 	saveGuardrails: (guardrails: Guardrails) => json<Guardrails>('/api/settings/guardrails', { method: 'PUT', body: JSON.stringify(guardrails) }),
 	secrets: () => json<SecretsView>('/api/secrets'),
