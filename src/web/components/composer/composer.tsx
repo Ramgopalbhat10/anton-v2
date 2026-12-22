@@ -15,12 +15,13 @@ import { useModels } from '@/lib/models';
 import { Btn, Icon, IconBtn, Kbd } from '@/components/kit/signal';
 import { ComposerDock } from '@/components/composer/composer-dock';
 import { api, SAFETY_NET_MS } from '@/lib/api';
-import { isChat, queuedImageUrl, type RunOn, type Session } from '@/lib/api/sessions';
+import { isChat, type RunOn, type Session } from '@/lib/api/sessions';
 import type { ModelRoute } from '@/lib/api/plans';
+import { queueApi, queuedImageUrl } from '@/lib/api/queue';
 import { type FileAttachment, type ImageAttachment, imageFromBase64, MAX_IMAGES } from '@/lib/attachments';
 import { expandCommand } from '@/lib/completion';
 import { elementContext, elementLabel, type InboxItem, takeFromInbox, useInbox } from '@/lib/composer-inbox';
-import { useMessageQueue, useQueueChange } from '@/lib/message-queue';
+import { queueQuery, useMessageQueue, useQueueChange } from '@/lib/message-queue';
 import { askToNotify } from '@/lib/notifications';
 import { stateOf } from '@/lib/spaces';
 import { useSessionWake } from '@/lib/wake';
@@ -254,7 +255,7 @@ const ComposerCard = memo(function ComposerCard({
 		let warned = false;
 		const hold = async () => {
 			try {
-				await api.holdQueued(sessionId, editingId, true);
+				await queueApi.holdQueued(sessionId, editingId, true);
 				if (open && warned) setNotice(null);
 				warned = false;
 			} catch (error) {
@@ -262,7 +263,7 @@ const ComposerCard = memo(function ComposerCard({
 				warned = true;
 				setNotice(`This message may be sent while you edit it: ${error instanceof Error ? error.message : String(error)}`);
 				// If it has left the queue, this read says so, and the edit becomes a draft.
-				void queryClient.invalidateQueries({ queryKey: taskQueries.queue(sessionId).queryKey });
+				void queryClient.invalidateQueries({ queryKey: queueQuery(sessionId).queryKey });
 			}
 		};
 		void hold();
@@ -270,7 +271,7 @@ const ComposerCard = memo(function ComposerCard({
 		return () => {
 			open = false;
 			clearInterval(timer);
-			void api.holdQueued(sessionId, editingId, false).catch(() => undefined);
+			void queueApi.holdQueued(sessionId, editingId, false).catch(() => undefined);
 		};
 	}, [editingId, sessionId, queryClient, setNotice]);
 
@@ -296,7 +297,7 @@ const ComposerCard = memo(function ComposerCard({
 			const added = [...images, ...pictures];
 			const message = (await expand(typed)) || unsaid({ elements: elements.length + (edit.element ? 1 : 0), images: added.length + edit.images.length, files: files.length + edit.files.length });
 			await changeQueue(() =>
-				api.editQueued(sessionId, edit.message.id, {
+				queueApi.editQueued(sessionId, edit.message.id, {
 					text: typed,
 					message,
 					context,
@@ -342,7 +343,7 @@ const ComposerCard = memo(function ComposerCard({
 				await onSend(withAttachments(context ? `${message}\n\n${context}` : message, attached, 'task'), sent);
 			} else {
 				const message = typedMessage || unsaid({ elements: picked.length, images: taken.images.length, files: attached.length });
-				await changeQueue(() => api.queueMessage(sessionId, { text: typed.trim(), message, context, files: attached, images: queued(sent) }));
+				await changeQueue(() => queueApi.queueMessage(sessionId, { text: typed.trim(), message, context, files: attached, images: queued(sent) }));
 			}
 		} catch (error) {
 			// Put the draft back so nothing typed is lost, and say why it did not go.

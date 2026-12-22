@@ -7,8 +7,8 @@ import { FileIcon, FileIcons } from '@/components/marks/file-icons';
 import { QueuedMessages, queueLine } from '@/components/composer/queued-messages';
 import { TodoItems, TodoProgress } from '@/components/composer/todo-list';
 import { FindingRow, SeverityBars, useFindings, useFixQueueSender } from '@/components/workspace/bugs';
-import { api } from '@/lib/api';
 import type { Finding, Severity } from '@/lib/api/findings';
+import { queueApi } from '@/lib/api/queue';
 import { isChat } from '@/lib/api/sessions';
 import { useChangesSummary } from '@/lib/changes';
 import { clearQueuedFixes, toggleQueuedFix } from '@/lib/fix-queue';
@@ -169,7 +169,7 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 	const review = shown.bugs || shown.queue;
 	const changeQueue = useQueueChange(sessionId);
 	// One refused stays in the list with why, so there is nothing more to show here.
-	const sendNext = () => void changeQueue(() => api.sendQueued(sessionId, queue.messages[0]!.id)).catch(() => undefined);
+	const sendNext = () => void changeQueue(() => queueApi.sendQueued(sessionId, queue.messages[0]!.id)).catch(() => undefined);
 	const total = messages + fixes.queue.length;
 	const queuedLabel = messages
 		? `Queued: ${messages} ${messages === 1 ? 'message' : 'messages'}${fixes.queue.length ? `, ${fixes.queue.length} ${fixes.queue.length === 1 ? 'fix' : 'fixes'}` : ''}${held ? ', waiting for you' : ''}`

@@ -87,7 +87,6 @@ import {
 	FolderOpen as KeylineFolderOpen,
 	FolderPlus as KeylineFolderPlus,
 	FolderSearch as KeylineFolderSearch,
-	GripVertical as KeylineGripVertical,
 	Gamepad as KeylineGamepad,
 	Gauge as KeylineGauge,
 	GitBranch as KeylineGitBranch,
@@ -353,7 +352,6 @@ export const GitPullRequestClosed = /* @__PURE__ */ icon('git-pull-request-close
 export const GitPullRequestDraft = /* @__PURE__ */ icon('git-pull-request-draft', KeylineGitPullRequestDraft);
 export const Globe = /* @__PURE__ */ icon('globe', KeylineGlobe);
 export const GraduationCap = /* @__PURE__ */ icon('graduation-cap', KeylineGraduationCap);
-export const GripVertical = /* @__PURE__ */ icon('grip-vertical', KeylineGripVertical);
 export const Hammer = /* @__PURE__ */ icon('hammer', KeylineHammer);
 export const Hand = /* @__PURE__ */ icon('hand', KeylineHandOpen);
 export const Hash = /* @__PURE__ */ icon('hash', KeylineHash);

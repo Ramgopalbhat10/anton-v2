@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
-import { ArrowUp, GripVertical, Paperclip, Pencil, Trash2 } from '@/lib/icons';
+import { ArrowUp, Paperclip, Pencil, Trash2 } from '@/lib/icons';
 import { Icon, IconBtn, Spinner } from '@/components/kit/signal';
-import { api } from '@/lib/api';
+import { queueApi } from '@/lib/api/queue';
 import { useQueueChange } from '@/lib/message-queue';
 import { cn } from '@/lib/utils';
 import type { MessageQueue, QueuedMessage } from '../../../core/queued-messages';
@@ -15,6 +15,13 @@ export function queueLine({ messages, held }: MessageQueue, busy: boolean, worki
 	if (busy) return messages.length > 1 ? 'Sent one at a time as each reply ends' : 'Sent when this reply ends';
 	return working ? 'Sent once Anton is free' : 'Sending next';
 }
+
+/** Drawn here rather than in `lib/icons`, which the home page loads whole. */
+const Grip = () => (
+	<svg aria-hidden="true" className="icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+		{[5, 12, 19].flatMap((y) => [9, 15].map((x) => <circle key={`${x} ${y}`} cx={x} cy={y} r="1.75" />))}
+	</svg>
+);
 
 const moved = (ids: string[], id: string, to: number) => {
 	const rest = ids.filter((item) => item !== id);
@@ -35,7 +42,7 @@ export function QueuedMessages({ sessionId, messages, onEdit }: { sessionId: str
 	const byId = new Map(messages.map((message) => [message.id, message]));
 	const shown = drag ? [...drag.ids.flatMap((id) => byId.get(id) ?? []), ...messages.filter((message) => !drag.ids.includes(message.id))] : messages;
 	const reorder = (next: string[]) => {
-		if (next.join() !== ids.join()) void run(() => api.orderQueue(sessionId, next)).finally(() => setDrag(null));
+		if (next.join() !== ids.join()) void run(() => queueApi.orderQueue(sessionId, next)).finally(() => setDrag(null));
 		else setDrag(null);
 	};
 	const onMove = (event: PointerEvent) => {
@@ -83,7 +90,7 @@ export function QueuedMessages({ sessionId, messages, onEdit }: { sessionId: str
 										onPointerCancel={() => setDrag(null)}
 										className="inline-flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-control text-(--text-4) outline-none hover:text-(--text-2) focus-visible:shadow-(--focus) active:cursor-grabbing disabled:invisible"
 									>
-										<Icon icon={GripVertical} size={12} />
+										<Grip />
 									</button>
 								) : null}
 								<button
@@ -109,9 +116,9 @@ export function QueuedMessages({ sessionId, messages, onEdit }: { sessionId: str
 									</span>
 								) : (
 									<span className="flex shrink-0 items-center gap-0.5 text-(--text-3)">
-										<IconBtn icon={ArrowUp} size="sm" label={message.unsure ? 'Send again' : 'Send now'} onClick={() => void run(() => api.sendQueued(sessionId, message.id))} />
+										<IconBtn icon={ArrowUp} size="sm" label={message.unsure ? 'Send again' : 'Send now'} onClick={() => void run(() => queueApi.sendQueued(sessionId, message.id))} />
 										<IconBtn icon={Pencil} size="sm" label="Edit" onClick={() => onEdit(message)} />
-										<IconBtn icon={Trash2} size="sm" label="Remove" onClick={() => void run(() => api.removeQueued(sessionId, message.id))} />
+										<IconBtn icon={Trash2} size="sm" label="Remove" onClick={() => void run(() => queueApi.removeQueued(sessionId, message.id))} />
 									</span>
 								)}
 							</div>

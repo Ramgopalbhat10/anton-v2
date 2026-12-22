@@ -37,6 +37,9 @@ export function onPageChange(listener: (change: PageChange) => void): () => void
 	return () => void pageListeners.delete(listener);
 }
 
+/** What of a task is one read of its own, under the same name. */
+const ONE_READ = new Set<string>(['browser', 'computer', 'subagents', 'scripts', 'todos', 'queue', 'joins', 'mail', 'pr-metadata', 'settled']);
+
 /** The queries each change makes stale. Keys match by prefix, so ['file', id] covers every open file. */
 export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-preview' }>): QueryKey[] {
 	// The pages themselves fetch their state; only the Artifacts page's edited times move.
@@ -61,17 +64,8 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'space' && change.what === 'settings') return [['spaces'], ['space', change.id], ['space-automations', change.id]];
 	// A to-do's state follows its threads, so a change to them can move it.
 	if (change.kind === 'space') return [['spaces'], ['space', change.id], ['sessions'], ['space-usage', change.id], ['space-todos', change.id], ['space-replies', change.id]];
-	if (change.kind === 'task' && change.what === 'browser') return [['browser', change.id]];
-	if (change.kind === 'task' && change.what === 'computer') return [['computer', change.id]];
-	if (change.kind === 'task' && change.what === 'subagents') return [['subagents', change.id]];
-	if (change.kind === 'task' && change.what === 'scripts') return [['scripts', change.id]];
-	if (change.kind === 'task' && change.what === 'todos') return [['todos', change.id]];
-	if (change.kind === 'task' && change.what === 'queue') return [['queue', change.id]];
-	if (change.kind === 'task' && change.what === 'joins') return [['joins', change.id]];
-	if (change.kind === 'task' && change.what === 'mail') return [['mail', change.id]];
+	if (change.kind === 'task' && ONE_READ.has(change.what)) return [[change.what, change.id]];
 	if (change.kind === 'task' && change.what === 'approvals') return [['tool-approvals', change.id]];
-	if (change.kind === 'task' && change.what === 'pr-metadata') return [['pr-metadata', change.id]];
-	if (change.kind === 'task' && change.what === 'settled') return [['settled', change.id]];
 	if (change.kind === 'task' && change.what === 'skills') return [['skill-usage', change.id]];
 	if (change.kind === 'skill-insights') return [['skill-insights'], ['skill-detail']];
 	if (change.kind === 'skill-evals') return [['skill-evals', change.skill]];

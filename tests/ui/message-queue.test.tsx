@@ -17,8 +17,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/api', async (original) => {
 	const actual = await original<typeof import('@/lib/api')>();
-	return { ...actual, api: { ...actual.api, ...api } };
+	return { ...actual, api: { ...actual.api, attachToTask: api.attachToTask, commands: api.commands } };
 });
+vi.mock('@/lib/api/queue', async (original) => ({ ...(await original<typeof import('@/lib/api/queue')>()), queueApi: api }));
 
 const { Composer } = await import('@/components/composer/composer');
 

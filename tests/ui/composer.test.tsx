@@ -51,6 +51,7 @@ function setup(patch = {}) {
 	const onStop = vi.fn(async () => undefined);
 	const view = renderWithQueries(<Composer sessionId="s1" onSend={onSend} onStop={onStop} />, [
 		[['session', 's1'], session(patch)],
+		[['queue', 's1'], { messages: [], held: null }],
 		[['models'], { models: [model], default: model.id }],
 		[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
 		[['files', 's1'], { source: 'base', at: null, paths: ['src/app.ts', 'src/server.ts', 'README.md'], changes: [] }],

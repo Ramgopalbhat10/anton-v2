@@ -1,13 +1,15 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import type { MessageQueue } from '../../core/queued-messages';
-import { taskQueries } from '@/lib/task-queries';
+import { queueApi } from '@/lib/api/queue';
 
 const EMPTY: MessageQueue = { messages: [], held: null };
 
+export const queueQuery = (id: string) => queryOptions({ queryKey: ['queue', id], queryFn: () => queueApi.queue(id) });
+
 /** Messages waiting for the reply in progress to end; the server sends them, so they go with this page closed. */
 export function useMessageQueue(sessionId: string): MessageQueue {
-	return useQuery(taskQueries.queue(sessionId)).data ?? EMPTY;
+	return useQuery(queueQuery(sessionId)).data ?? EMPTY;
 }
 
 /**
@@ -18,7 +20,7 @@ export function useQueueChange(sessionId: string) {
 	const queryClient = useQueryClient();
 	return useCallback(
 		async (change: () => Promise<unknown>) => {
-			const { queryKey } = taskQueries.queue(sessionId);
+			const { queryKey } = queueQuery(sessionId);
 			try {
 				await change();
 			} catch (error) {
