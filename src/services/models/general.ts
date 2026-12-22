@@ -2,14 +2,14 @@ import { registerRoutedModels } from '../../core/routed-models.ts';
 import { config } from '../../config.ts';
 import type { OpenRouterEffort, Reasoning } from '../../core/ports.ts';
 import { announce } from '../../core/changes.ts';
-import { InvalidInputError } from '../../core/errors.ts';
+import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { AgentModel, HelperAgent } from '../../core/types.ts';
-import { getSetting, setSetting } from '../../db/settings.ts';
+import { getSetting, setSetting, setSettingsTogether } from '../../db/settings.ts';
 import { getProviders } from '../../providers/index.ts';
 import { findModel } from './models.ts';
 import { isAgentProgram, runsInBackground } from '../../core/background-gateways.ts';
 import { fixSeveritiesFrom, type Severity } from '../../core/findings.ts';
-import { advisorOf, autoModelsOf, autoReady, type AutoModels, isAutoModel } from '../../core/auto-models.ts';
+import { advisorOf, autoModelsOf, autoReady, type AutoModels, isAutoModel, NO_AUTO_MODELS } from '../../core/auto-models.ts';
 
 export type GeneralSettings = {
 	/** Null uses ANTON_MODEL. */
@@ -102,11 +102,12 @@ export function textEffort(level: Reasoning | null): OpenRouterEffort | undefine
 
 export const backgroundReasoning = (task: BackgroundTask): Reasoning | null => (backgroundNow[task] ? (backgroundEffortNow[task] ?? null) : null);
 
-export async function generalSettings(): Promise<GeneralSettings> {
+type StoredSettings = Partial<GeneralSettings> & { fixLowFindings?: boolean };
+
+function normalizeSettings({ fixLowFindings, ...stored }: StoredSettings): GeneralSettings {
 	// Before these were set one by one, both reviews followed Review pull requests, and Fix low-severity findings added low to the rest.
-	const { fixLowFindings, ...stored } = await getSetting<Partial<GeneralSettings> & { fixLowFindings?: boolean }>(KEY, {});
 	const agentModels = { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null, ...stored.agentModels };
-	const settings: GeneralSettings = {
+	return {
 		model: null,
 		reasoning: null,
 		planMode: false,
@@ -128,6 +129,9 @@ export async function generalSettings(): Promise<GeneralSettings> {
 		backgroundModels: { ...NO_BACKGROUND_MODELS, ...stored.backgroundModels },
 		backgroundReasoning: { ...NO_BACKGROUND_REASONING, ...stored.backgroundReasoning },
 	};
+}
+
+function applySettings(settings: GeneralSettings): GeneralSettings {
 	compactAtNow = settings.compactAt;
 	claudeCodeCompactAtNow = settings.claudeCodeCompactAt;
 	registerRoutedModels('background', Object.values(settings.backgroundModels));
@@ -136,8 +140,11 @@ export async function generalSettings(): Promise<GeneralSettings> {
 	return settings;
 }
 
-export async function setGeneralSettings(next: GeneralSettings): Promise<GeneralSettings> {
-	next = { ...next, autoModels: autoModelsOf(next.autoModels) };
+export async function generalSettings(): Promise<GeneralSettings> {
+	return applySettings(normalizeSettings(await getSetting<StoredSettings>(KEY, {})));
+}
+
+async function validateSettings(next: GeneralSettings): Promise<void> {
 	for (const model of [isAutoModel(next.model) ? null : next.model, ...Object.values(next.agentModels).map((choice) => choice?.model)]) {
 		if (model && !(await findModel(model))) throw new InvalidInputError(`Unknown model: ${model}`);
 	}
@@ -160,14 +167,100 @@ export async function setGeneralSettings(next: GeneralSettings): Promise<General
 	if (next.titleModel && !(next.titleModel.startsWith('openrouter/') && (await findModel(next.titleModel)))) {
 		throw new InvalidInputError(`Titles are written by an OpenRouter model; ${next.titleModel} is not one.`);
 	}
-	await setSetting(KEY, next);
-	announce({ kind: 'general' });
-	compactAtNow = next.compactAt;
-	claudeCodeCompactAtNow = next.claudeCodeCompactAt;
-	registerRoutedModels('background', Object.values(next.backgroundModels));
-	backgroundNow = next.backgroundModels;
-	backgroundEffortNow = next.backgroundReasoning;
-	return next;
+}
+
+// The active profile lives only in `general`, so runtime reads never load inactive profiles.
+const PROFILES = 'general-profiles';
+type Profile = { id: string; name: string; settings: GeneralSettings };
+type Directory = { activeId: string; revision: number; profiles: Array<{ id: string; name: string; settings: StoredSettings | null }> };
+type Profiles = { activeId: string; revision: number; profiles: Profile[] };
+
+type GeneralInput = Omit<GeneralSettings, 'autoModels'> & { autoModels?: AutoModels };
+type ProfileChange =
+	| { action: 'create'; name: string; settings: GeneralInput }
+	| { action: 'save'; id?: string; settings: GeneralInput }
+	| { action: 'rename'; id: string; name: string }
+	| { action: 'activate' | 'delete'; id: string };
+
+// Serialize the editor's read-modify-write cycle, including legacy writes to the active profile.
+let pending = Promise.resolve();
+function inOrder<T>(work: () => Promise<T>): Promise<T> {
+	const run = pending.then(work);
+	pending = run.then(() => undefined, () => undefined);
+	return run;
+}
+
+async function readProfiles(): Promise<Profiles> {
+	const [directory, active] = await Promise.all([
+		getSetting<Directory>(PROFILES, { activeId: 'default', revision: 0, profiles: [{ id: 'default', name: 'Default', settings: null }] }),
+		generalSettings(),
+	]);
+	return {
+		...directory,
+		profiles: directory.profiles.map((profile) => ({ ...profile, settings: profile.settings ? normalizeSettings(profile.settings) : active })),
+	};
+}
+
+export const generalProfiles = () => inOrder(readProfiles);
+
+export function changeGeneralProfile(change: ProfileChange, revision?: number): Promise<Profiles> {
+	return inOrder(async () => {
+		const state = await readProfiles();
+		if (revision !== undefined && revision !== state.revision) throw new ConflictError('Profiles changed elsewhere. Reload before saving.');
+		if ('name' in change) {
+			const name = change.name.trim();
+			if (!name || name.length > 60) throw new InvalidInputError('Use 1 to 60 characters for the profile name.');
+			if (state.profiles.some((p) => (change.action !== 'rename' || p.id !== change.id) && p.name.toLowerCase() === name.toLowerCase())) {
+				throw new InvalidInputError('A profile with that name already exists.');
+			}
+		}
+		let next: GeneralSettings | undefined;
+		if (change.action === 'create') {
+			if (state.profiles.length >= 50) throw new InvalidInputError('Delete a profile before adding another. You can save up to 50.');
+			const settings = normalizeSettings({ ...change.settings, autoModels: change.settings.autoModels ?? NO_AUTO_MODELS });
+			await validateSettings(settings);
+			state.profiles.push({ id: crypto.randomUUID(), name: change.name.trim(), settings });
+		} else {
+			const profile = state.profiles.find((p) => p.id === (change.id ?? state.activeId));
+			if (!profile) throw new NotFoundError('Profile not found.');
+			switch (change.action) {
+				case 'rename':
+					profile.name = change.name.trim();
+					break;
+				case 'delete':
+					if (profile.id === state.activeId) throw new InvalidInputError('Make another profile active before deleting this one.');
+					state.profiles = state.profiles.filter((p) => p !== profile);
+					break;
+				case 'save':
+					// Clients predating Auto omit the roles. Only the target profile can supply them.
+					profile.settings = normalizeSettings({ ...change.settings, autoModels: change.settings.autoModels ?? profile.settings.autoModels });
+					await validateSettings(profile.settings);
+					if (profile.id === state.activeId) next = profile.settings;
+					break;
+				case 'activate':
+					// A saved provider may have been disconnected since this profile was last used.
+					await validateSettings(profile.settings);
+					state.activeId = profile.id;
+					next = profile.settings;
+			}
+		}
+		state.revision++;
+		const directory: Directory = {
+			...state,
+			profiles: state.profiles.map((p) => p.id === state.activeId ? { ...p, settings: null } : p),
+		};
+		if (next) {
+			await setSettingsTogether({ [KEY]: next, [PROFILES]: directory });
+			applySettings(next);
+		} else await setSetting(PROFILES, directory);
+		announce({ kind: 'general' });
+		return state;
+	});
+}
+
+export async function setGeneralSettings(settings: GeneralInput): Promise<GeneralSettings> {
+	const state = await changeGeneralProfile({ action: 'save', settings });
+	return state.profiles.find((p) => p.id === state.activeId)!.settings;
 }
 
 /** Each role is a model Anton knows; the advisor is called like a background model, so it must be one Anton can call itself. */

@@ -373,6 +373,19 @@ const openRouterModels = Array.from({ length: 300 }, (_, index) => ({
 const models = [...antigravityModels, ...openRouterModels];
 
 export function mockApi({ working = true }: { working?: boolean } = {}): Plugin {
+	const defaults = {
+		model: session.model, reasoning: null, planMode: false, prePushReview: true, reviewPullRequests: true, maxReviews: 3,
+		fixSeverities: ['critical', 'high', 'medium'], codeMode: true, visualReplies: 'some', pageNetwork: true, skillsFooter: false,
+		imageModel: null, titleModel: null, compactAt: null, claudeCodeCompactAt: null,
+		agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
+		backgroundModels: { webDigest: null, vision: null, compaction: null },
+		backgroundReasoning: { webDigest: null, vision: null, compaction: null },
+	};
+	const general = {
+		revision: 0, modelDefault: session.model, titleModelDefault: session.model,
+		activeId: 'default', profiles: [{ id: 'default', name: 'Default', settings: defaults }],
+	};
+	const activeSettings = () => general.profiles.find((p) => p.id === general.activeId)!.settings;
 	const skills = skillFixture();
 	const spaceTodos = new Map<string, SpaceTodo[]>([['space-billing', billingTodos.map((item) => ({ ...item }))]]);
 	const channel = (id: string, name: string, groupId: string | null, position: number, archivedAt: string | null = null): Channel => ({ id, spaceId: 'space-billing', groupId, name, description: '', position, archivedAt, ...PROJECT_DEFAULTS });
@@ -805,7 +818,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		}
 		if (path === '/api/budget') return json(res, { limits: { dailyUsd: 20, taskUsd: null }, today: 1.2, task: 0.4, blocked: null });
 		if (path === '/api/usage') return json(res, { since: session.createdAt, today: 1.2, month: 20, byRepo: [], byModel: [], daily: [], plans: [] });
-		if (path === '/api/models') return json(res, { models, default: session.model, pinned: [], enabled: enabledPickerList() });
+		if (path === '/api/models') return json(res, { models, default: activeSettings().model, pinned: [], enabled: enabledPickerList() });
 		if (path === '/api/subscriptions') return json(res, { subscriptions: subscriptionsView() });
 		if (path === '/api/subscriptions/directory') return json(res, { providers: [
 			{ id: 'deepseek', name: 'DeepSeek', compatible: true, baseUrl: 'https://api.deepseek.com', models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }] },
@@ -894,28 +907,21 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		}
 		if (path === '/api/settings/commands') return json(res, { commands: [] });
 		if (path === '/api/settings/background-models') return json(res, { defaults: { webDigest: null, vision: null, compaction: null } });
-		if (path === '/api/settings/general')
-			return json(res, {
-				model: session.model,
-				reasoning: null,
-				planMode: false,
-				prePushReview: true,
-				reviewPullRequests: true,
-				maxReviews: 3,
-				fixSeverities: ['critical', 'high', 'medium'],
-				codeMode: true,
-				visualReplies: 'some',
-				pageNetwork: true,
-				skillsFooter: false,
-				imageModel: null,
-				titleModel: null,
-				titleModelDefault: session.model,
-				agentModels: { explorer: null, tester: null, browser: null, computer: null, reviewer: null, prePushReviewer: null },
-				compactAt: null,
-				claudeCodeCompactAt: null,
-				backgroundModels: { webDigest: null, vision: null, compaction: null },
-				backgroundReasoning: { webDigest: null, vision: null, compaction: null },
+		if (path === '/api/settings/general') return json(res, { ...activeSettings(), titleModelDefault: session.model });
+		if (path === '/api/settings/general/profiles') {
+			if (req.method !== 'PUT') return json(res, general);
+			return readJsonObject((body) => {
+				const change = body.change as { action: string; id: string; name: string; settings: typeof defaults };
+				const profile = general.profiles.find((p) => p.id === change.id);
+				general.revision++;
+				if (change.action === 'create') general.profiles.push({ id: String(general.revision), name: change.name, settings: change.settings });
+				if (profile && change.action === 'save') profile.settings = change.settings;
+				if (profile && change.action === 'rename') profile.name = change.name;
+				if (profile && change.action === 'activate') general.activeId = profile.id;
+				if (profile && change.action === 'delete') general.profiles = general.profiles.filter((p) => p !== profile);
+				json(res, general);
 			});
+		}
 		if (path === '/api/profile') return json(res, { name: 'Perf' });
 		if (path === '/api/spaces') return json(res, { spaces });
 		if (path === '/api/spaces/space-billing/digest') {

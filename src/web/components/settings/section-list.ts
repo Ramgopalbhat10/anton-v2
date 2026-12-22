@@ -14,7 +14,7 @@ export type SectionInfo = { id: string; group: SectionGroup; label: string; icon
 
 /** In nav order. A new page is one entry here and its page in `sections.tsx`. */
 export const SECTION_LIST: SectionInfo[] = [
-	{ id: 'general', group: 'anton', label: 'General', icon: Settings2, desc: 'The model and mode new tasks start with' },
+	{ id: 'general', group: 'anton', label: 'General', icon: Settings2, desc: 'Profiles, default models and how new tasks start' },
 	{ id: 'subscriptions', group: 'anton', label: 'Subscriptions', icon: CreditCard, desc: 'Plans you already pay for, and your gateway keys' },
 	{ id: 'notifications', group: 'anton', label: 'Notifications', icon: BellRing, desc: 'Hear when a task needs you' },
 	{ id: 'connections', group: 'anton', label: 'Connections', icon: Link, desc: 'GitHub, Modal, storage and models, checked live' },

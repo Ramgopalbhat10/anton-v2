@@ -113,6 +113,10 @@ describe('changing pages while the event stream is up', () => {
 		...(['state', 'usage', 'files', 'browser', 'computer', 'subagents', 'todos', 'scripts', 'joins', 'mail', 'approvals', 'pr-metadata', 'settled', 'findings', 'meta'] as const).map((what) => ({ kind: 'task', id: 't', what })),
 	] as Parameters<typeof staleFor>[0][];
 
+	it('refreshes General profiles and the model picker together across tabs', () => {
+		expect(staleFor({ kind: 'general' })).toEqual([['general-settings'], ['models']]);
+	});
+
 	it('marks mcp-tools stale on connector change events so open detail views refresh', () => {
 		expect(staleFor({ kind: 'connectors' })).toContainEqual(['mcp-tools']);
 	});

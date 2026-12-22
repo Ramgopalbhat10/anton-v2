@@ -134,9 +134,6 @@ export const settingsApi = {
 	setAcpIsolation: (agent: string, isolation: AcpIsolation) =>
 		json<{ isolation: AcpIsolation }>(`/api/settings/acp/${encodeURIComponent(agent)}`, { method: 'PUT', body: JSON.stringify({ isolation }) }),
 	generalSettings: () => json<GeneralSettings>('/api/settings/general'),
-	backgroundModelDefaults: () => json<{ defaults: Record<BackgroundTask, string | null> }>('/api/settings/background-models'),
-	saveGeneralSettings: (settings: GeneralSettings) =>
-		json<GeneralSettings>('/api/settings/general', { method: 'PUT', body: JSON.stringify(settings) }),
 	guardrails: () => json<Guardrails>('/api/settings/guardrails'),
 	saveGuardrails: (guardrails: Guardrails) => json<Guardrails>('/api/settings/guardrails', { method: 'PUT', body: JSON.stringify(guardrails) }),
 	secrets: () => json<SecretsView>('/api/secrets'),
