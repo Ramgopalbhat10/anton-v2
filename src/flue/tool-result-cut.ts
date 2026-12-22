@@ -25,6 +25,21 @@ const SKILL_PATH_HINT =
 	'Give the whole path from the skill\'s resource list (/.flue/packaged-skills/<skill>/<file>), or read the file in the sandbox, in the folder the skill\'s activation names.';
 /** ACP maps `read` and `write` to raw file RPCs (`fs/read_text_file`, `fs/write_text_file`) that cannot carry sidecar notes. */
 const ACP_RAW_FS_TOOLS = new Set(['read', 'write']);
+/**
+ * Flue bounds a tool call only when the tool declares `timeoutMs`, and MCP tools declare none, so a web call that never
+ * settles holds the whole reply (its lease keeps renewing) until the submission's hours-long timeout. The slowest web
+ * call seen in prod took 36s, the digest at most 8s more.
+ */
+export const WEB_CALL_MS = 120_000;
+
+/** Settles a hung web call as the tool's error so the reply goes on; the abandoned call's late result is dropped. */
+export function withinWebLimit<T>(toolName: string, call: Promise<T>, ms = WEB_CALL_MS): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const limit = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error(`${toolName} gave no result within ${ms / 1000} seconds and was given up on. Try again, or with fewer or narrower queries.`)), ms);
+	});
+	return Promise.race([call, limit]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Every tool call passes through the runtime's execution interceptors, so this sees web fetches, connectors, scripts and
@@ -43,7 +58,7 @@ export function toolResultCutInterceptor<T>(operation: FlueExecutionOperation, c
 				details: { agent: 'reviewer', skipped: true },
 			} as T;
 		}
-		if (WEB_TOOLS.has(toolName)) return digestResult(ctx.instanceId!, toolCallId, toolName, await next(), subagent) as Promise<T>;
+		if (WEB_TOOLS.has(toolName)) return withinWebLimit(toolName, (async () => digestResult(ctx.instanceId!, toolCallId, toolName, await next(), subagent) as T)());
 		// A skill comes whole but for its file list, or in sections to read on from; a subagent's is never cut.
 		// Its files are copied into the sandbox in the background as it starts; a skill in use waits for them.
 		if (toolName === SKILL_TOOL) {

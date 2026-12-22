@@ -12,7 +12,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { setProviders } = await import('../src/providers/index.ts');
 const { digestPays, digestResult, objectiveOf, recordWebCall } = await import('../src/services/context/web-digest.ts');
 const { readFullResult } = await import('../src/services/context/tool-results.ts');
-const { toolResultCutInterceptor } = await import('../src/flue/tool-result-cut.ts');
+const { toolResultCutInterceptor, WEB_CALL_MS, withinWebLimit } = await import('../src/flue/tool-result-cut.ts');
 const { config } = await import('../src/config.ts');
 const { loadedModels } = await import('../src/services/models/models.ts');
 
@@ -125,4 +125,23 @@ test('routed task model ids resolve pricing for web digest', async () => {
 	} finally {
 		forgetModelChoice('routed-task');
 	}
+});
+
+test('a web call that never settles becomes the tool’s error at the limit, so the reply goes on', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const ctx = { instanceId: 'task', taskId: 'research-1', session: 'task:default:research-1' };
+	start('h1', { objective: 'x' }, 'mcp__web__web_search');
+	const hung = toolResultCutInterceptor({ type: 'tool', toolCallId: 'h1', toolName: 'mcp__web__web_search' }, ctx, () => new Promise<never>(() => {}));
+	let settled = false;
+	void hung.catch(() => (settled = true));
+	t.mock.timers.tick(WEB_CALL_MS - 1);
+	await Promise.resolve();
+	assert.equal(settled, false, 'not before the limit');
+	t.mock.timers.tick(1);
+	await assert.rejects(hung, /mcp__web__web_search gave no result within 120 seconds/);
+});
+
+test('a web call inside the limit keeps its own result or error', async () => {
+	assert.equal(await withinWebLimit('mcp__web__web_fetch', Promise.resolve('page'), 50), 'page');
+	await assert.rejects(withinWebLimit('mcp__web__web_fetch', Promise.reject(new Error('402 from the server')), 50), /402 from the server/);
 });
