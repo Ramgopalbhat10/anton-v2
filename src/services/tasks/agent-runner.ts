@@ -252,7 +252,11 @@ export function setAgentDelivery(next: Deliver, agent: AgentName = 'coder'): voi
 	deliveries.set(agent, next);
 }
 
-export async function sendToAgent(id: string, text: string, agent: AgentName = 'coder', images: DeliveredImage[] = []): Promise<string | undefined> {
+/**
+ * `fromPerson`: the person's own words (an answer, a project's message relayed to its thread), which Auto classes like a
+ * message typed in the thread. Anton's own notes (a move, CI results, review comments) are classed only as a task's first message.
+ */
+export async function sendToAgent(id: string, text: string, agent: AgentName = 'coder', images: DeliveredImage[] = [], { fromPerson = false }: { fromPerson?: boolean } = {}): Promise<string | undefined> {
 	const deliver = deliveries.get(agent);
 	if (!deliver) throw new Error('Agent delivery is not set up');
 	if (isRestoring(id)) throw new ConflictError('Files are being restored');
@@ -262,8 +266,8 @@ export async function sendToAgent(id: string, text: string, agent: AgentName = '
 	} else {
 		let session = await getSessionRecord(id);
 		await assertWithinBudget(id, session);
-		// A task on Auto that has not started yet starts on the writer its request calls for.
-		if (session?.auto && !session.auto.class) {
+		// A task on Auto runs each of the person's messages on the writer it calls for.
+		if (session?.auto && (fromPerson || !session.auto.class)) {
 			await routeAutoTask(id, text);
 			session = await getSessionRecord(id);
 		}

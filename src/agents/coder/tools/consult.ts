@@ -69,7 +69,7 @@ export function useConsult(id: string, advisor: AgentModel, name: string, limit:
 					noteConsult(id, { model: advisor.model, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, cost: answer.cost, ms: Date.now() - started, handOver });
 					if (!handOver) return { output: answer.text };
 					const reason = 'the advisor judged the task beyond the everyday writer';
-					const moved = await escalate(id, reason).catch((error: unknown) => {
+					const moved = await escalate(id, reason, 'advisor').catch((error: unknown) => {
 						logProblem('warn', 'Auto could not escalate', error, id);
 						return null;
 					});

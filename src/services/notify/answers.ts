@@ -40,7 +40,7 @@ export async function answerNotification(notificationId: string, answer: InboxAn
 			// As the plan card does: plan mode goes off first, so the approval reaches an agent with its full tools.
 			if ('approve' in answer) await editSession(id, { planMode: false });
 			await resetFollowUps(id, task);
-			await sendToAgent(id, 'approve' in answer ? PLAN_APPROVED : answer.text);
+			await sendToAgent(id, 'approve' in answer ? PLAN_APPROVED : answer.text, 'coder', [], { fromPerson: !('approve' in answer) });
 		} catch (error) {
 			turnedAway();
 			// An approval the agent never got leaves the plan waiting, so it can be approved again.

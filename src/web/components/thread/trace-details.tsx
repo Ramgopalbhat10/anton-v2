@@ -33,7 +33,7 @@ import {
 	type TraceMessage,
 	type TracePart,
 } from '../../../core/trace';
-import { type ModelNames, Provider, RowIcon, rowText } from '@/components/thread/trace-timeline';
+import { type ModelNames, Provider, RowIcon, rowText, writerLabel } from '@/components/thread/trace-timeline';
 
 const PART_COLORS: Record<TracePart, string> = {
 	messages: 'var(--data-1)',
@@ -475,15 +475,18 @@ function AutoSection({ auto, trace, names, onSelect }: { auto: TraceAuto; trace:
 	const used = new Set(trace.spans.flatMap((span) => (span.kind === 'model' && span.purpose === 'agent' ? [span.model] : [])));
 	const asked = trace.spans.filter((span) => span.kind === 'model' && span.purpose === 'advisor').length;
 	const route = trace.spans.find((span): span is ModelSpan => span.kind === 'model' && span.purpose === 'route');
+	// Auto classes each of the person's messages; the class here is the latest one's.
 	const why = auto.escalation
 		? `The strong writer took over from ${names.name(auto.escalation.from)}: ${auto.escalation.reason}.`
 		: auto.class === null
-			? 'The request has not been classed yet, so the everyday writer runs the task.'
+			? 'No message has been classed yet, so the everyday writer runs the task.'
 			: auto.by === 'default'
-				? 'The decision model gave no class, so the request counts as contained and the everyday writer runs it.'
+				? `The decision model gave no class, so the latest message counts as contained and the ${writerLabel(auto)} runs it.`
 				: auto.class === 'risky'
-					? 'The decision model classed the request risky, so the strong writer runs the task from its first call and the everyday writer does not run.'
-					: `The decision model classed the request ${auto.class}, so the everyday writer runs it. The strong writer takes over after repeated send-backs, or when the advisor hands over.`;
+					? 'The latest message was classed risky, so the strong writer runs the task.'
+					: auto.writer === 'strong'
+						? `The latest message was classed ${auto.class}, but not clearly easy, so the strong writer keeps the task.`
+						: `The latest message was classed ${auto.class}, so the everyday writer runs it. The strong writer takes over for a message classed risky, after repeated send-backs, or when the advisor hands over.`;
 	return (
 		<Section title="Auto" hint={auto.class ? `classed ${auto.class}` : undefined}>
 			{ROLES.map((role) => {
@@ -525,7 +528,7 @@ function AutoSection({ auto, trace, names, onSelect }: { auto: TraceAuto; trace:
 					See the routing step
 				</button>
 			) : auto.class ? (
-				<p className="m-0 text-micro leading-[16px] text-(--text-4)">The routing step is on the trace of the task's first reply.</p>
+				<p className="m-0 text-micro leading-[16px] text-(--text-4)">This reply did not start from a new message, so nothing was classed for it.</p>
 			) : null}
 		</Section>
 	);

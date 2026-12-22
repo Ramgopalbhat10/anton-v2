@@ -197,7 +197,18 @@ function harnessFacts(id: string) {
 	return {
 		...(reads ? { reads } : {}),
 		...(consults ? { consults } : {}),
-		...(auto ? { auto: { class: auto.state.class, writer: auto.state.writer, strikes: auto.state.strikes, escalation: auto.state.escalation } } : {}),
+		...(auto
+			? {
+					auto: {
+						class: auto.state.class,
+						writer: auto.state.writer,
+						strikes: auto.state.strikes,
+						escalation: auto.state.escalation,
+						routes: auto.state.routes,
+						stepDowns: auto.state.stepDowns,
+					},
+				}
+			: {}),
 	};
 }
 

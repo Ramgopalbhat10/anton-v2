@@ -39,7 +39,8 @@ export type AutoOverride = Partial<Record<AutoRole, AgentModel | null>> & { advi
 /** The class the decision model gives the request when the task starts. */
 export type AutoClass = 'easy' | 'contained' | 'risky';
 
-export type AutoEscalation = { at: string; from: string; to: string; reason: string };
+/** `by`: a message routed risky, the check or completion gate's send-backs, or the advisor's HAND OVER. Missing on older tasks. */
+export type AutoEscalation = { at: string; from: string; to: string; reason: string; by?: 'route' | 'gate' | 'advisor' };
 
 /** Kept on the task: whether it routes, how its request was classed, and what happened since. */
 export type AutoState = {
@@ -51,9 +52,15 @@ export type AutoState = {
 	escalation: AutoEscalation | null;
 	/** Send-backs counted toward `escalateAfter`. */
 	strikes: number;
+	/** The task's first request, which each later message is classed against. */
+	request: string | null;
+	/** Messages classed so far: the first request, then each message after it. */
+	routes: number;
+	/** Times a message classed clearly easy moved the task back to the everyday writer. */
+	stepDowns: number;
 };
 
-export const freshAutoState = (): AutoState => ({ class: null, by: null, writer: 'everyday', escalation: null, strikes: 0 });
+export const freshAutoState = (): AutoState => ({ class: null, by: null, writer: 'everyday', escalation: null, strikes: 0, request: null, routes: 0, stepDowns: 0 });
 
 const whole = (value: unknown, min: number, max: number, fallback: number) =>
 	typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
@@ -117,5 +124,9 @@ export function autoStateOf(value: unknown): AutoState | null {
 		writer: stored.writer === 'strong' ? 'strong' : 'everyday',
 		escalation,
 		strikes: whole(stored.strikes, 0, 100, 0),
+		request: typeof stored.request === 'string' ? stored.request : null,
+		// A task classed before routes were counted was classed once.
+		routes: whole(stored.routes, 0, 100_000, klass ? 1 : 0),
+		stepDowns: whole(stored.stepDowns, 0, 100_000, 0),
 	};
 }

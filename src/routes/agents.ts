@@ -38,7 +38,7 @@ app.post('/api/agents/coder/:id', async (c, next) => {
 	try {
 		if (isRestoring(id)) throw new ConflictError('Files are being restored; send the message once that finishes');
 		await assertWithinBudget(id, session);
-		const routed = session.auto && !session.auto.class ? await routeFirstMessage(id, c.req.raw) : null;
+		const routed = session.auto ? await routeMessage(id, c.req.raw) : null;
 		await Promise.all([resetFollowUps(id, session), primeAgent(id, { session: routed ? await getSessionRecord(id) : session })]);
 		await next();
 	} catch (error) {
@@ -47,15 +47,15 @@ app.post('/api/agents/coder/:id', async (c, next) => {
 	}
 	if (c.error || c.res.status >= 400) turnedAway();
 });
-/** The message is read from a copy of the request, so the runtime's router still reads the body itself. */
-async function routeFirstMessage(id: string, request: Request): Promise<boolean> {
+/** Auto classes each message. It is read from a copy of the request, so the runtime's router still reads the body itself. */
+async function routeMessage(id: string, request: Request): Promise<boolean> {
 	try {
 		const text = requestText(await request.clone().json());
 		if (!text.trim()) return false;
 		await routeAutoTask(id, text);
 		return true;
 	} catch (error) {
-		logProblem('warn', 'The first message was not routed for Auto', error, id);
+		logProblem('warn', 'The message was not routed for Auto', error, id);
 		return false;
 	}
 }

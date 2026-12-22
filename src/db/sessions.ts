@@ -66,6 +66,17 @@ function pullRequestOf(row: Row): PullRequestStatus | null {
 	return url === row.pr_url ? { ...status, runs: status.runs ?? [] } : null;
 }
 
+/** The largest input a task's turns on `model` sent since `since` (its subagents' included); null when there were none. */
+export async function largestTurnSince(id: string, model: string, since: Date): Promise<number | null> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: 'SELECT MAX(input_tokens) AS most FROM usage_log WHERE session_id = ? AND model = ? AND turn_id IS NOT NULL AND at >= ?',
+		args: [id, model, since.toISOString()],
+	});
+	const most = result.rows[0]?.most;
+	return most == null ? null : Number(most);
+}
+
 /** `model` is the one that did the work when it is not the task's own (a subagent's, or the decision model). */
 export async function addSessionUsage(id: string, usage: Usage, at = new Date(), model: string | null = null, turnId: string | null = null): Promise<boolean> {
 	const db = await appDb();

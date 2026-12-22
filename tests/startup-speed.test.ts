@@ -96,6 +96,7 @@ test('primeAllAgents populates agent settings and skips git.tree calls for settl
 				treeShas.push(sha);
 				return ['README.md'];
 			},
+			file: async () => new TextEncoder().encode('# A repository'),
 		} as never,
 		models: { name: 'x', list: async () => [] },
 		subscriptions: [],
