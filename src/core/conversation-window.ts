@@ -1,3 +1,5 @@
+import { innerCall } from './deferred-calls.ts';
+
 /**
  * A conversation's latest turns, and older ones a page at a time, cut from Flue's history snapshot. A turn starts at a
  * message you sent; a message that joined a reply already under way belongs to that reply's turn, so it never starts one.
@@ -72,14 +74,38 @@ export function turnsBefore(history: HistorySnapshot, before: string, turns: num
 }
 
 /**
- * Tools whose output neither the web nor the Android app draws: a step shows only what was read, searched or listed,
+ * Tools whose output neither the web nor the Android app draws: a step shows only what was read, searched or looked up,
  * from the call's input. Their outputs are most of a long conversation's bytes.
  */
-export const UNSHOWN_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read', 'read_file', 'grep', 'search_code', 'glob', 'list_files']);
+export const UNSHOWN_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
+	'read',
+	'read_file',
+	'grep',
+	'search_code',
+	'glob',
+	'list_files',
+	'mcp__web__web_search',
+	'mcp__web__web_fetch',
+	'activate_skill',
+	'read_skill_resource',
+	'connector_tools',
+	'check_job',
+	'read_full_result',
+]);
 /** Outputs this short go as they are: cutting them saves nothing. */
 const KEPT_OUTPUT_CHARS = 256;
 
-type ToolPart = { type?: string; toolName?: string; state?: string; output?: unknown };
+type ToolPart = { type?: string; toolName?: string; state?: string; input?: unknown; output?: unknown };
+
+/** A settled call's output as a page needs it: itself, or a short note in its place where no page draws it. */
+function shownOutput(part: ToolPart): unknown {
+	const { output } = part;
+	if (part.type !== 'dynamic-tool' || part.state !== 'output-available') return output;
+	const name = innerCall(part.toolName, part.input)?.toolName ?? part.toolName ?? '';
+	if (!UNSHOWN_OUTPUT_TOOLS.has(name)) return output;
+	const size = typeof output === 'string' ? output.length : (JSON.stringify(output ?? null)?.length ?? 0);
+	return size > KEPT_OUTPUT_CHARS ? `[${size} characters not sent]` : output;
+}
 
 /**
  * The messages with the outputs of `UNSHOWN_OUTPUT_TOOLS` left out of their settled calls, for the pages that read a
@@ -91,11 +117,11 @@ export function withoutUnshownOutputs<T extends HistoryMessage>(messages: T[]): 
 		if (!Array.isArray(parts)) return message;
 		let changed = false;
 		const kept = parts.map((part: ToolPart) => {
-			if (part?.type !== 'dynamic-tool' || part.state !== 'output-available' || !UNSHOWN_OUTPUT_TOOLS.has(part.toolName ?? '')) return part;
-			const size = typeof part.output === 'string' ? part.output.length : (JSON.stringify(part.output ?? null)?.length ?? 0);
-			if (size <= KEPT_OUTPUT_CHARS) return part;
+			if (!part) return part;
+			const output = shownOutput(part);
+			if (output === part.output) return part;
 			changed = true;
-			return { ...part, output: `[${size} characters not sent]` };
+			return { ...part, output };
 		});
 		return changed ? { ...message, parts: kept } : message;
 	});

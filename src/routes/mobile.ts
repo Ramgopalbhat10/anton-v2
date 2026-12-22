@@ -10,6 +10,7 @@ import { listModels, pinnedModels } from '../services/models/models.ts';
 import { enabledPickerModels } from '../services/models/subscriptions.ts';
 import { defaultModel } from '../services/models/general.ts';
 import { NotFoundError } from '../core/errors.ts';
+import { type HistoryMessage, withoutUnshownOutputs } from '../core/conversation-window.ts';
 import { innerCall } from '../core/deferred-calls.ts';
 
 /** The Flue agent router, asked in-process for a task's conversation instead of speaking Flue's wire protocol. */
@@ -113,7 +114,7 @@ async function transcript(agents: AgentRouter, id: string) {
 		: Array.isArray((list as Record<string, unknown>)?.messages)
 			? ((list as Record<string, unknown>).messages as unknown[])
 			: [];
-	return messages.map((m) => messageOf(m as Record<string, unknown>));
+	return withoutUnshownOutputs(messages as HistoryMessage[]).map((m) => messageOf(m as unknown as Record<string, unknown>));
 }
 
 /** The Android app's stable read API. Sending stays on `POST /api/agents/coder/:id` so budget checks and priming run. */

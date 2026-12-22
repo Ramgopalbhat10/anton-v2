@@ -10,7 +10,8 @@ import { isWorking, stopAgent } from './activity.ts';
 import { copyCheckpoint, deleteCheckpoints, saveCheckpoint } from '../git/checkpoints.ts';
 import { saveSpaceFiles } from '../projects/space-files.ts';
 import { forgetMachine, isStarting, liveMachine, machineFor, stopSetup } from '../sandbox/workspace.ts';
-import { hostRunnerAvailable, runnerFor, runningOnAll } from './runners.ts';
+import { hostRunnerAvailable, runnerFor } from './runners.ts';
+import { invalidateRunning, runningKeys } from './running.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { type ModelRoute, parseRouted, routable, routedId } from '../../core/model-route.ts';
 import type { Reasoning } from '../../core/ports.ts';
@@ -31,54 +32,7 @@ import { primeSkills } from '../settings/plugins.ts';
 import { forgetAutoTask, isAutoModel, onWriterChange, startAuto } from '../models/auto.ts';
 import type { AutoState } from '../../core/auto-models.ts';
 
-/**
- * The sandbox provider is the source of truth for what is running; cached for a few seconds. Past that, a read is
- * answered from the last set while it is asked again in the background (with Modal, a round trip or more), and pages
- * are told if the set moved. Anton's own starts and stops call `invalidateRunning`, so the read after one waits for a
- * fresh set.
- */
-type RunningCache = { at: number; keys: Promise<Set<string>>; known?: Set<string>; refreshing?: boolean };
-let runningCache: RunningCache | undefined;
-const RUNNING_CACHE_MS = 5_000;
-/** A set older than this is not served while a new one is asked for: the read waits. */
-const RUNNING_STALE_MAX_MS = 10 * 60_000;
-
-function askRunning(): RunningCache {
-	const entry: RunningCache = { at: Date.now(), keys: runningOnAll() };
-	void entry.keys.then((keys) => (entry.known = keys)).catch(() => undefined);
-	return entry;
-}
-
-const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((key) => b.has(key));
-
-export function runningKeys(): Promise<Set<string>> {
-	const now = Date.now();
-	const cached = runningCache;
-	if (cached && now - cached.at <= RUNNING_CACHE_MS) return cached.keys;
-	if (!cached?.known || now - cached.at > RUNNING_STALE_MAX_MS) {
-		runningCache = askRunning();
-		return runningCache.keys;
-	}
-	if (!cached.refreshing) {
-		cached.refreshing = true;
-		const next = askRunning();
-		void next.keys
-			.then((keys) => {
-				// An invalidation since then has already replaced the cache with a newer read.
-				if (runningCache !== cached) return;
-				runningCache = next;
-				if (!sameSet(keys, cached.known!)) announce({ kind: 'sessions' });
-			})
-			.catch(() => undefined)
-			.finally(() => (cached.refreshing = false));
-	}
-	return Promise.resolve(cached.known);
-}
-
-export function invalidateRunning(): void {
-	runningCache = undefined;
-	announce({ kind: 'sessions' });
-}
+export { invalidateRunning, runningKeys };
 
 /** A failed setup reads as an error even while its machine is still up. */
 function statusOf(record: SessionRecord, running: Set<string>): SessionStatus {

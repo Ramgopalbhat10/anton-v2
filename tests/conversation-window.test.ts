@@ -146,6 +146,9 @@ test('windows and older pages leave out the outputs no page draws, and keep ever
 		{ type: 'dynamic-tool', toolName: 'bash', toolCallId: 'b1', state: 'output-available', input: { command: 'npm test' }, output: long },
 		{ type: 'dynamic-tool', toolName: 'read', toolCallId: 'r2', state: 'output-error', input: { path: 'gone.ts' }, errorText: 'No such file' },
 		{ type: 'text', state: 'done', text: long },
+		{ type: 'dynamic-tool', toolName: 'mcp__web__web_fetch', toolCallId: 'w1', state: 'output-available', input: { url: 'https://example.com' }, output: long },
+		{ type: 'dynamic-tool', toolName: 'call_tool', toolCallId: 'c1', state: 'output-available', input: { name: 'read', arguments: { path: 'src/a.ts' } }, output: long },
+		{ type: 'dynamic-tool', toolName: 'call_tool', toolCallId: 'c2', state: 'output-available', input: { name: 'run_script', arguments: {} }, output: long },
 	] as never;
 	const { app } = server(full);
 	for (const path of ['/api/agents/coder/t1?view=history&turns=10', '/api/agents/coder/t1/older?before=u2&turns=10']) {
@@ -158,6 +161,9 @@ test('windows and older pages leave out the outputs no page draws, and keep ever
 		assert.equal(by('b1').output, long, 'a command’s output is drawn when its step opens');
 		assert.deepEqual(by('r2'), reply.parts[4], 'a failed call keeps its error');
 		assert.equal(parts[5].text, long);
+		assert.equal(by('w1').output, `[${long.length} characters not sent]`);
+		assert.equal(by('c1').output, `[${long.length} characters not sent]`, 'a call through call_tool reads as the call it made');
+		assert.equal(by('c2').output, long);
 		assert.equal(sent.length, path.includes('older') ? 4 : full.messages.length);
 	}
 	assert.equal(withoutUnshownOutputs(full.messages)[0], full.messages[0], 'a message with nothing to leave out is the same object');

@@ -97,9 +97,16 @@ const incognitoRoute = createRoute({
 	component: IncognitoPage,
 });
 
-/** A task page's reads start as its route loads, beside its scripts, rather than each when its component mounts. */
-function prefetchTask(id: string) {
+type LoadCause = 'preload' | 'enter' | 'stay';
+
+/**
+ * A task page's reads start as its route loads, beside its scripts, rather than each when its component mounts. A link
+ * only pointed at (`preload`) reads the task alone: the conversation is the page's largest read, and most links passed
+ * over are never opened. Opening one runs its loader again for the rest (`defaultPreloadStaleTime`).
+ */
+function prefetchTask(id: string, cause: LoadCause) {
 	void queryClient.prefetchQuery({ ...taskQueries.session(id), staleTime: 15_000 });
+	if (cause === 'preload') return;
 	void import('@/lib/early-reads').then((early) => early.prefetchTaskReads(queryClient, id));
 }
 
@@ -113,7 +120,7 @@ const sessionRoute = createRoute({
 		app: search.app === 'closed' ? 'closed' : 'code',
 		panel: panels.find((panel) => panel.name === search.panel)?.name,
 	}),
-	loader: ({ params }) => prefetchTask(params.sessionId),
+	loader: ({ params, cause }) => prefetchTask(params.sessionId, cause),
 	component: SessionPage,
 });
 
@@ -139,12 +146,12 @@ const projectRoute = createRoute({
 		view: isWorkspaceView(search.view) ? search.view : undefined,
 		channel: search.view === 'channels' && typeof search.channel === 'string' ? search.channel : undefined,
 	}),
-	loader: ({ params, location }) => {
+	loader: ({ params, location, cause }) => {
 		void preloadProjectSidebar();
 		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
 		void queryClient.prefetchQuery({ queryKey: ['space-todos', params.spaceId], queryFn: () => api.spaceTodos(params.spaceId), staleTime: 15_000 });
 		// A channel's own feed opens on that channel's coordinator, which the page picks once its channels are read.
-		if (!(location.search as { channel?: string }).channel) void import('@/lib/early-window').then((early) => early.prefetchWindow(`/api/agents/coordinator/${params.spaceId}`));
+		if (cause !== 'preload' && !(location.search as { channel?: string }).channel) void import('@/lib/early-reads').then((early) => early.prefetchProjectReads(params.spaceId));
 	},
 	component: ProjectPage,
 });
@@ -155,9 +162,9 @@ const threadRoute = createRoute({
 	// A fresh page per thread, so each keeps its own draft and panels.
 	remountDeps: ({ params }) => params.threadId,
 	validateSearch: (search: Record<string, unknown>): { panel?: PanelName } => ({ panel: panels.find((panel) => panel.name === search.panel)?.name }),
-	loader: ({ params }) => {
+	loader: ({ params, cause }) => {
 		void preloadProjectSidebar();
-		prefetchTask(params.threadId);
+		prefetchTask(params.threadId, cause);
 		void queryClient.prefetchQuery({ queryKey: ['space', params.spaceId], queryFn: () => api.space(params.spaceId), staleTime: 15_000 });
 	},
 	component: ThreadPage,
@@ -292,7 +299,8 @@ const routeTree = rootRoute.addChildren([
 	oldRepoSettingsRoute,
 	settingsRoute.addChildren([settingsIndexRoute, settingsSectionRoute, skillRoute, connectorRoute, repoSettingsRoute]),
 ]);
-const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent', defaultPreloadDelay: 50 });
+// Loaders only fill the query cache, which knows what is fresh, so a link opened after it was pointed at runs its loader again.
+const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent', defaultPreloadDelay: 50, defaultPreloadStaleTime: 0 });
 
 declare module '@tanstack/react-router' {
 	interface Register {

@@ -25,9 +25,10 @@ export function allRunners(): SandboxProvider[] {
 	return host ? [sandbox, host] : [sandbox];
 }
 
-export async function runningOnAll(): Promise<Set<string>> {
-	const sets = await Promise.all(allRunners().map((runner) => runner.running().catch(() => new Set<string>())));
-	return new Set(sets.flatMap((set) => [...set]));
+/** `complete` is false when a runner could not say, so its machines are missing from `keys`. */
+export async function runningOnAll(): Promise<{ keys: Set<string>; complete: boolean }> {
+	const sets = await Promise.all(allRunners().map((runner) => runner.running().catch(() => null)));
+	return { keys: new Set(sets.flatMap((set) => (set ? [...set] : []))), complete: !sets.includes(null) };
 }
 
 const COMMON_TOOLS = ['node', 'npm', 'bun', 'python3', 'pip3', 'uv', 'git', 'curl', 'jq', 'rg', 'sqlite3', 'docker'];

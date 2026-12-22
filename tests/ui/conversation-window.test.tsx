@@ -38,6 +38,22 @@ describe('opening a conversation', () => {
 		expect(early).not.toHaveBeenCalled();
 	});
 
+	it('lets go of an early read no page took', async () => {
+		vi.useFakeTimers();
+		try {
+			const unread = json({ messages: [] });
+			const cancel = vi.spyOn(unread.body!, 'cancel');
+			prefetchWindow('/api/agents/coder/left', (async () => unread) as typeof fetch);
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(cancel).toHaveBeenCalledTimes(1);
+			const base = vi.fn(async (_input: RequestInfo | URL) => json({ messages: [message('u1')], window: { before: null, total: 1 } }));
+			await windowedFetch('/api/agents/coder/left', base as typeof fetch)('http://localhost/api/agents/coder/left?view=history');
+			expect(base).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('reads for itself when the early read failed', async () => {
 		prefetchWindow('/api/agents/coder/failed', (async () => json({ error: 'busy' }, 503)) as typeof fetch);
 		const base = vi.fn(async (_input: RequestInfo | URL) => json({ messages: [message('u1')], window: { before: null, total: 1 } }));
