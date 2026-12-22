@@ -57,12 +57,12 @@ export const sameOriginSettings: MiddlewareHandler = async (c, next) => {
 	const sameOrigin = site !== undefined ? site === 'same-origin' : origin === new URL(c.req.url).origin;
 	if (site !== undefined || origin !== undefined) {
 		if (sameOrigin) return next();
-		return c.json({ error: 'Settings must be changed from Anton’s own origin.' }, 403);
+		return c.json({ error: 'Changes must come from Anton’s own origin.' }, 403);
 	}
 	const type = c.req.header('Content-Type')?.split(';')[0].trim().toLowerCase();
 	if (method === 'POST' && type !== 'application/json') {
 		if (type === undefined && await bodyless(c.req.raw)) return next();
-		return c.json({ error: 'Settings payloads without an origin must use application/json.' }, 403);
+		return c.json({ error: 'Payloads without an origin must use application/json.' }, 403);
 	}
 	return next();
 };

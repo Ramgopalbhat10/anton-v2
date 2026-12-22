@@ -36,7 +36,7 @@ import { claimFindings, findingsView, postFinding, setFindingStatus } from '../s
 import { FINDING_STATUSES } from '../core/findings.ts';
 import { secondOpinion } from '../services/git/second-opinion.ts';
 import { taskRows } from '../core/task-rows.ts';
-import { REASONING, ROUTE, RUN_ON, body, contentType, bytes } from './shared.ts';
+import { REASONING, ROUTE, RUN_ON, body, contentType, bytes, sameOriginSettings } from './shared.ts';
 import { videoRangeResponse } from './video-response.ts';
 
 const app = new Hono();
@@ -285,6 +285,8 @@ const QUEUE_INPUT = {
 	files: v.optional(v.array(v.object({ name: v.string(), path: v.string(), size: v.number(), kind: v.string(), text: v.nullable(v.string()), cut: v.nullable(v.number()) })), []),
 	images: v.optional(v.array(v.object({ data: v.string(), mimeType: v.pipe(v.string(), v.regex(/^image\/(png|jpeg|gif|webp)$/)), filename: v.string() })), []),
 };
+// What is queued is later sent as the user's own words, so only Anton's own pages may change it.
+app.use('/api/sessions/:id/queue/*', sameOriginSettings);
 // Every change answers with the queue as it now is.
 app.get('/api/sessions/:id/queue', async (c) => c.json(await messageQueue(await requireSession(c.req.param('id')))));
 app.post('/api/sessions/:id/queue', async (c) => {

@@ -315,6 +315,44 @@ test('one the agent has that cannot be taken off the queue says so, and never go
 	assert.deepEqual(sent.map((message) => message.text), ['first', 'second']);
 });
 
+test('only Anton’s own pages can change the queue', async () => {
+	const id = await task();
+	await add(id, 'first');
+	await add(id, 'second');
+	const before = await queue.messageQueue(id);
+	const [first, second] = before.messages;
+	const at = `https://anton.example.test/api/sessions/${id}/queue`;
+	const writes: Array<[string, string, unknown?]> = [
+		['POST', '', { text: 'x', message: 'x' }],
+		['PUT', '/order', { ids: [second!.id, first!.id] }],
+		['PATCH', `/${first!.id}`, { text: 'x', message: 'x', keepFiles: [], keepImages: [], keepElement: false }],
+		['POST', `/${first!.id}/editing`, { on: true }],
+		['POST', `/${first!.id}/send`],
+		['DELETE', `/${first!.id}`],
+	];
+	const foreign: Array<Record<string, string>> = [
+		{ Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'text/plain' },
+		{ Origin: 'https://preview.example.test', 'Sec-Fetch-Site': 'same-site', 'Content-Type': 'application/json' },
+		{ Origin: 'https://evil.example', 'Content-Type': 'text/plain' },
+	];
+	for (const headers of foreign) {
+		for (const [method, path, input] of writes) {
+			const response = await sessionRoutes.request(`${at}${path}`, { method, headers, ...(input ? { body: JSON.stringify(input) } : {}) });
+			assert.equal(response.status, 403, `${method} ${path} ${headers['Sec-Fetch-Site']}`);
+			assert.doesNotMatch(((await response.json()) as { error: string }).error, /settings/i);
+		}
+	}
+	assert.deepEqual(await queue.messageQueue(id), before);
+	assert.equal((await sessionRoutes.request(at, { headers: foreign[0] })).status, 200);
+
+	// What a browser sends from Anton's page, `send` included, whose body is `{}`.
+	const own = { Origin: 'https://anton.example.test', 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' };
+	for (const [method, path, input] of writes.slice(0, 5)) {
+		assert.equal((await sessionRoutes.request(`${at}${path}`, { method, headers: own, body: JSON.stringify(input ?? {}) })).status, 200, `${method} ${path}`);
+	}
+	assert.equal((await sessionRoutes.request(`${at}/${second!.id}`, { method: 'DELETE', headers: own })).status, 200);
+});
+
 test('the routes add, order, edit and remove, announce it, and a deleted task keeps nothing', async () => {
 	const id = await task();
 	const changes: unknown[] = [];
