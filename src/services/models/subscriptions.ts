@@ -104,8 +104,8 @@ const DEFAULTS: Stored = {
 	extraUsageAt: null,
 };
 const MODELS_TTL_MS = 60 * 60_000;
-/** Raise when a provider's listing changes what it makes of the vendor's list (2: context and fast variants). */
-const MODELS_VERSION = 2;
+/** Raise when a provider's listing changes what it makes of the vendor's list (2: context and fast variants, 3: Claude plan lists for the updated Claude Code). */
+const MODELS_VERSION = 3;
 const MODELS_RETRY_MS = 5 * 60_000;
 const LOGIN_TTL_MS = 10 * 60_000;
 const HOST_KEY = 'subscription-host';
@@ -267,6 +267,7 @@ async function listNow(plan: Plan): Promise<SubscriptionModel[]> {
 	await save(plan.id, { models, modelsAt: Date.now(), modelsVersion: MODELS_VERSION });
 	retryAt.delete(plan.id);
 	listedHere.add(plan.id);
+	announce({ kind: 'subscriptions' });
 	return models;
 }
 
