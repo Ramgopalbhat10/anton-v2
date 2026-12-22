@@ -266,7 +266,7 @@ export const ComposerDock = memo(function ComposerDock({ sessionId, busy, idle, 
 							<DrawerHead title={<span className={cn(held && 'text-(--warn)')}>{queueLine(queue, busy, working)}</span>} onClose={close} className="h-9 pr-1.5 pl-2.5">
 								{held ? (
 									<Btn size="xs" variant="ghost" icon={ArrowUp} disabled={queue.messages[0]!.sending} onClick={sendNext}>
-										Send next
+										{queue.messages[0]!.unsure ? 'Send again' : 'Send next'}
 									</Btn>
 								) : null}
 							</DrawerHead>

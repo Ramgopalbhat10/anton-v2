@@ -109,7 +109,7 @@ export function QueuedMessages({ sessionId, messages, onEdit }: { sessionId: str
 									</span>
 								) : (
 									<span className="flex shrink-0 items-center gap-0.5 text-(--text-3)">
-										<IconBtn icon={ArrowUp} size="sm" label="Send now" onClick={() => void run(() => api.sendQueued(sessionId, message.id))} />
+										<IconBtn icon={ArrowUp} size="sm" label={message.unsure ? 'Send again' : 'Send now'} onClick={() => void run(() => api.sendQueued(sessionId, message.id))} />
 										<IconBtn icon={Pencil} size="sm" label="Edit" onClick={() => onEdit(message)} />
 										<IconBtn icon={Trash2} size="sm" label="Remove" onClick={() => void run(() => api.removeQueued(sessionId, message.id))} />
 									</span>

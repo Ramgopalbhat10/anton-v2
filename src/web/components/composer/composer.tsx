@@ -233,20 +233,17 @@ const ComposerCard = memo(function ComposerCard({
 	};
 	const edited = ({ message, ...now }: Editing) =>
 		text.trim() !== message.text.trim() || attachments.count > 0 || elements.length > 0 || now.files.length !== message.files.length || now.images.length !== message.images.length || now.element !== message.element;
-	const closeEdit = (notice: string | null = null) => {
+	const closeEdit = () => {
 		if (!editing) return;
 		attachments.take();
 		attachments.restore(editing.stash);
 		setElements(editing.stash.elements);
 		setText(editing.stash.text);
 		setEditing(null);
-		if (notice) setNotice(notice);
 		box.current?.focus();
 	};
-	const closeRef = useRef(closeEdit);
 	useLayoutEffect(() => {
 		editRef.current = openEdit;
-		closeRef.current = closeEdit;
 	});
 	const editingId = editing?.message.id;
 	useEffect(() => {
@@ -254,10 +251,20 @@ const ComposerCard = memo(function ComposerCard({
 		box.current?.focus();
 		box.current?.setSelectionRange(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 		let open = true;
-		const hold = () =>
-			api.holdQueued(sessionId, editingId, true).catch((error: unknown) => {
-				if (open) closeRef.current(error instanceof Error ? error.message : String(error));
-			});
+		let warned = false;
+		const hold = async () => {
+			try {
+				await api.holdQueued(sessionId, editingId, true);
+				if (open && warned) setNotice(null);
+				warned = false;
+			} catch (error) {
+				if (!open) return;
+				warned = true;
+				setNotice(`This message may be sent while you edit it: ${error instanceof Error ? error.message : String(error)}`);
+				// If it has left the queue, this read says so, and the edit becomes a draft.
+				void queryClient.invalidateQueries({ queryKey: taskQueries.queue(sessionId).queryKey });
+			}
+		};
 		void hold();
 		const timer = setInterval(() => void hold(), EDIT_HOLD_EVERY_MS);
 		return () => {
@@ -265,7 +272,7 @@ const ComposerCard = memo(function ComposerCard({
 			clearInterval(timer);
 			void api.holdQueued(sessionId, editingId, false).catch(() => undefined);
 		};
-	}, [editingId, sessionId]);
+	}, [editingId, sessionId, queryClient, setNotice]);
 
 	const upload = (files: FileAttachment[]) => Promise.all(files.map((file) => api.attachToTask(sessionId, file.file)));
 	// Only a /command waits to read the saved commands, so any other message goes at once.
@@ -352,14 +359,14 @@ const ComposerCard = memo(function ComposerCard({
 	const gone = editing !== null && !sending && !queue.messages.some((message) => message.id === editing.message.id);
 	useEffect(() => {
 		if (!gone || !editing) return;
-		const changed = text.trim() !== editing.message.text.trim();
+		const changed = text.trim() !== editing.message.text.trim() || attachments.count > 0 || elements.length > 0;
 		attachments.restore(editing.stash);
 		setElements((current) => [...editing.stash.elements, ...current]);
 		if (changed) setText([text.trimEnd(), editing.stash.text].filter(Boolean).join('\n\n'));
 		else setText(editing.stash.text);
 		setEditing(null);
 		setNotice(changed ? 'That message has left the queue, so your edit is a new draft.' : 'That message has left the queue.');
-	}, [gone, editing, text, attachments, setNotice]);
+	}, [gone, editing, text, elements, attachments, setNotice]);
 
 	return (
 		<form

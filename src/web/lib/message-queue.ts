@@ -10,21 +10,24 @@ export function useMessageQueue(sessionId: string): MessageQueue {
 	return useQuery(taskQueries.queue(sessionId)).data ?? EMPTY;
 }
 
-/** Runs a change to the queue and shows the queue it answers with; one refused is read again, since it moved on. */
+/**
+ * Runs a change to the queue, then reads the queue again. What the change answered with is never shown: the server may have
+ * sent a message, or another page changed the queue, while that answer was on its way.
+ */
 export function useQueueChange(sessionId: string) {
 	const queryClient = useQueryClient();
 	return useCallback(
-		async (change: () => Promise<MessageQueue>) => {
+		async (change: () => Promise<unknown>) => {
 			const { queryKey } = taskQueries.queue(sessionId);
 			try {
-				const next = await change();
-				// A read begun before the change would put the old queue back.
-				await queryClient.cancelQueries({ queryKey });
-				queryClient.setQueryData(queryKey, next);
+				await change();
 			} catch (error) {
+				// Not waited for: the draft goes back at once, even with no connection.
 				void queryClient.invalidateQueries({ queryKey });
 				throw error;
 			}
+			// Drops a read begun before the change, which would put the old queue back.
+			await queryClient.invalidateQueries({ queryKey });
 		},
 		[queryClient, sessionId],
 	);

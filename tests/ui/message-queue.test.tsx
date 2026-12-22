@@ -1,10 +1,11 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MessageQueue, QueuedMessage } from '../../src/core/queued-messages';
 import { renderWithQueries, session } from './render';
 
 const api = vi.hoisted(() => ({
+	queue: vi.fn(),
 	queueMessage: vi.fn(),
 	editQueued: vi.fn(),
 	removeQueued: vi.fn(),
@@ -22,10 +23,12 @@ vi.mock('@/lib/api', async (original) => {
 const { Composer } = await import('@/components/composer/composer');
 
 const queued = (id: string, text: string, patch: Partial<QueuedMessage> = {}): QueuedMessage => ({
-	id, text, message: text, element: false, files: [], images: [], error: null, sending: false, createdAt: '', ...patch,
+	id, text, message: text, element: false, files: [], images: [], error: null, sending: false, unsure: false, createdAt: '', ...patch,
 });
 
 function setup(queue: MessageQueue = { messages: [], held: null }, props: { busy?: boolean } = {}) {
+	let server = queue;
+	api.queue.mockImplementation(async () => server);
 	const onSend = vi.fn(async () => undefined);
 	const view = renderWithQueries(<Composer sessionId="s1" busy={props.busy ?? true} onSend={onSend} onStop={vi.fn()} />, [
 		[['session', 's1'], session({ projectId: null, working: props.busy ?? true })],
@@ -36,12 +39,18 @@ function setup(queue: MessageQueue = { messages: [], held: null }, props: { busy
 		[['queue', 's1'], queue],
 	]);
 	const box = () => screen.getByRole('textbox');
-	const answers = (next: MessageQueue) => async () => next;
-	return { ...view, onSend, box, answers };
+	/** The server's queue moves on, by a change made here or by itself. */
+	const moves = (next: MessageQueue) => (server = next);
+	const answers = (next: MessageQueue) => async () => moves(next);
+	return { ...view, onSend, box, answers, moves };
 }
 const open = () => fireEvent.click(screen.getByRole('button', { name: /^Queued:/ }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+	vi.clearAllMocks();
+	api.holdQueued.mockImplementation(async () => undefined);
+});
+afterEach(() => void vi.useRealTimers());
 
 describe('Message queue', () => {
 	it('queues on Enter while Anton works, and says how many wait', async () => {
@@ -74,7 +83,8 @@ describe('Message queue', () => {
 
 	it('puts a message that could not be queued back in the composer', async () => {
 		const { box } = setup();
-		api.queueMessage.mockRejectedValue(new Error('Up to 50 messages can wait.'));
+		api.queue.mockImplementation(() => new Promise(() => {}));
+		api.queueMessage.mockRejectedValueOnce(new Error('Up to 50 messages can wait.'));
 		await userEvent.type(box(), 'One more{Enter}');
 		expect(await screen.findByText('Not queued: Up to 50 messages can wait.')).toBeTruthy();
 		expect(box().textContent).toBe('One more');
@@ -135,6 +145,73 @@ describe('Message queue', () => {
 		expect(await screen.findByText('That message has left the queue, so your edit is a new draft.')).toBeTruthy();
 		expect(box().textContent).toBe('Fix it well');
 		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+	});
+
+	it('keeps the edit, and says so, when holding the message fails', async () => {
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true });
+		const { box } = setup({ messages: [queued('q1', 'Fix it')], held: null });
+		await userEvent.type(box(), 'my draft');
+		open();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await userEvent.type(box(), ' well');
+		api.holdQueued.mockRejectedValueOnce(new Error('Failed to fetch'));
+		await act(() => vi.advanceTimersByTimeAsync(46_000));
+		expect(screen.getByText(/^This message may be sent while you edit it: Failed to fetch/)).toBeTruthy();
+		expect(box().textContent).toBe('Fix it well');
+		expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+		await act(() => vi.advanceTimersByTimeAsync(46_000));
+		expect(screen.queryByText(/^This message may be sent/)).toBeNull();
+		await userEvent.type(box(), '{Escape}');
+		expect(box().textContent).toBe('my draft');
+	});
+
+	it('keeps an edit as a draft when holding the message finds it gone', async () => {
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'], shouldAdvanceTime: true });
+		const { box, moves } = setup({ messages: [queued('q1', 'Fix it')], held: null });
+		await userEvent.type(box(), 'my draft');
+		open();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await userEvent.type(box(), ' well');
+		moves({ messages: [], held: null });
+		api.holdQueued.mockRejectedValueOnce(new Error('That message is no longer in the queue.'));
+		await act(() => vi.advanceTimersByTimeAsync(46_000));
+		expect(await screen.findByText('That message has left the queue, so your edit is a new draft.')).toBeTruthy();
+		expect(box().textContent).toBe('Fix it well\n\nmy draft');
+	});
+
+	it('keeps what was attached to an edit, with its words, when the message has left the queue', async () => {
+		const { box, client, container } = setup({ messages: [queued('q1', 'Fix it')], held: null });
+		open();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, new File(['x'], 'notes.txt', { type: 'text/plain' }));
+		expect(await screen.findByText('notes.txt')).toBeTruthy();
+		client.setQueryData(['queue', 's1'], { messages: [], held: null });
+		expect(await screen.findByText('That message has left the queue, so your edit is a new draft.')).toBeTruthy();
+		expect(box().textContent).toBe('Fix it');
+		expect(screen.getByText('notes.txt')).toBeTruthy();
+	});
+
+	it('never puts back a message that went while its answer was on the way', async () => {
+		const { box, client, moves } = setup();
+		let answer = (_: MessageQueue) => {};
+		api.queueMessage.mockImplementation(() => new Promise<MessageQueue>((resolve) => (answer = resolve)));
+		await userEvent.type(box(), 'Quick one{Enter}');
+		await waitFor(() => expect(api.queueMessage).toHaveBeenCalled());
+		moves({ messages: [], held: null });
+		await act(() => client.invalidateQueries({ queryKey: ['queue', 's1'] }));
+		await act(async () => answer({ messages: [queued('q1', 'Quick one')], held: null }));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+		expect(screen.queryByRole('button', { name: /^Queued:/ })).toBeNull();
+	});
+
+	it('offers to send again, not to send, one that may already be in the chat', async () => {
+		setup({ messages: [queued('q1', 'Next', { unsure: true, error: 'This may already be in the chat.' }), queued('q2', 'Later')], held: 'unsent' }, { busy: false });
+		open();
+		const [first, second] = within(screen.getByRole('list', { name: 'Queued messages' })).getAllByRole('listitem');
+		expect(within(first!).getByRole('button', { name: 'Send again' })).toBeTruthy();
+		expect(within(first!).queryByRole('button', { name: 'Send now' })).toBeNull();
+		expect(within(second!).getByRole('button', { name: 'Send now' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Send next' })).toBeNull();
 	});
 
 	it('sends, removes and reorders from the drawer', async () => {

@@ -36,7 +36,7 @@ import { scheduleIdleStops } from './services/tasks/idle-stop.ts';
 import { recoverSendingApprovals } from './db/mail-approvals.ts';
 import { recoverRunningToolApprovals } from './db/tool-approvals.ts';
 import { requeueInterruptedBriefs } from './services/projects/spaces.ts';
-import { resumeQueues } from './services/tasks/message-queue.ts';
+import { noteReviewSettled, resumeQueues } from './services/tasks/message-queue.ts';
 import { loadComposioKey } from './services/connectors/composio.ts';
 import { stopIfOverBudget } from './services/models/budget.ts';
 import { scheduleCleanup } from './services/settings/storage.ts';
@@ -92,6 +92,7 @@ observeRuntime((event) => {
 	logRuntimeEvent(event as Parameters<typeof logRuntimeEvent>[0]);
 	recordFailedReply(event as Parameters<typeof recordFailedReply>[0]);
 	noteReplyOutcome(event as Parameters<typeof noteReplyOutcome>[0]);
+	noteReviewSettled(event as Parameters<typeof noteReviewSettled>[0]);
 	notifyFailedReply(event as Parameters<typeof notifyFailedReply>[0]);
 	void recordTurnUsage(event as Parameters<typeof recordTurnUsage>[0])
 		.then((id) => (id ? stopIfOverBudget(id) : undefined))

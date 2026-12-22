@@ -12,7 +12,7 @@ export type QueuedRow = {
 	context: string;
 	files: AttachedFile[];
 	error: string | null;
-	/** Handed to the agent, perhaps received: a server that stopped in between cannot tell. */
+	/** Handed to the agent, perhaps received: while it is, or for good when a stopped server or a failed write left it so. */
 	unsure: boolean;
 	createdAt: string;
 };
@@ -135,12 +135,6 @@ export async function markQueuedSending(id: string): Promise<void> {
 export async function refuseQueued(id: string, error: string): Promise<void> {
 	const db = await appDb();
 	await db.execute({ sql: 'UPDATE queued_messages SET sending = 0, error = ? WHERE id = ?', args: [error, id] });
-}
-
-/** At startup: those a stopped server was handing over say so, and wait for the user. */
-export async function flagInterruptedQueued(error: string): Promise<void> {
-	const db = await appDb();
-	await db.execute({ sql: 'UPDATE queued_messages SET error = ? WHERE sending = 1', args: [error] });
 }
 
 export async function sessionsWithQueued(): Promise<string[]> {

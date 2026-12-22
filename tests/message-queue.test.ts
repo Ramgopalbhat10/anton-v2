@@ -13,6 +13,7 @@ const { markQueuedSending } = await import('../src/db/queued-messages.ts');
 const { appDb } = await import('../src/db/client.ts');
 const { onChange } = await import('../src/core/changes.ts');
 const { recordAgentEvent, isWorking } = await import('../src/services/tasks/activity.ts');
+const { noteReplyOutcome } = await import('../src/services/projects/thread-reports.ts');
 const { setAgentDelivery } = await import('../src/services/tasks/agent-runner.ts');
 const queue = await import('../src/services/tasks/message-queue.ts');
 const { sessionRoutes } = await import('../src/routes/sessions.ts');
@@ -20,12 +21,15 @@ const { sessionRoutes } = await import('../src/routes/sessions.ts');
 type Sent = { id: string; text: string; images: number };
 let sent: Sent[] = [];
 let refuse: string | null = null;
+/** What happens before the runtime's answer to a delivery comes back. */
+let meanwhile: ((id: string) => Promise<void>) | null = null;
 let submission = 0;
 /** As the runtime does: a delivered message starts a reply, or joins the one in progress. */
 setAgentDelivery(async (id, text, images) => {
 	if (refuse) throw new Error(refuse);
 	sent.push({ id, text, images: images?.length ?? 0 });
 	begin(id);
+	await meanwhile?.(id);
 });
 const running = new Map<string, string[]>();
 function begin(id: string) {
@@ -36,6 +40,13 @@ function begin(id: string) {
 function settle(id: string) {
 	for (const submissionId of running.get(id) ?? []) recordAgentEvent({ type: 'submission_settled', instanceId: id, submissionId });
 	running.delete(id);
+}
+/** The runtime's events, heard in the order `src/app.ts` hears them. */
+function emit(id: string, agentName: 'Coder' | 'Reviewer', type: 'submission_running' | 'submission_settled', submissionId: string, outcome = 'completed') {
+	const event = { type, instanceId: id, agentName, submissionId, ...(type === 'submission_settled' ? { outcome } : {}) };
+	recordAgentEvent(event);
+	noteReplyOutcome(event);
+	queue.noteReviewSettled(event);
 }
 /** A reply ending as the coder ends one: it settles, is judged, and what it asks is saved before the queue moves. */
 async function end(id: string, asking: string | null = null) {
@@ -60,6 +71,7 @@ const nothing = { context: '', files: [], images: [], keepFiles: [], keepImages:
 beforeEach(() => {
 	sent = [];
 	refuse = null;
+	meanwhile = null;
 });
 
 test('messages wait while the agent works, then go one at a time as each reply ends', async () => {
@@ -205,6 +217,81 @@ test('one the server was handing over as it stopped waits for you, rather than g
 	await queue.sendQueued(id, a!.id);
 	assert.deepEqual(sent.map((message) => message.text), ['a']);
 	assert.deepEqual(await texts(id), []);
+});
+
+test('one queued during a review goes once the review ends', async () => {
+	const id = await task();
+	await end(id);
+	emit(id, 'Reviewer', 'submission_running', 'review-1');
+	emit(id, 'Reviewer', 'submission_running', 'review-2');
+	await add(id, 'after the review');
+	await soon();
+	emit(id, 'Reviewer', 'submission_settled', 'review-1');
+	await soon();
+	assert.equal(sent.length, 0);
+	emit(id, 'Reviewer', 'submission_settled', 'review-2');
+	await soon();
+	assert.deepEqual(sent.map((message) => message.text), ['after the review']);
+	assert.deepEqual(await texts(id), []);
+});
+
+test('a review ending never sends past a question, a stop, a failure or a verdict still to come', async () => {
+	const review = async (id: string, during: () => Promise<void> | void) => {
+		emit(id, 'Reviewer', 'submission_running', `review-${id}`);
+		await add(id, 'next');
+		await during();
+		emit(id, 'Reviewer', 'submission_settled', `review-${id}`);
+		await soon();
+		return (await queue.messageQueue(id)).held;
+	};
+	const asked = await task();
+	assert.equal(await review(asked, () => { settle(asked); return updateSession(asked, { asking: 'Which one?' }); }), 'asked');
+	const stopped = await task();
+	assert.equal(await review(stopped, () => { settle(stopped); return updateSession(stopped, { stoppedAt: new Date().toISOString() }); }), 'stopped');
+	const failed = await task();
+	settle(failed);
+	emit(failed, 'Coder', 'submission_running', 'fails');
+	// The failure is still being saved as the review ends.
+	assert.equal(await review(failed, () => emit(failed, 'Coder', 'submission_settled', 'fails', 'failed')), 'failed');
+	const judged = await task();
+	await review(judged, () => { queue.noteJudging(judged); settle(judged); });
+	assert.equal(sent.length, 0);
+	await queue.replyJudged(judged);
+	assert.equal(sent.length, 1);
+});
+
+test('a reply that ends before its message is off the queue still lets the next one go', async () => {
+	const id = await task();
+	await add(id, 'first');
+	await add(id, 'second');
+	meanwhile = async () => {
+		meanwhile = null;
+		await end(id);
+	};
+	await end(id);
+	await soon();
+	assert.deepEqual(sent.map((message) => message.text), ['first', 'second']);
+	assert.deepEqual(await texts(id), []);
+	assert.equal(isWorking(id), true);
+});
+
+test('one the agent has that cannot be taken off the queue says so, and never goes again by itself', async () => {
+	const id = await task();
+	await add(id, 'first');
+	await add(id, 'second');
+	const db = await appDb();
+	await db.execute("CREATE TRIGGER keep_queued BEFORE DELETE ON queued_messages BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+	await end(id);
+	await db.execute('DROP TRIGGER keep_queued');
+	await end(id);
+	await soon();
+	const view = await queue.messageQueue(id);
+	assert.deepEqual(sent.map((message) => message.text), ['first']);
+	assert.deepEqual([view.held, view.messages[0]!.sending, view.messages[0]!.unsure], ['unsent', false, true]);
+	assert.match(view.messages[0]!.error ?? '', /may already be in the chat/);
+	await queue.removeQueued(id, view.messages[0]!.id);
+	await soon();
+	assert.deepEqual(sent.map((message) => message.text), ['first', 'second']);
 });
 
 test('the routes add, order, edit and remove, announce it, and a deleted task keeps nothing', async () => {

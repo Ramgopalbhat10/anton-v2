@@ -272,7 +272,7 @@ const messageQueue = (() => {
 	return {
 		view,
 		add: ({ text, message, files }: Input) => {
-			messages = [...messages, { id: `queued-${++made}`, text, message, element: false, files, images: [], error: null, sending: false, createdAt: new Date().toISOString() }];
+			messages = [...messages, { id: `queued-${++made}`, text, message, element: false, files, images: [], error: null, sending: false, unsure: false, createdAt: new Date().toISOString() }];
 			return view();
 		},
 		edit: (id: string, { text, message }: Input) => {

@@ -6,7 +6,6 @@ import { logProblem } from '../../core/log.ts';
 import type { MessageQueue, QueueHold } from '../../core/queued-messages.ts';
 import {
 	deleteQueued,
-	flagInterruptedQueued,
 	getQueued,
 	getQueuedImage,
 	insertQueued,
@@ -23,6 +22,7 @@ import {
 } from '../../db/queued-messages.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { resetFollowUps } from '../git/follow-ups.ts';
+import { outcomeSaving } from '../projects/thread-reports.ts';
 import { isWorking, noteSending } from './activity.ts';
 import { sendToAgent, unsettledTasks } from './agent-runner.ts';
 
@@ -58,6 +58,9 @@ export type QueueInput = { text: string; message: string; context: string; files
 export type QueueEdit = QueueInput & { keepFiles: string[]; keepImages: string[]; keepElement: boolean };
 
 const changed = (id: string) => announce({ kind: 'task', id, what: 'queue' });
+/** Handed over, but nothing says whether the agent got it: the server stopped, or could not take it off the queue. */
+const maybeSent = (row: QueuedRow) => row.unsure && !claimed.has(row.id);
+const MAYBE_SENT = 'This may already be in the chat. Send it again only if it is not there, or remove it.';
 const withIds = (images: NewImage[]): QueuedImage[] => images.map((image) => ({ ...image, id: randomUUID() }));
 
 async function holdOn(id: string, first: QueuedRow | undefined): Promise<QueueHold | null> {
@@ -66,7 +69,7 @@ async function holdOn(id: string, first: QueuedRow | undefined): Promise<QueueHo
 	if (task.stoppedAt) return 'stopped';
 	if (task.failed) return 'failed';
 	if (task.asking || (task.planMode && task.plan)) return 'asked';
-	return first.error ? 'unsent' : null;
+	return first.error || maybeSent(first) ? 'unsent' : null;
 }
 
 export async function messageQueue(id: string): Promise<MessageQueue> {
@@ -79,8 +82,9 @@ export async function messageQueue(id: string): Promise<MessageQueue> {
 			element: row.context !== '',
 			files: row.files.map(({ name, path, size, kind }) => ({ name, path, size, kind, place: 'task' as const })),
 			images: images.get(row.id) ?? [],
-			error: row.error,
+			error: maybeSent(row) ? MAYBE_SENT : row.error,
 			sending: claimed.has(row.id),
+			unsure: maybeSent(row),
 			createdAt: row.createdAt,
 		})),
 		held: await holdOn(id, rows[0]),
@@ -191,6 +195,8 @@ async function deliver({ row, turnedAway }: Claim): Promise<void> {
 	await deleteQueued(row.id).catch((error: unknown) => logProblem('warn', 'Could not take a sent message off the queue', error, id));
 	releaseEdit(row.id);
 	letGo(row);
+	// Its reply may have ended before the message was off the queue, when the next could not be picked.
+	advanceSoon(id, { retry: true });
 }
 
 function letGo(row: QueuedRow): void {
@@ -203,12 +209,16 @@ export async function sendQueued(id: string, messageId: string): Promise<void> {
 	await deliver(await inTurn(id, async () => claim(await editable(id, messageId))));
 }
 
-function advanceSoon(id: string): void {
-	void advanceQueue(id).catch((error: unknown) => logProblem('warn', 'Could not send the next queued message', error, id));
+type Advance = { retry?: boolean };
+
+function advanceSoon(id: string, how?: Advance): void {
+	void advanceQueue(id, how).catch((error: unknown) => logProblem('warn', 'Could not send the next queued message', error, id));
 }
 
 /** Sends the next message when the agent is free and nothing holds the queue. True when one went. */
-export async function advanceQueue(id: string, { retry = false }: { retry?: boolean } = {}): Promise<boolean> {
+export async function advanceQueue(id: string, { retry = false }: Advance = {}): Promise<boolean> {
+	const saving = outcomeSaving(id);
+	if (saving) await saving;
 	const next = await inTurn(id, () => claimNext(id, retry));
 	if (next) await deliver(next);
 	return next !== null;
@@ -222,7 +232,8 @@ async function claimNext(id: string, retry: boolean): Promise<Claim | null> {
 	if (!first || first.unsure) return null;
 	const held = await holdOn(id, first);
 	if (held && !(retry && held === 'unsent')) return null;
-	return free() && !editing.has(first.id) && !claimed.has(first.id) ? claim(first) : null;
+	// A reply that failed meanwhile is not on record yet.
+	return free() && !outcomeSaving(id) && !editing.has(first.id) && !claimed.has(first.id) ? claim(first) : null;
 }
 
 /** From the moment a reply settles until it is judged, a message queued meanwhile waits rather than answering what it asks. */
@@ -236,9 +247,16 @@ export async function replyJudged(id: string): Promise<void> {
 	await advanceQueue(id, { retry: true }).catch((error: unknown) => logProblem('warn', 'Could not send the next queued message', error, id));
 }
 
+/**
+ * A review runs on the task too, so the queue waits for it, but it ends with no verdict to send the next message.
+ * Heard after `recordAgentEvent`. The coder's own replies go through `replyJudged` instead.
+ */
+export function noteReviewSettled(event: { type: string; instanceId?: string; agentName?: string }): void {
+	if (event.type === 'submission_settled' && event.instanceId && /^reviewer$/i.test(event.agentName ?? '')) advanceSoon(event.instanceId, { retry: true });
+}
+
 /** At startup: a queue whose reply ended as the server stopped has no reply end left to send it. */
 export async function resumeQueues(file?: string): Promise<void> {
-	await flagInterruptedQueued('Anton restarted while sending this, so it may already be in the chat. Send it again or remove it.');
 	const [waiting, running] = await Promise.all([sessionsWithQueued(), unsettledTasks(file)]);
 	if (!running) return;
 	for (const id of waiting) if (!running.has(id)) await replyJudged(id);
