@@ -21,7 +21,7 @@ function SecretsForm({ secrets, nameRef }: { secrets: ChatSecrets; nameRef: Reac
 		},
 	});
 	const remove = useMutation({ mutationFn: secrets.remove, onSuccess: () => nameRef.current?.focus() });
-	const problem = add.error ?? remove.error;
+	const problem = (add.error ?? remove.error)?.message ?? secrets.problem;
 	// .env lines are added as they are pasted: a one-line value may hold an = of its own, so there only several lines count.
 	const onPaste = (event: ClipboardEvent<HTMLInputElement>) => {
 		const text = event.clipboardData.getData('text/plain').trim();
@@ -35,7 +35,7 @@ function SecretsForm({ secrets, nameRef }: { secrets: ChatSecrets; nameRef: Reac
 	return (
 		<>
 			{secrets.names.length ? (
-				<ul aria-label="Secrets in this chat" className="m-0 max-h-[210px] list-none overflow-y-auto border-b border-(--line) p-1.5">
+				<ul aria-label="Secrets in this chat" className="m-0 max-h-[210px] shrink-0 list-none overflow-y-auto border-b border-(--line) p-1.5">
 					{secrets.names.map((item) => (
 						<li key={item} className="flex min-h-8 items-center gap-2.5 rounded-control py-0.5 pr-1 pl-2 hover:bg-(--bg-hover)">
 							<Icon icon={KeyRound} size={13} className="text-(--text-3)" />
@@ -82,7 +82,7 @@ function SecretsForm({ secrets, nameRef }: { secrets: ChatSecrets; nameRef: Reac
 				</div>
 				{problem ? (
 					<p role="alert" className="m-0 text-small text-(--bad)">
-						{problem.message}
+						{problem}
 					</p>
 				) : null}
 				<p className="m-0 text-small leading-[17px] text-pretty text-(--text-3)">Paste .env lines to add several at once. Commands in this chat can read them. They are deleted with the chat.</p>
@@ -119,7 +119,7 @@ export function ChatSecretsControl({ secrets, side = 'top', children }: { secret
 					sideOffset={8}
 					collisionPadding={12}
 					aria-label="Secrets for this chat"
-					className="in-pop z-(--z-popover) flex w-[min(400px,calc(100vw-24px))] flex-col overflow-hidden text-(--text) outline-none"
+					className="in-pop z-(--z-popover) flex max-h-(--radix-popover-content-available-height) w-[min(400px,calc(100vw-24px))] flex-col overflow-x-hidden overflow-y-auto text-(--text) outline-none"
 					onOpenAutoFocus={(event) => {
 						event.preventDefault();
 						leftFor.current = false;
@@ -165,7 +165,11 @@ function DraftChip({ name, onRename, onRemove }: { name: string; onRename: (to: 
 				onChange={(event) => setTyped(envName(event.target.value))}
 				onBlur={commit}
 				onKeyDown={(event) => {
-					if (event.key === 'Escape') setTyped(name);
+					if (event.key === 'Escape' && typed !== name) {
+						// So it does not also cancel the edit of a queued message.
+						event.preventDefault();
+						setTyped(name);
+					}
 					if (event.key !== 'Enter') return;
 					// Enter here names the secret; it does not send the message.
 					event.preventDefault();

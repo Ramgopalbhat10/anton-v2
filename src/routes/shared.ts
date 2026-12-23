@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Context, MiddlewareHandler } from 'hono';
 import * as v from 'valibot';
+import { chatSecretsProblem } from '../core/chat-secrets.ts';
 import { tagMatches } from '../core/conditional.ts';
 import { InvalidInputError } from '../core/errors.ts';
 import { REASONING_LEVELS } from '../core/ports.ts';
@@ -30,7 +31,10 @@ export const ENV = v.pipe(
 	v.check((env) => Object.keys(env).length <= 100, 'At most 100 variables'),
 );
 /** A chat's secrets, each with its value. */
-export const CHAT_SECRETS = v.record(v.pipe(ENV_NAME, v.maxLength(100)), v.pipe(v.string(), v.maxLength(16_384, 'A secret is up to 16 KB')));
+export const CHAT_SECRETS = v.pipe(
+	v.record(v.string(), v.string()),
+	v.check((secrets) => chatSecretsProblem(secrets) === null, (issue) => chatSecretsProblem(issue.input) ?? ''),
+);
 
 export function valid<T extends v.GenericSchema>(schema: T, value: unknown): v.InferOutput<T> {
 	const result = v.safeParse(schema, value);

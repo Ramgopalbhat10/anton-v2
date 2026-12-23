@@ -20,7 +20,7 @@ import { SendToAgent } from '@/lib/review';
 import { ShowPanel } from '@/lib/workspace';
 import { readTaskAgain, showWorking, taskStatus, useFollowOnceStarted } from '@/lib/working';
 import { afterStop, clearStopped, useStopped } from '@/lib/stopped';
-import { withSecretNames } from '@/lib/secret-text';
+import { withSecretNames } from '../../../core/attachments';
 import { useStarting } from '@/lib/starting';
 import { StartingTask } from '@/components/thread/starting-task';
 import { cn } from '@/lib/utils';

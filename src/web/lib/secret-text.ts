@@ -1,4 +1,4 @@
-import { withAgentNote } from '../../core/attachments';
+import { MAX_SECRET_NAME } from '../../core/chat-secrets';
 
 /** A key taken out of a message before it is sent. `raw` is what was pasted at each place `name` now stands, in order. */
 export type DraftSecret = { name: string; value: string; raw: string[] };
@@ -31,11 +31,8 @@ const NOT_A_VALUE = /^(?:[$<{[./~]|https?:|process\.|os\.|your|xxx|change)|[()]|
 const unquoted = (value: string) => value.trim().replace(/^(['"])(.*)\1$/, '$2');
 const isValue = (value: string) => value.length >= 8 && /\d/.test(value) && !NOT_A_VALUE.test(value);
 
-/** The longest name the server takes. */
-const MAX_NAME = 100;
-
 /** What is typed as a name, as an environment variable's: capitals, digits and _. */
-export const envName = (typed: string): string => typed.toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/^[0-9]+/, '').slice(0, MAX_NAME);
+export const envName = (typed: string): string => typed.toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/^[0-9]+/, '').slice(0, MAX_SECRET_NAME);
 
 /** The lines of a .env file, their names as written, since a program reads them by that. */
 export function parseEnv(text: string): Record<string, string> {
@@ -43,7 +40,7 @@ export function parseEnv(text: string): Record<string, string> {
 	for (const line of text.split('\n')) {
 		const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line);
 		const value = match ? unquoted(match[2]) : '';
-		if (match && value && match[1].length <= MAX_NAME) found[match[1]] = value;
+		if (match && value && match[1].length <= MAX_SECRET_NAME) found[match[1]] = value;
 	}
 	return found;
 }
@@ -70,7 +67,7 @@ export function takeSecrets(text: string, taken: string[], drafted: DraftSecret[
 	const left = text
 		.replace(ASSIGNED, (line: string, name: string, quoted: string) => {
 			const value = unquoted(quoted);
-			return SECRET_NAME.test(name) && name.length <= MAX_NAME && isValue(value) ? keep(value, line, name) : line;
+			return SECRET_NAME.test(name) && name.length <= MAX_SECRET_NAME && isValue(value) ? keep(value, line, name) : line;
 		})
 		.replace(KEY, (key) => (/\d/.test(key) ? guess(key) : key));
 	return { text: left, found: [...found.values()] };
@@ -86,13 +83,4 @@ export function backAsText(text: string, secrets: DraftSecret[]): string {
 		let at = 0;
 		return out.replace(mention, () => raw[at++ - typed] ?? name);
 	}, text);
-}
-
-/** Tells the agent which secrets this chat has, by name. It goes with each message, so it holds after a compaction and once one is added or removed. */
-export function withSecretNames(message: string, names: string[]): string {
-	if (!names.length || !message) return message;
-	return withAgentNote(
-		message,
-		`The user gave this chat its own secrets, set as environment variables for the commands you run in the workspace: ${names.join(', ')}. Use them there by name ("$${names[0]}"), not through http_request. Never print their values or write them to a file.`,
-	);
 }

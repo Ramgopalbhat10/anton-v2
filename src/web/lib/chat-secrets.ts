@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { backAsText, type DraftSecret, renameIn, takeSecrets } from '@/lib/secret-text';
 import { taskQueries } from '@/lib/task-queries';
+import { chatSecretsProblem } from '../../core/chat-secrets';
 
 export type ChatSecrets = ReturnType<typeof useChatSecrets>;
 
@@ -17,11 +18,15 @@ export function useChatSecrets(sessionId?: string, enabled = true) {
 	const saved = useQuery({ ...taskQueries.chatSecrets(sessionId ?? ''), enabled: enabled && Boolean(sessionId) });
 	const [held, setHeld] = useState<Record<string, string>>({});
 	const [drafted, setDrafted] = useState<DraftSecret[]>([]);
+	/** Those of a draft set aside while a queued message is edited. Their names stay in use. */
+	const [aside, setAside] = useState<DraftSecret[]>([]);
 	const names = useMemo(() => (sessionId ? (saved.data?.names ?? []) : Object.keys(held).sort()), [sessionId, saved.data, held]);
-	const latest = useRef({ names, drafted, held });
+	const latest = useRef({ names, drafted, held, aside });
 	useLayoutEffect(() => {
-		latest.current = { names, drafted, held };
-	}, [names, drafted, held]);
+		latest.current = { names, drafted, held, aside };
+	}, [names, drafted, held, aside]);
+	/** For a chat not made yet, whose secrets the server has not seen: why it would refuse them. */
+	const problem = useMemo(() => (sessionId ? null : chatSecretsProblem({ ...held, ...asEnv(drafted) })), [sessionId, held, drafted]);
 
 	const show = useCallback(
 		async (answer: Promise<{ names: string[] }>) => {
@@ -48,15 +53,15 @@ export function useChatSecrets(sessionId?: string, enabled = true) {
 	);
 	/** The text to insert for what was pasted. */
 	const onPasteText = useCallback((text: string): string => {
-		const { names, drafted } = latest.current;
-		const { text: left, found } = takeSecrets(text, names, drafted);
+		const { names, drafted, aside } = latest.current;
+		const { text: left, found } = takeSecrets(text, [...names, ...aside.map((secret) => secret.name)], drafted);
 		if (found.length) setDrafted((current) => [...current.filter((secret) => !found.some((next) => next.name === secret.name)), ...found]);
 		return left;
 	}, []);
 	/** The draft's text under the new name; null when the name cannot be used. */
 	const rename = useCallback((text: string, from: string, to: string): string | null => {
-		const { names, drafted } = latest.current;
-		if (!to || names.includes(to) || drafted.some((secret) => secret.name === to)) return null;
+		const { names, drafted, aside } = latest.current;
+		if (!to || names.includes(to) || [...drafted, ...aside].some((secret) => secret.name === to)) return null;
 		setDrafted((current) => current.map((secret) => (secret.name === from ? { ...secret, name: to } : secret)));
 		return renameIn(text, from, to);
 	}, []);
@@ -70,13 +75,23 @@ export function useChatSecrets(sessionId?: string, enabled = true) {
 		return latest.current.drafted;
 	}, []);
 	const restore = useCallback((taken: DraftSecret[]) => setDrafted((current) => [...taken.filter((secret) => !current.some((next) => next.name === secret.name)), ...current]), []);
+	const park = useCallback(() => setAside(take()), [take]);
+	/** The draft set aside comes back, with those of the edit when it becomes part of it. */
+	const unpark = useCallback(
+		(withEdit = false) => {
+			if (!withEdit) take();
+			restore(latest.current.aside);
+			setAside([]);
+		},
+		[take, restore],
+	);
 	/** What a message being sent took with it. */
 	const save = useCallback((taken: DraftSecret[]) => add(asEnv(taken)), [add]);
 	/** For a chat not made yet: everything it starts with. */
 	const all = useCallback((): Record<string, string> => ({ ...latest.current.held, ...asEnv(latest.current.drafted) }), []);
 
 	return useMemo(
-		() => ({ enabled, names, drafted, add, remove, onPasteText, rename, drop, keepAsText, take, restore, save, all }),
-		[enabled, names, drafted, add, remove, onPasteText, rename, drop, keepAsText, take, restore, save, all],
+		() => ({ enabled, names, drafted, problem, add, remove, onPasteText, rename, drop, keepAsText, take, restore, park, unpark, save, all }),
+		[enabled, names, drafted, problem, add, remove, onPasteText, rename, drop, keepAsText, take, restore, park, unpark, save, all],
 	);
 }

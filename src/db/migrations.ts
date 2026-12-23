@@ -340,8 +340,11 @@ export const migrations: string[][] = [
 		`CREATE INDEX IF NOT EXISTS queued_message_images_message ON queued_message_images (message_id, position)`,
 		`CREATE INDEX IF NOT EXISTS queued_message_images_session ON queued_message_images (session_id)`,
 	],
-	// 74: secrets added in a task's composer, for that task alone. Values are sealed.
-	[`CREATE TABLE IF NOT EXISTS chat_secrets (session_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, name))`],
+	// 74: secrets added in a task's composer, for that task alone. Values are sealed. The database deletes them with their task, so an older version run after a rollback leaves none behind.
+	[
+		`CREATE TABLE IF NOT EXISTS chat_secrets (session_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, name))`,
+		`CREATE TRIGGER IF NOT EXISTS chat_secrets_go_with_session AFTER DELETE ON sessions BEGIN DELETE FROM chat_secrets WHERE session_id = OLD.id; END`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

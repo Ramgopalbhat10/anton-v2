@@ -7,17 +7,19 @@ export async function chatSecretRows(sessionId: string): Promise<Array<{ name: s
 	return result.rows.map((row) => ({ name: String(row.name), value: String(row.value) }));
 }
 
-export async function putChatSecrets(sessionId: string, secrets: Record<string, string>): Promise<void> {
+/** False, with nothing kept, for a task that is gone: asked in the write itself, as it may be deleted just before. */
+export async function putChatSecrets(sessionId: string, secrets: Record<string, string>): Promise<boolean> {
 	const db = await appDb();
 	const at = new Date().toISOString();
-	await db.batch(
+	const results = await db.batch(
 		Object.entries(secrets).map(([name, value]) => ({
-			sql: `INSERT INTO chat_secrets (session_id, name, value, created_at) VALUES (?, ?, ?, ?)
+			sql: `INSERT INTO chat_secrets (session_id, name, value, created_at) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?)
 				ON CONFLICT (session_id, name) DO UPDATE SET value = excluded.value, created_at = excluded.created_at`,
-			args: [sessionId, name, value, at],
+			args: [sessionId, name, value, at, sessionId],
 		})),
 		'write',
 	);
+	return results.every((result) => result.rowsAffected > 0);
 }
 
 export async function removeChatSecret(sessionId: string, name: string): Promise<void> {

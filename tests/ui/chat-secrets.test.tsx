@@ -1,8 +1,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { splitAttachments } from '../../src/core/attachments';
-import { backAsText, parseEnv, takeSecrets, withSecretNames } from '@/lib/secret-text';
+import { splitAttachments, withSecretNames } from '../../src/core/attachments';
+import { backAsText, parseEnv, takeSecrets } from '@/lib/secret-text';
 import { renderWithQueries, session } from './render';
 
 const api = vi.hoisted(() => ({

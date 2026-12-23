@@ -8,7 +8,7 @@ import { agentCompaction } from '../services/context/context-usage.ts';
 import { fullResultTool } from '../services/context/tool-results.ts';
 import { postReviewTool } from './review-tool.ts';
 import { repoDir } from '../services/git/git.ts';
-import { secretsToHide } from '../services/secrets/secrets.ts';
+import { chatSecretsToHide, secretsToHide } from '../services/secrets/secrets.ts';
 import { modelFor } from '../services/tasks/sessions.ts';
 import { machineFor } from '../services/sandbox/workspace.ts';
 // Registers the model providers before this agent resolves a model.
@@ -29,7 +29,10 @@ export function Reviewer({ id }: AgentProps) {
 	useSandbox({
 		async createSandbox() {
 			const [machine, secrets] = await Promise.all([machineFor(id), secretsToHide(id)]);
-			return machineSandbox(machine, repoDir(machine), () => false, secrets, 'You are reviewing: files cannot be changed. Describe the fix in your review instead.', undefined, { discovery: true });
+			return machineSandbox(machine, repoDir(machine), () => false, secrets, 'You are reviewing: files cannot be changed. Describe the fix in your review instead.', undefined, {
+				discovery: true,
+				lateSecrets: () => chatSecretsToHide(id),
+			});
 		},
 	});
 	useTool(postReviewTool(id));

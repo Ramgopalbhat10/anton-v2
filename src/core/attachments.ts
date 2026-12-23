@@ -42,6 +42,15 @@ export function withAgentNote(text: string, note: string): string {
 
 export const withoutAgentNote = (text: string): string => text.replace(FOR_AGENT, '');
 
+/** Tells the agent which secrets this chat has, by name. It goes with each message, so it holds after a compaction and once one is added or removed. */
+export function withSecretNames(message: string, names: string[]): string {
+	if (!names.length || !message) return message;
+	return withAgentNote(
+		message,
+		`The user gave this chat its own secrets, set as environment variables for the commands you run in the workspace: ${names.join(', ')}. Use them there by name ("$${names[0]}"), not through http_request. Never print their values or write them to a file.`,
+	);
+}
+
 export type AttachmentRef = { name: string; path: string; kind: string; size: number; place: AttachmentPlace };
 
 export function splitAttachments(whole: string): { text: string; files: AttachmentRef[] } {

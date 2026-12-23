@@ -226,10 +226,14 @@ const ComposerCard = memo(function ComposerCard({
 
 	const openEdit = (message: QueuedMessage) => {
 		if (sending || editing?.message.id === message.id) return box.current?.focus();
-		if (!editing) return show(message, { text, elements, ...attachments.take() });
+		if (!editing) {
+			secrets.park();
+			return show(message, { text, elements, ...attachments.take() });
+		}
 		// Moving on to another one saves this one, and keeps the draft set aside for it.
 		if (ready && edited(editing)) return void saveEdit(editing, message);
 		attachments.take();
+		secrets.take();
 		show(message, editing.stash);
 	};
 	const show = (message: QueuedMessage, stash: Editing['stash']) => {
@@ -243,6 +247,7 @@ const ComposerCard = memo(function ComposerCard({
 		if (!editing) return;
 		attachments.take();
 		attachments.restore(editing.stash);
+		secrets.unpark();
 		setElements(editing.stash.elements);
 		setText(editing.stash.text);
 		setEditing(null);
@@ -301,6 +306,7 @@ const ComposerCard = memo(function ComposerCard({
 			const { context, pictures } = pickedParts(elements);
 			const added = [...images, ...pictures];
 			const message = (await expand(typed)) || unsaid({ elements: elements.length + (edit.element ? 1 : 0), images: added.length + edit.images.length, files: files.length + edit.files.length });
+			if (secrets.drafted.length) await secrets.save(secrets.drafted);
 			await changeQueue(() =>
 				queueApi.editQueued(sessionId, edit.message.id, {
 					text: typed,
@@ -315,6 +321,7 @@ const ComposerCard = memo(function ComposerCard({
 			);
 			if (next) {
 				attachments.take();
+				secrets.take();
 				show(next, edit.stash);
 			} else closeEdit();
 		} catch (error) {
@@ -371,12 +378,13 @@ const ComposerCard = memo(function ComposerCard({
 		if (!gone || !editing) return;
 		const changed = text.trim() !== editing.message.text.trim() || attachments.count > 0 || elements.length > 0;
 		attachments.restore(editing.stash);
+		secrets.unpark(changed);
 		setElements((current) => [...editing.stash.elements, ...current]);
 		if (changed) setText([text.trimEnd(), editing.stash.text].filter(Boolean).join('\n\n'));
 		else setText(editing.stash.text);
 		setEditing(null);
 		setNotice(changed ? 'That message has left the queue, so your edit is a new draft.' : 'That message has left the queue.');
-	}, [gone, editing, text, elements, attachments, setNotice]);
+	}, [gone, editing, text, elements, attachments, secrets, setNotice]);
 
 	return (
 		<form

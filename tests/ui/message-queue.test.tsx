@@ -13,11 +13,13 @@ const api = vi.hoisted(() => ({
 	sendQueued: vi.fn(),
 	holdQueued: vi.fn(async () => undefined),
 	attachToTask: vi.fn(),
+	chatSecrets: vi.fn(async () => ({ names: [] as string[] })),
+	saveChatSecrets: vi.fn(),
 	commands: vi.fn(async () => ({ commands: [] })),
 }));
 vi.mock('@/lib/api', async (original) => {
 	const actual = await original<typeof import('@/lib/api')>();
-	return { ...actual, api: { ...actual.api, attachToTask: api.attachToTask, commands: api.commands } };
+	return { ...actual, api: { ...actual.api, attachToTask: api.attachToTask, commands: api.commands, chatSecrets: api.chatSecrets, saveChatSecrets: api.saveChatSecrets } };
 });
 vi.mock('@/lib/api/queue', async (original) => ({ ...(await original<typeof import('@/lib/api/queue')>()), queueApi: api }));
 
@@ -38,13 +40,16 @@ function setup(queue: MessageQueue = { messages: [], held: null }, props: { busy
 		[['todos', 's1'], { list: null }],
 		[['findings', 's1'], { findings: [] }],
 		[['queue', 's1'], queue],
+		[['chat-secrets', 's1'], { names: [] }],
 	]);
-	const box = () => screen.getByRole('textbox');
+	const box = () => document.querySelector<HTMLElement>('.sg-draft')!;
 	/** The server's queue moves on, by a change made here or by itself. */
 	const moves = (next: MessageQueue) => (server = next);
 	const answers = (next: MessageQueue) => async () => moves(next);
 	return { ...view, onSend, box, answers, moves };
 }
+const KEY = 'sk_test_example9f2c71d04b';
+const paste = (element: HTMLElement, text: string) => fireEvent.paste(element, { clipboardData: { getData: () => text, files: [] } });
 const open = () => fireEvent.click(screen.getByRole('button', { name: /^Queued:/ }));
 
 beforeEach(() => {
@@ -73,6 +78,41 @@ describe('Message queue', () => {
 		await userEvent.type(box(), 'And this{Control>}{Enter}{/Control}');
 		await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('And this', []));
 		expect(api.queueMessage).not.toHaveBeenCalled();
+	});
+
+	it('saves a pasted key before the message that names it is queued', async () => {
+		const order: string[] = [];
+		const { box } = setup();
+		api.saveChatSecrets.mockImplementation(async (_id: string, env: object) => (order.push('saved'), { names: Object.keys(env) }));
+		api.queueMessage.mockImplementation(async () => void order.push('queued'));
+		paste(box(), `Use ${KEY}`);
+		await userEvent.type(box(), '{Enter}');
+		await waitFor(() => expect(order).toEqual(['saved', 'queued']));
+		expect(api.saveChatSecrets).toHaveBeenCalledWith('s1', { STRIPE_KEY: KEY });
+		expect(api.queueMessage).toHaveBeenCalledWith('s1', expect.objectContaining({ text: 'Use STRIPE_KEY' }));
+	});
+
+	it("keeps a draft's pasted key apart from one pasted into a queued message", async () => {
+		const other = 'sk_live_another1234567';
+		const { box, answers } = setup({ messages: [queued('q1', 'Fix it')], held: null });
+		api.saveChatSecrets.mockImplementation(async (_id: string, env: object) => ({ names: Object.keys(env) }));
+		api.editQueued.mockImplementation(answers({ messages: [queued('q1', 'Fix it')], held: null }));
+		const chips = () => screen.queryAllByLabelText(/^Name of the secret/).map((item) => (item as HTMLInputElement).value);
+		paste(box(), KEY);
+		open();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await waitFor(() => expect(box().textContent).toBe('Fix it'));
+		expect(chips()).toEqual([]);
+		paste(box(), ` ${other}`);
+		expect(chips()).toEqual(['STRIPE_KEY_2']);
+		// Escape on a name being changed puts the name back, and leaves the edit open.
+		await userEvent.type(screen.getByLabelText('Name of the secret STRIPE_KEY_2'), 'X{Escape}');
+		expect(chips()).toEqual(['STRIPE_KEY_2']);
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(box().textContent).toBe('STRIPE_KEY'));
+		expect(api.saveChatSecrets.mock.calls).toEqual([['s1', { STRIPE_KEY_2: other }]]);
+		expect(api.editQueued).toHaveBeenCalledWith('s1', 'q1', expect.objectContaining({ text: expect.stringContaining('STRIPE_KEY_2') }));
+		expect(chips()).toEqual(['STRIPE_KEY']);
 	});
 
 	it('only sends when Anton is free, with no menu', async () => {

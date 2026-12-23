@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type AttachedFile, withAttachments } from '../../core/attachments.ts';
+import { type AttachedFile, withAttachments, withSecretNames } from '../../core/attachments.ts';
 import { announce } from '../../core/changes.ts';
 import { ConflictError, NotFoundError } from '../../core/errors.ts';
 import { logProblem } from '../../core/log.ts';
@@ -23,6 +23,7 @@ import {
 import { getSessionRecord } from '../../db/sessions.ts';
 import { resetFollowUps } from '../git/follow-ups.ts';
 import { outcomeSaving } from '../projects/thread-reports.ts';
+import { chatSecretNames } from '../secrets/chat-secrets.ts';
 import { isWorking, noteSending } from './activity.ts';
 import { sendToAgent, unsettledTasks } from './agent-runner.ts';
 
@@ -182,9 +183,10 @@ async function deliver({ row, turnedAway }: Claim): Promise<void> {
 	try {
 		const text = withAttachments(row.context ? `${row.message}\n\n${row.context}` : row.message, row.files, 'task');
 		const images = (await queuedImages(row.id)).map(({ data, mimeType, filename }) => ({ type: 'image' as const, data, mimeType, filename }));
+		const names = await chatSecretNames(id);
 		await resetFollowUps(id);
 		await markQueuedSending(row.id);
-		await sendToAgent(id, text, 'coder', images, { fromPerson: true });
+		await sendToAgent(id, withSecretNames(text, names), 'coder', images, { fromPerson: true });
 	} catch (error) {
 		turnedAway();
 		await refuseQueued(row.id, `Not sent: ${error instanceof Error ? error.message : String(error)}`).catch(() => undefined);

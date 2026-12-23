@@ -279,7 +279,7 @@ export function Launcher() {
 
 	async function start() {
 		warmWorkspace();
-		if (starting || !projects.isSuccess || !hasContent) return;
+		if (starting || !projects.isSuccess || !hasContent || secrets.problem) return;
 		setStarting(true);
 		// Saved commands are read only for a prompt that starts with one, so any other opens its task without a round trip.
 		const saved = prompt.trim().startsWith('/') ? await queryClient.fetchQuery({ queryKey: ['commands'], queryFn: api.commands, staleTime: 60_000 }).catch(() => ({ commands: [] })) : { commands: [] };
@@ -391,9 +391,9 @@ export function Launcher() {
 								placeholder={chat ? 'Ask anything, or hand off a job on the web' : 'Ask Anton to build a feature, fix a bug, or explain the code'}
 								className="min-h-[64px] px-3.5 pt-3 text-body-lg leading-[21px]"
 							/>
-							{attachments.notice || blind ? (
+							{secrets.problem || attachments.notice || blind ? (
 								<div className="px-3.5 pt-2 text-small text-(--warn)">
-									{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.notice}
+									{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : secrets.problem ?? attachments.notice}
 								</div>
 							) : null}
 							<div className="home-composer-controls flex flex-wrap items-center gap-1 px-2 pt-1.5 pb-2">
@@ -409,7 +409,7 @@ export function Launcher() {
 									type="submit"
 									aria-label={chat ? 'Start chat' : 'Start task'}
 									title={chat ? 'Start chat (⌘↵)' : 'Start task (⌘↵)'}
-									disabled={starting || !projects.isSuccess || blind || !hasContent}
+									disabled={starting || !projects.isSuccess || blind || !hasContent || secrets.problem !== null}
 									className="sg-btn sg-btn--inverse sg-icon-btn"
 								>
 									<Icon icon={ArrowUp} size={15} />
