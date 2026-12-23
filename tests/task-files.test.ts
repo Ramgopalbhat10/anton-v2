@@ -490,6 +490,79 @@ test('plan mode keeps the repository task prompt and tools identical across appr
 	assert.ok(!(await local.running()).has(plan));
 });
 
+test('Advanced switches workspace search and listing on the next call, with fallback and no snapshot changes', async (t) => {
+	const { settingsRoutes } = await import('../src/routes/settings.ts');
+	const { getSetting } = await import('../src/db/settings.ts');
+	const url = '/api/settings/advanced';
+	const save = async (bgrep: boolean) => {
+		const response = await settingsRoutes.request(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bgrep }) });
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), { bgrep });
+		assert.deepEqual(await getSetting('advanced', null), { bgrep });
+	};
+	assert.deepEqual(await (await settingsRoutes.request(url)).json(), { bgrep: false });
+	t.after(() => save(false));
+	const bin = path.join(dir, 'bin');
+	mkdirSync(bin);
+	const executable = path.join(bin, 'bgrep');
+	writeFileSync(executable, `#!/bin/bash
+[[ $1 == --no-config && $2 == --no-cache ]] || exit 2
+if [[ $3 == --files ]]; then echo src/app.ts; else printf 'src/app.ts\\0002:beta supersecretvalue\\n'; fi`, { mode: 0o755 });
+	const workspace: Machine = {
+		...machine,
+		exec: (command, opts) => machine.exec(command, { ...opts, env: { ...opts?.env, PATH: `${bin}:${process.env.PATH}` } }),
+	};
+	const deps = { ...inMachine, machine: async () => workspace };
+	const search = (glob?: string) => files.grepTask(id, { pattern: 'changed in the sandbox', glob }, deps);
+	const list = () => files.globTask(id, { pattern: '*.ts' }, deps);
+	const normal = await search();
+	assert.match(normal, /changed in the sandbox/);
+	const paths = await list();
+	assert.match(paths, /src\/app.ts/);
+	await save(true);
+	assert.equal(await files.grepTask(id, { pattern: 'changed in the sandbox' }, noMachine), 'No matches.');
+	assert.equal(await search(), 'src/app.ts:2: beta [TOKEN hidden]');
+	assert.equal(await search('*.ts'), 'src/app.ts:2: beta [TOKEN hidden]');
+	assert.equal(await files.globTask(id, { pattern: 'src/**' }, deps), 'src/app.ts');
+	assert.deepEqual(await files.taskPaths(id, { pattern: 'src/**' }, deps), ['src/app.ts']);
+	await save(false);
+	assert.equal(await search(), normal);
+	assert.match(await files.globTask(id, { pattern: 'src/**' }, deps), /button.tsx/);
+	await save(true);
+	writeFileSync(executable, '#!/bin/bash\nexit 2\n');
+	assert.equal(await search(), normal);
+	assert.equal(await search('*.ts'), normal);
+	assert.equal(await list(), paths);
+	writeFileSync(executable, '#!/bin/bash\nif [[ $3 == --files ]]; then echo src/app.ts; else exit 2; fi\n');
+	assert.equal(await search('*.ts'), normal);
+	writeFileSync(executable, '#!/bin/bash\nexit 1\n');
+	assert.equal(await search(), 'No matches.');
+	assert.equal(await search('*.ts'), normal);
+	assert.equal(await list(), paths);
+});
+
+test('concurrent bgrep searches share provisioning and reject an invalid download before extraction', async () => {
+	const bin = path.join(dir, 'bad-download');
+	mkdirSync(bin);
+	const trace = path.join(bin, 'calls');
+	writeFileSync(path.join(bin, 'uname'), '#!/bin/bash\necho "Linux x86_64"\n', { mode: 0o755 });
+	writeFileSync(path.join(bin, 'curl'), '#!/bin/bash\necho download >> "$TRACE"; echo broken > archive\n', { mode: 0o755 });
+	writeFileSync(path.join(bin, 'tar'), '#!/bin/bash\necho extracted >> "$TRACE"; exit 2\n', { mode: 0o755 });
+	const blocked: Machine = {
+		...machine,
+		exec: (command, opts) => machine.exec(command, { ...opts, env: { ...opts?.env, PATH: `${bin}:/usr/bin:/bin`, TRACE: trace } }),
+	};
+	const [matches, paths] = await Promise.all([
+		files.searchMachine(blocked, root, root, { pattern: 'changed in the sandbox' }, {}, 'bgrep'),
+		files.globMachine(blocked, root, root, 'src/**', 'bgrep'),
+	]);
+	assert.match(matches, /changed in the sandbox/);
+	assert.match(paths, /button.tsx/);
+	assert.equal(readFileSync(trace, 'utf8'), 'download\n');
+	writeFileSync(path.join(bin, 'bgrep'), `#!/bin/bash\nprintf 'src/app.ts\\0001:recovered\\n'`, { mode: 0o755 });
+	assert.equal(await files.searchMachine(blocked, root, root, { pattern: 'recovered' }, {}, 'bgrep'), 'src/app.ts:1: recovered');
+});
+
 test('workspace search and glob pass plain: true and call deps.root once per call', async () => {
 	const execOpts: Array<{ plain?: boolean } | undefined> = [];
 	const tracked: Machine = new Proxy(machine, {

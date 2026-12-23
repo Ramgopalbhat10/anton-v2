@@ -27,6 +27,7 @@ export type Change =
 	| { kind: 'projects' }
 	/** General settings (`/api/settings/general`). */
 	| { kind: 'general' }
+	| { kind: 'advanced' }
 	/** `from` is the copy that saved, so it skips its own echo. */
 	| { kind: 'page'; id: string; path: string; version: number; from: string }
 	| { kind: 'now'; id: string; now: AgentNow | null }

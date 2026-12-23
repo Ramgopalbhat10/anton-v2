@@ -638,6 +638,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 
 	// The `?bugs` conversation's reviewer run, and what it and the pull request's review found.
 	let bugsOn = false;
+	let advanced = { bgrep: false };
 	// `/__fixture/bugs?working` shows the findings while the task works, as Anton fixing some of them.
 	let workingNow = working;
 	const reviewerRun = (at: number) => ({
@@ -1305,6 +1306,13 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			return json(res, { outputs: Object.fromEntries(ids.map((id) => [id, artifacts.filter((item) => item.sessionId === id).map(({ path, size, mtimeMs }) => ({ path, size, mtimeMs }))])) });
 		}
 		if (path === '/api/settings/sandbox') return json(res, { settings: { cpu: 2, memoryMiB: 4096, idleMinutes: 15, lifetimeHours: 8, region: null, allowedDomains: ['registry.npmjs.org'], baseImage: null, warmImageDays: 7 }, defaultBaseImage: 'node:22-bookworm', provider: 'modal' });
+		if (path === '/api/settings/advanced') {
+			if (req.method === 'PUT') return readJsonObject((body) => {
+				advanced = { bgrep: body.bgrep === true };
+				json(res, advanced);
+			});
+			return json(res, advanced);
+		}
 		if (path === '/api/settings/guardrails') return json(res, { hideSecrets: true });
 		if (path === '/api/secrets') return json(res, { shared: ['NPM_TOKEN', 'SENTRY_DSN'], repos: [{ projectId: 'p-billing', repo: 'acme/billing-api', names: ['STRIPE_KEY'] }] });
 		if (path === '/api/push') return json(res, { publicKey: '', devices: [], finished: false });

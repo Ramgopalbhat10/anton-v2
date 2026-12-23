@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import { AdvancedPage } from './advanced';
 import { CommandsPage } from './commands';
 import { ComputePage } from './compute';
 import { ConnectionsPage } from './connections';
@@ -25,6 +26,7 @@ export type SettingsSection = SectionInfo & { Page: ComponentType };
 
 const PAGES: Record<string, ComponentType> = {
 	general: GeneralPage,
+	advanced: AdvancedPage,
 	subscriptions: SubscriptionsPage,
 	notifications: NotificationsPage,
 	connections: ConnectionsPage,

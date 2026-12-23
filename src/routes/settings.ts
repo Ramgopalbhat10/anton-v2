@@ -8,6 +8,7 @@ import { REGIONS, sandboxSettings, setSandboxSettings } from '../services/sandbo
 import { backgroundDefaults, changeGeneralProfile, COMPACT_AT, DEFAULT_CLAUDE_CODE_COMPACT_AT, DEFAULT_COMPACT_AT, type GeneralSettings, generalProfiles, generalSettings, MAX_REVIEW_RUNS, DEFAULT_MAX_REVIEWS, setGeneralSettings, VISUAL_REPLIES } from '../services/models/general.ts';
 import { guardrails, secretsView, setGuardrails, setSharedEnv } from '../services/secrets/secrets.ts';
 import { commands, setCommands } from '../services/settings/commands.ts';
+import { advancedSettings, setAdvancedSettings } from '../services/settings/advanced.ts';
 import { usageView } from '../services/models/usage.ts';
 import { budget, setLimits } from '../services/models/budget.ts';
 import { cleanUpStorage, storageView } from '../services/settings/storage.ts';
@@ -34,6 +35,8 @@ app.put('/api/settings/limits', async (c) => {
 	await setLimits(next);
 	return c.json(await budget());
 });
+app.get('/api/settings/advanced', async (c) => c.json(await advancedSettings()));
+app.put('/api/settings/advanced', async (c) => c.json(await setAdvancedSettings(await body(c, v.object({ bgrep: v.boolean() })))));
 app.get('/api/settings/commands', async (c) => c.json({ commands: await commands() }));
 app.put('/api/settings/commands', async (c) => {
 	const input = await body(
