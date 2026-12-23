@@ -3,6 +3,7 @@ import { field } from '@/components/thread/tool-describe';
 import { MAIL_SEND_TOOLS } from '@/components/thread/mail-card';
 import { toolApprovalOf } from '@/components/thread/tool-approval-card';
 import { patchedFiles } from '../../../core/apply-patch';
+import { imageLabelPath, TOOL_IMAGE_MIME } from '../../../core/tool-images';
 import { IMAGE_TOOL, OLD_PAGE_TOOL, PAGE_TOOL } from '@/lib/now-text';
 import { outputLinkPath, outputLinksIn } from '../../../core/outputs';
 import { asConnectorTool } from '@/lib/connector-calls';
@@ -132,7 +133,6 @@ export function replyOutputs(parts: FlueConversationPart[], kept: Set<string> | 
 
 export type ToolImage = { src: string; path: string; mimeType: string };
 
-const IMAGE_MIME = /^image\/(png|jpeg|gif|webp)$/;
 const BASE64_DATA = /^[A-Za-z0-9+/=\s]+$/;
 
 /** Image blocks returned by a tool (`read`, multi-read, etc.), matched to the file path named before each block. */
@@ -145,18 +145,12 @@ export function outputImages(part: ToolPart, conversationUrl: string): ToolImage
 		if (!block || typeof block !== 'object') continue;
 		const record = block as Record<string, unknown>;
 		if (record.type === 'text' && typeof record.text === 'string') {
-			// Single reads end with `<path>, an image:`; multi-reads head each entry with `==> path <==`.
-			const single = record.text.match(/(?:^|\n)([^\n]+?), an image:\s*$/);
-			if (single) {
-				currentPath = single[1].trim();
-			} else {
-				const headings = [...record.text.matchAll(/^==> (.+?) <==$/gm)];
-				if (headings.length) currentPath = headings[headings.length - 1][1].trim();
-			}
+			const path = imageLabelPath(record.text);
+			if (path) currentPath = path;
 			continue;
 		}
 		if (record.type !== 'image' || typeof record.data !== 'string' || !record.data) continue;
-		const mimeType = typeof record.mimeType === 'string' && IMAGE_MIME.test(record.mimeType) ? record.mimeType : '';
+		const mimeType = typeof record.mimeType === 'string' && TOOL_IMAGE_MIME.test(record.mimeType) ? record.mimeType : '';
 		if (!mimeType) continue;
 		const data = record.data;
 		let src: string;
