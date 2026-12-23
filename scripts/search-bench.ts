@@ -5,9 +5,9 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
-import type { Machine } from '../src/core/ports.ts';
 import { localSandboxProvider } from '../src/providers/local/sandbox.ts';
 import { globMachine, searchMachine, type GrepInput } from '../src/services/sandbox/task-files.ts';
+import { modes, variant, type Mode } from './search-bench-machine.ts';
 
 // Run from the repo root. Only the local machine's PATH changes, including for rg launched by xargs.
 const { values } = parseArgs({ options: { rounds: { type: 'string', default: '24' }, out: { type: 'string' } } });
@@ -15,8 +15,6 @@ const rounds = Number(values.rounds);
 assert(Number.isSafeInteger(rounds) && rounds > 0, 'Expected a positive number of rounds');
 const bgrep = resolve(process.env.BGREP_BIN ?? execFileSync('which', ['bgrep'], { encoding: 'utf8' }).trim());
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const modes = ['rg', 'bgrep', 'fresh', 'reuse'] as const;
-type Mode = (typeof modes)[number];
 const rotating = ['toolProfile', 'outputChars', 'ToolSpan', 'toolset', 'durationMs', 'parseRoute', 'inputTokens', 'cacheWrite', 'unrouted', 'toolResult', 'submissionId', 'cacheRead'];
 const glob = '**/*trace*.ts';
 const queries: Record<string, (round: number) => GrepInput | null> = {
@@ -31,24 +29,6 @@ const queries: Record<string, (round: number) => GrepInput | null> = {
 	glob: () => null,
 	edit: () => ({ pattern: 'AntonEditProbe' }),
 };
-
-function variant(machine: Machine, mode: Mode, bin: string, cache: string): Machine {
-	const env = {
-		PATH: mode === 'rg' ? process.env.PATH! : `${bin}:${process.env.PATH}`,
-		BGREP_CACHE: mode === 'fresh' || mode === 'reuse' ? '1' : '0',
-		BGREP_CACHE_DIR: cache,
-	};
-	return {
-		...machine,
-		async exec(command, options) {
-			const result = await machine.exec(command, { ...options, env });
-			// The trailing head in the search pipeline can hide a failed search process.
-			assert.equal(result.exitCode, 0, result.stderr);
-			assert.equal(result.stderr, '');
-			return result;
-		},
-	};
-}
 
 function corpus(root: string, copies: number) {
 	mkdirSync(root);
