@@ -51,6 +51,7 @@ function setup(patch = {}) {
 	const onStop = vi.fn(async () => undefined);
 	const view = renderWithQueries(<Composer sessionId="s1" onSend={onSend} onStop={onStop} />, [
 		[['session', 's1'], session(patch)],
+		[['queue', 's1'], { messages: [], held: null }],
 		[['models'], { models: [model], default: model.id }],
 		[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
 		[['files', 's1'], { source: 'base', at: null, paths: ['src/app.ts', 'src/server.ts', 'README.md'], changes: [] }],
@@ -276,7 +277,8 @@ describe('Composer', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Stop the agent' }));
 		expect(onStop).toHaveBeenCalled();
 		expect(screen.getByText("Today's spending cap of $1 is reached.")).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'Queue message' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: 'More ways to send' }) as HTMLButtonElement).disabled).toBe(true);
 	});
 });
 

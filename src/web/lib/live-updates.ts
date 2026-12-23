@@ -6,7 +6,7 @@ import { taskQueries } from '@/lib/task-queries';
 
 type Change =
 	| { kind: 'sessions' }
-	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' | 'skills' | 'secrets' }
+	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' | 'skills' | 'queue' | 'secrets' }
 	| { kind: 'subscriptions' }
 	| { kind: 'skill-insights' }
 	| { kind: 'skill-evals'; skill: string }
@@ -37,6 +37,9 @@ export function onPageChange(listener: (change: PageChange) => void): () => void
 	return () => void pageListeners.delete(listener);
 }
 
+/** What of a task is one read of its own, under the same name. */
+const ONE_READ = new Set<string>(['browser', 'computer', 'subagents', 'scripts', 'todos', 'queue', 'joins', 'mail', 'pr-metadata', 'settled']);
+
 /** The queries each change makes stale. Keys match by prefix, so ['file', id] covers every open file. */
 export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-preview' }>): QueryKey[] {
 	// The pages themselves fetch their state; only the Artifacts page's edited times move.
@@ -61,16 +64,8 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'space' && change.what === 'settings') return [['spaces'], ['space', change.id], ['space-automations', change.id]];
 	// A to-do's state follows its threads, so a change to them can move it.
 	if (change.kind === 'space') return [['spaces'], ['space', change.id], ['sessions'], ['space-usage', change.id], ['space-todos', change.id], ['space-replies', change.id]];
-	if (change.kind === 'task' && change.what === 'browser') return [['browser', change.id]];
-	if (change.kind === 'task' && change.what === 'computer') return [['computer', change.id]];
-	if (change.kind === 'task' && change.what === 'subagents') return [['subagents', change.id]];
-	if (change.kind === 'task' && change.what === 'scripts') return [['scripts', change.id]];
-	if (change.kind === 'task' && change.what === 'todos') return [['todos', change.id]];
-	if (change.kind === 'task' && change.what === 'joins') return [['joins', change.id]];
-	if (change.kind === 'task' && change.what === 'mail') return [['mail', change.id]];
+	if (change.kind === 'task' && ONE_READ.has(change.what)) return [[change.what, change.id]];
 	if (change.kind === 'task' && change.what === 'approvals') return [['tool-approvals', change.id]];
-	if (change.kind === 'task' && change.what === 'pr-metadata') return [['pr-metadata', change.id]];
-	if (change.kind === 'task' && change.what === 'settled') return [['settled', change.id]];
 	if (change.kind === 'task' && change.what === 'skills') return [['skill-usage', change.id]];
 	if (change.kind === 'task' && change.what === 'secrets') return [['chat-secrets', change.id]];
 	if (change.kind === 'skill-insights') return [['skill-insights'], ['skill-detail']];
@@ -99,6 +94,8 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 		['session', change.id],
 		// A reply starting or ending reads the messages waiting for it, or drops them on a Stop.
 		['waiting', change.id],
+		// Why the queue waits follows the reply: stopped, failed, or ended on a question.
+		['queue', change.id],
 		['context', change.id],
 		['checkpoints', change.id],
 		['pull-request', change.id],
@@ -184,6 +181,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'health',
 	'context',
 	'waiting',
+	'queue',
 	'checkpoints',
 	'joins',
 	'todos',
