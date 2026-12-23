@@ -89,7 +89,7 @@ describe('secrets for one chat', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'Add files, secrets and connectors' }));
 		await userEvent.click(await screen.findByRole('menuitem', { name: /Secrets for this chat/ }));
 		const form = await screen.findByRole('dialog', { name: 'Secrets for this chat' });
-		const name = within(form).getByLabelText('Name');
+		const name = await within(form).findByLabelText('Name');
 		await waitFor(() => expect(document.activeElement).toBe(name));
 		await userEvent.type(name, 'stripe key');
 		await userEvent.type(within(form).getByLabelText('Value'), `${KEY}{Enter}`);
