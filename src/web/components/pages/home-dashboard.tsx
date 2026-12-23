@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight } from '@/lib/icons';
-import { memo, type ReactNode, useMemo } from 'react';
-import { Insights } from '@/components/home/activity-outcomes';
+import { lazy, memo, type ReactNode, Suspense, useEffect, useMemo } from 'react';
 import { Recap } from '@/components/home/recap';
 import { TopSkills } from '@/components/home/top-skills';
 import { Heading, MORE, TaskLink, Where } from '@/components/home/parts';
 import { YourTurnDeck } from '@/components/home/your-turn-deck';
+import { ErrorBoundary } from '@/components/kit/error-boundary';
 import { PrStatus } from '@/components/marks/pr-status';
 import { Icon } from '@/components/kit/signal';
 import { StatusDot } from '@/components/kit/instrument';
@@ -18,6 +18,10 @@ import { activeAt } from '@/lib/task-view';
 import { stateOf } from '@/lib/spaces';
 
 const SHOWN = 5;
+
+/** Charts far down the page, kept out of the first download and asked for beside the task list they draw. */
+const loadInsights = () => import('@/components/home/activity-outcomes');
+const Insights = lazy(() => loadInsights().then((module) => ({ default: module.Insights })));
 
 /** Whether a task waits on you: it asks something, has a plan to approve, or failed; the same state its mark shows, so a done thread never lands here. */
 export const needsYou = (session: Session) => stateOf(session) === 'waiting';
@@ -115,6 +119,7 @@ export function HomeDashboard({ templates }: { templates?: ReactNode }) {
 		const running = byActive.filter((session) => isRunning(session) && !needsYou(session));
 		return { needs, running, all };
 	}, [sessions.data]);
+	useEffect(() => void loadInsights().catch(() => undefined), []);
 	if (!sessions.data) return null;
 	return (
 		<div className="flex flex-col gap-7">
@@ -123,8 +128,15 @@ export function HomeDashboard({ templates }: { templates?: ReactNode }) {
 			{templates}
 			{all.length ? <Recap /> : null}
 			{running.length ? <Running sessions={running} /> : null}
-			{all.length ? <Insights sessions={all} /> : null}
-			{all.length ? <TopSkills /> : null}
+			{all.length ? (
+				// Both at once, so the charts never push the skills down.
+				<Suspense fallback={null}>
+					<ErrorBoundary label="Your activity">
+						<Insights sessions={all} />
+					</ErrorBoundary>
+					<TopSkills />
+				</Suspense>
+			) : null}
 		</div>
 	);
 }

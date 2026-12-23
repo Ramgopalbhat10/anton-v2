@@ -9,6 +9,15 @@ export function withEnv(machine: Machine, env: Record<string, string>): Machine 
 	};
 }
 
+/** `withEnv` for variables that can change while the machine runs: read again as each command or terminal starts. */
+export function withLiveEnv(machine: Machine, env: () => Promise<Record<string, string>>): Machine {
+	return {
+		...machine,
+		exec: async (command, options = {}) => machine.exec(command, { ...options, env: { ...(await env()), ...options.env } }),
+		openPty: async (options) => machine.openPty({ ...options, env: { ...(await env()), ...options.env } }),
+	};
+}
+
 /** Every command ends when `signal` aborts, as a setup stopped part way must not go on installing. */
 export function withSignal(machine: Machine, signal: AbortSignal): Machine {
 	return {

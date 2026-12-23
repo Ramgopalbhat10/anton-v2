@@ -109,6 +109,7 @@ export function DraftInput({
 	onSelect,
 	onKeyDown,
 	onPaste,
+	onPasteText,
 	placeholder,
 	autoFocus,
 	enterKeyHint,
@@ -122,6 +123,8 @@ export function DraftInput({
 	onSelect: (caret: number) => void;
 	onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 	onPaste?: (event: ClipboardEvent<HTMLDivElement>) => void;
+	/** What to insert for pasted text. */
+	onPasteText?: (text: string) => string;
 	placeholder: string;
 	autoFocus?: boolean;
 	enterKeyHint?: 'enter' | 'send';
@@ -296,7 +299,8 @@ export function DraftInput({
 				onPaste?.(event);
 				if (event.defaultPrevented) return;
 				event.preventDefault();
-				insert(event.clipboardData.getData('text/plain'));
+				const text = event.clipboardData.getData('text/plain');
+				insert(onPasteText ? onPasteText(text) : text);
 			}}
 		/>
 	);

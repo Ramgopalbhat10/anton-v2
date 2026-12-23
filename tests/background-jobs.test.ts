@@ -51,6 +51,30 @@ test('a job starts at once, runs in the working folder, and its result has its e
 	assert.equal(await jobsGate('t1', [{ tool: 'bash' }], {}, deps), null);
 });
 
+test('a secret added while the sandbox starts, or replaced as the job does, is hidden in its result', async () => {
+	let token = 'first-value-123';
+	const starting: typeof deps = {
+		...deps,
+		secrets: async () => ({ API_TOKEN: token }),
+		machine: async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			token = 'second-value-456';
+			return {
+				...machine,
+				exec: async (...args: Parameters<typeof machine.exec>) => {
+					const result = await machine.exec(...args);
+					token = 'third-value-789';
+					return result;
+				},
+			};
+		},
+	};
+	startJobsGate('late');
+	const job = await startJob('late', 'echo second-value-456 third-value-789', undefined, starting);
+	await settledJobs('late');
+	assert.match(await checkJob('late', job.job, {}, deps), /Last lines:\n\[API_TOKEN hidden\] \[API_TOKEN hidden\]$/);
+});
+
 test('the server learns a job ended on its own, and the next command result says so once', async () => {
 	startJobsGate('t2');
 	const job = await startJob('t2', 'echo hi; exit 1', undefined, deps);

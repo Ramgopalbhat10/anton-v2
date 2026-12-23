@@ -49,7 +49,7 @@ const deps = {
 	live: async (): Promise<Machine | null> => machine,
 	settings: async (id: string) => {
 		const found = commands.get(id);
-		return found ? { command: found.command, baseSha: found.baseSha ?? '', env: { CHECK_GREETING: 'hello' } } : null;
+		return found ? { command: found.command, baseSha: found.baseSha ?? '', env: { CHECK_GREETING: 'hello' }, hide: {} } : null;
 	},
 	secrets: async () => ({ API_TOKEN: 'supersecretvalue' }),
 	cwd: () => cwd,
@@ -366,4 +366,42 @@ test('repo-check runs shell execs with plain: true', async () => {
 	tool('p1', 'edit');
 	await settledRepoCheck('p1');
 	assert.ok(sentOpts.length > 0 && sentOpts.every((o) => o?.plain === true));
+});
+
+test("a chat's secret replaced while the check runs is hidden from what the agent is told, under the hide-secrets setting", async () => {
+	const { insertSession } = await import('../src/db/sessions.ts');
+	const { saveChatSecrets } = await import('../src/services/secrets/chat-secrets.ts');
+	const { setGuardrails } = await import('../src/services/secrets/secrets.ts');
+	const project = await upsertProject('acme/check-secrets', 'main');
+	const started = path.join(dir, 'secret.started');
+	const go = path.join(dir, 'secret.go');
+	const checkCommand = `touch ${started}; while [ ! -e ${go} ]; do sleep 0.05; done; echo "error: refused $CHAT_TOKEN"; exit 1`;
+	await updateSettings(project.id, { env: {}, setupScript: '', checkCommand, previewPorts: [], baseImage: null });
+	// The task's own settings and secrets, read as a running server reads them.
+	const { settings: _settings, secrets: _secrets, ...machineOnly } = deps;
+	setRepoCheckDeps(machineOnly);
+	try {
+		for (const hideSecrets of [true, false]) {
+			const id = `secret-${hideSecrets}`;
+			for (const file of [started, go]) rmSync(file, { force: true });
+			await setGuardrails({ hideSecrets });
+			await insertSession({ id, title: 'Task', projectId: project.id, model: 'x', reasoning: null, branch: 'b', baseBranch: 'main', baseSha: '', planMode: false });
+			await saveChatSecrets(id, { CHAT_TOKEN: 'first-value-123' });
+			repo(id);
+			watchRepoCheck(id, true);
+			startCheckGate(id);
+			write('file.txt', 'changed\n');
+			tool(id, 'edit');
+			while (!existsSync(started)) await sleep(20);
+			await saveChatSecrets(id, { CHAT_TOKEN: 'second-value-456' });
+			writeFileSync(go, '');
+			await settledRepoCheck(id);
+			const said = checkNotice(id);
+			assert.match(said, hideSecrets ? /refused \[CHAT_TOKEN hidden\]/ : /refused first-value-123/);
+			if (hideSecrets) assert.doesNotMatch(said, /first-value/);
+		}
+	} finally {
+		await setGuardrails({ hideSecrets: true });
+		setRepoCheckDeps(deps);
+	}
 });

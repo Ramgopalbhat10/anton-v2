@@ -27,6 +27,8 @@ export type NewChat = {
 	images?: ImageAttachment[];
 	/** Saved to the new task's Library and read as text for the first message. */
 	files?: FileAttachment[];
+	/** Saved with the new task, for it alone. */
+	secrets?: Record<string, string>;
 };
 
 /** Creates a task (a chat without `projectId`) and opens it at once; its page shows a skeleton while the server makes it. */
@@ -34,7 +36,7 @@ export function useCreateChat(): (chat: NewChat) => void {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	return useCallback(
-		({ id: chosen, prompt: raw, images = [], files = [], repo, ...input }: NewChat) => {
+		({ id: chosen, prompt: raw, images = [], files = [], secrets = {}, repo, ...input }: NewChat) => {
 			askToNotify();
 			const id = chosen ?? newTaskId();
 			const prompt = raw?.trim() ?? '';
@@ -55,6 +57,8 @@ export function useCreateChat(): (chat: NewChat) => void {
 						.createSession({ id, ...input, title, ...(prompt ? { titleFrom: prompt } : {}) })
 						.catch((error: unknown) => madeAlready(id, error, api.session));
 					rememberProject(input.projectId ?? NO_REPO);
+					// In hand before its page sends the first message, which names them to the agent.
+					if (Object.keys(secrets).length) queryClient.setQueryData(['chat-secrets', session.id], await api.saveChatSecrets(session.id, secrets));
 					const attached = await Promise.all(files.map((file) => api.attachToTask(session.id, file.file)));
 					const message = withAttachments(prompt || (images.length && !attached.length ? 'Look at the attached image.' : ''), attached, 'task');
 					if (message) setPendingPrompt(session.id, message, images);

@@ -11,7 +11,8 @@ import { digestOf, digestScript, durationText, parseInspect, type Seen } from '.
 import { changeGate, gate } from '../replies/gate-state.ts';
 import { repoDir } from '../git/git.ts';
 import { logProblem } from '../../core/log.ts';
-import { envFor, secretsToHide } from '../secrets/secrets.ts';
+import { chatEnv } from '../secrets/chat-secrets.ts';
+import { envFor, guardrails, secretsToHide } from '../secrets/secrets.ts';
 import { liveMachine } from './workspace.ts';
 import { endsOnUser } from '../replies/asks.ts';
 
@@ -37,7 +38,8 @@ const KEEP_TASKS = 200;
 
 const TRIGGERS: ReadonlySet<string> = new Set([...FILE_CHANGE_TOOLS, 'bash']);
 
-export type CheckSettings = { command: string; baseSha: string; env: Record<string, string> };
+/** `hide` is what of `env` stays out of what the agent reads: one replaced while the check runs is still in its output. */
+export type CheckSettings = { command: string; baseSha: string; env: Record<string, string>; hide: Record<string, string> };
 
 export type Deps = {
 	/** A check never starts a sandbox. */
@@ -58,7 +60,8 @@ async function settingsOf(id: string): Promise<CheckSettings | null> {
 	const command = project?.checkCommand.trim();
 	if (!project || !command) return null;
 	// The variables the agent's own commands have (`machineFor` gives its machine them); the machine found running may not carry them.
-	return { command, baseSha: session.baseSha, env: await envFor(project) };
+	const env = { ...(await envFor(project)), ...(await chatEnv(id)) };
+	return { command, baseSha: session.baseSha, env, hide: (await guardrails()).hideSecrets ? env : {} };
 }
 
 // Called through, not taken at load: activity.ts imports this module, and workspace.ts imports activity.ts.
@@ -250,7 +253,7 @@ async function execute(id: string, own: TaskCheck, mixed: boolean): Promise<void
 	if (seen.exitCode === null) throw new Error(result.stderr.trim() || `The check script ended early (exit ${result.exitCode})`);
 	own.runs += 1;
 	if (seen.stopped || tasks.get(id) !== own) return;
-	const hide = redactor(await d.secrets(id).catch(() => ({})));
+	const hide = redactor(settings.hide, await d.secrets(id).catch(() => ({})));
 	const status = seen.timedOut ? 'timed out' : seen.exitCode === 0 ? 'passed' : 'failed';
 	const done: Result = { status, command: settings.command, seen, log: `${d.dir}/${name}.log`, hide, key: keyOf(seen, hide) };
 	own.last = done;

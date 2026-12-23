@@ -94,3 +94,15 @@ test('taskSandbox refuses mutations and execs while Plan mode is on without waki
 	assert.equal(machineCalls, 1);
 	assert.equal(packagedReads, 1);
 });
+
+test('a secret replaced while a command runs is hidden under both its values', async () => {
+	let late: Record<string, string> = { TOKEN: 'first-value-123' };
+	const machine = {
+		exec: async () => {
+			late = { TOKEN: 'second-value-456' };
+			return { stdout: new TextEncoder().encode('first-value-123 second-value-456 repo-value-789'), stderr: '', exitCode: 0 };
+		},
+	} as unknown as Machine;
+	const sandbox = machineSandbox(machine, '/work/repo', () => true, { TOKEN: 'repo-value-789' }, undefined, undefined, { lateSecrets: async () => late });
+	assert.equal((await sandbox.exec('env')).stdout, '[TOKEN hidden] [TOKEN hidden] [TOKEN hidden]');
+});

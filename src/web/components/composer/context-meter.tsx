@@ -140,7 +140,7 @@ function SpendSection({ sessionId }: { sessionId: string }) {
 	);
 }
 
-export const ContextMeter = memo(function ContextMeter({ sessionId, model }: { sessionId: string; model: string }) {
+export const ContextMeter = memo(function ContextMeter({ sessionId, model, tight = false }: { sessionId: string; model: string; /** On a phone the ring says it alone. */ tight?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const context = useQuery(taskQueries.context(sessionId));
 	const models = useModels();
@@ -161,7 +161,7 @@ export const ContextMeter = memo(function ContextMeter({ sessionId, model }: { s
 					className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-card px-1.5 text-micro text-(--text-3) outline-none hover:bg-(--bg-hover) hover:text-(--text-2) focus-visible:shadow-(--focus) data-[state=open]:bg-(--bg-hover)"
 				>
 					<Ring share={share} />
-					<span className="in-num">{measured ? percent(measured.used, window) : '—'}</span>
+					<span className={cn('in-num', tight && 'max-sm:hidden')}>{measured ? percent(measured.used, window) : '—'}</span>
 				</button>
 			</PopoverPrimitive.Trigger>
 			<PopoverPrimitive.Portal>

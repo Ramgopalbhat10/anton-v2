@@ -6,7 +6,7 @@ import { taskQueries } from '@/lib/task-queries';
 
 type Change =
 	| { kind: 'sessions' }
-	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' | 'skills' | 'queue' }
+	| { kind: 'task'; id: string; what: 'state' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'meta' | 'skills' | 'queue' | 'secrets' }
 	| { kind: 'subscriptions' }
 	| { kind: 'skill-insights' }
 	| { kind: 'skill-evals'; skill: string }
@@ -67,6 +67,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'task' && ONE_READ.has(change.what)) return [[change.what, change.id]];
 	if (change.kind === 'task' && change.what === 'approvals') return [['tool-approvals', change.id]];
 	if (change.kind === 'task' && change.what === 'skills') return [['skill-usage', change.id]];
+	if (change.kind === 'task' && change.what === 'secrets') return [['chat-secrets', change.id]];
 	if (change.kind === 'skill-insights') return [['skill-insights'], ['skill-detail']];
 	if (change.kind === 'skill-evals') return [['skill-evals', change.skill]];
 	// Reviews counts each pull request's open findings.

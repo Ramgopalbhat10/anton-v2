@@ -7,6 +7,7 @@ import { ComposerInput } from '@/components/composer/composer-input';
 import type { DraftHandle } from '@/components/composer/draft-input';
 import { SendButton } from '@/components/composer/send-button';
 import { ContextMeter } from '@/components/composer/context-meter';
+import { ChatSecretsControl, DraftedSecrets } from '@/components/composer/chat-secrets';
 import { PlanToggle } from '@/components/composer/plan-toggle';
 import { Mascot, useMascotMood } from '@/components/marks/mascot';
 import { type PendingChange, placeholders } from '@/components/thread/pending-send';
@@ -17,6 +18,7 @@ import { ComposerDock } from '@/components/composer/composer-dock';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import { isChat, type RunOn, type Session } from '@/lib/api/sessions';
 import type { ModelRoute } from '@/lib/api/plans';
+import { useChatSecrets } from '@/lib/chat-secrets';
 import { queueApi, queuedImageUrl } from '@/lib/api/queue';
 import { type FileAttachment, type ImageAttachment, imageFromBase64, MAX_IMAGES } from '@/lib/attachments';
 import { expandCommand } from '@/lib/completion';
@@ -138,6 +140,7 @@ const ComposerCard = memo(function ComposerCard({
 	route,
 	planning,
 	run,
+	takesSecrets,
 	edit,
 	setRoute,
 	togglePlan,
@@ -161,6 +164,7 @@ const ComposerCard = memo(function ComposerCard({
 	route: ModelRoute | null;
 	planning: boolean;
 	run: { value: RunOn; onChange: (next: RunOn) => void; locked: string | null; note: string | null };
+	takesSecrets: boolean;
 	edit: (change: Partial<Session>) => void;
 	setRoute: (next: ModelRoute | null, model?: string) => void;
 	togglePlan: (planMode: boolean) => void;
@@ -178,6 +182,7 @@ const ComposerCard = memo(function ComposerCard({
 	const [text, setText] = useState('');
 	const attachments = useAttachments();
 	const { images, addImages, restore, setNotice } = attachments;
+	const secrets = useChatSecrets(sessionId, takesSecrets);
 	const [elements, setElements] = useState<Element[]>([]);
 	const [sending, setSending] = useState<string | null>(null);
 	const box = useRef<DraftHandle>(null);
@@ -219,12 +224,21 @@ const ComposerCard = memo(function ComposerCard({
 	}, []);
 	const placeholder = editing ? 'Edit the queued message' : busy ? 'Queue a message for after this reply' : planning ? 'Describe what to plan' : isChatTask ? 'Ask anything' : 'Reply to Anton';
 
+	/** What an edit would lose if dropped. A pasted key counts by itself, as its name can leave the words as they were. */
+	const addedTo = useCallback(
+		(message: QueuedMessage) => text.trim() !== message.text.trim() || attachments.count > 0 || elements.length > 0 || secrets.drafted.length > 0,
+		[text, attachments.count, elements.length, secrets.drafted.length],
+	);
 	const openEdit = (message: QueuedMessage) => {
 		if (sending || editing?.message.id === message.id) return box.current?.focus();
-		if (!editing) return show(message, { text, elements, ...attachments.take() });
+		if (!editing) {
+			secrets.park();
+			return show(message, { text, elements, ...attachments.take() });
+		}
 		// Moving on to another one saves this one, and keeps the draft set aside for it.
 		if (ready && edited(editing)) return void saveEdit(editing, message);
 		attachments.take();
+		secrets.take();
 		show(message, editing.stash);
 	};
 	const show = (message: QueuedMessage, stash: Editing['stash']) => {
@@ -233,11 +247,12 @@ const ComposerCard = memo(function ComposerCard({
 		setText(message.text);
 	};
 	const edited = ({ message, ...now }: Editing) =>
-		text.trim() !== message.text.trim() || attachments.count > 0 || elements.length > 0 || now.files.length !== message.files.length || now.images.length !== message.images.length || now.element !== message.element;
+		addedTo(message) || now.files.length !== message.files.length || now.images.length !== message.images.length || now.element !== message.element;
 	const closeEdit = () => {
 		if (!editing) return;
 		attachments.take();
 		attachments.restore(editing.stash);
+		secrets.unpark();
 		setElements(editing.stash.elements);
 		setText(editing.stash.text);
 		setEditing(null);
@@ -296,6 +311,7 @@ const ComposerCard = memo(function ComposerCard({
 			const { context, pictures } = pickedParts(elements);
 			const added = [...images, ...pictures];
 			const message = (await expand(typed)) || unsaid({ elements: elements.length + (edit.element ? 1 : 0), images: added.length + edit.images.length, files: files.length + edit.files.length });
+			if (secrets.drafted.length) await secrets.save(secrets.drafted);
 			await changeQueue(() =>
 				queueApi.editQueued(sessionId, edit.message.id, {
 					text: typed,
@@ -310,6 +326,7 @@ const ComposerCard = memo(function ComposerCard({
 			);
 			if (next) {
 				attachments.take();
+				secrets.take();
 				show(next, edit.stash);
 			} else closeEdit();
 		} catch (error) {
@@ -324,6 +341,7 @@ const ComposerCard = memo(function ComposerCard({
 		if (editing) return saveEdit(editing);
 		const taken = attachments.take();
 		const picked = elements;
+		const keys = secrets.take();
 		const typed = text;
 		askToNotify();
 		setText('');
@@ -337,6 +355,8 @@ const ComposerCard = memo(function ComposerCard({
 			const typedMessage = await expand(typed.trim());
 			const { context, pictures } = pickedParts(picked);
 			const sent = [...taken.images, ...pictures].slice(0, MAX_IMAGES + picked.length);
+			// Saved first, so the agent has them as it reads the message.
+			if (keys.length) await secrets.save(keys);
 			if (now) {
 				const message = typedMessage || (picked.length ? ELEMENT_ONLY : taken.images.length && !attached.length ? IMAGE_ONLY : '');
 				if (attaching) onPending?.('sent');
@@ -349,6 +369,7 @@ const ComposerCard = memo(function ComposerCard({
 			// Put the draft back so nothing typed is lost, and say why it did not go.
 			setText((current) => [typed, current].filter(Boolean).join('\n\n'));
 			attachments.restore(taken);
+			secrets.restore(keys);
 			setElements((current) => [...picked, ...current]);
 			attachments.setNotice(`${now ? 'Not sent' : 'Not queued'}: ${error instanceof Error ? error.message : String(error)}`);
 		} finally {
@@ -360,14 +381,15 @@ const ComposerCard = memo(function ComposerCard({
 	const gone = editing !== null && !sending && !queue.messages.some((message) => message.id === editing.message.id);
 	useEffect(() => {
 		if (!gone || !editing) return;
-		const changed = text.trim() !== editing.message.text.trim() || attachments.count > 0 || elements.length > 0;
+		const changed = addedTo(editing.message);
 		attachments.restore(editing.stash);
+		secrets.unpark(changed);
 		setElements((current) => [...editing.stash.elements, ...current]);
 		if (changed) setText([text.trimEnd(), editing.stash.text].filter(Boolean).join('\n\n'));
 		else setText(editing.stash.text);
 		setEditing(null);
 		setNotice(changed ? 'That message has left the queue, so your edit is a new draft.' : 'That message has left the queue.');
-	}, [gone, editing, text, elements, attachments, setNotice]);
+	}, [gone, editing, text, addedTo, attachments, secrets, setNotice]);
 
 	return (
 		<form
@@ -398,18 +420,25 @@ const ComposerCard = memo(function ComposerCard({
 				{editing ? <EditingTray sessionId={sessionId} editing={editing} onChange={setEditing} /> : null}
 				{elements.length > 0 ? <ElementChips elements={elements} onRemove={removeElement} /> : null}
 				<AttachmentTray attachments={attachments} />
-				<ComposerInput inputRef={box} onModEnter={() => void submit(true)} value={text} onChange={handleTextChange} sessionId={sessionId} onPaste={attachments.onPaste} placeholder={placeholder} />
+				<DraftedSecrets secrets={secrets} text={text} setText={setText} />
+				<ComposerInput inputRef={box} onModEnter={() => void submit(true)} value={text} onChange={handleTextChange} sessionId={sessionId} onPaste={attachments.onPaste} onPasteText={takesSecrets ? secrets.onPasteText : undefined} placeholder={placeholder} />
 				{sending && queueing && !editing ? <div className="text-small text-(--text-3)">Attaching {sending}…</div> : null}
 				{blocked || editProblem || blind || attachments.limitError || attachments.notice ? (
 					<div className={blocked || editProblem ? 'text-small text-(--bad)' : 'text-small text-(--warn)'}>
 						{blocked ?? editProblem ?? (blind ? `${model?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.limitError ?? attachments.notice)}
 					</div>
 				) : null}
-				<div className="flex flex-nowrap items-center gap-1.5">
-					<ComposerPlus attachments={attachments} run={run} />
+				<div className="flex flex-nowrap items-center gap-1.5 max-sm:gap-1">
+					{takesSecrets ? (
+						<ChatSecretsControl secrets={secrets}>
+							{(open) => <ComposerPlus attachments={attachments} run={run} secrets={{ count: secrets.names.length, onOpen: open }} />}
+						</ChatSecretsControl>
+					) : (
+						<ComposerPlus attachments={attachments} run={run} />
+					)}
 					<ModelPicker value={choice} onChange={edit} route={route} onRoute={setRoute} offerAuto inAuto={inAuto} />
-					{isChatTask ? null : <PlanToggle on={planning} onChange={togglePlan} />}
-					{choice.model ? <ContextMeter sessionId={sessionId} model={choice.model} /> : null}
+					{isChatTask ? null : <PlanToggle on={planning} onChange={togglePlan} tight={secrets.names.length > 0} />}
+					{choice.model ? <ContextMeter sessionId={sessionId} model={choice.model} tight={secrets.names.length > 0} /> : null}
 					<div className="flex min-w-0 flex-[1_1_8px] items-center justify-end gap-1.5 overflow-hidden text-micro whitespace-nowrap text-(--text-4) max-sm:invisible">
 						{busy && !editing ? (
 							<>
@@ -537,6 +566,8 @@ export const Composer = memo(function Composer({
 	const blocked = budget.data?.blocked ?? null;
 	const waiting = session.data ? stateOf(session.data) === 'waiting' : false;
 	const isChatTask = Boolean(session.data && isChat(session.data));
+	// An outside contributor's code runs in such a review, and the server refuses it secrets.
+	const takesSecrets = !session.data?.review || session.data.review.trusted;
 	const isStopped = session.data?.status === 'stopped';
 	const wakeRef = useRef<(() => void) | null>(null);
 	const stir = useCallback(() => wakeRef.current?.(), []);
@@ -561,6 +592,7 @@ export const Composer = memo(function Composer({
 						route={route}
 						planning={planning}
 						run={run}
+						takesSecrets={takesSecrets}
 						edit={edit}
 						setRoute={setRoute}
 						togglePlan={togglePlan}

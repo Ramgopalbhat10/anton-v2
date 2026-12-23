@@ -378,3 +378,18 @@ test('the routes add, order, edit and remove, announce it, and a deleted task ke
 	const db = await appDb();
 	for (const table of ['queued_messages', 'queued_message_images']) assert.equal(Number((await db.execute({ sql: `SELECT COUNT(*) AS n FROM ${table} WHERE session_id = ?`, args: [id] })).rows[0]!.n), 0);
 });
+
+test("a queued message names the chat's secrets as they are when it goes, never their values", async () => {
+	const { deleteChatSecret, saveChatSecrets } = await import('../src/services/secrets/chat-secrets.ts');
+	const { withoutAgentNote } = await import('../src/core/attachments.ts');
+	const id = await task();
+	await saveChatSecrets(id, { OLD_KEY: 'old-value-123456' });
+	await add(id, 'Call the API');
+	await saveChatSecrets(id, { STRIPE_KEY: 'stripe-value-123456' });
+	await deleteChatSecret(id, 'OLD_KEY');
+	await end(id);
+	const [message] = sent;
+	assert.equal(withoutAgentNote(message!.text), 'Call the API');
+	assert.match(message!.text, /<for-agent>[\s\S]*STRIPE_KEY/);
+	assert.doesNotMatch(message!.text, /OLD_KEY|value-123456/);
+});

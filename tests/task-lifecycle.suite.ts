@@ -1092,6 +1092,39 @@ test('shared variables reach every repo under its own, and their values stay out
 	await setSharedEnv({});
 });
 
+test("a chat's own secrets reach its commands at once, stay out of what the agent reads, and go with the chat", async () => {
+	const { chatSecretNames, deleteChatSecret, saveChatSecrets } = await import('../src/services/secrets/chat-secrets.ts');
+	const { chatSecretsToHide, secretsToHide } = await import('../src/services/secrets/secrets.ts');
+	const { machineSandbox } = await import('../src/flue/machine-sandbox.ts');
+	const { chatSecretRows } = await import('../src/db/chat-secrets.ts');
+	const project = await addProject('acme/chat-secrets');
+	const settings = await updateSettings(project.id, { env: { API_KEY: 'repo-key-123456' }, setupScript: '', previewPorts: [], baseImage: null });
+	const session = await sessions.createSession({ projectId: project.id, title: 'Try an API' });
+	const other = await sessions.createSession({ projectId: project.id, title: 'Another' });
+	const machine = await machineFor(session.id);
+	const sandbox = machineSandbox(machine, `${machine.root}/repo`, () => true, await secretsToHide(session.id), undefined, undefined, { lateSecrets: () => chatSecretsToHide(session.id) });
+	const show = 'echo "$API_KEY|${STRIPE_KEY:-none}"';
+	assert.equal((await run(machine, show)).trim(), 'repo-key-123456|none');
+
+	// Added while the machine runs, over the repository's own.
+	assert.deepEqual(await saveChatSecrets(session.id, { STRIPE_KEY: 'chat-stripe-123456', API_KEY: 'chat-key-123456' }), ['API_KEY', 'STRIPE_KEY']);
+	assert.equal((await run(machine, show)).trim(), 'chat-key-123456|chat-stripe-123456');
+	assert.equal((await sandbox.exec(show)).stdout.trim(), '[API_KEY hidden]|[STRIPE_KEY hidden]', 'hidden though added after the reply started');
+	assert.ok(!JSON.stringify(await chatSecretRows(session.id)).includes('123456'), 'stored encrypted');
+	assert.equal((await run(await machineFor(other.id), show)).trim(), 'repo-key-123456|none', 'no other task has them');
+
+	const fork = await sessions.forkSession(session.id);
+	assert.deepEqual(await chatSecretNames(fork.id), []);
+	assert.deepEqual(await deleteChatSecret(session.id, 'API_KEY'), ['STRIPE_KEY']);
+	assert.equal((await run(machine, show)).trim(), 'repo-key-123456|chat-stripe-123456');
+	await assert.rejects(saveChatSecrets(session.id, { EMPTY: '' }), /value/);
+	await assert.rejects(saveChatSecrets('missing', { A: 'b' }), /not found/);
+
+	for (const id of [session.id, other.id, fork.id]) await sessions.deleteSession(id);
+	assert.deepEqual(await chatSecretRows(session.id), []);
+	await updateSettings(project.id, { ...settings, env: {} });
+});
+
 test('the review queue groups the agent\'s pull requests by what each waits on', async () => {
 	const { reviewQueue } = await import('../src/services/git/reviews.ts');
 	const project = await addProject('acme/demo');
@@ -2057,6 +2090,8 @@ test('any pull request can be reviewed in a task of its own, with a security pas
 	assert.equal((await run(machine, 'git rev-parse HEAD')).trim(), first, 'the head is checked out');
 	assert.match(await run(machine, 'cat src/api.ts'), /eval/);
 	assert.equal((await run(machine, 'echo "${REVIEW_SECRET:-none}"; cat ../setup-saw.txt')).trim(), 'none\nkept-from-outsiders no-shared', "setup gets the repo's own variables, never the shared ones, and an outsider's code gets none");
+	const { saveChatSecrets } = await import('../src/services/secrets/chat-secrets.ts');
+	await assert.rejects(saveChatSecrets(session.id, { STRIPE_KEY: 'never-for-outsiders' }), /outside contributor/);
 	await setSharedEnv({});
 
 	// The review is posted on GitHub, most severe first, a security finding with its exploit path.

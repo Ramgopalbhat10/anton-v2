@@ -323,7 +323,9 @@ export type Started = { job: number; log: string; output: string };
 export async function startJob(id: string, command: string, timeoutS: number | undefined, deps: Partial<Deps> = {}): Promise<Started> {
 	const d = { ...defaults, ...deps };
 	const timeoutMs = Math.min(Math.max(1_000, timeoutS ? timeoutS * 1000 : DEFAULT_TIMEOUT_MS), d.limitMs);
-	const [machine, secrets] = await Promise.all([d.machine(id), d.secrets(id)]);
+	const machine = await d.machine(id);
+	// Read on both sides of the start: starting a sandbox takes a while, and a chat's secrets can change meanwhile.
+	const before = await d.secrets(id);
 	const own = jobsOf(id);
 	const first = Math.max(0, ...own.jobs.keys()) + 1;
 	const result = await machine.exec(startScript(d.dir, first, id, d.cwd(machine), command, Math.ceil(timeoutMs / 1000)), { timeoutMs: 60_000, plain: true });
@@ -331,6 +333,7 @@ export async function startJob(id: string, command: string, timeoutS: number | u
 	if (result.exitCode !== 0 || !Number.isInteger(number) || number < 1) {
 		throw new Error(`The job did not start: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
 	}
+	const secrets = await d.secrets(id).catch(() => ({}));
 	const { log } = paths(d.dir, number);
 	const job: Job = {
 		number,
@@ -346,7 +349,7 @@ export async function startJob(id: string, command: string, timeoutS: number | u
 		read: false,
 		sentRunning: false,
 		sentUnread: false,
-		hide: redactor(secrets),
+		hide: redactor(before, secrets),
 		watched: Promise.resolve(),
 	};
 	own.jobs.set(number, job);

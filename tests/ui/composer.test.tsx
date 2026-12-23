@@ -133,7 +133,7 @@ describe('Composer', () => {
 		api.setMailboxOptions.mockResolvedValue({ accounts: CONNECTORS.accounts, mailboxes: [{ ...CONNECTORS.mailboxes[0], options: { enabled: false, draft: true, send: true } }] });
 		api.setMcpServerEnabled.mockResolvedValue({ mcpServers: [{ ...CONNECTORS.mcpServers[0], enabled: true }] });
 		setup();
-		await userEvent.click(screen.getByRole('button', { name: 'Add files and connectors' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Add files, secrets and connectors' }));
 		expect(screen.getByRole('menuitem', { name: 'Attach files' })).toBeTruthy();
 		await userEvent.click(await screen.findByRole('menuitem', { name: /Connectors/ }));
 		const gmail = await screen.findByRole('menuitemcheckbox', { name: /Gmail/ });
@@ -152,7 +152,7 @@ describe('Composer', () => {
 		api.runners.mockResolvedValue({ sandbox: 'modal', host: true });
 		api.editSession.mockResolvedValue(session({ runOn: 'host' }));
 		setup({ runOn: 'sandbox' });
-		await userEvent.click(screen.getByRole('button', { name: 'Add files and connectors' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Add files, secrets and connectors' }));
 		await userEvent.click(await screen.findByRole('menuitem', { name: /Run on/ }));
 		const sandbox = await screen.findByRole('menuitemradio', { name: /Sandbox/ });
 		expect(sandbox.getAttribute('aria-checked')).toBe('true');
@@ -164,7 +164,7 @@ describe('Composer', () => {
 	it('does not offer this server where every task already runs on it', async () => {
 		api.runners.mockResolvedValue({ sandbox: 'local', host: false });
 		setup();
-		await userEvent.click(screen.getByRole('button', { name: 'Add files and connectors' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Add files, secrets and connectors' }));
 		await screen.findByRole('menuitem', { name: /From Artifacts/ });
 		expect(screen.queryByRole('menuitem', { name: /Run on/ })).toBeNull();
 	});
@@ -178,7 +178,7 @@ describe('Composer', () => {
 		});
 		const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('# Broker skill', { headers: { 'Content-Type': 'text/markdown' } }));
 		setup();
-		await userEvent.click(screen.getByRole('button', { name: 'Add files and connectors' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Add files, secrets and connectors' }));
 		await userEvent.click(screen.getByRole('menuitem', { name: /From Artifacts/ }));
 		// Files you added come first, in a group of their own, then what tasks made.
 		expect(await screen.findByText('Added by you')).toBeTruthy();
@@ -393,7 +393,7 @@ describe('attachments', () => {
 			[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
 		]);
 		expect(api.connectors).not.toHaveBeenCalled();
-		await userEvent.click(screen.getByRole('button', { name: 'Add files and connectors' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Add files, secrets and connectors' }));
 		await waitFor(() => expect(api.connectors).toHaveBeenCalledTimes(1));
 	});
 });

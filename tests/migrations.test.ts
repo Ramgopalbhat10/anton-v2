@@ -165,3 +165,18 @@ test('migration 64 backfills settled_trace_submissions from pre-existing settled
 	]);
 	db.close();
 });
+
+test('a database whose migration 73 was the chat secrets, from before main took that number, still gets the message queue', async () => {
+	const db = createClient({ url: 'file::memory:' });
+	await migrate(db, 72);
+	await db.execute('CREATE TABLE chat_secrets (session_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, name))');
+	await db.execute("INSERT INTO chat_secrets VALUES ('s1', 'KEY', 'sealed', 'now')");
+	await db.execute("INSERT INTO schema_migrations VALUES (73, 'now')");
+	await migrate(db);
+	const schema = async (of: typeof db) => (await of.execute("SELECT name, sql FROM sqlite_master WHERE name LIKE 'queued_%' OR name LIKE 'chat_secrets%' ORDER BY name")).rows.map((row) => String(row.name));
+	const fresh = createClient({ url: 'file::memory:' });
+	await migrate(fresh);
+	assert.deepEqual(await schema(db), await schema(fresh));
+	assert.ok((await schema(db)).includes('queued_messages'));
+	assert.equal((await db.execute('SELECT * FROM chat_secrets')).rows.length, 1, 'and keeps its secrets');
+});

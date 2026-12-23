@@ -51,7 +51,7 @@ async function check() {
 		});
 
 		const openMenu = async () => {
-			await page.getByRole('button', { name: 'Add files and connectors' }).click();
+			await page.getByRole('button', { name: 'Add files, secrets and connectors' }).click();
 			await page.getByRole('menuitem', { name: /^Connectors/ }).hover();
 			const submenu = page.getByRole('menu').filter({ hasText: 'Manage connectors' });
 			await submenu.waitFor({ state: 'visible' });

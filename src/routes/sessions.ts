@@ -26,6 +26,7 @@ import { waitingMessages } from '../services/tasks/waiting.ts';
 import { editQueued, holdForEdit, messageQueue, orderQueue, queuedImage, queueMessage, removeQueued, sendQueued } from '../services/tasks/message-queue.ts';
 import { agentNow } from '../services/tasks/agent-now.ts';
 import { contextView } from '../services/context/context-usage.ts';
+import { chatSecretNames, deleteChatSecret, saveChatSecrets } from '../services/secrets/chat-secrets.ts';
 import { deleteTask, moveToSpace } from '../services/projects/spaces.ts';
 import { attachToTask } from '../services/artifacts/attachments.ts';
 import { decideSend, mailApprovals } from '../services/connectors/mail.ts';
@@ -36,7 +37,7 @@ import { claimFindings, findingsView, postFinding, setFindingStatus } from '../s
 import { FINDING_STATUSES } from '../core/findings.ts';
 import { secondOpinion } from '../services/git/second-opinion.ts';
 import { taskRows } from '../core/task-rows.ts';
-import { REASONING, ROUTE, RUN_ON, body, contentType, bytes, sameOriginSettings } from './shared.ts';
+import { CHAT_SECRETS, REASONING, ROUTE, RUN_ON, body, contentType, bytes, sameOriginSettings } from './shared.ts';
 import { videoRangeResponse } from './video-response.ts';
 
 const app = new Hono();
@@ -113,6 +114,13 @@ app.patch('/api/sessions/:id', async (c) => {
 	if (spaceId !== undefined) await moveToSpace(c.req.param('id'), spaceId);
 	return c.json(await editSession(c.req.param('id'), rest));
 });
+// Secrets for this task alone. Their names are all a page ever reads back.
+app.get('/api/sessions/:id/secrets', async (c) => c.json({ names: await chatSecretNames(await requireSession(c.req.param('id'))) }));
+app.put('/api/sessions/:id/secrets', async (c) => {
+	const { secrets } = await body(c, v.object({ secrets: CHAT_SECRETS }));
+	return c.json({ names: await saveChatSecrets(c.req.param('id'), secrets) });
+});
+app.delete('/api/sessions/:id/secrets/:name', async (c) => c.json({ names: await deleteChatSecret(await requireSession(c.req.param('id')), c.req.param('name')) }));
 app.get('/api/sessions/:id/fallback', async (c) => c.json({ fallback: await fallbackModel(c.req.param('id')) }));
 app.post('/api/sessions/:id/fallback', async (c) => c.json(await switchToFallbackModel(c.req.param('id'))));
 app.post('/api/sessions/:id/fork', async (c) => c.json(await forkSession(c.req.param('id'))));

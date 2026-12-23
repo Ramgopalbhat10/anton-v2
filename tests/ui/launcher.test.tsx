@@ -343,4 +343,25 @@ describe('new task composer', () => {
 		expect(input.images).toEqual([expect.objectContaining({ mimeType: 'image/png', data: btoa('png') })]);
 		expect(input.files).toEqual([expect.objectContaining({ name: 'sales.xlsx' })]);
 	});
+
+	it('keeps a prompt with more secrets than a chat can have until one is removed, then sends it', async () => {
+		setup();
+		await userEvent.type(screen.getByRole('textbox'), 'Try the API');
+		await userEvent.click(screen.getByRole('button', { name: 'Add files, secrets and connectors' }));
+		await userEvent.click(await screen.findByRole('menuitem', { name: /Secrets for this chat/ }));
+		const lines = Array.from({ length: 51 }, (_, i) => `S${i}=value`).join('\n');
+		fireEvent.paste(await screen.findByLabelText('Name'), { clipboardData: { getData: () => lines, files: [] } });
+		expect((await screen.findByRole('alert')).textContent).toBe('A chat can have up to 50 secrets. Remove 1.');
+		expect(screen.getByRole('button', { name: 'Start task', hidden: true }).hasAttribute('disabled')).toBe(true);
+		fireEvent.submit(document.querySelector('.home-composer')!);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(mocks.mutate).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole('button', { name: 'Remove S50' }));
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+		fireEvent.submit(document.querySelector('.home-composer')!);
+		await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+		const [chat] = mocks.mutate.mock.calls[0]!;
+		expect(chat.prompt).toBe('Try the API');
+		expect(Object.keys(chat.secrets)).toHaveLength(50);
+	});
 });
