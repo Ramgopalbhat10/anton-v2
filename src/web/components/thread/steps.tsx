@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, CircleAlert, CornerDownRight } from '@/lib/icons';
-import { memo, useContext, useId, useState } from 'react';
+import { ChevronDown, ChevronRight, CircleAlert, CornerDownRight, FileImage } from '@/lib/icons';
+import { memo, useContext, useId, useMemo, useState } from 'react';
 import { Disclosure } from '@/components/kit/disclosure';
 import { describeTool, field, toolTone } from '@/components/thread/tool-describe';
 import { toolServerMark, useBrands, useMcpServers } from '@/components/marks/brand-marks';
@@ -10,11 +10,11 @@ import { type ScriptCall } from '@/lib/api/sessions';
 import { outputUrl } from '@/lib/api/outputs';
 import { elapsed } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { openViewer } from '@/lib/viewer';
+import { openViewer, type ViewerItem } from '@/lib/viewer';
 import { useDeletedOutput } from '@/lib/deleted-outputs';
 import { taskQueries } from '@/lib/task-queries';
-import { changedPaths, outputText, type ReasoningPart, sameItems, screenshotPath, type Step, type ToolPart } from '@/components/thread/blocks';
-import { SessionId } from '@/components/thread/session-context';
+import { changedPaths, outputImages, outputText, type ReasoningPart, sameItems, screenshotPath, type Step, type ToolPart } from '@/components/thread/blocks';
+import { ConversationUrl, SessionId } from '@/components/thread/session-context';
 import { NowLabel } from '@/components/thread/waiting';
 
 /* Every streamed chunk gives only the reply being written a new object; the pieces below are memoized on those objects, so a chunk re-renders the reply it lands in and not the whole conversation. */
@@ -88,6 +88,27 @@ function ScriptCalls({ calls }: { calls: ScriptCall[] }) {
 	);
 }
 
+function ToolImageThumb({ src, path, onOpen }: { src: string; path: string; onOpen: () => void }) {
+	const [broken, setBroken] = useState(false);
+	return (
+		<button
+			type="button"
+			title={`Open ${path}`}
+			onClick={onOpen}
+			className="block w-fit cursor-zoom-in overflow-hidden rounded-control border border-(--line) bg-(--bg-raised) outline-none focus-visible:shadow-(--focus)"
+		>
+			{broken ? (
+				<span className="flex h-16 items-center gap-1.5 px-2.5 text-micro text-(--text-3)">
+					<Icon icon={FileImage} size={13} className="shrink-0" />
+					<span className="max-w-36 truncate">{path.split('/').pop() || path}</span>
+				</span>
+			) : (
+				<img src={src} alt={path} loading="lazy" onError={() => setBroken(true)} className="block max-h-24 max-w-40 object-contain" />
+			)}
+		</button>
+	);
+}
+
 const ToolRow = memo(function ToolRow({ part }: { part: ToolPart }) {
 	const described = describeTool(part);
 	const { body } = described;
@@ -111,9 +132,17 @@ const ToolRow = memo(function ToolRow({ part }: { part: ToolPart }) {
 	const output = (part.toolName === 'bash' || script) && part.state === 'output-available' ? outputText(part.output).trimEnd() : '';
 	const command = script ? scriptText(part.input) : `$ ${field(part.input, 'command')}`;
 	const sessionId = useContext(SessionId);
+	const conversationUrl = useContext(ConversationUrl);
 	const calls = useScriptCalls(sessionId, part.toolCallId, script);
 	const image = part.toolName === 'screenshot' || part.toolName === 'browser' ? screenshotPath(part) : '';
 	const imageDeleted = useDeletedOutput(image ? sessionId : null, image);
+	const readImages = useMemo(() => outputImages(part, conversationUrl), [part, conversationUrl]);
+	const thumbs = useMemo<{ src: string; path: string; item: ViewerItem }[]>(() => {
+		if (image && !imageDeleted) return [{ src: outputUrl(sessionId, image), path: image, item: { sessionId, path: image } }];
+		return readImages.map((img) => ({ src: img.src, path: img.path, item: { sessionId, path: img.path, src: img.src } }));
+	}, [image, imageDeleted, sessionId, readImages]);
+	const viewerItems = useMemo(() => thumbs.map((thumb) => thumb.item), [thumbs]);
+	const openFirstImage = !expandable && viewerItems.length > 0 ? () => openViewer(viewerItems[0], viewerItems, sessionId || null) : null;
 	const heading = (
 		<>
 			<span className={cn(NODE, 'relative')}>
@@ -153,15 +182,17 @@ const ToolRow = memo(function ToolRow({ part }: { part: ToolPart }) {
 			{failed ? <div className="mr-2 mb-1 ml-[30px] text-small leading-[18px] text-(--bad)">{part.errorText}</div> : null}
 			{image && imageDeleted ? (
 				<DeletedArtifact path={image} className="mr-2 mb-1 ml-[30px]" />
-			) : image ? (
-				<button
-					type="button"
-					title={`Open ${image}`}
-					onClick={() => openViewer({ sessionId, path: image }, [], sessionId)}
-					className="mr-2 mb-1 ml-[30px] block w-fit cursor-zoom-in rounded-control outline-none focus-visible:shadow-(--focus)"
-				>
-					<img src={outputUrl(sessionId, image)} alt={image} className="block max-h-48 max-w-full rounded-control border border-(--line)" />
-				</button>
+			) : thumbs.length ? (
+				<div className="mr-2 mb-1 ml-[30px] flex flex-wrap gap-1.5">
+					{thumbs.map((thumb, index) => (
+						<ToolImageThumb
+							key={`${thumb.src}-${index}`}
+							src={thumb.src}
+							path={thumb.path}
+							onOpen={() => openViewer(thumb.item, viewerItems, sessionId || null)}
+						/>
+					))}
+				</div>
 			) : null}
 			{output || (expandable && command) ? (
 				<div className="pt-1 pr-2 pb-1 pl-[30px]">
@@ -181,6 +212,15 @@ const ToolRow = memo(function ToolRow({ part }: { part: ToolPart }) {
 					aria-controls={detailsId}
 					onClick={() => setOpen((current) => !current)}
 					className="group/trace flex h-[26px] min-w-0 items-center gap-2 rounded-control px-2 text-left text-body text-(--text-2) hover:bg-(--bg-hover) outline-none focus-visible:shadow-(--focus)"
+				>
+					{heading}
+				</button>
+			) : openFirstImage ? (
+				<button
+					type="button"
+					title={`Open ${viewerItems[0].path}`}
+					onClick={openFirstImage}
+					className="flex h-[26px] min-w-0 cursor-zoom-in items-center gap-2 rounded-control px-2 text-left text-body text-(--text-2) hover:bg-(--bg-hover) outline-none focus-visible:shadow-(--focus)"
 				>
 					{heading}
 				</button>

@@ -1596,3 +1596,147 @@ describe('progressive show streaming, inline page preview, and light theme sync'
 		expect(screen.queryByRole('heading', { name: 'Old preview' })).toBeNull();
 	});
 });
+
+describe('Step image previews', () => {
+	beforeEach(() => {
+		closeViewer();
+		vi.clearAllMocks();
+		api.waiting.mockResolvedValue({ messages: [] });
+		api.joins.mockResolvedValue({ joins: [] });
+		forgetOpeningPrompt('s1');
+	});
+
+	it('shows a small preview for images read from /tmp and opens them from either the row or the thumbnail', async () => {
+		const readImage = tool(
+			'read',
+			{ path: '/tmp/v/east.jpg' },
+			[
+				{ type: 'text', text: '/tmp/v/east.jpg, an image:' },
+				{ type: 'image', data: 'att_entry_tool_outcome_abc_1', mimeType: 'image/jpeg' },
+			],
+		);
+		renderWithQueries(
+			<>
+				<Thread sessionId="s1" agent={agent([user('u1', 'Inspect captures'), assistant('a1', [readImage])], { status: 'streaming' })} />
+				<OutputViewerHost />
+			</>,
+			[
+				[['session', 's1'], session()],
+				[['health'], { ok: true, openRouter: true }],
+				[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
+				[['models'], { models: [], default: '' }],
+				[['outputs', 's1'], { source: 'saved', at: null, outputs: [], deleted: ['/tmp/v/east.jpg'] }],
+			],
+		);
+
+		const img = screen.getByRole('img', { name: '/tmp/v/east.jpg' });
+		expect(img.getAttribute('src')).toBe('/api/agents/coder/s1/attachments/att_entry_tool_outcome_abc_1');
+		expect(img.className).toContain('max-h-24');
+		expect(img.className).toContain('max-w-40');
+
+		// Clicking the heading row itself opens the image viewer.
+		const buttons = screen.getAllByRole('button', { name: /east\.jpg/ });
+		expect(buttons.length).toBeGreaterThanOrEqual(2);
+		fireEvent.click(buttons[0]);
+		const viewer = await screen.findByRole('complementary', { name: 'Viewing east.jpg' });
+		expect(within(viewer).getByText('/tmp/v')).toBeTruthy();
+		expect(within(viewer).getByRole('img', { name: 'east.jpg' }).getAttribute('src')).toBe('/api/agents/coder/s1/attachments/att_entry_tool_outcome_abc_1');
+		fireEvent.keyDown(window, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+
+		// Clicking the thumbnail also opens it.
+		fireEvent.click(img.closest('button')!);
+		expect(await screen.findByRole('complementary', { name: 'Viewing east.jpg' })).toBeTruthy();
+		fireEvent.keyDown(window, { key: 'Escape' });
+	});
+
+	it('matches multiple images in one read call to their paths and steps through them in the viewer', async () => {
+		const multiRead = tool(
+			'read',
+			{ path: '/tmp/v/a.png', more: [{ path: '/tmp/v/b.webp' }] },
+			[
+				{ type: 'text', text: '==> /tmp/v/a.png <==\n/tmp/v/a.png, an image:' },
+				{ type: 'image', data: 'att_a_1', mimeType: 'image/png' },
+				{ type: 'text', text: '\n==> /tmp/v/b.webp <==\n/tmp/v/b.webp, an image:' },
+				{ type: 'image', data: 'att_b_1', mimeType: 'image/webp' },
+			],
+		);
+		renderWithQueries(
+			<>
+				<Thread
+					sessionId="inc-1"
+					conversationUrl="/api/agents/incognito/inc-1"
+					agent={agent([user('u1', 'Compare'), assistant('a1', [multiRead])], { status: 'streaming' })}
+				/>
+				<OutputViewerHost />
+			</>,
+			[
+				[['session', 'inc-1'], session({ id: 'inc-1' })],
+				[['health'], { ok: true, openRouter: true }],
+				[['budget', 'inc-1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
+				[['models'], { models: [], default: '' }],
+			],
+		);
+
+		const first = screen.getByRole('img', { name: '/tmp/v/a.png' });
+		const second = screen.getByRole('img', { name: '/tmp/v/b.webp' });
+		expect(first.getAttribute('src')).toBe('/api/agents/incognito/inc-1/attachments/att_a_1');
+		expect(second.getAttribute('src')).toBe('/api/agents/incognito/inc-1/attachments/att_b_1');
+
+		fireEvent.click(first.closest('button')!);
+		const viewer = await screen.findByRole('complementary', { name: 'Viewing a.png' });
+		expect(within(viewer).getByText('1 of 2')).toBeTruthy();
+		fireEvent.click(within(viewer).getByRole('button', { name: 'Next file' }));
+		expect(await screen.findByRole('complementary', { name: 'Viewing b.webp' })).toBeTruthy();
+		fireEvent.keyDown(window, { key: 'Escape' });
+	});
+
+	it('opens screenshot steps from either the row or thumbnail in small size and handles broken read images', async () => {
+		const shot = tool('screenshot', { url: 'http://localhost:5173' }, { output: { path: '../outputs/screenshots/home.png', title: 'Home' } });
+		const broken = {
+			...tool('read', { path: '/tmp/v/missing.png' }, [
+				{ type: 'text', text: '/tmp/v/missing.png, an image:' },
+				{ type: 'image', data: 'att_missing', mimeType: 'image/png' },
+			]),
+			toolCallId: 'read-broken',
+		};
+		const unsafeSvg = {
+			...tool('read', { path: '/tmp/v/icon.svg' }, [
+				{ type: 'text', text: '/tmp/v/icon.svg, an image:' },
+				{ type: 'image', data: 'PHN2Zz4=', mimeType: 'image/svg+xml' },
+			]),
+			toolCallId: 'read-svg',
+		};
+		renderWithQueries(
+			<>
+				<Thread sessionId="s1" agent={agent([user('u1', 'Check'), assistant('a1', [shot, broken, unsafeSvg])], { status: 'streaming' })} />
+				<OutputViewerHost />
+			</>,
+			[
+				[['session', 's1'], session()],
+				[['health'], { ok: true, openRouter: true }],
+				[['budget', 's1'], { limits: { dailyUsd: null, taskUsd: null }, today: 0, task: 0, blocked: null }],
+				[['models'], { models: [], default: '' }],
+				[['outputs', 's1'], { source: 'saved', at: null, outputs: [{ path: 'screenshots/home.png', size: 1, mtimeMs: 1 }] }],
+			],
+		);
+
+		const shotImg = screen.getByRole('img', { name: 'screenshots/home.png' });
+		expect(shotImg.className).toContain('max-h-24');
+		expect(shotImg.className).toContain('max-w-40');
+
+		// SVG data blocks are never rendered as inline images.
+		expect(screen.queryByRole('img', { name: '/tmp/v/icon.svg' })).toBeNull();
+
+		// Broken read image swaps to a compact filename fallback.
+		const brokenImg = screen.getByRole('img', { name: '/tmp/v/missing.png' });
+		fireEvent.error(brokenImg);
+		expect(await screen.findByText('missing.png')).toBeTruthy();
+
+		// Clicking the screenshot heading row opens the viewer.
+		const shotRowBtn = screen.getByRole('button', { name: /Took a screenshot of/ });
+		fireEvent.click(shotRowBtn);
+		expect(await screen.findByRole('complementary', { name: 'Viewing home.png' })).toBeTruthy();
+		fireEvent.keyDown(window, { key: 'Escape' });
+	});
+});

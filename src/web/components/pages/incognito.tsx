@@ -200,7 +200,7 @@ export function IncognitoPage() {
 							// Thread must be a constrained flex child so its scrollport fills only
 							// the space above the composer, including when the draft grows.
 							<div className="flex min-h-0 min-w-0 flex-1 flex-col pt-8">
-								{agent.messages.length > 0 || busy ? <Thread sessionId={id} agent={agent} composer={null} fresh /> : null}
+								{agent.messages.length > 0 || busy ? <Thread sessionId={id} agent={agent} composer={null} fresh conversationUrl={`/api/agents/incognito/${encodeURIComponent(id)}`} /> : null}
 							</div>
 						) : null}
 						<div className={cn('min-w-0', chatting ? 'shrink-0' : 'flex min-h-0 flex-1 items-center justify-center px-6')}>{composer}</div>
