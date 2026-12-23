@@ -11,6 +11,7 @@ import { digestOf, digestScript, durationText, parseInspect, type Seen } from '.
 import { changeGate, gate } from '../replies/gate-state.ts';
 import { repoDir } from '../git/git.ts';
 import { logProblem } from '../../core/log.ts';
+import { chatEnv } from '../secrets/chat-secrets.ts';
 import { envFor, secretsToHide } from '../secrets/secrets.ts';
 import { liveMachine } from './workspace.ts';
 import { endsOnUser } from '../replies/asks.ts';
@@ -58,7 +59,7 @@ async function settingsOf(id: string): Promise<CheckSettings | null> {
 	const command = project?.checkCommand.trim();
 	if (!project || !command) return null;
 	// The variables the agent's own commands have (`machineFor` gives its machine them); the machine found running may not carry them.
-	return { command, baseSha: session.baseSha, env: await envFor(project) };
+	return { command, baseSha: session.baseSha, env: { ...(await envFor(project)), ...(await chatEnv(id)) } };
 }
 
 // Called through, not taken at load: activity.ts imports this module, and workspace.ts imports activity.ts.

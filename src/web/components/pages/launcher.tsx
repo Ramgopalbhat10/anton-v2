@@ -16,6 +16,7 @@ const FeaturedTemplates = lazy(() => import('@/components/home/templates').then(
 const Onboarding = lazy(() => import('./onboarding/studio').then((module) => ({ default: module.Studio })));
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
+import { ChatSecretsControl, DraftedSecrets } from '@/components/composer/chat-secrets';
 import { ComposerInput } from '@/components/composer/composer-input';
 import { Mascot, useMascotMood } from '@/components/marks/mascot';
 import { ModelPicker } from '@/components/composer/model-picker';
@@ -27,6 +28,7 @@ import type { ModelChoice } from '@/lib/api/plans';
 import type { Project } from '@/lib/api/projects';
 import type { RunOn } from '@/lib/api/sessions';
 import { expandCommand } from '@/lib/completion';
+import { useChatSecrets } from '@/lib/chat-secrets';
 import { useCreateChat } from '@/lib/create-chat';
 import { useDraftWake } from '@/lib/wake';
 import { chooseProject, NO_REPO, useProjects } from '@/lib/projects';
@@ -215,6 +217,7 @@ export function Launcher() {
 	const [runOn, setRunOn] = useState<RunOn>('sandbox');
 	const [adding, setAdding] = useState(false);
 	const attachments = useAttachments();
+	const secrets = useChatSecrets();
 	const queryClient = useQueryClient();
 	const create = useCreateChat();
 	const [starting, setStarting] = useState(false);
@@ -287,6 +290,7 @@ export function Launcher() {
 			prompt: expandCommand(prompt, saved.commands, true),
 			images,
 			files,
+			secrets: secrets.all(),
 			projectId: project?.id,
 			repo: project?.repoFullName,
 			branch: project ? chosenBranch || undefined : undefined,
@@ -372,6 +376,7 @@ export function Launcher() {
 						>
 							<Mascot mood={mood} className="absolute right-6 bottom-[calc(100%-1px)]" />
 							<AttachmentTray attachments={attachments} className="px-3.5 pt-3" />
+							<DraftedSecrets secrets={secrets} text={prompt} setText={onPromptChange} className="px-3.5 pt-3" />
 							<ComposerInput
 								inputRef={input}
 								autoFocus
@@ -382,6 +387,7 @@ export function Launcher() {
 								submitOn="mod-enter"
 								suggestionsPosition="below"
 								onPaste={attachments.onPaste}
+								onPasteText={secrets.onPasteText}
 								placeholder={chat ? 'Ask anything, or hand off a job on the web' : 'Ask Anton to build a feature, fix a bug, or explain the code'}
 								className="min-h-[64px] px-3.5 pt-3 text-body-lg leading-[21px]"
 							/>
@@ -391,7 +397,9 @@ export function Launcher() {
 								</div>
 							) : null}
 							<div className="home-composer-controls flex flex-wrap items-center gap-1 px-2 pt-1.5 pb-2">
-								<ComposerPlus attachments={attachments} side="bottom" run={{ value: runOn, onChange: setRunOn }} />
+								<ChatSecretsControl secrets={secrets} side="bottom">
+									{(open) => <ComposerPlus attachments={attachments} side="bottom" run={{ value: runOn, onChange: setRunOn }} secrets={{ count: secrets.names.length, onOpen: open }} />}
+								</ChatSecretsControl>
 								<RepoPicker projects={projects.data?.projects ?? []} value={project} onChange={pick} onAdd={() => setAdding(true)} />
 								{chat ? null : <BranchPicker project={project} value={chosenBranch} onChange={setBranch} />}
 								<ModelPicker value={{ model: specifier, reasoning }} onChange={chooseModel} side="bottom" offerAuto />

@@ -12,7 +12,7 @@ import { hasWorkspace, isPlanning, noteWorkspace, type ReviewTask } from '../../
 import { postReviewTool } from '../review-tool.ts';
 import { pluginSkillsFor } from '../../services/settings/plugins.ts';
 import { copySkillFilesSoon } from '../../services/sandbox/skill-files.ts';
-import { secretsToHide } from '../../services/secrets/secrets.ts';
+import { chatSecretsToHide, secretsToHide } from '../../services/secrets/secrets.ts';
 import { globTask, grepTask, readTaskFile, taskFileBytes, taskRoot, workMachine } from '../../services/sandbox/task-files.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { findModel } from '../../services/models/models.ts';
@@ -70,7 +70,10 @@ function noting(id: string, factory: SandboxToolFactory): SandboxToolFactory {
 async function sandboxOf(id: string, machine: Machine, hidden?: Promise<Record<string, string>>): Promise<Sandbox> {
 	const secrets = await (hidden ?? secretsToHide(id));
 	copySkillFilesSoon(id, machine, pluginSkillsFor(id), (error) => logProblem('warn', "Could not copy the skills' files into the sandbox", error, id));
-	return machineSandbox(machine, repoDir(machine), () => !isPlanning(id), secrets, undefined, () => elapsedNote(id) + jobNotice(id) + checkNotice(id), { discovery: true });
+	return machineSandbox(machine, repoDir(machine), () => !isPlanning(id), secrets, undefined, () => elapsedNote(id) + jobNotice(id) + checkNotice(id), {
+		discovery: true,
+		lateSecrets: () => chatSecretsToHide(id),
+	});
 }
 
 /** A chat's, plan's or review's sandbox, once it has one. A repository task outside plan mode and review uses `useTaskWorkspace`. */

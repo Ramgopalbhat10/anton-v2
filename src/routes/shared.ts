@@ -23,11 +23,14 @@ export const AUTO_MODELS = v.object({
 	advisorCalls: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(5)))),
 	escalateAfter: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(4)))),
 });
+const ENV_NAME = v.pipe(v.string(), v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Variable names use letters, digits and underscores'));
 /** Variables from the browser; null keeps a stored value. */
 export const ENV = v.pipe(
-	v.record(v.pipe(v.string(), v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Variable names use letters, digits and underscores')), v.nullable(v.string())),
+	v.record(ENV_NAME, v.nullable(v.string())),
 	v.check((env) => Object.keys(env).length <= 100, 'At most 100 variables'),
 );
+/** A chat's secrets, each with its value. */
+export const CHAT_SECRETS = v.record(v.pipe(ENV_NAME, v.maxLength(100)), v.pipe(v.string(), v.maxLength(16_384, 'A secret is up to 16 KB')));
 
 export function valid<T extends v.GenericSchema>(schema: T, value: unknown): v.InferOutput<T> {
 	const result = v.safeParse(schema, value);

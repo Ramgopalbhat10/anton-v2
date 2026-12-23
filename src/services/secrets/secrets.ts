@@ -2,6 +2,7 @@ import type { Project } from '../../core/types.ts';
 import { getProject, listProjects } from '../../db/projects.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
+import { chatEnv } from './chat-secrets.ts';
 import { sealedValues } from './sealed-secrets.ts';
 
 const SHARED = 'shared-env';
@@ -41,7 +42,13 @@ export async function secretsToHide(sessionId: string): Promise<Record<string, s
 	const project = session && (await getProject(session.projectId));
 	// Sealed secrets never reach the agent, so one showing up anyway is hidden whatever the guardrail says.
 	const sealed = await sealedValues().catch(() => ({}));
-	return { ...(session && (await guardrails()).hideSecrets ? await envFor(project) : {}), ...sealed };
+	return { ...(session && (await guardrails()).hideSecrets ? { ...(await envFor(project)), ...(await chatEnv(sessionId)) } : {}), ...sealed };
+}
+
+/** The task's own, asked as each command ends: one added since the reply started is hidden too. */
+export async function chatSecretsToHide(sessionId: string): Promise<Record<string, string>> {
+	const env = await chatEnv(sessionId);
+	return Object.keys(env).length > 0 && (await guardrails()).hideSecrets ? env : {};
 }
 
 /** Names only, never values. */

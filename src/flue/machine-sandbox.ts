@@ -12,7 +12,8 @@ export const EXEC_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * Secrets' values are replaced by their names in command output, so the agent does not repeat them; files are read as
- * they are, so an edit never writes a placeholder over a real value. `canWrite` is asked at each call.
+ * they are, so an edit never writes a placeholder over a real value. `canWrite` is asked at each call, and
+ * `lateSecrets`, those that can be added while the agent works, as each command starts and ends.
  */
 export function machineSandbox(
 	machine: Machine,
@@ -21,9 +22,9 @@ export function machineSandbox(
 	secrets: Record<string, string> = {},
 	refusal = 'Plan mode is on: nothing can be changed until the user approves your plan. Call propose_plan instead.',
 	clock: () => string = () => '',
-	options: { discovery?: boolean } = {},
+	options: { discovery?: boolean; lateSecrets?: () => Promise<Record<string, string>> } = {},
 ): Sandbox {
-	const hide = redactor(secrets);
+	const known = redactor(secrets);
 	function writable(): void {
 		if (!canWrite()) throw new Error(refusal);
 	}
@@ -35,8 +36,11 @@ export function machineSandbox(
 	}
 
 	const driver: SandboxDriver = {
-		async exec(command: string, options?: ShellOptions) {
-			const result = await machine.exec(command, { ...options, timeoutMs: options?.timeoutMs ?? EXEC_TIMEOUT_MS });
+		async exec(command: string, shell?: ShellOptions) {
+			// Those it started with too: one replaced or removed while it runs may still be in its output.
+			const before = await options.lateSecrets?.();
+			const result = await machine.exec(command, { ...shell, timeoutMs: shell?.timeoutMs ?? EXEC_TIMEOUT_MS });
+			const hide = before ? redactor(secrets, before, (await options.lateSecrets?.()) ?? {}) : known;
 			return { stdout: hide(text(result.stdout)), stderr: hide(result.stderr) + clock(), exitCode: result.exitCode };
 		},
 		readFile: async (path) => text(await readMachineFile(machine, path)),

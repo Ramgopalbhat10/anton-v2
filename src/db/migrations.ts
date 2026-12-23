@@ -332,6 +332,8 @@ export const migrations: string[][] = [
 	],
 	// 72: Auto models: how a task that routes itself was classed and whether it escalated; a project's own Auto roles.
 	[`ALTER TABLE sessions ADD COLUMN auto_json TEXT`, `ALTER TABLE spaces ADD COLUMN auto_models TEXT`],
+	// 73: secrets added in a task's composer, for that task alone. Values are sealed.
+	[`CREATE TABLE IF NOT EXISTS chat_secrets (session_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, name))`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Cloud, FileStack, Plug, Plus, Search, Server, Settings2, TriangleAlert } from '@/lib/icons';
+import { Cloud, FileStack, KeyRound, Plug, Plus, Search, Server, Settings2, TriangleAlert } from '@/lib/icons';
 import { useRef, useState } from 'react';
 import type { Attachments } from '@/components/composer/attachments';
-import type { RunChoice } from '@/components/composer/composer-plus';
+import type { RunChoice, SecretsChoice } from '@/components/composer/composer-plus';
 import { RUN_ON_NOTE, RUN_ON_PROVIDERS } from '@/components/composer/composer-plus';
 import { GMAIL, MarkTile, useComposioMark } from '@/components/marks/brand-marks';
 import { Icon, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from '@/components/kit/signal';
@@ -202,7 +202,7 @@ function ArtifactsMenu({ attachments }: { attachments: Attachments }) {
 	);
 }
 
-export function ComposerPlusMenus({ attachments, run }: { attachments: Attachments; run?: RunChoice }) {
+export function ComposerPlusMenus({ attachments, run, secrets }: { attachments: Attachments; run?: RunChoice; secrets?: SecretsChoice }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const connectors = useQuery({ queryKey: ['connectors'], queryFn: api.connectors, staleTime: (query) => liveStaleTime(query, 30_000) });
@@ -224,6 +224,11 @@ export function ComposerPlusMenus({ attachments, run }: { attachments: Attachmen
 	return (
 		<>
 			<ArtifactsMenu attachments={attachments} />
+			{secrets ? (
+				<MenuItem icon={KeyRound} hint={secrets.count || undefined} onSelect={secrets.onOpen}>
+					Secrets for this chat
+				</MenuItem>
+			) : null}
 			{run ? <RunOnMenu run={run} /> : null}
 			<MenuSub
 				onOpenChange={(open) => {

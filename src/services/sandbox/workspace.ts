@@ -1,7 +1,7 @@
 import type { Acquired, Machine, MachineOrigin } from '../../core/ports.ts';
 import { config } from '../../config.ts';
 import { announce } from '../../core/changes.ts';
-import { withEnv, withSignal } from '../../core/machine-env.ts';
+import { withEnv, withLiveEnv, withSignal } from '../../core/machine-env.ts';
 import type { Project, SessionRecord } from '../../core/types.ts';
 import { getProject } from '../../db/projects.ts';
 import { clearFailure, getSessionRecord, updateSession } from '../../db/sessions.ts';
@@ -13,6 +13,7 @@ import { machineRequest, previewEnv, readMarker, setUpMachine } from './machine-
 import { dropLostImage, preparedImageFor, renewPreparedImage } from './prepared-images.ts';
 import { copySpaceFiles } from '../projects/space-files.ts';
 import { sandboxSettings } from './sandbox-settings.ts';
+import { chatEnv } from '../secrets/chat-secrets.ts';
 import { envFor } from '../secrets/secrets.ts';
 import { claimSpare, finishSpare, parseSpareMarker } from './spares.ts';
 import { runnerFor, runnerOf } from '../tasks/runners.ts';
@@ -127,7 +128,7 @@ async function provisionWith(id: string, signal: AbortSignal): Promise<Machine> 
 		updateSession(id, { machineState: acquired.state }).then(() => clearFailure(id, 'setup')),
 	]);
 	const setupMachine = withEnv(acquired.machine, { ...ports, ...variables });
-	const machine = session.review && !session.review.trusted ? withEnv(acquired.machine, ports) : setupMachine;
+	const machine = session.review && !session.review.trusted ? withEnv(acquired.machine, ports) : withLiveEnv(setupMachine, () => chatEnv(id));
 	const acquiredAt = Date.now();
 	// Beside the repo, so copied while it is set up.
 	const files = Promise.all([

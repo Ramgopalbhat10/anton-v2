@@ -22,6 +22,7 @@ export function ComposerInput({
 	submitOn = 'enter',
 	suggestionsPosition = 'above',
 	onPaste,
+	onPasteText,
 }: {
 	inputRef?: RefObject<DraftHandle | null>;
 	value: string;
@@ -35,6 +36,7 @@ export function ComposerInput({
 	submitOn?: 'enter' | 'mod-enter';
 	suggestionsPosition?: 'above' | 'below';
 	onPaste?: (event: ClipboardEvent<HTMLDivElement>) => void;
+	onPasteText?: (text: string) => string;
 }) {
 	const localBox = useRef<DraftHandle>(null);
 	const box = inputRef ?? localBox;
@@ -63,6 +65,7 @@ export function ComposerInput({
 					}}
 					onSelect={suggestions.track}
 					onPaste={onPaste}
+					onPasteText={onPasteText}
 					onKeyDown={(event) => {
 						if (suggestions.onKeyDown(event)) return;
 						if (event.key === 'Enter' && !event.shiftKey && (submitOn === 'enter' || event.metaKey || event.ctrlKey)) {

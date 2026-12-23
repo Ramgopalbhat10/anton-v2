@@ -583,6 +583,8 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (ticks % 30 === 0) send({ kind: 'task', id: SESSION_ID, what: 'state' });
 	}, 100).unref();
 
+	/** Names of the secrets added in the composer. */
+	const chatSecrets = new Set<string>();
 	const attachments = new Map<string, { bytes: Buffer; type: string }>();
 	const readGitRef = (ref: string, filePath: string): string | null => {
 		try {
@@ -805,6 +807,19 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === `${task}/render-frame`) {
 			res.setHeader('content-type', 'text/html; charset=utf-8');
 			return res.end(pageFixtureHtml);
+		}
+		if (path.startsWith(`${task}/secrets`)) {
+			const removed = req.method === 'DELETE' ? decodeURIComponent(path.slice(`${task}/secrets/`.length)) : null;
+			if (removed) chatSecrets.delete(removed);
+			const names = () => json(res, { names: [...chatSecrets].sort() });
+			if (req.method !== 'PUT') return names();
+			const chunks: Buffer[] = [];
+			req.on('data', (chunk: Buffer) => chunks.push(chunk));
+			req.on('end', () => {
+				for (const name of Object.keys((JSON.parse(Buffer.concat(chunks).toString()) as { secrets: object }).secrets)) chatSecrets.add(name);
+				names();
+			});
+			return;
 		}
 		if (path === `${task}/previews`) return json(res, { live: true, previews: [] });
 		if (path === `${task}/checkpoints`) return json(res, { checkpoints: [] });

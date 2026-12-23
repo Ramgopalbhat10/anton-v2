@@ -20,6 +20,7 @@ import { SendToAgent } from '@/lib/review';
 import { ShowPanel } from '@/lib/workspace';
 import { readTaskAgain, showWorking, taskStatus, useFollowOnceStarted } from '@/lib/working';
 import { afterStop, clearStopped, useStopped } from '@/lib/stopped';
+import { withSecretNames } from '@/lib/secret-text';
 import { useStarting } from '@/lib/starting';
 import { StartingTask } from '@/components/thread/starting-task';
 import { cn } from '@/lib/utils';
@@ -174,11 +175,13 @@ function useTaskAgent(sessionId: string): WindowedAgent {
 	const status = afterStop(taskStatus(agent.status, working), stopped);
 	const flueSend = agent.sendMessage;
 	const sendMessage = useCallback<UseFlueAgentResult['sendMessage']>(
-		async (...args) => {
+		async (text, ...options) => {
 			clearStopped(queryClient, sessionId);
 			void showWorking(queryClient, sessionId);
 			try {
-				const result = await flueSend(...args);
+				// Here, as every way to message the agent passes: the composer, an answer picked on a card, a new task's prompt.
+				const secrets = queryClient.getQueryData<{ names: string[] }>(['chat-secrets', sessionId])?.names ?? [];
+				const result = await flueSend(withSecretNames(text, secrets), ...options);
 				// The server counts it working from here, so a fresh read agrees, and brings back what a dropped read carried.
 				readTaskAgain(queryClient, sessionId);
 				return result;

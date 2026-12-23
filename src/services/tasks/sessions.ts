@@ -10,6 +10,7 @@ import { isWorking, stopAgent } from './activity.ts';
 import { copyCheckpoint, deleteCheckpoints, saveCheckpoint } from '../git/checkpoints.ts';
 import { saveSpaceFiles } from '../projects/space-files.ts';
 import { forgetMachine, isStarting, liveMachine, machineFor, stopSetup } from '../sandbox/workspace.ts';
+import { forgetChatSecrets } from '../secrets/chat-secrets.ts';
 import { hostRunnerAvailable, runnerFor } from './runners.ts';
 import { invalidateRunning, runningKeys } from './running.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
@@ -378,5 +379,6 @@ export async function deleteSession(id: string): Promise<void> {
 	forgetRepoCheck(id);
 	forgetAutoTask(id);
 	await deleteSessionRecord(id);
+	forgetChatSecrets(id);
 	await forgetNotificationsOf(id);
 }

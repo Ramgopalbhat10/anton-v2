@@ -150,6 +150,10 @@ export const sessionsApi = {
 	editSession: (id: string, change: Partial<ModelChoice> & { route?: ModelRoute | null; title?: string; planMode?: boolean; pinned?: boolean; resolved?: boolean; spaceId?: string | null; runOn?: RunOn }) =>
 		json<Session>(`/api/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(change) }),
 	deleteSession: async (id: string) => void (await request(`/api/sessions/${id}`, { method: 'DELETE' })),
+	/** The names of a task's own secrets; values never come back. */
+	chatSecrets: (id: string) => json<{ names: string[] }>(`/api/sessions/${id}/secrets`),
+	saveChatSecrets: (id: string, secrets: Record<string, string>) => json<{ names: string[] }>(`/api/sessions/${id}/secrets`, { method: 'PUT', body: JSON.stringify({ secrets }) }),
+	deleteChatSecret: (id: string, name: string) => json<{ names: string[] }>(`/api/sessions/${id}/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 	checkpoints: (id: string) => json<{ checkpoints: CheckpointSummary[] }>(`/api/sessions/${id}/checkpoints`),
 	checkpoint: (id: string, at: string) => json<{ at: string; patch: string | null }>(`/api/sessions/${id}/checkpoints/${encodeURIComponent(at)}`),
 	restoreCheckpoint: (id: string, at: string) =>
