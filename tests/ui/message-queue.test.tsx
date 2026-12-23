@@ -115,6 +115,46 @@ describe('Message queue', () => {
 		expect(chips()).toEqual(['STRIPE_KEY']);
 	});
 
+	describe('a pasted key that leaves the words of the edit as they were', () => {
+		const words = 'Use STRIPE_KEY';
+		const chips = () => screen.queryAllByLabelText(/^Name of the secret/).map((item) => (item as HTMLInputElement).value);
+		const pasteOver = async (box: () => HTMLElement) => {
+			await waitFor(() => expect(box().textContent).toBe(words));
+			await userEvent.click(box());
+			window.getSelection()!.selectAllChildren(box());
+			paste(box(), `Use ${KEY}`);
+			await waitFor(() => expect(chips()).toEqual(['STRIPE_KEY']));
+			expect(box().textContent).toBe(words);
+		};
+
+		it('is saved when you move on to another message', async () => {
+			const both = [queued('q1', words), queued('q2', 'Second')];
+			const { box, answers } = setup({ messages: both, held: null });
+			api.saveChatSecrets.mockImplementation(async (_id: string, env: object) => ({ names: Object.keys(env) }));
+			api.editQueued.mockImplementation(answers({ messages: both, held: null }));
+			open();
+			fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+			await pasteOver(box);
+			open();
+			fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
+			await waitFor(() => expect(box().textContent).toBe('Second'));
+			expect(api.saveChatSecrets.mock.calls).toEqual([['s1', { STRIPE_KEY: KEY }]]);
+			expect(chips()).toEqual([]);
+		});
+
+		it('stays with the draft when the message has left the queue', async () => {
+			const { box, client } = setup({ messages: [queued('q1', words)], held: null });
+			await userEvent.type(box(), 'my draft');
+			open();
+			fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+			await pasteOver(box);
+			client.setQueryData(['queue', 's1'], { messages: [], held: null });
+			expect(await screen.findByText('That message has left the queue, so your edit is a new draft.')).toBeTruthy();
+			expect(box().textContent).toBe(`${words}\n\nmy draft`);
+			expect(chips()).toEqual(['STRIPE_KEY']);
+		});
+	});
+
 	it('only sends when Anton is free, with no menu', async () => {
 		const { box, onSend } = setup(undefined, { busy: false });
 		expect(screen.queryByRole('button', { name: 'More ways to send' })).toBeNull();

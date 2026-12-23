@@ -224,6 +224,11 @@ const ComposerCard = memo(function ComposerCard({
 	}, []);
 	const placeholder = editing ? 'Edit the queued message' : busy ? 'Queue a message for after this reply' : planning ? 'Describe what to plan' : isChatTask ? 'Ask anything' : 'Reply to Anton';
 
+	/** What an edit would lose if dropped. A pasted key counts by itself, as its name can leave the words as they were. */
+	const addedTo = useCallback(
+		(message: QueuedMessage) => text.trim() !== message.text.trim() || attachments.count > 0 || elements.length > 0 || secrets.drafted.length > 0,
+		[text, attachments.count, elements.length, secrets.drafted.length],
+	);
 	const openEdit = (message: QueuedMessage) => {
 		if (sending || editing?.message.id === message.id) return box.current?.focus();
 		if (!editing) {
@@ -242,7 +247,7 @@ const ComposerCard = memo(function ComposerCard({
 		setText(message.text);
 	};
 	const edited = ({ message, ...now }: Editing) =>
-		text.trim() !== message.text.trim() || attachments.count > 0 || elements.length > 0 || now.files.length !== message.files.length || now.images.length !== message.images.length || now.element !== message.element;
+		addedTo(message) || now.files.length !== message.files.length || now.images.length !== message.images.length || now.element !== message.element;
 	const closeEdit = () => {
 		if (!editing) return;
 		attachments.take();
@@ -376,7 +381,7 @@ const ComposerCard = memo(function ComposerCard({
 	const gone = editing !== null && !sending && !queue.messages.some((message) => message.id === editing.message.id);
 	useEffect(() => {
 		if (!gone || !editing) return;
-		const changed = text.trim() !== editing.message.text.trim() || attachments.count > 0 || elements.length > 0;
+		const changed = addedTo(editing.message);
 		attachments.restore(editing.stash);
 		secrets.unpark(changed);
 		setElements((current) => [...editing.stash.elements, ...current]);
@@ -384,7 +389,7 @@ const ComposerCard = memo(function ComposerCard({
 		else setText(editing.stash.text);
 		setEditing(null);
 		setNotice(changed ? 'That message has left the queue, so your edit is a new draft.' : 'That message has left the queue.');
-	}, [gone, editing, text, elements, attachments, secrets, setNotice]);
+	}, [gone, editing, text, addedTo, attachments, secrets, setNotice]);
 
 	return (
 		<form
