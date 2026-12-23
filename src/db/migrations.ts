@@ -1,5 +1,13 @@
 import type { Client } from '@libsql/client';
 
+const MESSAGE_QUEUE = [
+	`CREATE TABLE IF NOT EXISTS queued_messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, message TEXT NOT NULL, context TEXT NOT NULL DEFAULT '', files_json TEXT NOT NULL DEFAULT '[]', error TEXT, sending INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+	`CREATE INDEX IF NOT EXISTS queued_messages_session ON queued_messages (session_id, position)`,
+	`CREATE TABLE IF NOT EXISTS queued_message_images (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, filename TEXT NOT NULL, mime_type TEXT NOT NULL, data TEXT NOT NULL, position INTEGER NOT NULL)`,
+	`CREATE INDEX IF NOT EXISTS queued_message_images_message ON queued_message_images (message_id, position)`,
+	`CREATE INDEX IF NOT EXISTS queued_message_images_session ON queued_message_images (session_id)`,
+];
+
 /** Append-only: each runs once, in order, recorded in `schema_migrations`. Never edit a shipped entry; add a new one. */
 export const migrations: string[][] = [
 	// 1: the schema as it existed before versioning.
@@ -333,15 +341,10 @@ export const migrations: string[][] = [
 	// 72: Auto models: how a task that routes itself was classed and whether it escalated; a project's own Auto roles.
 	[`ALTER TABLE sessions ADD COLUMN auto_json TEXT`, `ALTER TABLE spaces ADD COLUMN auto_models TEXT`],
 	// 73: messages written while the agent works, sent as each reply ends. Pictures are kept apart, so listing a queue never reads them.
+	MESSAGE_QUEUE,
+	// 74: secrets added in a task's composer, for that task alone. Values are sealed. The database deletes them with their task, so an older version run after a rollback leaves none behind. The queue again, for a database that ran this as 73 on its branch.
 	[
-		`CREATE TABLE IF NOT EXISTS queued_messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, message TEXT NOT NULL, context TEXT NOT NULL DEFAULT '', files_json TEXT NOT NULL DEFAULT '[]', error TEXT, sending INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
-		`CREATE INDEX IF NOT EXISTS queued_messages_session ON queued_messages (session_id, position)`,
-		`CREATE TABLE IF NOT EXISTS queued_message_images (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, filename TEXT NOT NULL, mime_type TEXT NOT NULL, data TEXT NOT NULL, position INTEGER NOT NULL)`,
-		`CREATE INDEX IF NOT EXISTS queued_message_images_message ON queued_message_images (message_id, position)`,
-		`CREATE INDEX IF NOT EXISTS queued_message_images_session ON queued_message_images (session_id)`,
-	],
-	// 74: secrets added in a task's composer, for that task alone. Values are sealed. The database deletes them with their task, so an older version run after a rollback leaves none behind.
-	[
+		...MESSAGE_QUEUE,
 		`CREATE TABLE IF NOT EXISTS chat_secrets (session_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, name))`,
 		`CREATE TRIGGER IF NOT EXISTS chat_secrets_go_with_session AFTER DELETE ON sessions BEGIN DELETE FROM chat_secrets WHERE session_id = OLD.id; END`,
 	],
