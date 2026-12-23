@@ -108,6 +108,7 @@ describe('changing pages while the event stream is up', () => {
 		{ kind: 'notifications' },
 		{ kind: 'projects' },
 		{ kind: 'general' },
+		{ kind: 'advanced' },
 		{ kind: 'page', id: 'p', path: 'a', version: 1, from: 'x' },
 		...(['threads', 'files', 'settings', 'todos', 'channels', 'digest'] as const).map((what) => ({ kind: 'space', id: 'sp', what })),
 		...(['state', 'usage', 'files', 'browser', 'computer', 'subagents', 'todos', 'scripts', 'joins', 'mail', 'approvals', 'pr-metadata', 'settled', 'findings', 'meta'] as const).map((what) => ({ kind: 'task', id: 't', what })),

@@ -110,6 +110,7 @@ export type BackgroundTask = 'webDigest' | 'vision' | 'compaction' | 'replyCheck
 
 export type HelperAgent = 'explorer' | 'tester' | 'browser' | 'computer' | 'reviewer' | 'prePushReviewer';
 export type Guardrails = { hideSecrets: boolean };
+export type AdvancedSettings = { bgrep: boolean };
 /** Variable names only; values never leave the server. */
 export type SecretsView = { shared: string[]; repos: Array<{ projectId: string; repo: string; names: string[] }> };
 
@@ -134,6 +135,8 @@ export const settingsApi = {
 	setAcpIsolation: (agent: string, isolation: AcpIsolation) =>
 		json<{ isolation: AcpIsolation }>(`/api/settings/acp/${encodeURIComponent(agent)}`, { method: 'PUT', body: JSON.stringify({ isolation }) }),
 	generalSettings: () => json<GeneralSettings>('/api/settings/general'),
+	advancedSettings: () => json<AdvancedSettings>('/api/settings/advanced'),
+	saveAdvancedSettings: (settings: AdvancedSettings) => json<AdvancedSettings>('/api/settings/advanced', { method: 'PUT', body: JSON.stringify(settings) }),
 	guardrails: () => json<Guardrails>('/api/settings/guardrails'),
 	saveGuardrails: (guardrails: Guardrails) => json<Guardrails>('/api/settings/guardrails', { method: 'PUT', body: JSON.stringify(guardrails) }),
 	secrets: () => json<SecretsView>('/api/secrets'),

@@ -20,6 +20,7 @@ type Change =
 	| { kind: 'notifications' }
 	| { kind: 'projects' }
 	| { kind: 'general' }
+	| { kind: 'advanced' }
 	| PageChange
 	/** What a task's agent is doing this moment, sent whole as it changes too often to refetch. */
 	| { kind: 'now'; id: string; now: AgentNow | null }
@@ -52,6 +53,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'notifications') return [['notifications'], ['recap']];
 	if (change.kind === 'projects') return [['projects']];
 	if (change.kind === 'general') return [['general-settings'], ['models']];
+	if (change.kind === 'advanced') return [['advanced-settings']];
 	if (change.kind === 'connectors') return [['connectors'], ['connections'], ['sealed-secrets'], ['mcp-tools']];
 	if (change.kind === 'automations') return [['automations'], ['space-automations']];
 	// Projects count their threads by state, and Reviews lists tasks by their pull request, so a change to any task can move them.
@@ -178,6 +180,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'artifacts',
 	'projects',
 	'general-settings',
+	'advanced-settings',
 	'health',
 	'context',
 	'waiting',

@@ -18,6 +18,8 @@ const { api, iPhone } = vi.hoisted(() => {
 	projects: vi.fn(async () => ({ projects: [] })),
 	connectors: vi.fn(async () => ({ accounts: [], mailboxes: [], mcpServers: [], composio: { configured: false, keyFromEnv: false, accounts: [] } })),
 	subscriptions: vi.fn(async () => ({ subscriptions: [] })),
+	advancedSettings: vi.fn(async () => ({ bgrep: false })),
+	saveAdvancedSettings: vi.fn(async (settings: { bgrep: boolean }) => settings),
 	secrets: vi.fn(async () => ({ shared: ['NPM_TOKEN'], repos: [{ projectId: 'p1', repo: 'acme/web', names: ['API_KEY', 'DB_URL'] }] })),
 	push: vi.fn(async () => ({ publicKey: 'BKey', finished: false, devices: [iPhone] })),
 	savePushOptions: vi.fn(async (options: { finished: boolean }) => ({ publicKey: 'BKey', finished: options.finished, devices: [iPhone] })),
@@ -82,6 +84,26 @@ async function openFigma() {
 }
 
 describe('Settings', () => {
+	it('finds Advanced by feature name, saves each switch and restores the last value on failure', async () => {
+		open('/settings');
+		const nav = await screen.findByRole('navigation', { name: 'Settings' });
+		fireEvent.change(within(nav).getByLabelText('Search settings'), { target: { value: 'bgrep' } });
+		await userEvent.click(within(nav).getByText('Advanced'));
+		const toggle = await screen.findByRole('switch', { name: 'Search with bgrep' });
+		expect(toggle.getAttribute('aria-checked')).toBe('false');
+		await userEvent.click(toggle);
+		expect(await screen.findByText('Saved.')).toBeTruthy();
+		expect(api.saveAdvancedSettings).toHaveBeenLastCalledWith({ bgrep: true }, expect.anything());
+		expect(toggle.getAttribute('aria-checked')).toBe('true');
+		api.saveAdvancedSettings.mockRejectedValueOnce(new Error('Could not save'));
+		await userEvent.click(toggle);
+		expect(await screen.findByText('Could not save')).toBeTruthy();
+		expect(toggle.getAttribute('aria-checked')).toBe('true');
+		await userEvent.click(toggle);
+		expect(await screen.findByText('Saved.')).toBeTruthy();
+		expect(toggle.getAttribute('aria-checked')).toBe('false');
+	});
+
 	it('returns keyboard focus to the Studio connector after closing its settings detail', async () => {
 		const { figma } = await openFigma();
 		await userEvent.keyboard('{Escape}');

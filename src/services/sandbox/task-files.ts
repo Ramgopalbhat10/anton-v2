@@ -25,6 +25,8 @@ import {
 import { runnerOf } from '../tasks/runners.ts';
 import { secretsToHide } from '../secrets/secrets.ts';
 import { machineFor } from './workspace.ts';
+import { advancedSettings } from '../settings/advanced.ts';
+import { tryBgrep } from './bgrep.ts';
 import { readLibraryFile } from '../git/checkpoints.ts';
 import { PROJECT_FILES, readSpaceFile } from '../projects/space-files.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
@@ -169,22 +171,34 @@ const SEARCH_TIMEOUT_MS = 60_000;
 /** The snapshot's own glob, so both sides pick the same files. rg's `-g` is not used: a glob matching a folder's name brings back what .gitignore leaves out. */
 export const globPattern = (glob: string) => globToRegExp(glob).source.replaceAll('(?:', '(');
 
-const either = (rg: string, other: string, name: string, tool: 'auto' | 'rg' | string) =>
-	tool === 'rg' ? `echo @rg; ${rg}` : tool === name ? `echo @${name}; ${other}` : `if command -v rg >/dev/null 2>&1; then echo @rg; ${rg}; else echo @${name}; ${other}; fi`;
+type SearchTool = 'auto' | 'rg' | 'bgrep';
+const searchBinary = (tool: string) => tool === 'bgrep' ? '"$ANTON_BGREP" --no-config --no-cache' : 'rg';
+const either = (rg: string, other: string, name: string, tool: string) =>
+	tool === 'rg' || tool === 'bgrep' ? `echo @rg; ${rg}` : tool === name ? `echo @${name}; ${other}` : `if command -v rg >/dev/null 2>&1; then echo @rg; ${rg}; else echo @${name}; ${other}; fi`;
+
+async function workspaceTool(): Promise<SearchTool> {
+	return (await advancedSettings()).bgrep ? 'bgrep' : 'auto';
+}
 
 /** A folder is searched from inside it, so a glob matches as on the snapshot. Every rg names what it searches: given none, with no terminal, it reads stdin. */
-export function searchCommand(input: GrepInput, target: string, tool: 'auto' | 'rg' | 'grep' = 'auto'): string {
+export function searchCommand(input: GrepInput, target: string, tool: SearchTool | 'grep' = 'auto'): string {
+	const binary = searchBinary(tool);
 	const context = !input.filesOnly && input.context ? ` -C ${Math.max(0, Math.floor(input.context))}` : '';
 	const rgSearch = [
-		'rg --no-heading --with-filename --line-number --color never --hidden',
+		`${binary} --no-heading --with-filename --line-number --color never --hidden`,
 		input.filesOnly ? ' --files-with-matches' : ' --null',
 		input.ignoreCase ? ' --ignore-case' : '',
 		context,
 		` -g '!.git' -e ${quote(input.pattern)} --`,
 	].join('');
+	// Only content searches and the grep filter can miss. A failed file listing must trigger fallback.
+	const miss = tool === 'bgrep' ? ' || test $? -eq 1' : '';
+	const filter = input.glob ? `grep -E ${quote(globPattern(input.glob))}` : '';
+	const filtered = miss ? `{ ${filter}${miss}; }` : filter;
+	const batch = miss ? `bash -c '"$@"${miss}' _ ` : '';
 	const rg = input.glob
-		? `rg --files --hidden -g '!.git' -- "\${@:-.}" | sed 's|^\\./||' | grep -E ${quote(globPattern(input.glob))} | xargs -d '\\n' -r ${rgSearch}`
-		: `${rgSearch} "\${@:-.}"`;
+		? `${binary} --files --hidden -g '!.git' -- "\${@:-.}" | sed 's|^\\./||' | ${filtered} | xargs -d '\\n' -r ${batch}${rgSearch}`
+		: `${rgSearch} "\${@:-.}"${miss}`;
 	// Perl's expressions where grep has them, as models write \d and \w, which grep -E reads as letters and so finds nothing.
 	const grep = [
 		"p=E; echo | grep -qP '' 2>/dev/null && p=P; grep -rIHn$p --exclude-dir=.git --exclude-dir=node_modules",
@@ -260,14 +274,15 @@ export async function grepTask(id: string, input: GrepInput, deps: Partial<Deps>
 	const place = await placeOf(id, input.path ?? '.', d);
 	if ('snapshot' in place) return searchRepo(id, { ...input, path: place.snapshot === '.' ? undefined : place.snapshot });
 	if (!('machine' in place)) return outsideAnswer(place) as string;
-	const [machine, secrets] = await Promise.all([d.machine(id), d.secrets(id)]);
-	return searchMachine(machine, place.root, place.machine, input, secrets);
+	const [machine, secrets, tool] = await Promise.all([d.machine(id), d.secrets(id), workspaceTool()]);
+	return searchMachine(machine, place.root, place.machine, input, secrets, tool);
 }
 
-export async function searchMachine(machine: Machine, root: string, target: string, input: GrepInput, secrets: Record<string, string> = {}, tool: 'auto' | 'rg' | 'grep' = 'auto'): Promise<string> {
+export async function searchMachine(machine: Machine, root: string, target: string, input: GrepInput, secrets: Record<string, string> = {}, tool: SearchTool | 'grep' = 'auto'): Promise<string> {
 	const hide = redactor(secrets);
 	const where = shown(root, target);
-	const result = await machine.exec(searchCommand(input, where, tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS, plain: true });
+	const beta = tool === 'bgrep' ? await tryBgrep(machine, root, searchCommand(input, where, tool), SEARCH_TIMEOUT_MS) : null;
+	const result = beta ?? await machine.exec(searchCommand(input, where, tool === 'bgrep' ? 'auto' : tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS, plain: true });
 	const answer = searchResult(hide(text(result.stdout)), input, where === '.' ? '' : where);
 	const problem = hide(result.stderr).trim();
 	// A pattern rg or grep cannot read says so, rather than "No matches".
@@ -278,8 +293,8 @@ export async function searchMachine(machine: Machine, root: string, target: stri
 export type GlobInput = { pattern: string; path?: string; repo?: string };
 
 /** rg's list (honours .gitignore), else git's own list, else find's; picked by the glob as the snapshot picks them, before the cap. */
-export function globCommand(pattern: string, target: string, tool: 'auto' | 'rg' | 'list' = 'auto'): string {
-	const rg = "rg --files --hidden --sort path -g '!.git'";
+export function globCommand(pattern: string, target: string, tool: SearchTool | 'list' = 'auto'): string {
+	const rg = `${searchBinary(tool)} --files --hidden --sort path -g '!.git'`;
 	const list = "{ git ls-files -co --exclude-standard 2>/dev/null || find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*'; }";
 	return `cd -- ${quote(target)} && { ${either(rg, list, 'list', tool)}; } | sed 's|^\\./||' | grep -E -e '^@' -e ${quote(globPattern(pattern))} | head -n ${MAX_OUTPUT_LINES + 1}`;
 }
@@ -298,8 +313,9 @@ export function globPaths(output: string, pattern: string, prefix: string): { pa
 	return { paths, cut: rest.length > MAX_OUTPUT_LINES };
 }
 
-async function machineGlob(machine: Machine, root: string, target: string, pattern: string, tool: 'auto' | 'rg' | 'list' = 'auto'): Promise<Listing> {
-	const result = await machine.exec(globCommand(pattern, target, tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS, plain: true });
+async function machineGlob(machine: Machine, root: string, target: string, pattern: string, tool: SearchTool | 'list' = 'auto'): Promise<Listing> {
+	const beta = tool === 'bgrep' ? await tryBgrep(machine, root, globCommand(pattern, target, tool), SEARCH_TIMEOUT_MS) : null;
+	const result = beta ?? await machine.exec(globCommand(pattern, target, tool === 'bgrep' ? 'auto' : tool), { cwd: root, timeoutMs: SEARCH_TIMEOUT_MS, plain: true });
 	const where = shown(root, target);
 	if (result.exitCode !== 0 && !text(result.stdout).trim()) return { problem: `${where} is not a folder to list.` };
 	return globPaths(text(result.stdout), pattern, where === '.' ? '' : where);
@@ -313,7 +329,7 @@ function listingText(listing: Listing): string {
 	return more > 0 ? `${paths.slice(0, MAX_LISTED).join('\n')}\n(${more}${cut ? '+' : ''} more; narrow it with path or pattern)` : paths.join('\n');
 }
 
-export async function globMachine(machine: Machine, root: string, target: string, pattern: string, tool: 'auto' | 'rg' | 'list' = 'auto'): Promise<string> {
+export async function globMachine(machine: Machine, root: string, target: string, pattern: string, tool: SearchTool | 'list' = 'auto'): Promise<string> {
 	return listingText(await machineGlob(machine, root, target, pattern, tool));
 }
 
@@ -323,7 +339,8 @@ export async function globTask(id: string, input: GlobInput, deps: Partial<Deps>
 	const place = await placeOf(id, input.path ?? '.', d);
 	if ('snapshot' in place) return listRepoFiles(id, { glob: input.pattern, path: place.snapshot === '.' ? undefined : place.snapshot });
 	if (!('machine' in place)) return outsideAnswer(place) as string;
-	return globMachine(await d.machine(id), place.root, place.machine, input.pattern);
+	const [machine, tool] = await Promise.all([d.machine(id), workspaceTool()]);
+	return globMachine(machine, place.root, place.machine, input.pattern, tool);
 }
 
 export async function taskPaths(id: string, input: GlobInput, deps: Partial<Deps> = {}): Promise<string[]> {
@@ -332,7 +349,8 @@ export async function taskPaths(id: string, input: GlobInput, deps: Partial<Deps
 	const place = await placeOf(id, input.path ?? '.', d);
 	if ('snapshot' in place) return repoPaths(id, { glob: input.pattern, path: place.snapshot === '.' ? undefined : place.snapshot });
 	if (!('machine' in place)) throw new Error(outsideAnswer(place) as string);
-	const listing = await machineGlob(await d.machine(id), place.root, place.machine, input.pattern);
+	const [machine, tool] = await Promise.all([d.machine(id), workspaceTool()]);
+	const listing = await machineGlob(machine, place.root, place.machine, input.pattern, tool);
 	if ('problem' in listing) throw new Error(listing.problem);
 	return listing.paths;
 }

@@ -1,5 +1,5 @@
 import type { IconComponent } from '@/lib/icons';
-import { Activity, BellRing, Blocks, Box, Cpu, CreditCard, Folder, HardDrive, KeyRound, Layers, Link, Plug, Settings2, ShieldCheck, SquareTerminal, TriangleAlert } from '@/lib/icons';
+import { Activity, BellRing, Blocks, Box, Cpu, CreditCard, FlaskConical, Folder, HardDrive, KeyRound, Layers, Link, Plug, Settings2, ShieldCheck, SquareTerminal, TriangleAlert } from '@/lib/icons';
 
 export type SectionGroup = 'anton' | 'infrastructure' | 'agent';
 
@@ -20,6 +20,7 @@ export const SECTION_LIST: SectionInfo[] = [
 	{ id: 'connections', group: 'anton', label: 'Connections', icon: Link, desc: 'GitHub, Modal, storage and models, checked live' },
 	{ id: 'usage', group: 'anton', label: 'Usage and limits', icon: Activity, desc: 'Model spend and the caps that stop it' },
 	{ id: 'problems', group: 'anton', label: 'Recent problems', icon: TriangleAlert, desc: 'Warnings and errors from work that runs on its own' },
+	{ id: 'advanced', group: 'anton', label: 'Advanced', icon: FlaskConical, desc: 'Beta features for Anton, including bgrep search' },
 	{ id: 'compute', group: 'infrastructure', label: 'Compute', icon: Box, desc: 'Where sandboxes run, and which are running now' },
 	{ id: 'sandboxes', group: 'infrastructure', label: 'Sandboxes', icon: Cpu, desc: 'Machine size, region, timeouts and allowed domains' },
 	{ id: 'images', group: 'infrastructure', label: 'Images', icon: Layers, desc: 'The base image, and each repository’s prepared image' },
