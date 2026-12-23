@@ -43,7 +43,7 @@ describe('starting a task', () => {
 		expect(screen.getByText('Fix the upload retries', { selector: 'span' })).toBeTruthy();
 		expect(screen.getByText('Starting the task')).toBeTruthy();
 		// The composer is drawn as it will be, working, so it does not blink out as the page fills in.
-		expect(screen.getByText('Add to what the agent is doing')).toBeTruthy();
+		expect(screen.getByText('Queue a message for after this reply')).toBeTruthy();
 		// The lists take it once the page has drawn.
 		const listed = () => queryClient.getQueryData<{ sessions: Session[] }>(['sessions'])!.sessions.map((item) => [item.id, item.threadState]);
 		expect(listed()).toEqual([['older', session({}).threadState]]);

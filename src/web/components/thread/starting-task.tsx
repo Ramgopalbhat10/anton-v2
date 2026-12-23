@@ -66,7 +66,7 @@ function ComposerSkeleton({ model }: { model: string }) {
 		<div className="shrink-0 pt-1 pr-6 pb-4 pl-4">
 			<div aria-hidden className="composer relative mx-auto flex max-w-[720px] flex-col gap-2 px-3 pt-3 pb-2">
 				<Mascot mood="working" className="absolute right-5 bottom-[calc(100%-1px)]" />
-				<div className="min-h-[38px] text-body leading-[21px] text-(--text-4)">Add to what the agent is doing</div>
+				<div className="min-h-[38px] text-body leading-[21px] text-(--text-4)">Queue a message for after this reply</div>
 				<div className="flex items-center gap-1.5">
 					<IconBtn icon={Plus} size="sm" label="Attach files" tabIndex={-1} disabled />
 					<div className="flex h-[26px] max-w-[260px] min-w-0 items-center gap-1.5 rounded-card bg-(--bg-overlay) pr-1.5 pl-1 text-(--text-2)">

@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, SquareDashedMousePointer, Square, X } from '@/lib/icons';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SquareDashedMousePointer, Square, X } from '@/lib/icons';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ComposerPlus } from '@/components/composer/composer-plus';
-import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
+import { AttachmentTray, FileChip, fileSize, ImageThumb, useAttachments } from '@/components/composer/attachments';
 import { ComposerInput } from '@/components/composer/composer-input';
+import type { DraftHandle } from '@/components/composer/draft-input';
+import { SendButton } from '@/components/composer/send-button';
 import { ContextMeter } from '@/components/composer/context-meter';
 import { PlanToggle } from '@/components/composer/plan-toggle';
 import { Mascot, useMascotMood } from '@/components/marks/mascot';
@@ -15,13 +17,16 @@ import { ComposerDock } from '@/components/composer/composer-dock';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import { isChat, type RunOn, type Session } from '@/lib/api/sessions';
 import type { ModelRoute } from '@/lib/api/plans';
-import { type ImageAttachment, imageFromBase64, MAX_IMAGES } from '@/lib/attachments';
+import { queueApi, queuedImageUrl } from '@/lib/api/queue';
+import { type FileAttachment, type ImageAttachment, imageFromBase64, MAX_IMAGES } from '@/lib/attachments';
 import { expandCommand } from '@/lib/completion';
 import { elementContext, elementLabel, type InboxItem, takeFromInbox, useInbox } from '@/lib/composer-inbox';
+import { queueQuery, useMessageQueue, useQueueChange } from '@/lib/message-queue';
 import { askToNotify } from '@/lib/notifications';
 import { stateOf } from '@/lib/spaces';
 import { useSessionWake } from '@/lib/wake';
-import { withAttachments } from '../../../core/attachments';
+import { attachmentsOnly, withAttachments } from '../../../core/attachments';
+import type { QueuedMessage } from '../../../core/queued-messages';
 import { taskQueries } from '@/lib/task-queries';
 
 /** Sent when a message is only images, since the agent always gets text. */
@@ -29,6 +34,34 @@ const IMAGE_ONLY = 'Look at the attached image.';
 const ELEMENT_ONLY = 'Look at the selected element.';
 
 type Element = Extract<InboxItem, { kind: 'element' }>;
+
+/** A queued message open in the composer: what it still carries of its own, and the draft it took the place of. */
+type Editing = Pick<QueuedMessage, 'files' | 'images' | 'element'> & {
+	message: QueuedMessage;
+	stash: { text: string; elements: Element[]; images: ImageAttachment[]; files: FileAttachment[] };
+};
+
+/** Well inside the two minutes the server holds a message being edited. */
+const EDIT_HOLD_EVERY_MS = 45_000;
+
+/** What the agent is told when nothing was typed. */
+const unsaid = (carries: { elements: number; images: number; files: number }) =>
+	carries.elements ? ELEMENT_ONLY : carries.files ? attachmentsOnly(carries.files) : carries.images ? IMAGE_ONLY : '';
+
+function EditingTray({ sessionId, editing, onChange }: { sessionId: string; editing: Editing; onChange: (next: Editing) => void }) {
+	if (!editing.files.length && !editing.images.length && !editing.element) return null;
+	return (
+		<div className="flex flex-wrap items-center gap-1.5">
+			{editing.images.map((image) => (
+				<ImageThumb key={image.id} src={queuedImageUrl(sessionId, image.id)} name={image.filename} onRemove={() => onChange({ ...editing, images: editing.images.filter((item) => item.id !== image.id) })} />
+			))}
+			{editing.element ? <FileChip name="Selected element" note="From the page" onRemove={() => onChange({ ...editing, element: false })} /> : null}
+			{editing.files.map((file) => (
+				<FileChip key={file.path} name={file.name} note={fileSize(file.size)} onRemove={() => onChange({ ...editing, files: editing.files.filter((item) => item.path !== file.path) })} />
+			))}
+		</div>
+	);
+}
 
 function ElementChips({ elements, onRemove }: { elements: Element[]; onRemove: (id: string) => void }) {
 	return (
@@ -115,6 +148,7 @@ const ComposerCard = memo(function ComposerCard({
 	onSend,
 	onPending,
 	onStir,
+	editRef,
 }: {
 	sessionId: string;
 	busy: boolean;
@@ -137,6 +171,8 @@ const ComposerCard = memo(function ComposerCard({
 	onSend: (text: string, images: ImageAttachment[]) => Promise<void>;
 	onPending?: (change: PendingChange) => void;
 	onStir: () => void;
+	/** Opens a queued message in the composer. */
+	editRef: React.MutableRefObject<((message: QueuedMessage) => void) | null>;
 }) {
 	const queryClient = useQueryClient();
 	const [text, setText] = useState('');
@@ -144,6 +180,12 @@ const ComposerCard = memo(function ComposerCard({
 	const { images, addImages, restore, setNotice } = attachments;
 	const [elements, setElements] = useState<Element[]>([]);
 	const [sending, setSending] = useState<string | null>(null);
+	const box = useRef<DraftHandle>(null);
+	const form = useRef<HTMLFormElement>(null);
+	const queue = useMessageQueue(sessionId);
+	const changeQueue = useQueueChange(sessionId);
+	const [queueing, setQueueing] = useState(false);
+	const [editing, setEditing] = useState<Editing | null>(null);
 	const inbox = useInbox(sessionId);
 	useEffect(() => {
 		if (!inbox.length) return;
@@ -163,7 +205,8 @@ const ComposerCard = memo(function ComposerCard({
 	// Typing to a task whose sandbox is stopped starts it, so it is up when the message is sent; the server decides if it needs one.
 	useSessionWake(sessionId, text.trim().length > 0, isStopped && !working);
 	const blind = images.length > 0 && model !== undefined && !model.vision;
-	const ready = (text.trim() || attachments.count > 0 || elements.length > 0) && !blind && !blocked && !sending && !attachments.limitError;
+	const kept = editing ? editing.files.length + editing.images.length + (editing.element ? 1 : 0) : 0;
+	const ready = (text.trim() || attachments.count > 0 || elements.length > 0 || kept > 0) && !blind && !blocked && !sending && !attachments.limitError;
 	const handleTextChange = useCallback(
 		(next: string) => {
 			setText(next);
@@ -174,53 +217,189 @@ const ComposerCard = memo(function ComposerCard({
 	const removeElement = useCallback((id: string) => {
 		setElements((current) => current.filter((item) => item.id !== id));
 	}, []);
-	const placeholder = busy ? 'Add to what the agent is doing' : planning ? 'Describe what to plan' : isChatTask ? 'Ask anything' : 'Reply to Anton';
+	const placeholder = editing ? 'Edit the queued message' : busy ? 'Queue a message for after this reply' : planning ? 'Describe what to plan' : isChatTask ? 'Ask anything' : 'Reply to Anton';
+
+	const openEdit = (message: QueuedMessage) => {
+		if (sending || editing?.message.id === message.id) return box.current?.focus();
+		if (!editing) return show(message, { text, elements, ...attachments.take() });
+		// Moving on to another one saves this one, and keeps the draft set aside for it.
+		if (ready && edited(editing)) return void saveEdit(editing, message);
+		attachments.take();
+		show(message, editing.stash);
+	};
+	const show = (message: QueuedMessage, stash: Editing['stash']) => {
+		setEditing({ message, files: message.files, images: message.images, element: message.element, stash });
+		setElements([]);
+		setText(message.text);
+	};
+	const edited = ({ message, ...now }: Editing) =>
+		text.trim() !== message.text.trim() || attachments.count > 0 || elements.length > 0 || now.files.length !== message.files.length || now.images.length !== message.images.length || now.element !== message.element;
+	const closeEdit = () => {
+		if (!editing) return;
+		attachments.take();
+		attachments.restore(editing.stash);
+		setElements(editing.stash.elements);
+		setText(editing.stash.text);
+		setEditing(null);
+		box.current?.focus();
+	};
+	useLayoutEffect(() => {
+		editRef.current = openEdit;
+	});
+	const editingId = editing?.message.id;
+	useEffect(() => {
+		if (!editingId) return;
+		box.current?.focus();
+		box.current?.setSelectionRange(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+		let open = true;
+		let warned = false;
+		const hold = async () => {
+			try {
+				await queueApi.holdQueued(sessionId, editingId, true);
+				if (open && warned) setNotice(null);
+				warned = false;
+			} catch (error) {
+				if (!open) return;
+				warned = true;
+				setNotice(`This message may be sent while you edit it: ${error instanceof Error ? error.message : String(error)}`);
+				// If it has left the queue, this read says so, and the edit becomes a draft.
+				void queryClient.invalidateQueries({ queryKey: queueQuery(sessionId).queryKey });
+			}
+		};
+		void hold();
+		const timer = setInterval(() => void hold(), EDIT_HOLD_EVERY_MS);
+		return () => {
+			open = false;
+			clearInterval(timer);
+			void queueApi.holdQueued(sessionId, editingId, false).catch(() => undefined);
+		};
+	}, [editingId, sessionId, queryClient, setNotice]);
+
+	const upload = (files: FileAttachment[]) => Promise.all(files.map((file) => api.attachToTask(sessionId, file.file)));
+	// Only a /command waits to read the saved commands, so any other message goes at once.
+	const expand = async (typed: string) => {
+		const saved = typed.startsWith('/') ? await queryClient.fetchQuery({ queryKey: ['commands'], queryFn: api.commands, staleTime: 60_000 }) : { commands: [] };
+		return expandCommand(typed, saved.commands, true);
+	};
+	/** Each element goes as text the agent can search the code with, and as its picture when the model can see. */
+	const pickedParts = (picked: Element[]) => ({
+		context: picked.map(({ element }) => elementContext(element)).join('\n\n'),
+		pictures: model?.vision === false ? [] : picked.flatMap(({ id, element }) => (element.image ? [imageFromBase64(element.image, `${element.tag}.png`, 'image/png', id)] : [])),
+	});
+	const queued = (list: ImageAttachment[]) => list.map(({ data, mimeType, filename }) => ({ data, mimeType, filename }));
+
+	const saveEdit = async (edit: Editing, next?: QueuedMessage) => {
+		const typed = text.trim();
+		setSending('edit');
+		try {
+			const files = await upload(attachments.files);
+			const { context, pictures } = pickedParts(elements);
+			const added = [...images, ...pictures];
+			const message = (await expand(typed)) || unsaid({ elements: elements.length + (edit.element ? 1 : 0), images: added.length + edit.images.length, files: files.length + edit.files.length });
+			await changeQueue(() =>
+				queueApi.editQueued(sessionId, edit.message.id, {
+					text: typed,
+					message,
+					context,
+					files,
+					images: queued(added),
+					keepFiles: edit.files.map((file) => file.path),
+					keepImages: edit.images.map((image) => image.id),
+					keepElement: edit.element,
+				}),
+			);
+			if (next) {
+				attachments.take();
+				show(next, edit.stash);
+			} else closeEdit();
+		} catch (error) {
+			setNotice(`Not saved: ${error instanceof Error ? error.message : String(error)}`);
+		} finally {
+			setSending(null);
+		}
+	};
+
+	const submit = async (now: boolean) => {
+		if (!ready) return;
+		if (editing) return saveEdit(editing);
+		const taken = attachments.take();
+		const picked = elements;
+		const typed = text;
+		askToNotify();
+		setText('');
+		setElements([]);
+		const attaching = taken.files.length === 0 ? null : taken.files.length === 1 ? taken.files[0]!.name : `${taken.files.length} files`;
+		setSending(attaching);
+		setQueueing(!now);
+		if (attaching && now) onPending?.({ text: typed.trim(), attaching, ...placeholders(taken) });
+		try {
+			const attached = await upload(taken.files);
+			const typedMessage = await expand(typed.trim());
+			const { context, pictures } = pickedParts(picked);
+			const sent = [...taken.images, ...pictures].slice(0, MAX_IMAGES + picked.length);
+			if (now) {
+				const message = typedMessage || (picked.length ? ELEMENT_ONLY : taken.images.length && !attached.length ? IMAGE_ONLY : '');
+				if (attaching) onPending?.('sent');
+				await onSend(withAttachments(context ? `${message}\n\n${context}` : message, attached, 'task'), sent);
+			} else {
+				const message = typedMessage || unsaid({ elements: picked.length, images: taken.images.length, files: attached.length });
+				await changeQueue(() => queueApi.queueMessage(sessionId, { text: typed.trim(), message, context, files: attached, images: queued(sent) }));
+			}
+		} catch (error) {
+			// Put the draft back so nothing typed is lost, and say why it did not go.
+			setText((current) => [typed, current].filter(Boolean).join('\n\n'));
+			attachments.restore(taken);
+			setElements((current) => [...picked, ...current]);
+			attachments.setNotice(`${now ? 'Not sent' : 'Not queued'}: ${error instanceof Error ? error.message : String(error)}`);
+		} finally {
+			onPending?.(null);
+			setSending(null);
+		}
+	};
+	// The message being edited went from another page, or was removed there: what was typed stays, as a draft.
+	const gone = editing !== null && !sending && !queue.messages.some((message) => message.id === editing.message.id);
+	useEffect(() => {
+		if (!gone || !editing) return;
+		const changed = text.trim() !== editing.message.text.trim() || attachments.count > 0 || elements.length > 0;
+		attachments.restore(editing.stash);
+		setElements((current) => [...editing.stash.elements, ...current]);
+		if (changed) setText([text.trimEnd(), editing.stash.text].filter(Boolean).join('\n\n'));
+		else setText(editing.stash.text);
+		setEditing(null);
+		setNotice(changed ? 'That message has left the queue, so your edit is a new draft.' : 'That message has left the queue.');
+	}, [gone, editing, text, elements, attachments, setNotice]);
 
 	return (
 		<form
 			className="contents"
-			onSubmit={async (event) => {
+			ref={form}
+			onSubmit={(event) => {
 				event.preventDefault();
-				if (!ready) return;
-				const taken = attachments.take();
-				const picked = elements;
-				const typed = text;
-				askToNotify();
-				setText('');
-				setElements([]);
-				const attaching = taken.files.length === 0 ? null : taken.files.length === 1 ? taken.files[0]!.name : `${taken.files.length} files`;
-				setSending(attaching);
-				if (attaching) onPending?.({ text: typed.trim(), attaching, ...placeholders(taken) });
-				try {
-					const attached = await Promise.all(taken.files.map((file) => api.attachToTask(sessionId, file.file)));
-					// Only a /command waits to read the saved commands, so any other message goes at once.
-					const saved = typed.trim().startsWith('/') ? await queryClient.fetchQuery({ queryKey: ['commands'], queryFn: api.commands, staleTime: 60_000 }) : { commands: [] };
-					const typedMessage = expandCommand(typed.trim(), saved.commands, true);
-					const message = typedMessage || (picked.length ? ELEMENT_ONLY : taken.images.length && !attached.length ? IMAGE_ONLY : '');
-					// Each element goes as text the agent can search the code with, and as its picture when the model can see.
-					const pictures: ImageAttachment[] =
-						model?.vision === false
-							? []
-							: picked.flatMap(({ id, element }) => (element.image ? [imageFromBase64(element.image, `${element.tag}.png`, 'image/png', id)] : []));
-					const context = picked.map(({ element }) => elementContext(element)).join('\n\n');
-					if (attaching) onPending?.('sent');
-					await onSend(withAttachments(context ? `${message}\n\n${context}` : message, attached, 'task'), [...taken.images, ...pictures].slice(0, MAX_IMAGES + picked.length));
-				} catch (error) {
-					// Put the draft back so nothing typed is lost, and say why it did not go.
-					setText((current) => [typed, current].filter(Boolean).join('\n\n'));
-					attachments.restore(taken);
-					setElements((current) => [...picked, ...current]);
-					attachments.setNotice(`Not sent: ${error instanceof Error ? error.message : String(error)}`);
-				} finally {
-					onPending?.(null);
-					setSending(null);
-				}
+				void submit(!busy);
+			}}
+			onKeyDown={(event) => {
+				// A menu's Escape reaches here through React's tree, though the menu is elsewhere on the page.
+				if (event.key !== 'Escape' || !editing || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+				event.preventDefault();
+				closeEdit();
 			}}
 		>
 			<div className="composer relative flex flex-col gap-2 px-3 pt-3 pb-2" {...attachments.dropZone}>
+				{editing ? (
+					<div className="-mt-1 flex items-center gap-2">
+						<span role="status" className="min-w-0 flex-1 truncate text-small font-medium text-(--accent-text)">
+							Editing a queued message
+						</span>
+						<Btn size="sm" variant="ghost" onClick={() => closeEdit()} aria-label="Cancel the edit">
+							Cancel <span className="max-sm:hidden"><Kbd keys="esc" size="sm" /></span>
+						</Btn>
+					</div>
+				) : null}
+				{editing ? <EditingTray sessionId={sessionId} editing={editing} onChange={setEditing} /> : null}
 				{elements.length > 0 ? <ElementChips elements={elements} onRemove={removeElement} /> : null}
 				<AttachmentTray attachments={attachments} />
-				<ComposerInput value={text} onChange={handleTextChange} sessionId={sessionId} onPaste={attachments.onPaste} placeholder={placeholder} />
+				<ComposerInput inputRef={box} onModEnter={() => void submit(true)} value={text} onChange={handleTextChange} sessionId={sessionId} onPaste={attachments.onPaste} placeholder={placeholder} />
+				{sending && queueing && !editing ? <div className="text-small text-(--text-3)">Attaching {sending}…</div> : null}
 				{blocked || editProblem || blind || attachments.limitError || attachments.notice ? (
 					<div className={blocked || editProblem ? 'text-small text-(--bad)' : 'text-small text-(--warn)'}>
 						{blocked ?? editProblem ?? (blind ? `${model?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.limitError ?? attachments.notice)}
@@ -232,22 +411,28 @@ const ComposerCard = memo(function ComposerCard({
 					{isChatTask ? null : <PlanToggle on={planning} onChange={togglePlan} />}
 					{choice.model ? <ContextMeter sessionId={sessionId} model={choice.model} /> : null}
 					<div className="flex min-w-0 flex-[1_1_8px] items-center justify-end gap-1.5 overflow-hidden text-micro whitespace-nowrap text-(--text-4) max-sm:invisible">
-						{busy ? (
+						{busy && !editing ? (
 							<>
-								<span className="truncate">Send to the running agent</span>
+								<span className="truncate">Queue</span>
 								<Kbd keys="enter" size="sm" />
 							</>
 						) : null}
 					</div>
 					{busy ? <IconBtn icon={Square} variant="secondary" label="Stop the agent" onClick={onStopClick} disabled={stopping} /> : null}
-					<IconBtn type="submit" icon={ArrowUp} variant="inverse" label="Send message" disabled={!ready} />
+					{editing ? (
+						<Btn type="submit" variant="primary" disabled={!ready}>
+							Save
+						</Btn>
+					) : (
+						<SendButton busy={busy} ready={Boolean(ready)} onSendNow={() => void submit(true)} onQueue={() => void submit(false)} onClosed={() => box.current?.focus()} />
+					)}
 				</div>
 			</div>
 		</form>
 	);
 });
 
-/** Messages sent while the agent works join its current turn. Memoized: the thread around it re-renders with every streamed chunk, and the draft need not. */
+/** While the agent works, Send queues the message for when its reply ends, and Send now has it join the reply. Memoized: the thread around it re-renders with every streamed chunk, and the draft need not. */
 export const Composer = memo(function Composer({
 	sessionId,
 	busy,
@@ -355,13 +540,15 @@ export const Composer = memo(function Composer({
 	const isStopped = session.data?.status === 'stopped';
 	const wakeRef = useRef<(() => void) | null>(null);
 	const stir = useCallback(() => wakeRef.current?.(), []);
+	const editRef = useRef<((message: QueuedMessage) => void) | null>(null);
+	const editQueued = useCallback((message: QueuedMessage) => editRef.current?.(message), []);
 
 	return (
 		<div className="shrink-0 pt-1 pr-6 pb-4 pl-4">
 			<div className="group/composer relative mx-auto max-w-[720px]">
 				{/* The cube steps aside while a dock drawer floats where it sits. */}
 				<ComposerMascot busy={Boolean(busy)} waiting={waiting} wakeRef={wakeRef} />
-				<ComposerDock sessionId={sessionId} busy={Boolean(busy)} idle={idle} asking={asking}>
+				<ComposerDock sessionId={sessionId} busy={Boolean(busy)} idle={idle} asking={asking} onEditQueued={editQueued}>
 					<ComposerCard
 						sessionId={sessionId}
 						busy={Boolean(busy)}
@@ -384,6 +571,7 @@ export const Composer = memo(function Composer({
 						onSend={onSend}
 						onPending={onPending}
 						onStir={stir}
+						editRef={editRef}
 					/>
 				</ComposerDock>
 			</div>

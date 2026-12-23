@@ -23,6 +23,7 @@ import { todosFor } from '../services/replies/todos.ts';
 import { joinsFor } from '../services/tasks/joins.ts';
 import { answerWithin } from '../services/tasks/answer-within.ts';
 import { waitingMessages } from '../services/tasks/waiting.ts';
+import { editQueued, holdForEdit, messageQueue, orderQueue, queuedImage, queueMessage, removeQueued, sendQueued } from '../services/tasks/message-queue.ts';
 import { agentNow } from '../services/tasks/agent-now.ts';
 import { contextView } from '../services/context/context-usage.ts';
 import { deleteTask, moveToSpace } from '../services/projects/spaces.ts';
@@ -35,7 +36,7 @@ import { claimFindings, findingsView, postFinding, setFindingStatus } from '../s
 import { FINDING_STATUSES } from '../core/findings.ts';
 import { secondOpinion } from '../services/git/second-opinion.ts';
 import { taskRows } from '../core/task-rows.ts';
-import { REASONING, ROUTE, RUN_ON, body, contentType, bytes } from './shared.ts';
+import { REASONING, ROUTE, RUN_ON, body, contentType, bytes, sameOriginSettings } from './shared.ts';
 import { videoRangeResponse } from './video-response.ts';
 
 const app = new Hono();
@@ -276,6 +277,51 @@ app.get('/api/sessions/:id/joins', async (c) => {
 app.get('/api/sessions/:id/waiting', async (c) => {
 	const id = await requireSession(c.req.param('id'));
 	return c.json({ messages: await waitingMessages(id) });
+});
+const QUEUE_INPUT = {
+	text: v.pipe(v.string(), v.maxLength(1_000_000)),
+	message: v.pipe(v.string(), v.minLength(1), v.maxLength(1_000_000)),
+	context: v.optional(v.string(), ''),
+	files: v.optional(v.array(v.object({ name: v.string(), path: v.string(), size: v.number(), kind: v.string(), text: v.nullable(v.string()), cut: v.nullable(v.number()) })), []),
+	images: v.optional(v.array(v.object({ data: v.string(), mimeType: v.pipe(v.string(), v.regex(/^image\/(png|jpeg|gif|webp)$/)), filename: v.string() })), []),
+};
+// What is queued is later sent as the user's own words, so only Anton's own pages may change it.
+app.use('/api/sessions/:id/queue/*', sameOriginSettings);
+// Every change answers with the queue as it now is.
+app.get('/api/sessions/:id/queue', async (c) => c.json(await messageQueue(await requireSession(c.req.param('id')))));
+app.post('/api/sessions/:id/queue', async (c) => {
+	const id = await requireSession(c.req.param('id'));
+	await queueMessage(id, await body(c, v.object(QUEUE_INPUT)));
+	return c.json(await messageQueue(id));
+});
+app.put('/api/sessions/:id/queue/order', async (c) => {
+	const id = await requireSession(c.req.param('id'));
+	await orderQueue(id, (await body(c, v.object({ ids: v.array(v.string()) }))).ids);
+	return c.json(await messageQueue(id));
+});
+app.patch('/api/sessions/:id/queue/:message', async (c) => {
+	const id = await requireSession(c.req.param('id'));
+	await editQueued(id, c.req.param('message'), await body(c, v.object({ ...QUEUE_INPUT, keepFiles: v.array(v.string()), keepImages: v.array(v.string()), keepElement: v.boolean() })));
+	return c.json(await messageQueue(id));
+});
+app.delete('/api/sessions/:id/queue/:message', async (c) => {
+	const id = await requireSession(c.req.param('id'));
+	await removeQueued(id, c.req.param('message'));
+	return c.json(await messageQueue(id));
+});
+app.post('/api/sessions/:id/queue/:message/send', async (c) => {
+	const id = await requireSession(c.req.param('id'));
+	await sendQueued(id, c.req.param('message'));
+	return c.json(await messageQueue(id));
+});
+app.post('/api/sessions/:id/queue/:message/editing', async (c) => {
+	const id = await requireSession(c.req.param('id'));
+	await holdForEdit(id, c.req.param('message'), (await body(c, v.object({ on: v.boolean() }))).on);
+	return c.json({ ok: true });
+});
+app.get('/api/sessions/:id/queue/images/:image', async (c) => {
+	const image = await queuedImage(await requireSession(c.req.param('id')), c.req.param('image'));
+	return bytes(c, image?.data ?? null, image?.mimeType);
 });
 app.get('/api/sessions/:id/now', async (c) => {
 	const id = await requireSession(c.req.param('id'));

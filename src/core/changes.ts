@@ -8,7 +8,7 @@ export type ShowPreview = { toolCallId: string; spec: UiSpec };
 /** What changed, so open pages refetch only that. What an agent is doing this moment comes whole, as it changes too often to fetch. */
 export type Change =
 	| { kind: 'sessions' }
-	| { kind: 'task'; id: string; what: 'state' | 'meta' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'skills' }
+	| { kind: 'task'; id: string; what: 'state' | 'meta' | 'usage' | 'files' | 'browser' | 'computer' | 'subagents' | 'todos' | 'scripts' | 'joins' | 'mail' | 'approvals' | 'pr-metadata' | 'settled' | 'findings' | 'skills' | 'queue' }
 	| { kind: 'subscriptions' }
 	/** A pull request's skill credits were written (Settings › Skills › Usage). */
 	| { kind: 'skill-insights' }

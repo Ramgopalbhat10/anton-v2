@@ -5,6 +5,7 @@
  * changes as the server does while a turn runs (subagents every 400 ms, a
  * tool event every 300 ms, the task's state every few seconds).
  */
+import type { MessageQueue, QueuedMessage } from '../../src/core/queued-messages.ts';
 import { execFileSync, execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -262,6 +263,33 @@ const notificationsView = () => ({
 		return acc;
 	}, { 'needs-you': 0, replies: 0, done: 0, failures: 0, sandboxes: 0 }),
 });
+/** The perf task's queued messages. Nothing sends them here: the server does that as a reply ends. */
+const messageQueue = (() => {
+	type Input = { text: string; message: string; files: QueuedMessage['files'] };
+	let messages: QueuedMessage[] = [];
+	let made = 0;
+	const view = (): MessageQueue => ({ messages, held: null });
+	return {
+		view,
+		add: ({ text, message, files }: Input) => {
+			messages = [...messages, { id: `queued-${++made}`, text, message, element: false, files, images: [], error: null, sending: false, unsure: false, createdAt: new Date().toISOString() }];
+			return view();
+		},
+		edit: (id: string, { text, message }: Input) => {
+			messages = messages.map((item) => (item.id === id ? { ...item, text, message } : item));
+			return view();
+		},
+		order: (ids: string[]) => {
+			messages = [...messages].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+			return view();
+		},
+		remove: (id: string) => {
+			messages = messages.filter((item) => item.id !== id);
+			return view();
+		},
+	};
+})();
+
 /** A plan waiting on approval, known only to the Inbox: the project board keeps its threads as they are. */
 const planThread = thread('th-proration', 'space-billing', 'Prorate plan changes', 'waiting', {
 	...onRepo('p-billing', 'acme/billing-api', 'proration'),
@@ -1287,6 +1315,13 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/image-models') return json(res, { models: [], default: '', available: false });
 		if (path === '/api/notifications' || path === '/api/notifications/read') return json(res, notificationsView());
 		if (path === `${task}/waiting`) return json(res, { messages: [] });
+		if (path === `${task}/queue` && req.method === 'POST') return readJsonObject((body) => json(res, messageQueue.add(body as never)));
+		if (path === `${task}/queue`) return json(res, messageQueue.view());
+		if (path === `${task}/queue/order`) return readJsonObject((body) => json(res, messageQueue.order(body.ids as string[])));
+		const queued = path.match(new RegExp(`^${task}/queue/([^/]+)(/send|/editing)?$`));
+		if (queued?.[2] === '/editing') return json(res, { ok: true });
+		if (queued && req.method === 'PATCH') return readJsonObject((body) => json(res, messageQueue.edit(queued[1], body as never)));
+		if (queued) return json(res, messageQueue.remove(queued[1]));
 		if (path === `${task}/joins`) return json(res, { joins: [] });
 		if (path === `${task}/tool-approvals`) return json(res, { approvals: toolApprovals });
 		const decided = path.match(new RegExp(`^${task}/tool-approvals/([^/]+)$`));

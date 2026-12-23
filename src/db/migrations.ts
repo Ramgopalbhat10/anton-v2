@@ -332,6 +332,14 @@ export const migrations: string[][] = [
 	],
 	// 72: Auto models: how a task that routes itself was classed and whether it escalated; a project's own Auto roles.
 	[`ALTER TABLE sessions ADD COLUMN auto_json TEXT`, `ALTER TABLE spaces ADD COLUMN auto_models TEXT`],
+	// 73: messages written while the agent works, sent as each reply ends. Pictures are kept apart, so listing a queue never reads them.
+	[
+		`CREATE TABLE IF NOT EXISTS queued_messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, message TEXT NOT NULL, context TEXT NOT NULL DEFAULT '', files_json TEXT NOT NULL DEFAULT '[]', error TEXT, sending INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS queued_messages_session ON queued_messages (session_id, position)`,
+		`CREATE TABLE IF NOT EXISTS queued_message_images (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, filename TEXT NOT NULL, mime_type TEXT NOT NULL, data TEXT NOT NULL, position INTEGER NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS queued_message_images_message ON queued_message_images (message_id, position)`,
+		`CREATE INDEX IF NOT EXISTS queued_message_images_session ON queued_message_images (session_id)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

@@ -207,6 +207,8 @@ const errorText = (error: unknown) =>
 	error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : typeof error === 'string' ? error : null;
 /** One task's failure writes in the order their events came, so a retry's start never lands before the failure it clears. */
 const failureWrites = new Map<string, Promise<void>>();
+/** Until this resolves, the task's record may not say yet that its reply failed. */
+export const outcomeSaving = (id: string): Promise<void> | undefined => failureWrites.get(id);
 
 /**
  * A reply that fails, even one whose agent never started, leaves its task Failed (Needs you), not Done; the next reply
