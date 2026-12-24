@@ -18,7 +18,7 @@ function logoStyle(size: number, bare: boolean, scale: number): CSSProperties {
 }
 
 /** Its logo when the set has one, else two letters in the vendor's hue; a model on your plan gets a lit corner. `bare` drops the logo's tile. */
-export function ModelMark({ model, size = 16, bare = false }: { model: ModelInfo; size?: number; bare?: boolean }) {
+export function ModelMark({ model, size = 16, bare = false }: { model: Pick<ModelInfo, 'id' | 'vendor' | 'subscription'>; size?: number; bare?: boolean }) {
 	const logo = useModelLogo(model);
 	const hue = vendorHue(model.vendor);
 	return (

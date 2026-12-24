@@ -253,15 +253,18 @@ export function MenuContent({
 
 export function MenuItem({
 	icon,
+	mark,
 	checked,
 	hint,
 	className,
 	children,
 	...props
-}: ComponentProps<typeof MenuPrimitive.Item> & { icon?: IconComponent; checked?: boolean; hint?: ReactNode }) {
+}: ComponentProps<typeof MenuPrimitive.Item> & { icon?: IconComponent; mark?: ReactNode; checked?: boolean; hint?: ReactNode }) {
 	return (
 		<MenuPrimitive.Item className={cn('sg-menu-item outline-none', className)} {...props}>
-			{icon ? (
+			{mark ? (
+				<span className="sg-menu-item__icon">{mark}</span>
+			) : icon ? (
 				<span className="sg-menu-item__icon">
 					<Icon icon={icon} />
 				</span>
@@ -283,14 +286,17 @@ export const MenuSub = MenuPrimitive.Sub;
 
 export function MenuSubTrigger({
 	icon,
+	mark,
 	hint,
 	className,
 	children,
 	...props
-}: ComponentProps<typeof MenuPrimitive.SubTrigger> & { icon?: IconComponent; hint?: ReactNode }) {
+}: ComponentProps<typeof MenuPrimitive.SubTrigger> & { icon?: IconComponent; mark?: ReactNode; hint?: ReactNode }) {
 	return (
 		<MenuPrimitive.SubTrigger className={cn('sg-menu-item outline-none data-[state=open]:bg-(--bg-active)', className)} {...props}>
-			{icon ? (
+			{mark ? (
+				<span className="sg-menu-item__icon">{mark}</span>
+			) : icon ? (
 				<span className="sg-menu-item__icon">
 					<Icon icon={icon} />
 				</span>
@@ -321,8 +327,8 @@ export function MenuSubContent({ className, ...props }: ComponentProps<typeof Me
 	);
 }
 
-export function MenuLabel({ children }: { children: ReactNode }) {
-	return <SectionLabel className="px-2 pt-1.5 pb-1 text-micro">{children}</SectionLabel>;
+export function MenuLabel({ children, className }: { children: ReactNode; className?: string }) {
+	return <SectionLabel className={cn('px-2 pt-1.5 pb-1 text-micro', className)}>{children}</SectionLabel>;
 }
 
 export function MenuSeparator() {
@@ -331,10 +337,11 @@ export function MenuSeparator() {
 
 export function PickerChip({
 	icon,
+	mark,
 	label,
 	height = 26,
 	...rest
-}: ComponentProps<'button'> & { icon: IconComponent; label: string; height?: 26 | 28 }) {
+}: ComponentProps<'button'> & { icon?: IconComponent; mark?: ReactNode; label: string; height?: 26 | 28 }) {
 	return (
 		<button
 			type="button"
@@ -344,7 +351,7 @@ export function PickerChip({
 			)}
 			{...rest}
 		>
-			<Icon icon={icon} size={13} className="shrink-0 text-(--text-3)" />
+			{mark ?? (icon ? <Icon icon={icon} size={13} className="shrink-0 text-(--text-3)" /> : null)}
 			<span className="min-w-0 truncate text-small">{label}</span>
 			<Icon icon={ChevronDown} size={12} className="shrink-0 text-(--text-3)" />
 		</button>

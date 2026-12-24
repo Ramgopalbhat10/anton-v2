@@ -5,6 +5,8 @@ import { useEffect } from 'react';
 import { Bot, Braces, Cpu, RotateCcw, GitPullRequest, ImagePlus, LayoutPanelTop, ListChecks, Workflow } from '@/lib/icons';
 import { Segmented, SegmentedItem, StatusDot } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
+import { ModelLogo, ModelMark } from '@/components/marks/model-marks';
+import { preloadLogos } from '@/lib/logo-registry';
 import { useModels } from '@/lib/models';
 import { Btn, FilterChip, IconBtn, Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
@@ -187,39 +189,52 @@ function ImageModelPicker({ value, onChange, disabled }: { value: string | null;
 	};
 	const display = (id: string) => (multiSource ? `${nameOf(id)} · ${sourceOf(id)}` : nameOf(id));
 	const missing = Boolean(value && !models.some((model) => model.id === unrouted(value)));
+	const activeId = value ?? fallback;
+	const activeModel = activeId ? models.find((model) => model.id === unrouted(activeId)) : undefined;
+	const triggerMark = activeModel ? <ModelMark model={activeModel} size={16} /> : activeId ? <ModelLogo model={unrouted(activeId)} size={16} /> : undefined;
+	const warmLogos = () => void preloadLogos();
 	return (
-		<Menu>
+		<Menu onOpenChange={(open) => { if (open) warmLogos(); }}>
 			<MenuTrigger asChild disabled={disabled}>
 				<PickerChip
 					icon={ImagePlus}
+					mark={triggerMark}
+					onMouseEnter={warmLogos}
+					onFocus={warmLogos}
 					label={value ? (missing ? `${display(value)} (unavailable)` : display(value)) : `Default · ${display(fallback)}`}
 					title={value ? `${sourceOf(value)}: ${nameOf(value)}` : `${sourceOf(fallback)}: ${nameOf(fallback)}`}
 					height={28}
 				/>
 			</MenuTrigger>
 			<MenuContent align="end" className="max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto">
-				<MenuItem checked={value === null} hint={display(fallback)} onSelect={() => onChange(null)}>
+				<MenuItem icon={ImagePlus} checked={value === null} hint={display(fallback)} onSelect={() => onChange(null)}>
 					Default
 				</MenuItem>
 				{[...bySource].map(([source, sourceModels]) => {
+					const sourceGateway = unrouted(sourceModels[0].id).split('/')[0];
 					const vendors = new Map<string, ImageModelInfo[]>();
 					for (const model of sourceModels) vendors.set(model.vendor, [...(vendors.get(model.vendor) ?? []), model]);
 					return (
 						<MenuGroup key={source}>
 							<MenuSeparator />
-							<MenuLabel>{source}</MenuLabel>
+							<MenuLabel className="flex items-center gap-2">
+								<ModelLogo model={`${sourceGateway}/`} size={14} bare />
+								<span className="truncate">{source}</span>
+							</MenuLabel>
 							{vendors.size === 1
 								? sourceModels.map((model) => (
-										<MenuItem key={model.id} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
+										<MenuItem key={model.id} mark={<ModelMark model={model} size={14} bare />} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
 											{model.name}
 										</MenuItem>
 									))
 								: [...vendors].map(([vendor, list]) => (
 										<MenuSub key={`${source}:${vendor}`}>
-											<MenuSubTrigger hint={list.some((model) => model.id === value) ? nameOf(value!) : undefined}>{vendor}</MenuSubTrigger>
+											<MenuSubTrigger mark={<ModelMark model={list[0]} size={14} bare />} hint={list.some((model) => model.id === value) ? nameOf(value!) : undefined}>
+												{vendor}
+											</MenuSubTrigger>
 											<MenuSubContent className="max-w-[320px]">
 												{list.map((model) => (
-													<MenuItem key={model.id} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
+													<MenuItem key={model.id} mark={<ModelMark model={model} size={14} bare />} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
 														{model.name}
 													</MenuItem>
 												))}
