@@ -688,6 +688,7 @@ export async function refreshSubscriptionModels(id: string): Promise<Subscriptio
 	if (gateway) {
 		windowsCache.delete(id);
 		await gateway.models.list(true);
+		void getProviders().images?.list(true).catch(() => undefined);
 		await save(id, { modelsAt: Date.now() });
 		return gatewayView(gateway);
 	}
@@ -903,7 +904,7 @@ export async function gatewayOffered(id = 'openrouter'): Promise<boolean> {
 	return current.enabled && gateway.key.source() !== null;
 }
 
-/** At startup, so the decision and vision models have OpenRouter's before any call. */
+/** At startup, so the decision, vision and image models have gateway keys before any call. */
 export async function loadGatewayKey(): Promise<void> {
 	await Promise.all(gateways().map(gatewayStored));
 }

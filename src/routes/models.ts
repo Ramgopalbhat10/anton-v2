@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import * as v from 'valibot';
 import { InvalidInputError } from '../core/errors.ts';
 import { listModels, modelEndpoints, pinnedModels, setPinnedModels } from '../services/models/models.ts';
-import { defaultImageModel, imageModels, imagesAvailable } from '../services/artifacts/images.ts';
+import { imageModelsView } from '../services/artifacts/images.ts';
 import { advisesDirectly, defaultModel, generalSettings } from '../services/models/general.ts';
 import { advisorOf, autoReady } from '../core/auto-models.ts';
 import { providerDirectory, updateCustom } from '../services/models/custom-providers.ts';
@@ -39,7 +39,7 @@ app.get('/api/models/endpoints', async (c) => {
 	if (!model) throw new InvalidInputError('Name a model.');
 	return c.json({ endpoints: await modelEndpoints(model) });
 });
-app.get('/api/image-models', async (c) => c.json({ models: await imageModels(), default: await defaultImageModel(), available: imagesAvailable() }));
+app.get('/api/image-models', async (c) => c.json(await imageModelsView()));
 app.put('/api/models/pinned', async (c) => {
 	const { pinned } = await body(c, v.object({ pinned: v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(200))), v.maxLength(100)) }));
 	return c.json({ pinned: await setPinnedModels(pinned) });

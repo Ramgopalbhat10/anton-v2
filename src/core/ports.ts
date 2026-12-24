@@ -563,6 +563,8 @@ export type ImageModelInfo = {
 	id: string;
 	name: string;
 	vendor: string;
+	/** The connected provider/gateway that serves this image model (e.g. OpenRouter, Gemini API, or Vercel AI Gateway). */
+	source?: string;
 	description: string;
 	/** 0 makes images from words alone. */
 	references: number;
@@ -575,7 +577,7 @@ export type ImageReference = { bytes: Uint8Array; mimeType: string };
 /** generate_image draws here whatever model the task runs on, so a model that cannot draw still makes one. */
 export type ImageModel = {
 	runs(model: string): boolean;
-	list(): Promise<ImageModelInfo[]>;
+	list(fresh?: boolean): Promise<ImageModelInfo[]>;
 	generate(
 		input: { model: string; prompt: string; references: ImageReference[]; aspectRatio?: string; transparent?: boolean },
 		signal?: AbortSignal,

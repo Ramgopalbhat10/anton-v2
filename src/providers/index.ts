@@ -66,6 +66,7 @@ import { modelsDevDirectory } from './models-dev/directory.ts';
 import type { KeySlot } from './key-slot.ts';
 import { vercelAccount } from './vercel/account.ts';
 import { vercelCatalog } from './vercel/catalog.ts';
+import { vercelImages } from './vercel/images.ts';
 import { vercelKeySlot } from './vercel/key.ts';
 import { s3Store } from './s3/store.ts';
 import { webPushSender } from './webpush/sender.ts';
@@ -163,6 +164,7 @@ function production(): Providers {
 	const vision = openRouterVision({ apiUrl, apiKey: openRouterKey });
 	const images = openRouterImages({ apiUrl, apiKey: openRouterKey, ttlMs });
 	const googleImages = geminiImages({ apiUrl: config.gemini.apiUrl, apiKey: geminiKeySlot.get, ttlMs: config.gemini.ttlMs });
+	const vercelImageProvider = vercelImages({ apiUrl: config.vercel.apiUrl, apiKey: vercelKeySlot.get, ttlMs: config.vercel.ttlMs });
 	const text = openRouterText({ apiUrl, apiKey: openRouterKey });
 	return {
 		sandbox: pick('sandbox', sandboxes, config.sandbox),
@@ -218,7 +220,11 @@ function production(): Providers {
 			return eitherVision(openRouterKey() ? vision : null);
 		},
 		get images() {
-			return combinedImages([openRouterKey() ? images : null, geminiKeySlot.get() ? googleImages : null]);
+			return combinedImages([
+				openRouterKey() ? images : null,
+				geminiKeySlot.get() ? googleImages : null,
+				vercelKeySlot.get() ? vercelImageProvider : null,
+			]);
 		},
 		get text() {
 			return eitherText(openRouterKey() ? text : null);

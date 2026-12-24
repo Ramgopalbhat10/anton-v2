@@ -99,7 +99,7 @@ const GATEWAY_COPY: Record<string, { howTo: string; placeholder: string; billed:
 		placeholder: 'sk-or-v1-…',
 		billed: 'Billed per token to your OpenRouter account.',
 		pitch: 'Hundreds of models from every major lab through one key, billed per token.',
-		uses: "Anton lists the models your key may use, and the agents, the decision model and the computer's eyes call them with it.",
+		uses: "Anton lists the models your key may use, and the agents, image generation, the decision model and the computer's eyes call them with it.",
 		pricedAs: "OpenRouter's price",
 	},
 	vercel: {
@@ -107,7 +107,7 @@ const GATEWAY_COPY: Record<string, { howTo: string; placeholder: string; billed:
 		placeholder: 'AI Gateway API key',
 		billed: 'Billed per token to your Vercel AI Gateway credits.',
 		pitch: "Models from every major lab through one key, paid from your team's AI Gateway credits.",
-		uses: "Anton lists the gateway's models in the picker and the agents call them with your key; the decision model, titles and the computer's eyes stay on OpenRouter.",
+		uses: "Anton lists the gateway's chat and image models in the pickers; the decision model and titles use OpenRouter or Gemini API.",
 		pricedAs: "Vercel's price",
 	},
 	google: {
@@ -115,7 +115,7 @@ const GATEWAY_COPY: Record<string, { howTo: string; placeholder: string; billed:
 		placeholder: 'AIza…',
 		billed: 'Billed per token to your Gemini API credits.',
 		pitch: 'Direct Gemini models through your API key, alongside your Antigravity subscription.',
-		uses: 'Anton lists the direct Gemini models your key may use. Agents and background calls run in Anton with your key, not in the Antigravity ACP agent.',
+		uses: 'Anton lists the direct Gemini chat and image models your key may use. Agents, image generation and background calls run in Anton with your key, not in the Antigravity ACP agent.',
 		pricedAs: 'the Gemini API price',
 	},
 	fireworks: {

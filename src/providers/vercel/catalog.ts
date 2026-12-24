@@ -18,7 +18,7 @@ export type VercelModel = {
 	tags?: string[];
 	modalities?: { input?: string[]; output?: string[] };
 	reasoning_options?: Array<{ type?: string; values?: string[] }> | null;
-	pricing?: { input?: string; output?: string; input_cache_read?: string; input_cache_write?: string } | null;
+	pricing?: { input?: string; output?: string; input_cache_read?: string; input_cache_write?: string; image?: string } | null;
 };
 
 const VENDORS: Record<string, string> = {
@@ -26,25 +26,31 @@ const VENDORS: Record<string, string> = {
 	amazon: 'Amazon',
 	anthropic: 'Anthropic',
 	'arcee-ai': 'Arcee AI',
+	bfl: 'Black Forest Labs',
 	bytedance: 'ByteDance',
 	cohere: 'Cohere',
 	deepseek: 'DeepSeek',
 	google: 'Google',
+	ideogram: 'Ideogram',
+	luma: 'Luma',
 	meituan: 'Meituan',
 	meta: 'Meta',
+	microsoft: 'Microsoft',
 	minimax: 'MiniMax',
 	mistral: 'Mistral',
 	moonshotai: 'Moonshot AI',
 	nvidia: 'NVIDIA',
 	openai: 'OpenAI',
 	perplexity: 'Perplexity',
+	recraft: 'Recraft',
 	spacexai: 'xAI',
+	stability: 'Stability AI',
 	xai: 'xAI',
 	xiaomi: 'Xiaomi',
 	zai: 'Z.ai',
 };
 
-const vendorOf = (model: VercelModel): string => {
+export const vendorOf = (model: VercelModel): string => {
 	const slug = model.owned_by ?? model.id.split('/')[0];
 	return VENDORS[slug] ?? slug.charAt(0).toUpperCase() + slug.slice(1).replace(/-/g, ' ');
 };
@@ -74,7 +80,7 @@ function defaultLevel(levels: Reasoning[]): Reasoning {
 const perMillion = (price: string | undefined) => Math.max(0, Number(price ?? 0) * 1_000_000);
 
 /** The first sentence, so the list stays small enough to send whole. */
-const summary = (text: string) => (/^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text).slice(0, 200);
+export const summary = (text: string) => (/^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text).slice(0, 200);
 
 /** Agent work needs a language model that calls tools, writes text and has a known price; batch-only ones are left out. */
 export function isAgentModel(model: VercelModel): boolean {

@@ -118,6 +118,12 @@ describe('changing pages while the event stream is up', () => {
 		expect(staleFor({ kind: 'general' })).toEqual([['general-settings'], ['models']]);
 	});
 
+	it('marks image-models stale when subscriptions, setup, or models change', () => {
+		expect(staleFor({ kind: 'subscriptions' })).toContainEqual(['image-models']);
+		expect(staleFor({ kind: 'setup' })).toContainEqual(['image-models']);
+		expect(staleFor({ kind: 'models' })).toContainEqual(['image-models']);
+	});
+
 	it('marks mcp-tools stale on connector change events so open detail views refresh', () => {
 		expect(staleFor({ kind: 'connectors' })).toContainEqual(['mcp-tools']);
 	});

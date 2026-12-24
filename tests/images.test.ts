@@ -98,7 +98,7 @@ test('the image model is the task\'s own when it draws, else the one in Settings
 test('without an image-provider key there is no image model, and the tool says how to get one', async () => {
 	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] } });
 	try {
-		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs an OpenRouter or Gemini API key/);
+		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs an OpenRouter, Gemini API, or Vercel AI Gateway key/);
 	} finally {
 		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
 	}
@@ -107,13 +107,34 @@ test('without an image-provider key there is no image model, and the tool says h
 test('a Gemini-only image catalog falls back to the cheapest direct Gemini image model', async () => {
 	const googleOnly: ImageModel = {
 		runs: (model) => model.startsWith('google/'),
-		list: async () => [{ id: 'google/gemini-3.1-flash-lite-image', name: 'Flash Lite Image', vendor: 'Google', description: '', references: 4, aspectRatios: ['1:1'], transparent: false }],
-		generate: async () => ({ image: new Uint8Array(), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
+		list: async () => [{ id: 'google/gemini-3.1-flash-lite-image', name: 'Flash Lite Image', vendor: 'Google', source: 'Gemini API', description: '', references: 4, aspectRatios: ['1:1'], transparent: false }],
+		generate: async () => ({ image: new Uint8Array([1]), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
 	};
 	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: googleOnly });
 	try {
 		assert.equal(await defaultImageModel(), 'google/gemini-3.1-flash-lite-image');
 		assert.equal(await imageModelFor('img'), 'google/gemini-3.1-flash-lite-image');
+		const made = await generateImage('img', { prompt: 'A cloud' });
+		assert.equal(made.model, 'Google: Flash Lite Image (Gemini API)');
+	} finally {
+		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
+	}
+});
+
+test('Vercel-only catalog falls back cleanly and attributes provider', async () => {
+	const vercelOnly: ImageModel = {
+		runs: (model) => model.startsWith('vercel/'),
+		list: async () => [
+			{ id: 'vercel/bfl/flux-2-pro', name: 'FLUX.2 Pro', vendor: 'Black Forest Labs', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: ['1:1'], transparent: false },
+			{ id: 'vercel/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: ['1:1'], transparent: true },
+		],
+		generate: async () => ({ image: new Uint8Array([1]), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
+	};
+	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: vercelOnly });
+	try {
+		assert.equal(await defaultImageModel(), 'vercel/openai/gpt-image-2');
+		const made = await generateImage('img', { prompt: 'A lake' });
+		assert.equal(made.model, 'OpenAI: GPT Image 2 (Vercel AI Gateway)');
 	} finally {
 		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
 	}
@@ -131,13 +152,21 @@ test('OpenRouter\'s image models are listed with what they take, and asked throu
 				input_references: { type: 'range', min: 0, max: 16 },
 			},
 		}),
-		{ id: 'openrouter/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', description: 'Draws.', references: 16, aspectRatios: ['1:1', '16:9'], transparent: true },
+		{ id: 'openrouter/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', source: 'OpenRouter', description: 'Draws.', references: 16, aspectRatios: ['1:1', '16:9'], transparent: true },
 	);
 	const sent: Array<Record<string, unknown>> = [];
 	let auth = '';
+	let down = false;
+	let catalogCalls = 0;
 	const server = createServer((request, response) => {
 		response.setHeader('content-type', 'application/json');
 		if (request.url === '/images/models') {
+			catalogCalls++;
+			if (down) {
+				response.statusCode = 503;
+				response.end('down');
+				return;
+			}
 			response.end(
 				JSON.stringify({
 					data: [{ id: 'openai/gpt-image-2', name: 'OpenAI: GPT Image 2', supported_parameters: { aspect_ratio: { type: 'enum', values: ['1:1', '16:9'] }, input_references: { type: 'range', min: 0, max: 16 } } }],
@@ -175,6 +204,10 @@ test('OpenRouter\'s image models are listed with what they take, and asked throu
 		assert.equal(sent[1].aspect_ratio, undefined);
 		const keyless = openRouterImages({ apiUrl: `http://127.0.0.1:${port}`, apiKey: () => null, ttlMs: 60_000 });
 		await assert.rejects(keyless.generate({ model: 'openrouter/openai/gpt-image-2', prompt: 'x', references: [] }), /needs an OpenRouter key/);
+		down = true;
+		await assert.rejects(model.list(true), /503/);
+		assert.equal((await model.list())[0].name, 'GPT Image 2');
+		assert.equal(catalogCalls, 2);
 	} finally {
 		server.close();
 	}

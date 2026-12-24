@@ -33,6 +33,7 @@ export function useSaved() {
 			return { subscriptions };
 		});
 		void queryClient.invalidateQueries({ queryKey: ['models'] });
+		void queryClient.invalidateQueries({ queryKey: ['image-models'] });
 		void queryClient.invalidateQueries({ queryKey: ['setup'] });
 		void queryClient.invalidateQueries({ queryKey: ['connections'] });
 	};

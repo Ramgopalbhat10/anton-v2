@@ -5,6 +5,7 @@ export type GeminiImagesOptions = { apiUrl: string; apiKey: () => string | null;
 
 /** An image takes a model tens of seconds, a large one longer; one that hangs must not hold the reply up for good. */
 const TIMEOUT_MS = 180_000;
+const RETRY_MS = 5 * 60_000;
 const PREFIX = 'google/';
 
 const TEN_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
@@ -53,6 +54,7 @@ export function toGeminiImageModelInfo(model: GeminiListedModel): ImageModelInfo
 	return {
 		id: `${PREFIX}${id}`,
 		vendor: 'Google',
+		source: 'Gemini API',
 		name: model.displayName || id,
 		description: (model.description ?? '').slice(0, 200),
 		// Anton itself accepts at most four references (MAX_REFERENCES), though these models take more.
@@ -93,19 +95,47 @@ function costOf(usage: WireUsage | undefined, rates: Capability['rates']): { inp
 }
 
 export function geminiImages({ apiUrl, apiKey, ttlMs }: GeminiImagesOptions): ImageModel {
-	let cached: { at: number; key: string | null; models: Promise<ImageModelInfo[]> } | undefined;
+	let lastGood: { at: number; key: string; models: ImageModelInfo[] } | undefined;
+	let inflight: { key: string; models: Promise<ImageModelInfo[]> } | undefined;
 
-	function list(): Promise<ImageModelInfo[]> {
-		const key = apiKey();
-		if (cached && cached.key === key && Date.now() - cached.at < ttlMs) return cached.models;
+	function fetchCatalog(key: string): Promise<ImageModelInfo[]> {
+		if (inflight?.key === key) return inflight.models;
 		const models = (async () => {
-			if (!key) return [];
-			return preferredImageModels(await listGeminiModels(apiUrl, key)).map(toGeminiImageModelInfo);
+			const result = preferredImageModels(await listGeminiModels(apiUrl, key)).map(toGeminiImageModelInfo);
+			if (apiKey() === key) lastGood = { at: Date.now(), key, models: result };
+			return result;
 		})();
-		const entry = { at: Date.now(), key, models };
-		cached = entry;
-		models.catch(() => cached === entry && (cached = undefined));
+		const entry = { key, models };
+		inflight = entry;
+		const clear = () => {
+			if (inflight === entry) inflight = undefined;
+		};
+		models.then(clear, clear);
 		return models;
+	}
+
+	function list(fresh = false): Promise<ImageModelInfo[]> {
+		const key = apiKey();
+		if (!key) {
+			lastGood = undefined;
+			return Promise.resolve([]);
+		}
+		const sameKey = lastGood?.key === key ? lastGood : undefined;
+		if (fresh) {
+			return fetchCatalog(key).catch((error) => {
+				if (lastGood?.key === key) lastGood.at = Date.now() - ttlMs + RETRY_MS;
+				throw error;
+			});
+		}
+		if (sameKey) {
+			if (Date.now() - sameKey.at >= ttlMs && inflight?.key !== key) {
+				void fetchCatalog(key).catch(() => {
+					if (lastGood?.key === key) lastGood.at = Date.now() - ttlMs + RETRY_MS;
+				});
+			}
+			return Promise.resolve(sameKey.models);
+		}
+		return fetchCatalog(key);
 	}
 
 	return {

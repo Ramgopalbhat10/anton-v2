@@ -97,7 +97,7 @@ export type Subscription = {
 };
 export type PlanWindow = { label: string; usedPercent: number; resetsAt: string | null; limited: boolean };
 
-export type ImageModelInfo = { id: string; name: string; vendor: string; description: string; references: number; aspectRatios: string[]; transparent: boolean };
+export type ImageModelInfo = { id: string; name: string; vendor: string; source?: string; description: string; references: number; aspectRatios: string[]; transparent: boolean };
 
 export const plansApi = {
 	/** `pinned` are the models you pinned to the top of the picker, in the order you pinned them. */

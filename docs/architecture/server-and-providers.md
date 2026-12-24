@@ -16,7 +16,8 @@ Every outside service sits behind an interface in `src/core/ports.ts`; implement
 | `SubscriptionProvider` | `chatgpt` | Settings › Subscriptions |
 | `AgentRuntime` | `claude-code` (Claude Agent SDK), `devin` + `antigravity` (ACP agents in Modal, when `MODAL_TOKEN_ID` is set) | Settings › Subscriptions |
 | `KeyPlan` | `opencode-go`, `cursor` (Cursor SDK) | Settings › Subscriptions |
-| `DecisionModel`, `VisionModel`, `TextModel`, `ImageModel` | `openrouter` | |
+| `DecisionModel`, `VisionModel`, `TextModel` | `openrouter` (`gemini` for decisions too) | |
+| `ImageModel` | `openrouter`, `gemini`, `vercel` (merged via `combinedImages`) | |
 | `Mailbox`, `AccountSignIn` | `google` | |
 | `AppsConnector` | `composio` | `COMPOSIO_API_KEY` or a pasted key |
 | `BrowserHost` | `kernel` | `KERNEL_API_KEY` |

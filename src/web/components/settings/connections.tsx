@@ -186,7 +186,10 @@ export function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: s
 		onSuccess: () => {
 			setDraft((current) => ({ ...current, values: {}, open: {} }));
 			test.reset();
-			if (slot.id === 'models') void queryClient.invalidateQueries({ queryKey: ['models'] });
+			if (slot.id === 'models') {
+				void queryClient.invalidateQueries({ queryKey: ['models'] });
+				void queryClient.invalidateQueries({ queryKey: ['image-models'] });
+			}
 			void queryClient.invalidateQueries({ queryKey: ['setup'] });
 			void queryClient.invalidateQueries({ queryKey: ['connections'] });
 		},
@@ -195,6 +198,10 @@ export function SlotBody({ slot, failing, plans }: { slot: SetupSlot; failing: s
 		mutationFn: () => api.clearSetup(slot.id, option.id),
 		onSuccess: () => {
 			save.reset();
+			if (slot.id === 'models') {
+				void queryClient.invalidateQueries({ queryKey: ['models'] });
+				void queryClient.invalidateQueries({ queryKey: ['image-models'] });
+			}
 			void queryClient.invalidateQueries({ queryKey: ['setup'] });
 			void queryClient.invalidateQueries({ queryKey: ['connections'] });
 		},
