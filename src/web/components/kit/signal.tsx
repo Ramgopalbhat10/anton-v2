@@ -258,10 +258,12 @@ export function MenuItem({
 	hint,
 	className,
 	children,
+	textValue,
 	...props
 }: ComponentProps<typeof MenuPrimitive.Item> & { icon?: IconComponent; mark?: ReactNode; checked?: boolean; hint?: ReactNode }) {
+	// Radix typeahead otherwise reads DOM textContent, including a leading mark's SVG <title> or fallback initials.
 	return (
-		<MenuPrimitive.Item className={cn('sg-menu-item outline-none', className)} {...props}>
+		<MenuPrimitive.Item className={cn('sg-menu-item outline-none', className)} textValue={textValue ?? (typeof children === 'string' ? children : undefined)} {...props}>
 			{mark ? (
 				<span className="sg-menu-item__icon">{mark}</span>
 			) : icon ? (
@@ -290,10 +292,11 @@ export function MenuSubTrigger({
 	hint,
 	className,
 	children,
+	textValue,
 	...props
 }: ComponentProps<typeof MenuPrimitive.SubTrigger> & { icon?: IconComponent; mark?: ReactNode; hint?: ReactNode }) {
 	return (
-		<MenuPrimitive.SubTrigger className={cn('sg-menu-item outline-none data-[state=open]:bg-(--bg-active)', className)} {...props}>
+		<MenuPrimitive.SubTrigger className={cn('sg-menu-item outline-none data-[state=open]:bg-(--bg-active)', className)} textValue={textValue ?? (typeof children === 'string' ? children : undefined)} {...props}>
 			{mark ? (
 				<span className="sg-menu-item__icon">{mark}</span>
 			) : icon ? (

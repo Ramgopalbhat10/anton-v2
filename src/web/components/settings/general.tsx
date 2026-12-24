@@ -207,7 +207,7 @@ function ImageModelPicker({ value, onChange, disabled }: { value: string | null;
 				/>
 			</MenuTrigger>
 			<MenuContent align="end" className="max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto">
-				<MenuItem icon={ImagePlus} checked={value === null} hint={display(fallback)} onSelect={() => onChange(null)}>
+				<MenuItem icon={ImagePlus} textValue="Default" checked={value === null} hint={display(fallback)} onSelect={() => onChange(null)}>
 					Default
 				</MenuItem>
 				{[...bySource].map(([source, sourceModels]) => {
@@ -223,18 +223,18 @@ function ImageModelPicker({ value, onChange, disabled }: { value: string | null;
 							</MenuLabel>
 							{vendors.size === 1
 								? sourceModels.map((model) => (
-										<MenuItem key={model.id} mark={<ModelMark model={model} size={14} bare />} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
+										<MenuItem key={model.id} textValue={model.name} mark={<ModelMark model={model} size={14} bare />} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
 											{model.name}
 										</MenuItem>
 									))
 								: [...vendors].map(([vendor, list]) => (
 										<MenuSub key={`${source}:${vendor}`}>
-											<MenuSubTrigger mark={<ModelMark model={list[0]} size={14} bare />} hint={list.some((model) => model.id === value) ? nameOf(value!) : undefined}>
+											<MenuSubTrigger textValue={vendor} mark={<ModelMark model={list[0]} size={14} bare />} hint={list.some((model) => model.id === value) ? nameOf(value!) : undefined}>
 												{vendor}
 											</MenuSubTrigger>
 											<MenuSubContent className="max-w-[320px]">
 												{list.map((model) => (
-													<MenuItem key={model.id} mark={<ModelMark model={model} size={14} bare />} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
+													<MenuItem key={model.id} textValue={model.name} mark={<ModelMark model={model} size={14} bare />} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
 														{model.name}
 													</MenuItem>
 												))}
