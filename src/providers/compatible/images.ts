@@ -1,7 +1,17 @@
 import { type CustomEndpoint, type CustomProviderInput, isLikelyImageModel } from '../../core/custom-provider.ts';
 import type { CompatibleInference, ImageModel, ImageModelInfo, ModelInfo } from '../../core/ports.ts';
 import { getSetting } from '../../db/settings.ts';
-import { aspectRatioToOpenAiSize, extensionForMime, mimeFromOutputFormat, parseDataImageUrl } from '../image-bytes.ts';
+import {
+	MAX_IMAGE_BYTES,
+	MAX_IMAGE_JSON_BYTES,
+	OPENAI_STANDARD_ASPECT_RATIOS,
+	aspectRatioToOpenAiSize,
+	decodeBoundedBase64,
+	extensionForMime,
+	mimeFromOutputFormat,
+	parseDataImageUrl,
+	readBoundedJson,
+} from '../image-bytes.ts';
 
 export type StoredCustomAccount = {
 	id: string;
@@ -16,7 +26,7 @@ export type StoredCustomAccount = {
 const SETTING = 'custom-providers';
 const PREFIX = 'custom/';
 const TIMEOUT_MS = 180_000;
-const CUSTOM_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'];
+const CUSTOM_RATIOS = [...OPENAI_STANDARD_ASPECT_RATIOS];
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
@@ -127,17 +137,17 @@ export function customImages({ inference }: { inference: CompatibleInference }):
 				response = await inference.image(input, 'images/edits', form, combinedSignal);
 			}
 
-			const body = (await response.json()) as ImagesResponse;
+			const body = await readBoundedJson<ImagesResponse>(response, MAX_IMAGE_JSON_BYTES, 'Image provider response exceeds the size limit.');
 			const item = body.data?.find((candidate) => candidate.b64_json || candidate.url);
 			if (!item) throw new Error(`${model} returned no image`);
 
 			let bytes: Uint8Array;
 			let mimeType: string;
 			if (item.b64_json) {
-				bytes = new Uint8Array(Buffer.from(item.b64_json, 'base64'));
+				bytes = decodeBoundedBase64(item.b64_json, MAX_IMAGE_BYTES);
 				mimeType = mimeFromOutputFormat(item.media_type ?? body.output_format, bytes);
 			} else if (item.url?.startsWith('data:')) {
-				const decoded = parseDataImageUrl(item.url);
+				const decoded = parseDataImageUrl(item.url, MAX_IMAGE_BYTES);
 				if (!decoded) throw new Error(`${model} returned no image`);
 				bytes = decoded.bytes;
 				mimeType = decoded.mimeType;

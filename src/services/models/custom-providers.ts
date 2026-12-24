@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { announce } from '../../core/changes.ts';
-import { type CustomEndpoint, type CustomProviderInput, isLikelyImageModel, NO_MODELS_LISTED, type ProviderPreset, unlikelyChatModel, validCustomModelId } from '../../core/custom-provider.ts';
+import { type CustomEndpoint, type CustomProviderInput, isImageOnlyCatalog, isLikelyImageModel, NO_MODELS_LISTED, type ProviderPreset, unlikelyChatModel, validCustomModelId } from '../../core/custom-provider.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { ModelInfo } from '../../core/ports.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { isGptImageModel, syncCustomImageState } from '../../providers/compatible/images.ts';
 import { normalizeBaseUrl, ProviderRejected } from '../../providers/compatible/inference.ts';
+import { MAX_IMAGE_JSON_BYTES, readBoundedJson } from '../../providers/image-bytes.ts';
 import { getProviders } from '../../providers/index.ts';
 
 type Account = {
@@ -110,15 +111,14 @@ async function probeImage(input: CustomProviderInput, candidates: string[]) {
 				}),
 				AbortSignal.timeout(30_000),
 			);
-			const body = (await response.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
+			const body = await readBoundedJson<{ data?: Array<{ b64_json?: string; url?: string }> }>(response, MAX_IMAGE_JSON_BYTES, 'Image provider response exceeds the size limit.');
 			if (!Array.isArray(body.data) || !body.data.some((item) => item?.b64_json || item?.url)) {
 				throw new InvalidInputError(`${input.name} returned no image for ${model}.`);
 			}
 			return { model, streamingUsage: false, supportsUsageOption: false, imageOnly: true };
 		} catch (error) {
 			failure = error;
-			const message = error instanceof Error ? error.message : String(error);
-			if (/:\s*(401|429)\b/.test(message)) break;
+			if (error instanceof ProviderRejected && [401, 429].includes(error.statusCode)) break;
 		}
 	}
 	throw failure;
@@ -126,9 +126,7 @@ async function probeImage(input: CustomProviderInput, candidates: string[]) {
 
 /** Each try may cost a few tokens, so at most two: models.dev's chat models first, then the likeliest listed one. */
 async function probe(input: CustomProviderInput, source?: ProviderPreset) {
-	const imageCandidates = input.modelIds.filter(isLikelyImageModel);
-	const hasChatCandidate = input.modelIds.some((id) => !unlikelyChatModel(id));
-	if (!hasChatCandidate && imageCandidates.length && inference().image) return probeImage(input, imageCandidates);
+	if (isImageOnlyCatalog(input.modelIds) && inference().image) return probeImage(input, input.modelIds.filter(isLikelyImageModel));
 	const known = new Set(source?.models.map((model) => model.id));
 	const candidates = [...input.modelIds].sort((a, b) => Number(unlikelyChatModel(a)) - Number(unlikelyChatModel(b)) || Number(known.has(b)) - Number(known.has(a)));
 	let failure: unknown;
@@ -195,7 +193,7 @@ export async function refreshCustom(id: string): Promise<Account> {
 	const listed = await ownList({ ...endpoint, name, key, modelIds: [] });
 	// Without a fresh list nothing is dropped, so a failed request cannot cost models or their switches.
 	const modelIds = listed ? [...new Set(listed)] : [...new Set([...endpoint.modelIds, ...presetIds(source)])];
-	const imageOnly = modelIds.length > 0 && !modelIds.some((model) => !unlikelyChatModel(model)) && modelIds.some(isLikelyImageModel);
+	const imageOnly = isImageOnlyCatalog(modelIds);
 	const usage = original.usageReported ?? !original.models.every((model) => model.unpriced);
 	return change((entries) => {
 		const current = account(entries, id);

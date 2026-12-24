@@ -4,10 +4,9 @@ import { type CustomProviderInput, validCustomModelId } from '../../core/custom-
 import { InvalidInputError } from '../../core/errors.ts';
 import type { CompatibleInference } from '../../core/ports.ts';
 import { guardedLookup, isPublicAddress } from '../../core/public-address.ts';
-import { mimeFromOutputFormat } from '../image-bytes.ts';
+import { MAX_IMAGE_BYTES, detectImageMime, readBoundedBytes } from '../image-bytes.ts';
 
 const publicOnly = new Agent({ connect: { lookup: guardedLookup(isPublicAddress) as never } });
-const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
 export class ProviderRejected extends InvalidInputError {
 	readonly statusCode: number;
@@ -84,7 +83,6 @@ export function compatibleInference(trustedOrigins: readonly string[]): Compatib
 		body: string | FormData | null,
 		signal?: AbortSignal | null,
 		accept = body === null ? 'application/json' : 'text/event-stream',
-		readError = false,
 	) {
 		const base = normalizeBaseUrl(input.baseUrl);
 		const url = new URL(`${base}/${path}`);
@@ -101,10 +99,6 @@ export function compatibleInference(trustedOrigins: readonly string[]): Compatib
 		const dispatcher = trusted ? undefined : publicOnly as unknown as RequestInit['dispatcher'];
 		const response = await fetch(url, { method: body === null ? 'GET' : 'POST', body, headers, redirect: 'error', signal, dispatcher });
 		if (!response.ok) {
-			if (readError) {
-				const snippet = (await response.text().catch(() => '')).slice(0, 300);
-				throw new Error(`${input.name} ${path}: ${response.status} ${snippet}`.trim());
-			}
 			await response.body?.cancel();
 			throw new ProviderRejected(response.status);
 		}
@@ -114,32 +108,29 @@ export function compatibleInference(trustedOrigins: readonly string[]): Compatib
 		send(input, input.protocol === 'chat' ? 'chat/completions' : 'responses', body, signal);
 	return {
 		request,
-		image: (input, path, body, signal) => send(input, path, body, signal, 'application/json', true),
-		async fetchImage(_input, urlString, signal) {
+		image: (input, path, body, signal) => send(input, path, body, signal, 'application/json'),
+		async fetchImage(input, urlString, signal) {
+			const providerOrigin = new URL(normalizeBaseUrl(input.baseUrl)).origin;
 			const url = URL.parse(urlString);
 			if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
 				throw new InvalidInputError('Image provider returned an invalid image URL.');
 			}
 			const host = url.hostname.replace(/^\[|\]$/g, '');
-			const trusted = trustedOrigins.includes(url.origin);
-			if (!trusted && (url.protocol !== 'https:' || (isIP(host) && !isPublicAddress(host)))) {
-				throw new InvalidInputError('Use a public HTTPS URL or allow this exact origin in ANTON_CUSTOM_MODEL_ORIGINS on the server.');
+			// Only the requesting provider's own allowlisted origin may bypass the public HTTPS download policy.
+			const ownTrusted = url.origin === providerOrigin && trustedOrigins.includes(url.origin);
+			if (!ownTrusted && (url.protocol !== 'https:' || (isIP(host) && !isPublicAddress(host)))) {
+				throw new InvalidInputError('Image downloads must use a public HTTPS URL or the provider’s own trusted origin.');
 			}
-			const dispatcher = trusted ? undefined : publicOnly as unknown as RequestInit['dispatcher'];
+			const dispatcher = ownTrusted ? undefined : publicOnly as unknown as RequestInit['dispatcher'];
 			const response = await fetch(url, { method: 'GET', redirect: 'error', signal, dispatcher });
 			if (!response.ok) {
 				await response.body?.cancel();
-				throw new Error(`Could not download generated image: HTTP ${response.status}`);
+				throw new ProviderRejected(response.status);
 			}
-			const chunks: Uint8Array[] = [];
-			let total = 0;
-			for await (const chunk of response.body ?? []) {
-				total += chunk.byteLength;
-				if (total > MAX_IMAGE_BYTES) throw new Error('Generated image exceeds the 25 MB limit.');
-				chunks.push(chunk);
-			}
-			const bytes = new Uint8Array(Buffer.concat(chunks));
-			return { bytes, mimeType: mimeFromOutputFormat(response.headers.get('content-type') ?? undefined, bytes) };
+			const bytes = await readBoundedBytes(response, MAX_IMAGE_BYTES, 'Generated image exceeds the 25 MB limit.');
+			const mimeType = detectImageMime(bytes);
+			if (!mimeType) throw new InvalidInputError('Downloaded response was not a valid PNG, JPEG, WebP, or GIF image.');
+			return { bytes, mimeType };
 		},
 		async models(input) {
 			const response = await send(input, 'models', null, AbortSignal.timeout(15_000));

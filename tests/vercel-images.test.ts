@@ -48,6 +48,14 @@ const catalogModels = [
 		modalities: { input: ['text', 'image'], output: ['text', 'image'] },
 		pricing: { input: '0.000001', output: '0.000004' },
 	},
+	{
+		id: 'acme/vision-gen',
+		name: 'Acme Vision Gen',
+		owned_by: 'acme',
+		type: 'language',
+		modalities: { input: ['text'], output: ['text', 'image'] },
+		pricing: { input: '0.000001', output: '0.000004' },
+	},
 	{ id: 'openai/gpt-image-2-batch', type: 'image', modalities: { input: ['text'], output: ['image'] } },
 	{ id: 'openai/text-embedding-3-large', type: 'embedding', modalities: { input: ['text'], output: ['text'] } },
 	{ id: 'anthropic/claude-sonnet-5', type: 'language', modalities: { input: ['text'], output: ['text'] } },
@@ -56,9 +64,9 @@ const catalogModels = [
 test('Vercel image models include image-only and multimodal output models with source attribution', async () => {
 	assert.equal(isVercelImageModel(catalogModels[0]), true);
 	assert.equal(isVercelImageModel(catalogModels[2]), true);
-	assert.equal(isVercelImageModel(catalogModels[3]), false);
 	assert.equal(isVercelImageModel(catalogModels[4]), false);
 	assert.equal(isVercelImageModel(catalogModels[5]), false);
+	assert.equal(isVercelImageModel(catalogModels[6]), false);
 
 	assert.deepEqual(toVercelImageModelInfo(catalogModels[0]), {
 		id: 'vercel/openai/gpt-image-2',
@@ -67,11 +75,14 @@ test('Vercel image models include image-only and multimodal output models with s
 		name: 'GPT Image 2',
 		description: 'OpenAI image generator.',
 		references: 4,
-		aspectRatios: ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9'],
+		aspectRatios: ['1:1', '3:2', '2:3'],
 		transparent: true,
 	});
 	assert.equal(toVercelImageModelInfo(catalogModels[1]).vendor, 'Black Forest Labs');
 	assert.equal(toVercelImageModelInfo(catalogModels[1]).transparent, false);
+	assert.deepEqual(toVercelImageModelInfo(catalogModels[1]).aspectRatios, ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9']);
+	assert.deepEqual(toVercelImageModelInfo(catalogModels[2]).aspectRatios, ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9']);
+	assert.deepEqual(toVercelImageModelInfo(catalogModels[3]).aspectRatios, []);
 
 	let calls = 0;
 	stubFetch(() => {
@@ -81,7 +92,7 @@ test('Vercel image models include image-only and multimodal output models with s
 	const images = vercelImages({ apiUrl: API, apiKey: () => 'vck_test', ttlMs: 60_000 });
 	assert.deepEqual(
 		(await images.list()).map((model) => model.id),
-		['vercel/openai/gpt-image-2', 'vercel/bfl/flux-2-pro', 'vercel/google/gemini-3.1-flash-image-preview'],
+		['vercel/openai/gpt-image-2', 'vercel/bfl/flux-2-pro', 'vercel/google/gemini-3.1-flash-image-preview', 'vercel/acme/vision-gen'],
 	);
 	await images.list();
 	assert.equal(calls, 1);
@@ -119,7 +130,7 @@ test('Vercel generates GPT Image, non-GPT image, edits, and multimodal chat imag
 		model: 'vercel/openai/gpt-image-2',
 		prompt: 'A rocket icon',
 		references: [],
-		aspectRatio: '16:9',
+		aspectRatio: '3:2',
 		transparent: true,
 	});
 	assert.deepEqual([...gpt.image], [...pngBytes]);
@@ -137,13 +148,21 @@ test('Vercel generates GPT Image, non-GPT image, edits, and multimodal chat imag
 	});
 
 	await images.generate({
+		model: 'vercel/openai/gpt-image-2',
+		prompt: 'A wide banner',
+		references: [],
+		aspectRatio: '16:9',
+	});
+	assert.equal('size' in (seen[2].body ?? {}), false);
+
+	await images.generate({
 		model: 'vercel/bfl/flux-2-pro',
 		prompt: 'A valley',
 		references: [],
 		aspectRatio: '4:3',
 		transparent: true,
 	});
-	assert.deepEqual(seen[2].body, {
+	assert.deepEqual(seen[3].body, {
 		model: 'bfl/flux-2-pro',
 		prompt: 'A valley',
 		n: 1,
@@ -157,8 +176,8 @@ test('Vercel generates GPT Image, non-GPT image, edits, and multimodal chat imag
 		references: [{ bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/jpeg' }],
 	});
 	assert.equal(edited.cost, 0.07);
-	assert.equal(new URL(seen[3].request.url).pathname, '/v1/images/edits');
-	assert.deepEqual(seen[3].body, {
+	assert.equal(new URL(seen[4].request.url).pathname, '/v1/images/edits');
+	assert.deepEqual(seen[4].body, {
 		model: 'openai/gpt-image-2',
 		prompt: 'Make it watercolor',
 		n: 1,
@@ -169,14 +188,99 @@ test('Vercel generates GPT Image, non-GPT image, edits, and multimodal chat imag
 		model: 'vercel/google/gemini-3.1-flash-image-preview',
 		prompt: 'Restyle this',
 		references: [{ bytes: new Uint8Array([9]), mimeType: 'image/png' }],
+		aspectRatio: '16:9',
 	});
 	assert.equal(chat.inputTokens, 100);
 	assert.equal(chat.outputTokens, 50);
 	assert.ok(Math.abs(chat.cost - (100 * 0.000001 + 50 * 0.000004)) < 1e-12);
-	assert.equal(new URL(seen[4].request.url).pathname, '/v1/chat/completions');
-	assert.deepEqual(seen[4].body?.modalities, ['text', 'image']);
-	assert.equal(Array.isArray((seen[4].body?.messages as Array<{ content: unknown }>)[0].content), true);
+	assert.equal(new URL(seen[5].request.url).pathname, '/v1/chat/completions');
+	assert.deepEqual(seen[5].body?.modalities, ['text', 'image']);
+	assert.deepEqual(seen[5].body?.providerOptions, { google: { imageConfig: { aspectRatio: '16:9' } } });
+	assert.equal(Array.isArray((seen[5].body?.messages as Array<{ content: unknown }>)[0].content), true);
 
 	const keyless = vercelImages({ apiUrl: API, apiKey: () => null, ttlMs: 60_000 });
 	await assert.rejects(keyless.generate({ model: 'vercel/bfl/flux-2-pro', prompt: 'x', references: [] }), /needs a Vercel AI Gateway key/);
+});
+
+test('Vercel preserves last-good model metadata across failed refresh and refuses to guess endpoint without metadata', async () => {
+	const pngB64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64');
+	let catalogDown = false;
+	const seen = stubFetch((request) => {
+		const pathname = new URL(request.url).pathname;
+		if (pathname === '/v1/models') {
+			return catalogDown ? new Response('down', { status: 503 }) : Response.json({ data: catalogModels });
+		}
+		return Response.json({
+			choices: [{ message: { images: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${pngB64}` } }] } }],
+		});
+	});
+	const images = vercelImages({ apiUrl: API, apiKey: () => 'vck_test', ttlMs: 60_000 });
+	await images.list();
+	catalogDown = true;
+	await assert.rejects(images.list(true), /503/);
+	await images.generate({ model: 'vercel/google/gemini-3.1-flash-image-preview', prompt: 'A cat', references: [] });
+	assert.equal(new URL(seen.at(-1)!.request.url).pathname, '/v1/chat/completions');
+
+	const cold = vercelImages({ apiUrl: API, apiKey: () => 'vck_test', ttlMs: 60_000 });
+	const before = seen.length;
+	await assert.rejects(cold.generate({ model: 'vercel/google/gemini-3.1-flash-image-preview', prompt: 'A cat', references: [] }), /metadata/i);
+	assert.deepEqual(
+		seen.slice(before).map((entry) => new URL(entry.request.url).pathname),
+		['/v1/models'],
+	);
+});
+
+test('Vercel cancels oversized inline JSON and HTTP error streams and rejects non-image URL downloads', async () => {
+	let mode: 'ok-big' | 'err-big' | 'bad-url' = 'ok-big';
+	let okSent = 0;
+	let okCancelled = false;
+	let errSent = 0;
+	let errCancelled = false;
+	globalThis.fetch = (async (input: string | URL | Request) => {
+		const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+		if (url.pathname === '/v1/models') return Response.json({ data: catalogModels });
+		if (url.hostname === 'images.example') return new Response('not-an-image', { status: 200, headers: { 'content-type': 'image/png' } });
+		if (mode === 'bad-url') return Response.json({ data: [{ url: 'https://images.example/file.png' }] });
+		if (mode === 'ok-big') {
+			return new Response(
+				new ReadableStream<Uint8Array>({
+					pull(controller) {
+						if (okSent === 40) return controller.close();
+						okSent++;
+						controller.enqueue(new Uint8Array(1024 * 1024).fill(97));
+					},
+					cancel() {
+						okCancelled = true;
+					},
+				}, { highWaterMark: 0 }),
+				{ status: 200, headers: { 'content-type': 'application/json' } },
+			);
+		}
+		return new Response(
+			new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (errSent === 10) return controller.close();
+					errSent++;
+					controller.enqueue(new Uint8Array(1024 * 1024).fill(101));
+				},
+				cancel() {
+					errCancelled = true;
+				},
+			}, { highWaterMark: 0 }),
+			{ status: 500, headers: { 'content-type': 'text/plain' } },
+		);
+	}) as typeof fetch;
+
+	const images = vercelImages({ apiUrl: API, apiKey: () => 'vck_test', ttlMs: 60_000 });
+	await assert.rejects(images.generate({ model: 'vercel/bfl/flux-2-pro', prompt: 'x', references: [] }), /size limit/i);
+	assert.equal(okCancelled, true);
+	assert.ok(okSent < 40, `read ${okSent} chunks`);
+
+	mode = 'err-big';
+	await assert.rejects(images.generate({ model: 'vercel/bfl/flux-2-pro', prompt: 'x', references: [] }), (error: unknown) => error instanceof Error && error.message.includes('500') && error.message.length < 400);
+	assert.equal(errCancelled, true);
+	assert.ok(errSent < 10, `read ${errSent} error chunks`);
+
+	mode = 'bad-url';
+	await assert.rejects(images.generate({ model: 'vercel/bfl/flux-2-pro', prompt: 'x', references: [] }), /not a valid PNG, JPEG, WebP, or GIF/i);
 });
