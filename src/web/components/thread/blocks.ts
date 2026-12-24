@@ -3,6 +3,7 @@ import { field } from '@/components/thread/tool-describe';
 import { MAIL_SEND_TOOLS } from '@/components/thread/mail-card';
 import { toolApprovalOf } from '@/components/thread/tool-approval-card';
 import { patchedFiles } from '../../../core/apply-patch';
+import { imageLabelPath, TOOL_IMAGE_MIME } from '../../../core/tool-images';
 import { IMAGE_TOOL, OLD_PAGE_TOOL, PAGE_TOOL } from '@/lib/now-text';
 import { outputLinkPath, outputLinksIn } from '../../../core/outputs';
 import { asConnectorTool } from '@/lib/connector-calls';
@@ -128,6 +129,45 @@ export function replyOutputs(parts: FlueConversationPart[], kept: Set<string> | 
 		}
 	}
 	return paths;
+}
+
+export type ToolImage = { src: string; path: string; mimeType: string };
+
+const BASE64_DATA = /^[A-Za-z0-9+/=\s]+$/;
+
+/** Image blocks returned by a tool (`read`, multi-read, etc.), matched to the file path named before each block. */
+export function outputImages(part: ToolPart, conversationUrl: string): ToolImage[] {
+	if (part.state !== 'output-available' || !Array.isArray(part.output)) return [];
+	const fallbackPath = field(part.input, 'path');
+	const images: ToolImage[] = [];
+	let currentPath = '';
+	for (const block of part.output) {
+		if (!block || typeof block !== 'object') continue;
+		const record = block as Record<string, unknown>;
+		if (record.type === 'text' && typeof record.text === 'string') {
+			const path = imageLabelPath(record.text);
+			if (path) currentPath = path;
+			continue;
+		}
+		if (record.type !== 'image' || typeof record.data !== 'string' || !record.data) continue;
+		const mimeType = typeof record.mimeType === 'string' && TOOL_IMAGE_MIME.test(record.mimeType) ? record.mimeType : '';
+		if (!mimeType) continue;
+		const data = record.data;
+		let src: string;
+		if (data.startsWith('att_')) {
+			if (!conversationUrl) continue;
+			src = `${conversationUrl}/attachments/${encodeURIComponent(data)}`;
+		} else if (BASE64_DATA.test(data)) {
+			src = `data:${mimeType};base64,${data}`;
+		} else {
+			continue;
+		}
+		const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice(6);
+		const path = currentPath || fallbackPath || `image-${images.length + 1}.${ext}`;
+		images.push({ src, path, mimeType });
+		currentPath = '';
+	}
+	return images;
 }
 
 export function outputText(output: unknown): string {

@@ -198,3 +198,48 @@ test('coordinator history keeps a joined handoff with its thread card at both te
 	assert.equal(older.before, 'u3');
 	assert.deepEqual([...ids(oldest.messages), ...ids(older.messages), ...ids(latest.messages)], ids(longer.messages));
 });
+
+test('windows and older pages keep image attachment references and path labels on read outputs while trimming unrelated text', async () => {
+	const full = history(4);
+	const longCode = 'export const value = 1;\n'.repeat(100);
+	const reply = full.messages.find((message) => message.id === 'a1')!;
+	const twoImageRead = [
+		{ type: 'text', text: '==> /tmp/v/east.jpg <==\n/tmp/v/east.jpg, an image:' },
+		{ type: 'image', data: 'att_entry_tool_outcome_east_1', mimeType: 'image/jpeg' },
+		{ type: 'text', text: `\n==> src/big.ts <==\n${longCode}\n==> /tmp/v/phone.png <==\n/tmp/v/phone.png, an image:` },
+		{ type: 'image', data: 'att_entry_tool_outcome_phone_2', mimeType: 'image/png' },
+		{ type: 'text', text: `\n==> src/trailing.ts <==\n${longCode}` },
+	];
+	const deferredTwoImageRead = [
+		{ type: 'text', text: '==> /tmp/v/over.jpg <==\n/tmp/v/over.jpg, an image:' },
+		{ type: 'image', data: 'att_entry_tool_outcome_over_1', mimeType: 'image/jpeg' },
+		{ type: 'text', text: '\n==> /tmp/v/fight.jpg <==\n/tmp/v/fight.jpg, an image:' },
+		{ type: 'image', data: 'att_entry_tool_outcome_fight_2', mimeType: 'image/jpeg' },
+	];
+	reply.parts = [
+		{ type: 'dynamic-tool', toolName: 'read', toolCallId: 'r-img', state: 'output-available', input: { path: '/tmp/v/east.jpg', more: [{ path: 'src/big.ts' }, { path: '/tmp/v/phone.png' }, { path: 'src/trailing.ts' }] }, output: twoImageRead },
+		{ type: 'dynamic-tool', toolName: 'call_tool', toolCallId: 'c-img', state: 'output-available', input: { name: 'read', arguments: { path: '/tmp/v/over.jpg', more: [{ path: '/tmp/v/fight.jpg' }] } }, output: deferredTwoImageRead },
+		{ type: 'dynamic-tool', toolName: 'read', toolCallId: 'r-text', state: 'output-available', input: { path: 'src/big.ts' }, output: longCode },
+		{ type: 'dynamic-tool', toolName: 'read', toolCallId: 'r-svg', state: 'output-available', input: { path: '/tmp/v/icon.svg' }, output: [{ type: 'text', text: '/tmp/v/icon.svg, an image:' }, { type: 'image', data: 'att_svg_1', mimeType: 'image/svg+xml' }, { type: 'text', text: longCode }] },
+	] as never;
+	const { app } = server(full);
+	for (const path of ['/api/agents/coder/t1?view=history&turns=10', '/api/agents/coder/t1/older?before=u2&turns=10']) {
+		const sent = ((await (await app.request(path)).json()) as { messages: Array<{ id: string; parts: Array<{ toolCallId?: string; output?: unknown }> }> }).messages;
+		const parts = sent.find((message) => message.id === 'a1')!.parts;
+		const by = (id: string) => parts.find((part) => part.toolCallId === id)!;
+		assert.deepEqual(by('r-img').output, [
+			{ type: 'text', text: '/tmp/v/east.jpg, an image:' },
+			{ type: 'image', data: 'att_entry_tool_outcome_east_1', mimeType: 'image/jpeg' },
+			{ type: 'text', text: '/tmp/v/phone.png, an image:' },
+			{ type: 'image', data: 'att_entry_tool_outcome_phone_2', mimeType: 'image/png' },
+		]);
+		assert.deepEqual(by('c-img').output, [
+			{ type: 'text', text: '/tmp/v/over.jpg, an image:' },
+			{ type: 'image', data: 'att_entry_tool_outcome_over_1', mimeType: 'image/jpeg' },
+			{ type: 'text', text: '/tmp/v/fight.jpg, an image:' },
+			{ type: 'image', data: 'att_entry_tool_outcome_fight_2', mimeType: 'image/jpeg' },
+		]);
+		assert.equal(by('r-text').output, `[${longCode.length} characters not sent]`);
+		assert.match(String(by('r-svg').output), /^\[\d+ characters not sent\]$/);
+	}
+});

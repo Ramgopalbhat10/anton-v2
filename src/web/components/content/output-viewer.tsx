@@ -195,7 +195,7 @@ export function OutputPreview({ item, code = false, title }: { item: ViewerItem;
 function ImageStage({ item }: { item: ViewerItem }) {
 	const [actual, setActual] = useState(false);
 	const [broken, setBroken] = useState(false);
-	const deleted = useDeletedOutput(item.sessionId, item.path);
+	const deleted = useDeletedOutput(item.src ? null : item.sessionId, item.path);
 	if (deleted) return <DeletedArtifact path={item.path} variant="stage" />;
 	if (broken)
 		return (
@@ -204,7 +204,9 @@ function ImageStage({ item }: { item: ViewerItem }) {
 					<FileFace path={item.path} size={22} />
 				</span>
 				<span className="text-body text-(--text-2)">This image could not be loaded</span>
-				<span className="max-w-[360px] text-small leading-[17px] text-(--text-3)">It is not in the task's Library any more, or its sandbox has not saved it yet.</span>
+				<span className="max-w-[360px] text-small leading-[17px] text-(--text-3)">
+					{item.src ? 'Its saved copy is no longer available.' : "It is not in the task's Library any more, or its sandbox has not saved it yet."}
+				</span>
 			</div>
 		);
 	return (
@@ -292,7 +294,8 @@ function ViewerPanel({ viewer, docked, phone = false }: { viewer: ViewerState; d
 	const [notice, setNotice] = useState<string | null>(null);
 	const many = viewer.items.length > 1;
 	const info = categoryInfo(categoryOf(item.path));
-	const deleted = useDeletedOutput(item.sessionId, item.path);
+	const deleted = useDeletedOutput(item.src ? null : item.sessionId, item.path);
+	const folder = item.path.includes('/') ? item.path.slice(0, item.path.lastIndexOf('/')) : '';
 	const marking = !deleted && markingViewer === viewer;
 
 	// Leave initial focus to FocusScope so it can record the opener before moving focus.
@@ -366,7 +369,7 @@ function ViewerPanel({ viewer, docked, phone = false }: { viewer: ViewerState; d
 						{nameOf(item.path)}
 					</span>
 					<span className="truncate text-micro leading-[15px] text-(--text-3)">
-						{notice ?? (item.src ? 'Sent with a message' : item.path.includes('/') ? item.path.slice(0, item.path.lastIndexOf('/')) : 'Library')}
+						{notice ?? (folder || (item.src ? 'Sent with a message' : 'Library'))}
 					</span>
 				</div>
 				{many ? (

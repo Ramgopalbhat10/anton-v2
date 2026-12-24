@@ -1,4 +1,5 @@
 import { innerCall } from './deferred-calls.ts';
+import { imageLabelPath, TOOL_IMAGE_MIME } from './tool-images.ts';
 
 /**
  * A conversation's latest turns, and older ones a page at a time, cut from Flue's history snapshot. A turn starts at a
@@ -95,16 +96,46 @@ export const UNSHOWN_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
 /** Outputs this short go as they are: cutting them saves nothing. */
 const KEPT_OUTPUT_CHARS = 256;
 
+/** Keeps only attachment-backed raster image blocks and their preceding path labels, dropping surrounding text. */
+function imageBlocksOnly(output: unknown[]): unknown[] | null {
+	const kept: unknown[] = [];
+	let pendingPath = '';
+	let hasImage = false;
+	for (const block of output) {
+		if (!block || typeof block !== 'object') continue;
+		const record = block as Record<string, unknown>;
+		if (record.type === 'text' && typeof record.text === 'string') {
+			const path = imageLabelPath(record.text);
+			if (path) pendingPath = path;
+			continue;
+		}
+		if (record.type !== 'image' || typeof record.data !== 'string' || !record.data.startsWith('att_')) continue;
+		if (typeof record.mimeType !== 'string' || !TOOL_IMAGE_MIME.test(record.mimeType)) continue;
+		hasImage = true;
+		if (pendingPath) {
+			kept.push({ type: 'text', text: `${pendingPath}, an image:` });
+			pendingPath = '';
+		}
+		kept.push({ type: 'image', data: record.data, mimeType: record.mimeType });
+	}
+	return hasImage ? kept : null;
+}
+
 type ToolPart = { type?: string; toolName?: string; state?: string; input?: unknown; output?: unknown };
 
-/** A settled call's output as a page needs it: itself, or a short note in its place where no page draws it. */
+/** A settled call's output as a page needs it: itself, its image refs and labels, or a short note where no page draws it. */
 function shownOutput(part: ToolPart): unknown {
 	const { output } = part;
 	if (part.type !== 'dynamic-tool' || part.state !== 'output-available') return output;
 	const name = innerCall(part.toolName, part.input)?.toolName ?? part.toolName ?? '';
 	if (!UNSHOWN_OUTPUT_TOOLS.has(name)) return output;
 	const size = typeof output === 'string' ? output.length : (JSON.stringify(output ?? null)?.length ?? 0);
-	return size > KEPT_OUTPUT_CHARS ? `[${size} characters not sent]` : output;
+	if (size <= KEPT_OUTPUT_CHARS) return output;
+	if (Array.isArray(output)) {
+		const images = imageBlocksOnly(output);
+		if (images) return images;
+	}
+	return `[${size} characters not sent]`;
 }
 
 /**

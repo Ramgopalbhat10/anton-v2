@@ -43,7 +43,7 @@ import { taskQueries } from '@/lib/task-queries';
 import { useStopCatchUp } from '@/lib/stop-catch-up';
 import { afterStop, useStopped, useStoppedReply } from '@/lib/stopped';
 import { type Block, openedPullRequest, proposesPlan, replyOutputs, toBlocks } from '@/components/thread/blocks';
-import { SessionId } from '@/components/thread/session-context';
+import { ConversationUrl, SessionId } from '@/components/thread/session-context';
 import { StepsCard } from '@/components/thread/steps';
 import { ApproveBar, PlanCard } from '@/components/thread/plan-card';
 import { CompactionMark, compactionsOf, UserMessage } from '@/components/thread/user-message';
@@ -271,7 +271,20 @@ function useThreadFileLinks(sessionId: string, busy: boolean): FileLinks {
 	);
 }
 
-export function Thread({ sessionId, agent, composer, fresh }: { sessionId: string; agent: WindowedAgent; composer?: ReactNode; fresh?: boolean }) {
+export function Thread({
+	sessionId,
+	agent,
+	composer,
+	fresh,
+	conversationUrl,
+}: {
+	sessionId: string;
+	agent: WindowedAgent;
+	composer?: ReactNode;
+	fresh?: boolean;
+	conversationUrl?: string;
+}) {
+	const agentUrl = conversationUrl ?? (sessionId ? `/api/agents/coder/${encodeURIComponent(sessionId)}` : '');
 	const health = useQuery({ queryKey: ['health'], queryFn: api.health });
 	const session = useQuery(taskQueries.session(sessionId));
 	const scroller = useRef<HTMLDivElement>(null);
@@ -501,6 +514,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 
 	return (
 		<SessionId.Provider value={sessionId}>
+			<ConversationUrl.Provider value={agentUrl}>
 			<TaskOutputs.Provider value={outputsState}>
 			<ReplyActions.Provider value={actions}>
 			<FileLinks.Provider value={fileLinks}>
@@ -606,6 +620,7 @@ export function Thread({ sessionId, agent, composer, fresh }: { sessionId: strin
 			</FileLinks.Provider>
 			</ReplyActions.Provider>
 			</TaskOutputs.Provider>
+			</ConversationUrl.Provider>
 		</SessionId.Provider>
 	);
 }
