@@ -9,6 +9,7 @@ import anthropic from '@lobehub/icons-static-svg/icons/anthropic.svg?raw';
 import arcee from '@lobehub/icons-static-svg/icons/arcee-color.svg?raw';
 import aws from '@lobehub/icons-static-svg/icons/aws-color.svg?raw';
 import baidu from '@lobehub/icons-static-svg/icons/baidu-color.svg?raw';
+import bfl from '@lobehub/icons-static-svg/icons/bfl.svg?raw';
 import bytedance from '@lobehub/icons-static-svg/icons/bytedance-color.svg?raw';
 import claude from '@lobehub/icons-static-svg/icons/claude-color.svg?raw';
 import cursor from '@lobehub/icons-static-svg/icons/cursor.svg?raw';
@@ -21,11 +22,13 @@ import google from '@lobehub/icons-static-svg/icons/google-color.svg?raw';
 import huawei from '@lobehub/icons-static-svg/icons/huawei-color.svg?raw';
 import huggingface from '@lobehub/icons-static-svg/icons/huggingface-color.svg?raw';
 import ibm from '@lobehub/icons-static-svg/icons/ibm.svg?raw';
+import ideogram from '@lobehub/icons-static-svg/icons/ideogram.svg?raw';
 import inception from '@lobehub/icons-static-svg/icons/inception.svg?raw';
 import inceptron from '@lobehub/icons-static-svg/icons/inceptron-color.svg?raw';
 import kimi from '@lobehub/icons-static-svg/icons/kimi-color.svg?raw';
 import liquid from '@lobehub/icons-static-svg/icons/liquid.svg?raw';
 import longcat from '@lobehub/icons-static-svg/icons/longcat-color.svg?raw';
+import luma from '@lobehub/icons-static-svg/icons/luma-color.svg?raw';
 import meta from '@lobehub/icons-static-svg/icons/meta-color.svg?raw';
 import microsoft from '@lobehub/icons-static-svg/icons/microsoft-color.svg?raw';
 import minimax from '@lobehub/icons-static-svg/icons/minimax-color.svg?raw';
@@ -45,10 +48,12 @@ import poe from '@lobehub/icons-static-svg/icons/poe-color.svg?raw';
 import poolside from '@lobehub/icons-static-svg/icons/poolside-color.svg?raw';
 import qiniu from '@lobehub/icons-static-svg/icons/qiniu-color.svg?raw';
 import qwen from '@lobehub/icons-static-svg/icons/qwen-color.svg?raw';
+import recraft from '@lobehub/icons-static-svg/icons/recraft.svg?raw';
 import reka from '@lobehub/icons-static-svg/icons/reka.svg?raw';
 import relace from '@lobehub/icons-static-svg/icons/relace.svg?raw';
 import sakana from '@lobehub/icons-static-svg/icons/sakana-color.svg?raw';
 import sensenova from '@lobehub/icons-static-svg/icons/sensenova-color.svg?raw';
+import stability from '@lobehub/icons-static-svg/icons/stability-color.svg?raw';
 import snowflake from '@lobehub/icons-static-svg/icons/snowflake-color.svg?raw';
 import stepfun from '@lobehub/icons-static-svg/icons/stepfun-color.svg?raw';
 import submodel from '@lobehub/icons-static-svg/icons/submodel-color.svg?raw';
@@ -95,6 +100,8 @@ const LOGOS: Record<string, string> = {
 	anthropic: tint(anthropic, '#D97757'),
 	'arcee-ai': arcee,
 	baidu,
+	bfl,
+	'black-forest-labs': bfl,
 	'bytedance-seed': bytedance,
 	bytedance,
 	claude,
@@ -107,8 +114,11 @@ const LOGOS: Record<string, string> = {
 	fireworks,
 	google,
 	'ibm-granite': tint(ibm, 'var(--logo-ibm, #4589FF)'),
+	ideogram,
+	'ideogram-ai': ideogram,
 	inception,
 	liquid,
+	luma,
 	meituan: longcat,
 	meta,
 	'meta-llama': meta,
@@ -125,11 +135,16 @@ const LOGOS: Record<string, string> = {
 	perplexity,
 	poolside,
 	qwen,
+	recraft,
+	'recraft-ai': recraft,
 	rekaai: reka,
 	relace,
 	sakana,
 	stepfun,
 	spacexai: xai,
+	stability,
+	'stability-ai': stability,
+	stabilityai: stability,
 	tencent,
 	upstage,
 	vercel,

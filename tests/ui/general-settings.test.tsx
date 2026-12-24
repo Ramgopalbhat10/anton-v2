@@ -327,6 +327,107 @@ describe('General settings', () => {
 		expect(await screen.findByRole('button', { name: 'Default · Gemini Flash Lite Image' })).toBeTruthy();
 	});
 
+	it('renders provider, maker, model, and fallback icons in the image model dropdown', async () => {
+		page();
+		api.imageModels.mockResolvedValue({
+			available: true,
+			default: 'openrouter/openai/gpt-image-2.5-flare',
+			models: [
+				{ id: 'openrouter/openai/gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare', vendor: 'OpenAI', source: 'OpenRouter', description: '', references: 16, aspectRatios: [], transparent: true },
+				{ id: 'openrouter/sourceful/riverflow-v2-pro', name: 'Riverflow V2 Pro', vendor: 'Sourceful', source: 'OpenRouter', description: '', references: 0, aspectRatios: [], transparent: false },
+				{ id: 'google/gemini-3.1-flash-lite-image', name: 'Gemini Flash Lite Image', vendor: 'Google', source: 'Gemini API', description: '', references: 4, aspectRatios: [], transparent: false },
+				{ id: 'vercel/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: [], transparent: true },
+				{ id: 'vercel/bfl/flux-2-pro', name: 'FLUX.2 Pro', vendor: 'Black Forest Labs', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: [], transparent: false },
+			],
+		});
+		const picker = await screen.findByRole('button', { name: 'Default · GPT Image 2.5 Flare · OpenRouter' });
+		expect(picker.querySelector('svg title')?.textContent).toBe('OpenAI');
+
+		fireEvent.pointerDown(picker, { button: 0, ctrlKey: false });
+		await waitFor(() => {
+			expect(screen.getByText('OpenRouter', { selector: 'span' }).parentElement?.querySelector('svg title')?.textContent).toBe('OpenRouter');
+			expect(screen.getByText('Gemini API', { selector: 'span' }).parentElement?.querySelector('svg title')?.textContent).toBe('Google');
+			expect(screen.getByText('Vercel AI Gateway', { selector: 'span' }).parentElement?.querySelector('svg title')?.textContent).toBe('Vercel');
+		});
+
+		const geminiItem = screen.getByRole('menuitem', { name: 'Gemini Flash Lite Image' });
+		expect(geminiItem.querySelector('svg title')?.textContent).toBe('Google');
+
+		const sourcefulTrigger = screen.getByRole('menuitem', { name: 'Sourceful' });
+		const sourcefulMark = sourcefulTrigger.querySelector('.sg-menu-item__icon [aria-hidden]');
+		expect(sourcefulMark?.textContent).toBe('So');
+		expect(sourcefulMark?.querySelector('svg')).toBeNull();
+
+		const openAiTriggers = screen.getAllByRole('menuitem', { name: 'OpenAI' });
+		expect(openAiTriggers[0].querySelector('svg title')?.textContent).toBe('OpenAI');
+
+		const bflTrigger = screen.getByRole('menuitem', { name: 'Black Forest Labs' });
+		await waitFor(() => expect(bflTrigger.querySelector('svg title')?.textContent).toBe('Black Forest Labs'));
+
+		fireEvent.keyDown(bflTrigger, { key: 'ArrowRight' });
+		const fluxItem = await screen.findByRole('menuitem', { name: 'FLUX.2 Pro' });
+		expect(fluxItem.querySelector('svg title')?.textContent).toBe('Black Forest Labs');
+
+		fireEvent.click(fluxItem);
+		const updated = await screen.findByRole('button', { name: 'FLUX.2 Pro · Vercel AI Gateway' });
+		expect(updated.querySelector('svg title')?.textContent).toBe('Black Forest Labs');
+	});
+
+	it('renders the vendor icon for an unavailable saved image model', async () => {
+		page({ ...general, imageModel: 'openrouter/openai/gpt-image-deleted' });
+		api.imageModels.mockResolvedValue({
+			available: true,
+			default: 'google/gemini-3.1-flash-lite-image',
+			models: [
+				{ id: 'google/gemini-3.1-flash-lite-image', name: 'Gemini Flash Lite Image', vendor: 'Google', source: 'Gemini API', description: '', references: 4, aspectRatios: [], transparent: false },
+			],
+		});
+		const picker = await screen.findByRole('button', { name: 'openai/gpt-image-deleted (unavailable)' });
+		expect(picker.querySelector('svg title')?.textContent).toBe('OpenAI');
+	});
+
+	it('keeps Radix menu typeahead matching visible model and vendor names despite leading marks', async () => {
+		page();
+		api.imageModels.mockResolvedValue({
+			available: true,
+			default: 'openrouter/openai/gpt-image-2.5-flare',
+			models: [
+				{ id: 'openrouter/openai/gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare', vendor: 'OpenAI', source: 'OpenRouter', description: '', references: 16, aspectRatios: [], transparent: true },
+				{ id: 'google/gemini-3.1-flash-lite-image', name: 'Gemini Flash Lite Image', vendor: 'Google', source: 'Gemini API', description: '', references: 4, aspectRatios: [], transparent: false },
+				{ id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', vendor: 'Google', source: 'Gemini API', description: '', references: 4, aspectRatios: [], transparent: true },
+				{ id: 'vercel/meituan/kolors', name: 'Kolors', vendor: 'Meituan', source: 'Vercel AI Gateway', description: '', references: 0, aspectRatios: [], transparent: false },
+				{ id: 'vercel/bfl/kontext-pro', name: 'Kontext Pro', vendor: 'Black Forest Labs', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: [], transparent: false },
+				{ id: 'vercel/bfl/flux-2-pro', name: 'FLUX.2 Pro', vendor: 'Black Forest Labs', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: [], transparent: false },
+			],
+		});
+		const picker = await screen.findByRole('button', { name: 'Default · GPT Image 2.5 Flare · OpenRouter' });
+		fireEvent.pointerDown(picker, { button: 0, ctrlKey: false });
+		await waitFor(() => {
+			expect(screen.getByRole('menuitem', { name: 'Meituan' }).querySelector('svg title')?.textContent).toBe('LongCat');
+			expect(screen.getByRole('menuitem', { name: 'Black Forest Labs' }).querySelector('svg title')?.textContent).toBe('Black Forest Labs');
+		});
+
+		const firstDefault = screen.getByRole('menuitem', { name: /Default/ });
+		firstDefault.focus();
+		fireEvent.keyDown(firstDefault, { key: 'n' });
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Nano Banana 3' })));
+
+		fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+		fireEvent.pointerDown(picker, { button: 0, ctrlKey: false });
+		const secondDefault = await screen.findByRole('menuitem', { name: /Default/ });
+		secondDefault.focus();
+		fireEvent.keyDown(secondDefault, { key: 'm' });
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Meituan' })));
+
+		fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Black Forest Labs' }), { key: 'ArrowRight' });
+		const kontextItem = await screen.findByRole('menuitem', { name: 'Kontext Pro' });
+		const fluxItem = await screen.findByRole('menuitem', { name: 'FLUX.2 Pro' });
+		kontextItem.focus();
+		expect(document.activeElement).not.toBe(fluxItem);
+		fireEvent.keyDown(kontextItem, { key: 'f' });
+		await waitFor(() => expect(document.activeElement).toBe(fluxItem));
+	});
+
 	it('saves the effort picked for a background model, as every model picker does', async () => {
 		const summarizer = {
 			id: 'claude-code/claude-sonnet-5-5',
