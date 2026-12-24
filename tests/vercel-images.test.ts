@@ -205,9 +205,11 @@ test('Vercel generates GPT Image, non-GPT image, edits, and multimodal chat imag
 test('Vercel preserves last-good model metadata across failed refresh and refuses to guess endpoint without metadata', async () => {
 	const pngB64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64');
 	let catalogDown = false;
+	let catalogCalls = 0;
 	const seen = stubFetch((request) => {
 		const pathname = new URL(request.url).pathname;
 		if (pathname === '/v1/models') {
+			catalogCalls++;
 			return catalogDown ? new Response('down', { status: 503 }) : Response.json({ data: catalogModels });
 		}
 		return Response.json({
@@ -216,8 +218,14 @@ test('Vercel preserves last-good model metadata across failed refresh and refuse
 	});
 	const images = vercelImages({ apiUrl: API, apiKey: () => 'vck_test', ttlMs: 60_000 });
 	await images.list();
+	assert.equal(catalogCalls, 1);
 	catalogDown = true;
 	await assert.rejects(images.list(true), /503/);
+	assert.equal(catalogCalls, 2);
+	const cachedAfterFailure = await images.list();
+	assert.equal(cachedAfterFailure.length, 4);
+	assert.ok(cachedAfterFailure.some((model) => model.id === 'vercel/google/gemini-3.1-flash-image-preview'));
+	assert.equal(catalogCalls, 2);
 	await images.generate({ model: 'vercel/google/gemini-3.1-flash-image-preview', prompt: 'A cat', references: [] });
 	assert.equal(new URL(seen.at(-1)!.request.url).pathname, '/v1/chat/completions');
 

@@ -10,12 +10,12 @@ process.env.ANTON_DATA_DIR = dir;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const { isLikelyImageModel } = await import('../src/core/custom-provider.ts');
-const { statusOf } = await import('../src/core/errors.ts');
+const { InvalidInputError, statusOf } = await import('../src/core/errors.ts');
 const { recentProblems } = await import('../src/core/log.ts');
 const { setSetting } = await import('../src/db/settings.ts');
 const { compatibleInference, ProviderRejected } = await import('../src/providers/compatible/inference.ts');
 const { customImages, hasCustomImageModels, resetCustomImagesForTests } = await import('../src/providers/compatible/images.ts');
-const { aspectRatioToOpenAiSize } = await import('../src/providers/image-bytes.ts');
+const { aspectRatioToOpenAiSize, readBoundedJson } = await import('../src/providers/image-bytes.ts');
 
 const PNG_BYTES = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -320,6 +320,16 @@ test('custom image responses cancel oversized streams and HTTP errors without bu
 	assert.equal(errSent, 0);
 });
 
+test('readBoundedJson throws a fixed invalid-JSON error without echoing body text or attaching a cause', async () => {
+	await assert.rejects(
+		readBoundedJson(new Response('dummy-auth-marker'), 1024, 'too large'),
+		(error: unknown) =>
+			error instanceof InvalidInputError &&
+			!error.message.includes('dummy-auth-marker') &&
+			error.cause === undefined,
+	);
+});
+
 test('image probe stops on 401 and keeps raw upstream error bodies out of routes and logs', async (t) => {
 	const { Hono } = await import('hono');
 	const { setProviders } = await import('../src/providers/index.ts');
@@ -328,6 +338,7 @@ test('image probe stops on 401 and keeps raw upstream error bodies out of routes
 
 	const secret = 'sk-super-secret-leak';
 	let imageCalls = 0;
+	let mode: '401' | 'bad-json' = '401';
 	const server = createServer((request, response) => {
 		const url = request.url ?? '';
 		if (request.method === 'GET' && url === '/v1/models') {
@@ -337,6 +348,12 @@ test('image probe stops on 401 and keeps raw upstream error bodies out of routes
 		}
 		if (request.method === 'POST' && url === '/v1/images/generations') {
 			imageCalls++;
+			if (mode === 'bad-json') {
+				response.statusCode = 200;
+				response.setHeader('content-type', 'application/json');
+				response.end(`bad-json: ${secret}`);
+				return;
+			}
 			response.statusCode = 401;
 			response.end(`bad key: ${secret}`);
 			return;
@@ -385,6 +402,25 @@ test('image probe stops on 401 and keeps raw upstream error bodies out of routes
 		assert.equal(res.status, 400);
 		assert.equal(imageCalls, 1);
 		assert.equal(bodyText.includes(secret), false);
+		assert.equal(logs.join('\n').includes(secret), false);
+		assert.equal(recentProblems().some((entry) => (entry.detail ?? '').includes(secret)), false);
+
+		mode = 'bad-json';
+		const malformedRes = await app.request('http://anton.test/api/subscriptions/custom', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				name: 'Malformed Endpoint',
+				baseUrl: `${origin}/v1`,
+				protocol: 'chat',
+				auth: 'bearer',
+				key: 'caller-key',
+				modelIds: [],
+			}),
+		});
+		const malformedBodyText = await malformedRes.text();
+		assert.equal(malformedRes.status, 400);
+		assert.equal(malformedBodyText.includes(secret), false);
 		assert.equal(logs.join('\n').includes(secret), false);
 		assert.equal(recentProblems().some((entry) => (entry.detail ?? '').includes(secret)), false);
 	} finally {

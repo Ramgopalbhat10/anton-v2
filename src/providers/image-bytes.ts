@@ -1,3 +1,4 @@
+import { InvalidInputError } from '../core/errors.ts';
 import type { ImageReference } from '../core/ports.ts';
 
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -103,7 +104,11 @@ export async function readBoundedBytes(response: Response, maxBytes: number, too
 
 export async function readBoundedJson<T>(response: Response, maxBytes: number, tooLargeMessage: string): Promise<T> {
 	const bytes = await readBoundedBytes(response, maxBytes, tooLargeMessage);
-	return JSON.parse(Buffer.from(bytes).toString('utf8')) as T;
+	try {
+		return JSON.parse(Buffer.from(bytes).toString('utf8')) as T;
+	} catch {
+		throw new InvalidInputError('Provider returned invalid JSON.');
+	}
 }
 
 export async function readBoundedErrorText(response: Response, maxBytes = MAX_ERROR_BYTES, maxChars = 300): Promise<string> {

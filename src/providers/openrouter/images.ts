@@ -5,6 +5,7 @@ export type ImagesOptions = { apiUrl: string; apiKey: () => string | null; ttlMs
 
 /** An image takes a model tens of seconds, a large one longer; one that hangs must not hold the reply up for good. */
 const TIMEOUT_MS = 180_000;
+const RETRY_MS = 5 * 60_000;
 
 type Parameter = { type: 'enum'; values: string[] } | { type: 'range'; min: number; max: number } | { type: 'boolean' };
 
@@ -41,19 +42,42 @@ export function toImageModelInfo(model: OpenRouterImageModel): ImageModelInfo {
 
 /** A shape or background the model does not offer is left out of the request rather than failing it. */
 export function openRouterImages({ apiUrl, apiKey, ttlMs }: ImagesOptions): ImageModel {
-	let cached: { at: number; models: Promise<ImageModelInfo[]> } | undefined;
+	let lastGood: { at: number; models: ImageModelInfo[] } | undefined;
+	let inflight: Promise<ImageModelInfo[]> | undefined;
 
-	function list(fresh = false): Promise<ImageModelInfo[]> {
-		if (!fresh && cached && Date.now() - cached.at < ttlMs) return cached.models;
-		const models = (async () => {
+	function fetchCatalog(): Promise<ImageModelInfo[]> {
+		if (inflight) return inflight;
+		const request = (async () => {
 			const response = await fetch(`${apiUrl}/images/models`, { signal: AbortSignal.timeout(15_000) });
 			if (!response.ok) throw new Error(`OpenRouter /images/models: ${response.status}`);
-			return ((await response.json()) as { data: OpenRouterImageModel[] }).data.map(toImageModelInfo);
+			const models = ((await response.json()) as { data: OpenRouterImageModel[] }).data.map(toImageModelInfo);
+			lastGood = { at: Date.now(), models };
+			return models;
 		})();
-		const entry = { at: Date.now(), models };
-		cached = entry;
-		models.catch(() => cached === entry && (cached = undefined));
-		return models;
+		inflight = request;
+		const clear = () => {
+			if (inflight === request) inflight = undefined;
+		};
+		request.then(clear, clear);
+		return request;
+	}
+
+	function list(fresh = false): Promise<ImageModelInfo[]> {
+		if (fresh) {
+			return fetchCatalog().catch((error) => {
+				if (lastGood) lastGood.at = Date.now() - ttlMs + RETRY_MS;
+				throw error;
+			});
+		}
+		if (lastGood) {
+			if (Date.now() - lastGood.at >= ttlMs && !inflight) {
+				void fetchCatalog().catch(() => {
+					if (lastGood) lastGood.at = Date.now() - ttlMs + RETRY_MS;
+				});
+			}
+			return Promise.resolve(lastGood.models);
+		}
+		return fetchCatalog();
 	}
 
 	return {
@@ -62,7 +86,7 @@ export function openRouterImages({ apiUrl, apiKey, ttlMs }: ImagesOptions): Imag
 		async generate({ model, prompt, references, aspectRatio, transparent }, signal) {
 			const key = apiKey();
 			if (!key) throw new Error('Making images needs an OpenRouter key. Add one under Settings › Subscriptions.');
-			const info = (await list().catch(() => [])).find((listed) => listed.id === model);
+			const info = (await list().catch(() => lastGood?.models ?? [])).find((listed) => listed.id === model);
 			const timeout = AbortSignal.timeout(TIMEOUT_MS);
 			const response = await fetch(`${apiUrl}/images`, {
 				method: 'POST',

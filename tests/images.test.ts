@@ -168,9 +168,17 @@ test('OpenRouter\'s image models are listed with what they take, and asked throu
 	);
 	const sent: Array<Record<string, unknown>> = [];
 	let auth = '';
+	let down = false;
+	let catalogCalls = 0;
 	const server = createServer((request, response) => {
 		response.setHeader('content-type', 'application/json');
 		if (request.url === '/images/models') {
+			catalogCalls++;
+			if (down) {
+				response.statusCode = 503;
+				response.end('down');
+				return;
+			}
 			response.end(
 				JSON.stringify({
 					data: [{ id: 'openai/gpt-image-2', name: 'OpenAI: GPT Image 2', supported_parameters: { aspect_ratio: { type: 'enum', values: ['1:1', '16:9'] }, input_references: { type: 'range', min: 0, max: 16 } } }],
@@ -208,6 +216,10 @@ test('OpenRouter\'s image models are listed with what they take, and asked throu
 		assert.equal(sent[1].aspect_ratio, undefined);
 		const keyless = openRouterImages({ apiUrl: `http://127.0.0.1:${port}`, apiKey: () => null, ttlMs: 60_000 });
 		await assert.rejects(keyless.generate({ model: 'openrouter/openai/gpt-image-2', prompt: 'x', references: [] }), /needs an OpenRouter key/);
+		down = true;
+		await assert.rejects(model.list(true), /503/);
+		assert.equal((await model.list())[0].name, 'GPT Image 2');
+		assert.equal(catalogCalls, 2);
 	} finally {
 		server.close();
 	}

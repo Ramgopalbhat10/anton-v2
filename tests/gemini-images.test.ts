@@ -62,10 +62,12 @@ test('Gemini image models are live-listed with their capabilities', async () => 
 	assert.equal(toGeminiImageModelInfo(listed('gemini-nano-banana-2.1')).source, 'Gemini API');
 });
 
-test('Gemini image list(true) bypasses cache', async () => {
+test('Gemini image list(true) bypasses cache and keeps last-good models across failed refresh', async () => {
 	let calls = 0;
+	let down = false;
 	stubFetch(() => {
 		calls++;
+		if (down) return new Response('down', { status: 503 });
 		return Response.json({ models: [listed('gemini-3.1-flash-lite-image')] });
 	});
 	const images = geminiImages({ apiUrl: API, apiKey: () => 'key', ttlMs: 60_000 });
@@ -74,6 +76,13 @@ test('Gemini image list(true) bypasses cache', async () => {
 	assert.equal(calls, 1);
 	await images.list(true);
 	assert.equal(calls, 2);
+	down = true;
+	await assert.rejects(images.list(true), /503/);
+	assert.deepEqual(
+		(await images.list()).map((model) => model.id),
+		['google/gemini-3.1-flash-lite-image'],
+	);
+	assert.equal(calls, 3);
 });
 
 test('Gemini image generation sends references and image config, extracts inline data, and prices modalities', async () => {

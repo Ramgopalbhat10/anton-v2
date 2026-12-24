@@ -23,6 +23,7 @@ export type VercelImagesOptions = { apiUrl: string; apiKey: () => string | null;
 
 const PREFIX = 'vercel/';
 const TIMEOUT_MS = 180_000;
+const RETRY_MS = 5 * 60_000;
 const STANDARD_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9'];
 
 const publicOnly = new Agent({ connect: { lookup: guardedLookup(isPublicAddress) as never } });
@@ -117,12 +118,12 @@ type ImagesResponse = {
 
 export function vercelImages({ apiUrl, apiKey, ttlMs }: VercelImagesOptions): ImageModel {
 	const base = apiUrl.replace(/\/$/, '');
-	let lastGood: { models: ImageModelInfo[]; meta: Map<string, VercelModel> } | undefined;
-	let cached: { at: number; models: Promise<ImageModelInfo[]> } | undefined;
+	let lastGood: { at: number; models: ImageModelInfo[]; meta: Map<string, VercelModel> } | undefined;
+	let inflight: Promise<ImageModelInfo[]> | undefined;
 
-	function list(fresh = false): Promise<ImageModelInfo[]> {
-		if (!fresh && cached && Date.now() - cached.at < ttlMs) return cached.models;
-		const models = (async () => {
+	function fetchCatalog(): Promise<ImageModelInfo[]> {
+		if (inflight) return inflight;
+		const request = (async () => {
 			const response = await fetch(`${base}/v1/models`, { signal: AbortSignal.timeout(15_000) });
 			if (!response.ok) {
 				await response.body?.cancel();
@@ -135,13 +136,33 @@ export function vercelImages({ apiUrl, apiKey, ttlMs }: VercelImagesOptions): Im
 				meta.set(`${PREFIX}${model.id}`, model);
 				return toVercelImageModelInfo(model);
 			});
-			lastGood = { models: infoList, meta };
+			lastGood = { at: Date.now(), models: infoList, meta };
 			return infoList;
 		})();
-		const entry = { at: Date.now(), models };
-		cached = entry;
-		models.catch(() => cached === entry && (cached = undefined));
-		return models;
+		inflight = request;
+		const clear = () => {
+			if (inflight === request) inflight = undefined;
+		};
+		request.then(clear, clear);
+		return request;
+	}
+
+	function list(fresh = false): Promise<ImageModelInfo[]> {
+		if (fresh) {
+			return fetchCatalog().catch((error) => {
+				if (lastGood) lastGood.at = Date.now() - ttlMs + RETRY_MS;
+				throw error;
+			});
+		}
+		if (lastGood) {
+			if (Date.now() - lastGood.at >= ttlMs && !inflight) {
+				void fetchCatalog().catch(() => {
+					if (lastGood) lastGood.at = Date.now() - ttlMs + RETRY_MS;
+				});
+			}
+			return Promise.resolve(lastGood.models);
+		}
+		return fetchCatalog();
 	}
 
 	return {
