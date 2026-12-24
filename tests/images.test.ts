@@ -98,7 +98,7 @@ test('the image model is the task\'s own when it draws, else the one in Settings
 test('without an image-provider key there is no image model, and the tool says how to get one', async () => {
 	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] } });
 	try {
-		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs a connected image provider/);
+		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs an OpenRouter, Gemini API, or Vercel AI Gateway key/);
 	} finally {
 		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
 	}
@@ -121,7 +121,7 @@ test('a Gemini-only image catalog falls back to the cheapest direct Gemini image
 	}
 });
 
-test('Vercel-only and custom-only catalogs fall back cleanly', async () => {
+test('Vercel-only catalog falls back cleanly and attributes provider', async () => {
 	const vercelOnly: ImageModel = {
 		runs: (model) => model.startsWith('vercel/'),
 		list: async () => [
@@ -133,20 +133,8 @@ test('Vercel-only and custom-only catalogs fall back cleanly', async () => {
 	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: vercelOnly });
 	try {
 		assert.equal(await defaultImageModel(), 'vercel/openai/gpt-image-2');
-	} finally {
-		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
-	}
-
-	const customOnly: ImageModel = {
-		runs: (model) => model.startsWith('custom/'),
-		list: async () => [{ id: 'custom/abc/flux-dev', name: 'Flux Dev', vendor: 'My Lab', source: 'My Lab', description: '', references: 0, aspectRatios: ['1:1'], transparent: false }],
-		generate: async () => ({ image: new Uint8Array([1]), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
-	};
-	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: customOnly });
-	try {
-		assert.equal(await defaultImageModel(), 'custom/abc/flux-dev');
 		const made = await generateImage('img', { prompt: 'A lake' });
-		assert.equal(made.model, 'My Lab: Flux Dev');
+		assert.equal(made.model, 'OpenAI: GPT Image 2 (Vercel AI Gateway)');
 	} finally {
 		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
 	}

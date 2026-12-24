@@ -286,7 +286,7 @@ describe('General settings', () => {
 		expect(await screen.findByRole('button', { name: 'Gemini 3.1 Flash Image · OpenRouter' })).toBeTruthy();
 	});
 
-	it('lists single-vendor providers directly and supports Vercel AI Gateway and custom providers', async () => {
+	it('lists single-vendor providers directly and supports Vercel AI Gateway', async () => {
 		page();
 		api.imageModels.mockResolvedValue({
 			available: true,
@@ -295,7 +295,6 @@ describe('General settings', () => {
 				{ id: 'google/gemini-3.1-flash-lite-image', name: 'Gemini Flash Lite Image', vendor: 'Google', source: 'Gemini API', description: '', references: 4, aspectRatios: [], transparent: false },
 				{ id: 'vercel/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: [], transparent: true },
 				{ id: 'vercel/bfl/flux-2-pro', name: 'FLUX.2 Pro', vendor: 'Black Forest Labs', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: [], transparent: false },
-				{ id: 'custom/1111/my-flux', name: 'My Flux', vendor: 'My Lab', source: 'My Lab', description: '', references: 0, aspectRatios: [], transparent: false },
 			],
 		});
 		const picker = await screen.findByRole('button', { name: 'Default · Gemini Flash Lite Image · Gemini API' });
@@ -310,11 +309,6 @@ describe('General settings', () => {
 		fireEvent.click(await screen.findByRole('menuitem', { name: 'FLUX.2 Pro' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledWith(1, { action: 'save', id: 'default', settings: { ...general, imageModel: 'vercel/bfl/flux-2-pro' } }));
-
-		fireEvent.pointerDown(await screen.findByRole('button', { name: 'FLUX.2 Pro · Vercel AI Gateway' }), { button: 0, ctrlKey: false });
-		fireEvent.click(await screen.findByRole('menuitem', { name: 'My Flux' }));
-		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(api.changeGeneralProfile).toHaveBeenCalledWith(2, { action: 'save', id: 'default', settings: { ...general, imageModel: 'custom/1111/my-flux' } }));
 	});
 
 	it('omits provider suffix when only one source is listed and marks unavailable saved models', async () => {
@@ -367,9 +361,9 @@ describe('General settings', () => {
 		);
 	});
 
-	it('says an image provider must be connected under Subscriptions when there is none', async () => {
+	it('says an image model needs an OpenRouter, Gemini API, or Vercel AI Gateway key when there is none', async () => {
 		page();
 		api.imageModels.mockResolvedValueOnce({ available: false, default: 'openrouter/openai/gpt-image-2.5-flare', models: [] });
-		expect(await screen.findByText('Connect an image provider under Subscriptions')).toBeTruthy();
+		expect(await screen.findByText('Needs an OpenRouter, Gemini API, or Vercel AI Gateway key')).toBeTruthy();
 	});
 });

@@ -213,11 +213,7 @@ export function CustomPlan({ subscription, edit }: { subscription: Subscription;
 	const refresh = useMutation({ mutationFn: () => api.refreshSubscriptionModels(subscription.id), onSuccess: saved });
 	const remove = useMutation({
 		mutationFn: () => api.removeCustomProvider(subscription.id),
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
-			void queryClient.invalidateQueries({ queryKey: ['models'] });
-			void queryClient.invalidateQueries({ queryKey: ['image-models'] });
-		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
 	});
 	const endpoint = subscription.custom!;
 	const connected = subscription.state === 'connected';

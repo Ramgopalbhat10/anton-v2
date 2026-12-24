@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+const { InvalidInputError } = await import('../src/core/errors.ts');
+const { aspectRatioToOpenAiSize, readBoundedJson } = await import('../src/providers/image-bytes.ts');
 const { isVercelImageModel, toVercelImageModelInfo, vercelImages } = await import('../src/providers/vercel/images.ts');
 
 const API = 'https://vercel.test';
@@ -291,4 +293,20 @@ test('Vercel cancels oversized inline JSON and HTTP error streams and rejects no
 
 	mode = 'bad-url';
 	await assert.rejects(images.generate({ model: 'vercel/bfl/flux-2-pro', prompt: 'x', references: [] }), /not a valid PNG, JPEG, WebP, or GIF/i);
+});
+
+test('readBoundedJson throws a fixed invalid-JSON error and aspectRatioToOpenAiSize maps only exact OpenAI sizes', async () => {
+	await assert.rejects(
+		readBoundedJson(new Response('dummy-auth-marker'), 1024, 'too large'),
+		(error: unknown) =>
+			error instanceof InvalidInputError &&
+			!error.message.includes('dummy-auth-marker') &&
+			error.cause === undefined,
+	);
+	assert.equal(aspectRatioToOpenAiSize('1:1'), '1024x1024');
+	assert.equal(aspectRatioToOpenAiSize('3:2'), '1536x1024');
+	assert.equal(aspectRatioToOpenAiSize('2:3'), '1024x1536');
+	assert.equal(aspectRatioToOpenAiSize('16:9'), undefined);
+	assert.equal(aspectRatioToOpenAiSize('21:9'), undefined);
+	assert.equal(aspectRatioToOpenAiSize('9:16'), undefined);
 });

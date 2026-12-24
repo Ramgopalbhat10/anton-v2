@@ -37,17 +37,6 @@ export function mimeFromOutputFormat(format: string | undefined, bytes: Uint8Arr
 	return detectImageMime(bytes) ?? 'image/png';
 }
 
-const MIME_EXT: Record<string, string> = {
-	'image/png': 'png',
-	'image/jpeg': 'jpg',
-	'image/webp': 'webp',
-	'image/gif': 'gif',
-};
-
-export function extensionForMime(mimeType: string): string {
-	return MIME_EXT[mimeType.toLowerCase().split(';')[0]] ?? 'png';
-}
-
 export function toDataUrl(reference: ImageReference): string {
 	return `data:${reference.mimeType};base64,${Buffer.from(reference.bytes).toString('base64')}`;
 }

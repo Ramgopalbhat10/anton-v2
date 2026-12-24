@@ -21,7 +21,7 @@ export const IMAGE_DIR = 'images';
 export const MAX_REFERENCES = 4;
 const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
 
-const NO_KEY = 'Making images needs a connected image provider (OpenRouter, Gemini API, Vercel AI Gateway, or a compatible custom provider). Add one under Settings › Subscriptions.';
+const NO_KEY = 'Making images needs an OpenRouter, Gemini API, or Vercel AI Gateway key. Add one under Settings › Subscriptions.';
 
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' };

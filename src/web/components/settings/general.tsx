@@ -156,26 +156,22 @@ const IMAGE_SOURCES: Record<string, string> = {
 	openrouter: 'OpenRouter',
 	google: 'Gemini API',
 	vercel: 'Vercel AI Gateway',
-	fireworks: 'Fireworks Nexus',
 };
 
 function imageSourceOf(model: { id: string; vendor?: string; source?: string }): string {
 	if (model.source) return model.source;
 	const gateway = unrouted(model.id).split('/')[0];
-	if (gateway === 'custom') return model.vendor || 'Custom provider';
 	return IMAGE_SOURCES[gateway] ?? gateway;
 }
 
 function bareImageModelId(id: string): string {
-	const bare = unrouted(id);
-	if (bare.startsWith('custom/')) return bare.split('/').slice(2).join('/');
-	return bare.replace(/^(?:openrouter|vercel|google|fireworks)\//, '');
+	return unrouted(id).replace(/^(?:openrouter|vercel|google)\//, '');
 }
 
 function ImageModelPicker({ value, onChange, disabled }: { value: string | null; onChange: (value: string | null) => void; disabled: boolean }) {
 	const listed = useQuery({ queryKey: ['image-models'], queryFn: api.imageModels, staleTime: 5 * 60_000 });
 	if (!listed.data) return listed.error ? <span className="text-small text-(--bad)">Could not list image models</span> : <Spinner size={12} />;
-	if (!listed.data.available) return <span className="text-small text-(--text-3)">Connect an image provider under Subscriptions</span>;
+	if (!listed.data.available) return <span className="text-small text-(--text-3)">Needs an OpenRouter, Gemini API, or Vercel AI Gateway key</span>;
 	const { models, default: fallback } = listed.data;
 	if (!models.length) return <span className="text-small text-(--text-3)">No image models listed by connected providers</span>;
 	const bySource = new Map<string, ImageModelInfo[]>();
@@ -428,7 +424,7 @@ function ProfileSettings({ editor }: { editor: ReturnType<typeof useProfileEdito
 				<SettingRow
 					title="Image model"
 					help="Draws and edits images you ask for."
-					info="Choose from any connected image provider (OpenRouter, Gemini API, Vercel AI Gateway, or a compatible custom provider). Whatever model the task runs on, it uses this choice; a task running on an image model draws with its own. Images show in the thread and are kept in the Library, and each is counted in the task's spend."
+					info="Choose from any connected image provider (OpenRouter, Gemini API, or Vercel AI Gateway). Whatever model the task runs on, it uses this choice; a task running on an image model draws with its own. Images show in the thread and are kept in the Library, and each is counted in the task's spend."
 				>
 					<ImageModelPicker value={settings.imageModel} disabled={save.isPending} onChange={(imageModel) => edit({ imageModel })} />
 				</SettingRow>

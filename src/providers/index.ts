@@ -61,7 +61,6 @@ import { eitherText, eitherVision } from '../flue/background-models.ts';
 import { openRouterVision } from './openrouter/vision.ts';
 import { openCodeGoPlan } from './opencode-go/plan.ts';
 import { combinedImages } from './combined-images.ts';
-import { customImages, hasCustomImageModels } from './compatible/images.ts';
 import { compatibleInference } from './compatible/inference.ts';
 import { modelsDevDirectory } from './models-dev/directory.ts';
 import type { KeySlot } from './key-slot.ts';
@@ -166,8 +165,6 @@ function production(): Providers {
 	const images = openRouterImages({ apiUrl, apiKey: openRouterKey, ttlMs });
 	const googleImages = geminiImages({ apiUrl: config.gemini.apiUrl, apiKey: geminiKeySlot.get, ttlMs: config.gemini.ttlMs });
 	const vercelImageProvider = vercelImages({ apiUrl: config.vercel.apiUrl, apiKey: vercelKeySlot.get, ttlMs: config.vercel.ttlMs });
-	const compatible = compatibleInference(config.customModelOrigins);
-	const customImageProvider = customImages({ inference: compatible });
 	const text = openRouterText({ apiUrl, apiKey: openRouterKey });
 	return {
 		sandbox: pick('sandbox', sandboxes, config.sandbox),
@@ -176,7 +173,7 @@ function production(): Providers {
 		git: githubHost(config.github),
 		models: openRouterCatalog({ apiUrl, ttlMs, apiKey: openRouterKey }),
 		directory: modelsDevDirectory(),
-		compatible,
+		compatible: compatibleInference(config.customModelOrigins),
 		gatewayAccount: openRouterAccount({ apiUrl }),
 		gateways: [
 			{
@@ -227,7 +224,6 @@ function production(): Providers {
 				openRouterKey() ? images : null,
 				geminiKeySlot.get() ? googleImages : null,
 				vercelKeySlot.get() ? vercelImageProvider : null,
-				hasCustomImageModels() ? customImageProvider : null,
 			]);
 		},
 		get text() {
