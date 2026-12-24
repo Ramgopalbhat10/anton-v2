@@ -1335,7 +1335,23 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			return json(res, skills.view());
 		}
 		if (path === '/api/logs') return json(res, { logs: [] });
-		if (path === '/api/image-models') return json(res, { models: [], default: '', available: false });
+		if (path === '/api/image-models') {
+			const openRouterOn = subscriptionEnabled.get('openrouter')?.enabled !== false;
+			const models = [
+				...(openRouterOn
+					? [
+							{ id: 'openrouter/openai/gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare', vendor: 'OpenAI', source: 'OpenRouter', description: 'Fast image generation and editing via OpenRouter.', references: 16, aspectRatios: ['1:1', '16:9', '9:16'], transparent: true },
+							{ id: 'openrouter/google/gemini-3.1-flash-image', name: 'Gemini 3.1 Flash Image', vendor: 'Google', source: 'OpenRouter', description: 'Gemini image model via OpenRouter.', references: 4, aspectRatios: ['1:1', '16:9', '9:16'], transparent: false },
+						]
+					: []),
+				{ id: 'google/gemini-3.1-flash-lite-image', name: 'Gemini 3.1 Flash Lite Image', vendor: 'Google', source: 'Gemini API', description: 'Direct Gemini API image generation.', references: 4, aspectRatios: ['1:1', '16:9', '9:16'], transparent: false },
+				{ id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', vendor: 'Google', source: 'Gemini API', description: 'Direct Gemini image generation with transparency.', references: 4, aspectRatios: ['1:1', '16:9', '9:16'], transparent: true },
+				{ id: 'vercel/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', source: 'Vercel AI Gateway', description: 'OpenAI image model via Vercel AI Gateway.', references: 4, aspectRatios: ['1:1', '16:9', '9:16'], transparent: true },
+				{ id: 'vercel/bfl/flux-2-pro', name: 'FLUX.2 Pro', vendor: 'Black Forest Labs', source: 'Vercel AI Gateway', description: 'FLUX image model via Vercel AI Gateway.', references: 4, aspectRatios: ['1:1', '16:9', '9:16'], transparent: false },
+			];
+			const def = models[0]?.id ?? '';
+			return json(res, { models, default: def, available: models.length > 0 });
+		}
 		if (path === '/api/notifications' || path === '/api/notifications/read') return json(res, notificationsView());
 		if (path === `${task}/waiting`) return json(res, { messages: [] });
 		if (path === `${task}/queue` && req.method === 'POST') return readJsonObject((body) => json(res, messageQueue.add(body as never)));

@@ -51,6 +51,7 @@ test('Gemini image models are live-listed with their capabilities', async () => 
 		['google/gemini-3.1-flash-lite-image', 'google/gemini-nano-banana-3', 'google/gemini-3-pro-image'],
 	);
 	assert.equal(models[0].references, 4);
+	assert.equal(models[0].source, 'Gemini API');
 	assert.equal(models[0].transparent, false);
 	assert.equal(models[1].transparent, true);
 	assert.ok(models[0].aspectRatios.includes('1:8'));
@@ -58,6 +59,21 @@ test('Gemini image models are live-listed with their capabilities', async () => 
 	assert.equal(isGeminiImageModel(listed('gemini-3.1-flash-image')), true);
 	assert.equal(isGeminiImageModel(listed('gemini-embedding-2', ['embedContent'])), false);
 	assert.equal(toGeminiImageModelInfo(listed('gemini-nano-banana-2.1')).vendor, 'Google');
+	assert.equal(toGeminiImageModelInfo(listed('gemini-nano-banana-2.1')).source, 'Gemini API');
+});
+
+test('Gemini image list(true) bypasses cache', async () => {
+	let calls = 0;
+	stubFetch(() => {
+		calls++;
+		return Response.json({ models: [listed('gemini-3.1-flash-lite-image')] });
+	});
+	const images = geminiImages({ apiUrl: API, apiKey: () => 'key', ttlMs: 60_000 });
+	await images.list();
+	await images.list();
+	assert.equal(calls, 1);
+	await images.list(true);
+	assert.equal(calls, 2);
 });
 
 test('Gemini image generation sends references and image config, extracts inline data, and prices modalities', async () => {
@@ -137,4 +153,10 @@ test('combined image providers merge lists and route generation by model prefix'
 	assert.deepEqual(calls, ['two']);
 	await assert.rejects(combined.generate({ model: 'three/image', prompt: 'x', references: [] }), /not an image model/);
 	assert.equal(combinedImages([null, null]), null);
+
+	const empty = { runs: () => false, list: async () => [], generate: one.generate };
+	assert.deepEqual(await combinedImages([empty])!.list(), []);
+
+	const failing = { runs: () => false, list: async () => Promise.reject(new Error('down')), generate: one.generate };
+	assert.deepEqual((await combinedImages([failing, two])!.list()).map((model) => model.id), ['two/image']);
 });

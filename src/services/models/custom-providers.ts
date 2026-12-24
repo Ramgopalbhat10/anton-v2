@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { announce } from '../../core/changes.ts';
-import { type CustomEndpoint, type CustomProviderInput, NO_MODELS_LISTED, type ProviderPreset, unlikelyChatModel, validCustomModelId } from '../../core/custom-provider.ts';
+import { type CustomEndpoint, type CustomProviderInput, isLikelyImageModel, NO_MODELS_LISTED, type ProviderPreset, unlikelyChatModel, validCustomModelId } from '../../core/custom-provider.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import type { ModelInfo } from '../../core/ports.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
+import { isGptImageModel, syncCustomImageState } from '../../providers/compatible/images.ts';
 import { normalizeBaseUrl, ProviderRejected } from '../../providers/compatible/inference.ts';
 import { getProviders } from '../../providers/index.ts';
 
@@ -27,13 +28,18 @@ type Account = {
 const SETTING = 'custom-providers';
 let pending = Promise.resolve();
 
-export const customAccounts = () => getSetting<Account[]>(SETTING, []);
+export const customAccounts = async () => {
+	const entries = await getSetting<Account[]>(SETTING, []);
+	syncCustomImageState(entries);
+	return entries;
+};
 
 function change<T>(update: (entries: Account[]) => T): Promise<T> {
 	const run = pending.then(async () => {
 		const entries = await customAccounts();
 		const result = update(entries);
 		await setSetting(SETTING, entries);
+		syncCustomImageState(entries);
 		announce({ kind: 'subscriptions' });
 		announce({ kind: 'models' });
 		return result;
@@ -87,14 +93,48 @@ function modelInfo(id: string, model: string, name: string, protocol: CustomEndp
 	};
 }
 
+async function probeImage(input: CustomProviderInput, candidates: string[]) {
+	const sendImage = inference().image;
+	if (!sendImage) throw new InvalidInputError('Custom image providers are unavailable.');
+	let failure: unknown;
+	for (const model of candidates.slice(0, 2)) {
+		try {
+			const response = await sendImage(
+				input,
+				'images/generations',
+				JSON.stringify({
+					model,
+					prompt: 'A single white dot.',
+					n: 1,
+					...(isGptImageModel(model) ? {} : { response_format: 'b64_json' }),
+				}),
+				AbortSignal.timeout(30_000),
+			);
+			const body = (await response.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
+			if (!Array.isArray(body.data) || !body.data.some((item) => item?.b64_json || item?.url)) {
+				throw new InvalidInputError(`${input.name} returned no image for ${model}.`);
+			}
+			return { model, streamingUsage: false, supportsUsageOption: false, imageOnly: true };
+		} catch (error) {
+			failure = error;
+			const message = error instanceof Error ? error.message : String(error);
+			if (/:\s*(401|429)\b/.test(message)) break;
+		}
+	}
+	throw failure;
+}
+
 /** Each try may cost a few tokens, so at most two: models.dev's chat models first, then the likeliest listed one. */
 async function probe(input: CustomProviderInput, source?: ProviderPreset) {
+	const imageCandidates = input.modelIds.filter(isLikelyImageModel);
+	const hasChatCandidate = input.modelIds.some((id) => !unlikelyChatModel(id));
+	if (!hasChatCandidate && imageCandidates.length && inference().image) return probeImage(input, imageCandidates);
 	const known = new Set(source?.models.map((model) => model.id));
 	const candidates = [...input.modelIds].sort((a, b) => Number(unlikelyChatModel(a)) - Number(unlikelyChatModel(b)) || Number(known.has(b)) - Number(known.has(a)));
 	let failure: unknown;
 	for (const model of candidates.slice(0, 2)) {
 		try {
-			return { model, ...(await inference().check({ ...input, modelIds: [model] })) };
+			return { model, ...(await inference().check({ ...input, modelIds: [model] })), imageOnly: false };
 		} catch (error) {
 			failure = error;
 			// A 403 can be one model the key may not use; a 401 or 429 would fail the next try too.
@@ -125,15 +165,19 @@ export async function connectCustom(input: CustomProviderInput, existingId?: str
 	const endpoint = { auth, protocol, preset, baseUrl, modelIds };
 	const tested = await probe({ ...endpoint, name, key }, source);
 	const samePreset = original?.endpoint.preset === preset;
-	const models = modelIds.map((model) => modelInfo(id, model, name, protocol, tested.streamingUsage, source,
-		samePreset ? original?.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`) : undefined));
+	const models = tested.imageOnly
+		? []
+		: modelIds.map((model) => modelInfo(id, model, name, protocol, tested.streamingUsage, source,
+				samePreset ? original?.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`) : undefined));
 	return change((entries) => {
 		const current = existingId ? account(entries, existingId) : undefined;
 		if (current && current.connectedAt !== original?.connectedAt) throw new ConflictError('This provider changed. Reopen it before saving.');
 		if (entries.some((entry) => entry.id !== id && entry.name.toLowerCase() === name.toLowerCase())) throw new ConflictError('Choose a different provider name.');
 		// Like the built-in gateways, listed models start off; only the one that passed the test starts in the picker.
 		const testedId = `custom/${id.slice(7)}/${tested.model}`;
-		const enabledModels = models.filter((model) => current ? current.enabledModels.includes(model.id) : model.id === testedId).map((model) => model.id);
+		const enabledModels = tested.imageOnly
+			? []
+			: models.filter((model) => current ? current.enabledModels.includes(model.id) : model.id === testedId).map((model) => model.id);
 		const now = new Date().toISOString();
 		const next = { id, name, endpoint, key, streamingUsage: tested.supportsUsageOption, usageReported: tested.streamingUsage, connectedAt: now, modelsAt: now, models, enabled: current?.enabled ?? true, enabledModels };
 		if (current) Object.assign(current, next);
@@ -151,12 +195,15 @@ export async function refreshCustom(id: string): Promise<Account> {
 	const listed = await ownList({ ...endpoint, name, key, modelIds: [] });
 	// Without a fresh list nothing is dropped, so a failed request cannot cost models or their switches.
 	const modelIds = listed ? [...new Set(listed)] : [...new Set([...endpoint.modelIds, ...presetIds(source)])];
+	const imageOnly = modelIds.length > 0 && !modelIds.some((model) => !unlikelyChatModel(model)) && modelIds.some(isLikelyImageModel);
 	const usage = original.usageReported ?? !original.models.every((model) => model.unpriced);
 	return change((entries) => {
 		const current = account(entries, id);
 		if (current.connectedAt !== original.connectedAt) throw new ConflictError('This provider changed. Check again.');
-		const models = modelIds.map((model) => modelInfo(id, model, name, endpoint.protocol, usage, source,
-			current.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`)));
+		const models = imageOnly
+			? []
+			: modelIds.map((model) => modelInfo(id, model, name, endpoint.protocol, usage, source,
+					current.models.find((item) => item.id === `custom/${id.slice(7)}/${model}`)));
 		const ids = new Set(models.map((model) => model.id));
 		Object.assign(current, {
 			endpoint: { ...current.endpoint, modelIds }, models, modelsAt: new Date().toISOString(),

@@ -14,6 +14,11 @@ export const NO_MODELS_LISTED = 'This endpoint does not list its models. Enter o
 /** Embeddings, speech and image models list beside chat ones but cannot answer the connection test. */
 export const unlikelyChatModel = (id: string) => /embed|whisper|tts|transcri|dall-e|image|moderation|rerank|audio|speech/i.test(id);
 
+/** Image generation models listed by OpenAI-compatible `/models` endpoints (excluding embeddings, audio and video). */
+export const isLikelyImageModel = (id: string): boolean =>
+	!/(?:embed|whisper|tts|transcri|moderation|rerank|audio|speech|video|sora|veo)/i.test(id) &&
+	/(?:^|[/_-])(?:gpt-image|dall-e|imagen|flux|recraft|ideogram|seedream|grok-imagine|nano-banana|stable-diffusion|sdxl|sd3|qwen-image|mai-image|image-gen)|(?:^|[/_-])image(?:$|[/_.-])/i.test(id);
+
 export type ProviderPreset = {
 	id: string;
 	name: string;

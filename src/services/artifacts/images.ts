@@ -21,7 +21,7 @@ export const IMAGE_DIR = 'images';
 export const MAX_REFERENCES = 4;
 const MAX_REFERENCE_BYTES = 10 * 1024 * 1024;
 
-const NO_KEY = 'Making images needs an OpenRouter or Gemini API key. Add one under Settings › Subscriptions.';
+const NO_KEY = 'Making images needs a connected image provider (OpenRouter, Gemini API, Vercel AI Gateway, or a compatible custom provider). Add one under Settings › Subscriptions.';
 
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' };
@@ -32,21 +32,32 @@ export async function imageModels(): Promise<ImageModelInfo[]> {
 	return (await getProviders().images?.list()) ?? [];
 }
 
-const GEMINI_IMAGE_FALLBACKS = [
+const FALLBACK_IMAGE_MODELS = [
 	'google/gemini-3.1-flash-lite-image',
 	'google/gemini-3.1-flash-image',
 	'google/gemini-nano-banana-2.1',
 	'google/gemini-nano-banana-3',
 	'google/gemini-3-pro-image',
+	'vercel/openai/gpt-image-2.5-flare',
+	'vercel/openai/gpt-image-2',
+	'vercel/google/gemini-3.1-flash-image',
+	'vercel/google/gemini-3.1-flash-image-preview',
+	'vercel/bfl/flux-2-pro',
 ];
 
 function fallbackImageModel(listed: ImageModelInfo[]): string {
 	if (listed.some((info) => info.id === config.imageModel)) return config.imageModel;
-	return GEMINI_IMAGE_FALLBACKS.find((id) => listed.some((info) => info.id === id)) ?? listed[0]?.id ?? config.imageModel;
+	return FALLBACK_IMAGE_MODELS.find((id) => listed.some((info) => info.id === id)) ?? listed[0]?.id ?? config.imageModel;
 }
 
 export async function defaultImageModel(): Promise<string> {
 	return fallbackImageModel(await imageModels().catch(() => []));
+}
+
+export async function imageModelsView(): Promise<{ models: ImageModelInfo[]; default: string; available: boolean }> {
+	const available = imagesAvailable();
+	const models = available ? await imageModels() : [];
+	return { models, default: fallbackImageModel(models), available };
 }
 
 export async function imageModelFor(id: string): Promise<string> {
@@ -99,7 +110,11 @@ export async function generateImage(id: string, request: ImageRequest, signal?: 
 		await saveOutput(id, path, made.image, made.mimeType);
 	}
 	announce({ kind: 'task', id, what: 'files' });
-	const name = info ? `${info.vendor}: ${info.name}` : model;
+	const name = info
+		? info.source && info.source !== info.vendor
+			? `${info.vendor}: ${info.name} (${info.source})`
+			: `${info.vendor}: ${info.name}`
+		: model;
 	return {
 		path,
 		model: name,

@@ -98,7 +98,7 @@ test('the image model is the task\'s own when it draws, else the one in Settings
 test('without an image-provider key there is no image model, and the tool says how to get one', async () => {
 	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] } });
 	try {
-		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs an OpenRouter or Gemini API key/);
+		await assert.rejects(generateImage('img', { prompt: 'A cat' }), /needs a connected image provider/);
 	} finally {
 		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
 	}
@@ -107,13 +107,46 @@ test('without an image-provider key there is no image model, and the tool says h
 test('a Gemini-only image catalog falls back to the cheapest direct Gemini image model', async () => {
 	const googleOnly: ImageModel = {
 		runs: (model) => model.startsWith('google/'),
-		list: async () => [{ id: 'google/gemini-3.1-flash-lite-image', name: 'Flash Lite Image', vendor: 'Google', description: '', references: 4, aspectRatios: ['1:1'], transparent: false }],
-		generate: async () => ({ image: new Uint8Array(), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
+		list: async () => [{ id: 'google/gemini-3.1-flash-lite-image', name: 'Flash Lite Image', vendor: 'Google', source: 'Gemini API', description: '', references: 4, aspectRatios: ['1:1'], transparent: false }],
+		generate: async () => ({ image: new Uint8Array([1]), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
 	};
 	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: googleOnly });
 	try {
 		assert.equal(await defaultImageModel(), 'google/gemini-3.1-flash-lite-image');
 		assert.equal(await imageModelFor('img'), 'google/gemini-3.1-flash-lite-image');
+		const made = await generateImage('img', { prompt: 'A cloud' });
+		assert.equal(made.model, 'Google: Flash Lite Image (Gemini API)');
+	} finally {
+		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
+	}
+});
+
+test('Vercel-only and custom-only catalogs fall back cleanly', async () => {
+	const vercelOnly: ImageModel = {
+		runs: (model) => model.startsWith('vercel/'),
+		list: async () => [
+			{ id: 'vercel/bfl/flux-2-pro', name: 'FLUX.2 Pro', vendor: 'Black Forest Labs', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: ['1:1'], transparent: false },
+			{ id: 'vercel/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', source: 'Vercel AI Gateway', description: '', references: 4, aspectRatios: ['1:1'], transparent: true },
+		],
+		generate: async () => ({ image: new Uint8Array([1]), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
+	};
+	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: vercelOnly });
+	try {
+		assert.equal(await defaultImageModel(), 'vercel/openai/gpt-image-2');
+	} finally {
+		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
+	}
+
+	const customOnly: ImageModel = {
+		runs: (model) => model.startsWith('custom/'),
+		list: async () => [{ id: 'custom/abc/flux-dev', name: 'Flux Dev', vendor: 'My Lab', source: 'My Lab', description: '', references: 0, aspectRatios: ['1:1'], transparent: false }],
+		generate: async () => ({ image: new Uint8Array([1]), mimeType: 'image/png', inputTokens: 0, outputTokens: 0, cost: 0 }),
+	};
+	setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images: customOnly });
+	try {
+		assert.equal(await defaultImageModel(), 'custom/abc/flux-dev');
+		const made = await generateImage('img', { prompt: 'A lake' });
+		assert.equal(made.model, 'My Lab: Flux Dev');
 	} finally {
 		setProviders({ sandbox: { name: 'none', find: async () => null } as never, store: diskStore(path.join(dir, 'objects')), git: {} as never, models: { name: 'x', list: async () => [] }, images });
 	}
@@ -131,7 +164,7 @@ test('OpenRouter\'s image models are listed with what they take, and asked throu
 				input_references: { type: 'range', min: 0, max: 16 },
 			},
 		}),
-		{ id: 'openrouter/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', description: 'Draws.', references: 16, aspectRatios: ['1:1', '16:9'], transparent: true },
+		{ id: 'openrouter/openai/gpt-image-2', name: 'GPT Image 2', vendor: 'OpenAI', source: 'OpenRouter', description: 'Draws.', references: 16, aspectRatios: ['1:1', '16:9'], transparent: true },
 	);
 	const sent: Array<Record<string, unknown>> = [];
 	let auth = '';

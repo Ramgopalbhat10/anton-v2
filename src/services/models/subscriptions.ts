@@ -19,6 +19,8 @@ import type {
 import { spendBy, tokensByMinute } from '../../db/sessions.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { type Gateway, getProviders } from '../../providers/index.ts';
+import { resetCustomImagesForTests } from '../../providers/compatible/images.ts';
+import { fireworksKeySlot } from '../../providers/fireworks/key.ts';
 import { geminiKeySlot } from '../../providers/gemini/key.ts';
 import { openRouterKey, openRouterKeySlot } from '../../providers/openrouter/key.ts';
 import { vercelKeySlot } from '../../providers/vercel/key.ts';
@@ -666,7 +668,11 @@ export async function setRuntimeClient(id: string, input: { clientId: string; cl
 
 /** For a runtime its sign-in is read again first, so a sign-in on the server shows at once. */
 export async function refreshSubscriptionModels(id: string): Promise<SubscriptionView> {
-	if (id.startsWith('custom-')) return customView(await refreshCustom(id));
+	if (id.startsWith('custom-')) {
+		const refreshed = await refreshCustom(id);
+		void getProviders().images?.list(true).catch(() => undefined);
+		return customView(refreshed);
+	}
 	const runtime = runtimeById(id);
 	if (runtime) {
 		const status = await runtime.status(true);
@@ -688,6 +694,7 @@ export async function refreshSubscriptionModels(id: string): Promise<Subscriptio
 	if (gateway) {
 		windowsCache.delete(id);
 		await gateway.models.list(true);
+		void getProviders().images?.list(true).catch(() => undefined);
 		await save(id, { modelsAt: Date.now() });
 		return gatewayView(gateway);
 	}
@@ -903,9 +910,9 @@ export async function gatewayOffered(id = 'openrouter'): Promise<boolean> {
 	return current.enabled && gateway.key.source() !== null;
 }
 
-/** At startup, so the decision and vision models have OpenRouter's before any call. */
+/** At startup, so the decision, vision and image models have keys and custom image providers before any call. */
 export async function loadGatewayKey(): Promise<void> {
-	await Promise.all(gateways().map(gatewayStored));
+	await Promise.all([...gateways().map(gatewayStored), customAccounts().catch(() => [])]);
 }
 
 export async function gatewayKey(): Promise<string | null> {
@@ -1160,6 +1167,8 @@ export function resetSubscriptionsForTests(): void {
 	openRouterKeySlot.set(null);
 	vercelKeySlot.set(null);
 	geminiKeySlot.set(null);
+	fireworksKeySlot.set(null);
+	resetCustomImagesForTests();
 }
 
 export async function listingsSettledForTests(): Promise<void> {

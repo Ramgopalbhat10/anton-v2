@@ -339,6 +339,8 @@ export type CompatibleInference = {
 	/** The IDs `GET {baseUrl}/models` lists, in the endpoint's order. */
 	models(input: CustomProviderInput): Promise<string[]>;
 	request(input: CustomProviderInput, body: string, signal?: AbortSignal | null): Promise<Response>;
+	image?(input: CustomProviderInput, path: 'images/generations' | 'images/edits', body: string | FormData, signal?: AbortSignal | null): Promise<Response>;
+	fetchImage?(input: CustomProviderInput, url: string, signal?: AbortSignal | null): Promise<{ bytes: Uint8Array; mimeType: string }>;
 };
 
 export type ModelInfo = {
@@ -563,6 +565,8 @@ export type ImageModelInfo = {
 	id: string;
 	name: string;
 	vendor: string;
+	/** The connected provider/gateway that serves this image model (e.g. OpenRouter, Gemini API, Vercel AI Gateway, or a custom provider name). */
+	source?: string;
 	description: string;
 	/** 0 makes images from words alone. */
 	references: number;
@@ -575,7 +579,7 @@ export type ImageReference = { bytes: Uint8Array; mimeType: string };
 /** generate_image draws here whatever model the task runs on, so a model that cannot draw still makes one. */
 export type ImageModel = {
 	runs(model: string): boolean;
-	list(): Promise<ImageModelInfo[]>;
+	list(fresh?: boolean): Promise<ImageModelInfo[]>;
 	generate(
 		input: { model: string; prompt: string; references: ImageReference[]; aspectRatio?: string; transparent?: boolean },
 		signal?: AbortSignal,

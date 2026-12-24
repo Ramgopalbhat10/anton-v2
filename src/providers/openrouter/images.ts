@@ -30,6 +30,7 @@ export function toImageModelInfo(model: OpenRouterImageModel): ImageModelInfo {
 	return {
 		id: `${PREFIX}${model.id}`,
 		vendor: rest.length ? vendor : model.id.split('/')[0],
+		source: 'OpenRouter',
 		name: rest.length ? rest.join(': ') : model.name,
 		description: (model.description ?? '').slice(0, 200),
 		references: references?.type === 'range' ? references.max : 0,
@@ -42,8 +43,8 @@ export function toImageModelInfo(model: OpenRouterImageModel): ImageModelInfo {
 export function openRouterImages({ apiUrl, apiKey, ttlMs }: ImagesOptions): ImageModel {
 	let cached: { at: number; models: Promise<ImageModelInfo[]> } | undefined;
 
-	function list(): Promise<ImageModelInfo[]> {
-		if (cached && Date.now() - cached.at < ttlMs) return cached.models;
+	function list(fresh = false): Promise<ImageModelInfo[]> {
+		if (!fresh && cached && Date.now() - cached.at < ttlMs) return cached.models;
 		const models = (async () => {
 			const response = await fetch(`${apiUrl}/images/models`, { signal: AbortSignal.timeout(15_000) });
 			if (!response.ok) throw new Error(`OpenRouter /images/models: ${response.status}`);

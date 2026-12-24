@@ -53,6 +53,7 @@ export function toGeminiImageModelInfo(model: GeminiListedModel): ImageModelInfo
 	return {
 		id: `${PREFIX}${id}`,
 		vendor: 'Google',
+		source: 'Gemini API',
 		name: model.displayName || id,
 		description: (model.description ?? '').slice(0, 200),
 		// Anton itself accepts at most four references (MAX_REFERENCES), though these models take more.
@@ -95,9 +96,9 @@ function costOf(usage: WireUsage | undefined, rates: Capability['rates']): { inp
 export function geminiImages({ apiUrl, apiKey, ttlMs }: GeminiImagesOptions): ImageModel {
 	let cached: { at: number; key: string | null; models: Promise<ImageModelInfo[]> } | undefined;
 
-	function list(): Promise<ImageModelInfo[]> {
+	function list(fresh = false): Promise<ImageModelInfo[]> {
 		const key = apiKey();
-		if (cached && cached.key === key && Date.now() - cached.at < ttlMs) return cached.models;
+		if (!fresh && cached && cached.key === key && Date.now() - cached.at < ttlMs) return cached.models;
 		const models = (async () => {
 			if (!key) return [];
 			return preferredImageModels(await listGeminiModels(apiUrl, key)).map(toGeminiImageModelInfo);

@@ -6,7 +6,7 @@ import { Bot, Braces, Cpu, RotateCcw, GitPullRequest, ImagePlus, LayoutPanelTop,
 import { Segmented, SegmentedItem, StatusDot } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
 import { useModels } from '@/lib/models';
-import { Btn, FilterChip, IconBtn, Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
+import { Btn, FilterChip, IconBtn, Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, PickerChip, Spinner, Switch } from '@/components/kit/signal';
 import { SEVERITY, SeverityBars } from '@/components/workspace/bugs';
 import type { Severity } from '@/lib/api/findings';
 import { api, type GeneralProfiles } from '@/lib/api/general';
@@ -152,35 +152,87 @@ const COMPACT_POINTS: Array<{ value: GeneralSettings['compactAt']; label: string
 	{ value: null, label: 'Full' },
 ];
 
+const IMAGE_SOURCES: Record<string, string> = {
+	openrouter: 'OpenRouter',
+	google: 'Gemini API',
+	vercel: 'Vercel AI Gateway',
+	fireworks: 'Fireworks Nexus',
+};
+
+function imageSourceOf(model: { id: string; vendor?: string; source?: string }): string {
+	if (model.source) return model.source;
+	const gateway = unrouted(model.id).split('/')[0];
+	if (gateway === 'custom') return model.vendor || 'Custom provider';
+	return IMAGE_SOURCES[gateway] ?? gateway;
+}
+
+function bareImageModelId(id: string): string {
+	const bare = unrouted(id);
+	if (bare.startsWith('custom/')) return bare.split('/').slice(2).join('/');
+	return bare.replace(/^(?:openrouter|vercel|google|fireworks)\//, '');
+}
+
 function ImageModelPicker({ value, onChange, disabled }: { value: string | null; onChange: (value: string | null) => void; disabled: boolean }) {
 	const listed = useQuery({ queryKey: ['image-models'], queryFn: api.imageModels, staleTime: 5 * 60_000 });
 	if (!listed.data) return listed.error ? <span className="text-small text-(--bad)">Could not list image models</span> : <Spinner size={12} />;
-	if (!listed.data.available) return <span className="text-small text-(--text-3)">Needs an OpenRouter or Gemini API key</span>;
+	if (!listed.data.available) return <span className="text-small text-(--text-3)">Connect an image provider under Subscriptions</span>;
 	const { models, default: fallback } = listed.data;
-	const label = (id: string) => models.find((model) => model.id === unrouted(id))?.name ?? unrouted(id).replace(/^openrouter\//, '');
-	const vendors = new Map<string, ImageModelInfo[]>();
-	for (const model of models) vendors.set(model.vendor, [...(vendors.get(model.vendor) ?? []), model]);
+	if (!models.length) return <span className="text-small text-(--text-3)">No image models listed by connected providers</span>;
+	const bySource = new Map<string, ImageModelInfo[]>();
+	for (const model of models) {
+		const source = imageSourceOf(model);
+		bySource.set(source, [...(bySource.get(source) ?? []), model]);
+	}
+	const multiSource = bySource.size > 1;
+	const nameOf = (id: string) => models.find((model) => model.id === unrouted(id))?.name ?? bareImageModelId(id);
+	const sourceOf = (id: string) => {
+		const found = models.find((model) => model.id === unrouted(id));
+		return found ? imageSourceOf(found) : imageSourceOf({ id });
+	};
+	const display = (id: string) => (multiSource ? `${nameOf(id)} · ${sourceOf(id)}` : nameOf(id));
+	const missing = Boolean(value && !models.some((model) => model.id === unrouted(value)));
 	return (
 		<Menu>
 			<MenuTrigger asChild disabled={disabled}>
-				<PickerChip icon={ImagePlus} label={value ? label(value) : `Default · ${label(fallback)}`} height={28} />
+				<PickerChip
+					icon={ImagePlus}
+					label={value ? (missing ? `${display(value)} (unavailable)` : display(value)) : `Default · ${display(fallback)}`}
+					title={value ? `${sourceOf(value)}: ${nameOf(value)}` : `${sourceOf(fallback)}: ${nameOf(fallback)}`}
+					height={28}
+				/>
 			</MenuTrigger>
 			<MenuContent align="end" className="max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto">
-				<MenuItem checked={value === null} hint={label(fallback)} onSelect={() => onChange(null)}>
+				<MenuItem checked={value === null} hint={display(fallback)} onSelect={() => onChange(null)}>
 					Default
 				</MenuItem>
-				{[...vendors].map(([vendor, list]) => (
-					<MenuSub key={vendor}>
-						<MenuSubTrigger hint={list.some((model) => model.id === value) ? label(value!) : undefined}>{vendor}</MenuSubTrigger>
-						<MenuSubContent className="max-w-[320px]">
-							{list.map((model) => (
-								<MenuItem key={model.id} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
-									{model.name}
-								</MenuItem>
-							))}
-						</MenuSubContent>
-					</MenuSub>
-				))}
+				{[...bySource].map(([source, sourceModels]) => {
+					const vendors = new Map<string, ImageModelInfo[]>();
+					for (const model of sourceModels) vendors.set(model.vendor, [...(vendors.get(model.vendor) ?? []), model]);
+					return (
+						<MenuGroup key={source}>
+							<MenuSeparator />
+							<MenuLabel>{source}</MenuLabel>
+							{vendors.size === 1
+								? sourceModels.map((model) => (
+										<MenuItem key={model.id} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
+											{model.name}
+										</MenuItem>
+									))
+								: [...vendors].map(([vendor, list]) => (
+										<MenuSub key={`${source}:${vendor}`}>
+											<MenuSubTrigger hint={list.some((model) => model.id === value) ? nameOf(value!) : undefined}>{vendor}</MenuSubTrigger>
+											<MenuSubContent className="max-w-[320px]">
+												{list.map((model) => (
+													<MenuItem key={model.id} checked={model.id === value} title={model.description} onSelect={() => onChange(model.id)}>
+														{model.name}
+													</MenuItem>
+												))}
+											</MenuSubContent>
+										</MenuSub>
+									))}
+						</MenuGroup>
+					);
+				})}
 			</MenuContent>
 		</Menu>
 	);
@@ -376,7 +428,7 @@ function ProfileSettings({ editor }: { editor: ReturnType<typeof useProfileEdito
 				<SettingRow
 					title="Image model"
 					help="Draws and edits images you ask for."
-					info="Whatever model the task runs on; a task running on an image model draws with its own. Images show in the thread and are kept in the Library, and each is counted in the task's spend."
+					info="Choose from any connected image provider (OpenRouter, Gemini API, Vercel AI Gateway, or a compatible custom provider). Whatever model the task runs on, it uses this choice; a task running on an image model draws with its own. Images show in the thread and are kept in the Library, and each is counted in the task's spend."
 				>
 					<ImageModelPicker value={settings.imageModel} disabled={save.isPending} onChange={(imageModel) => edit({ imageModel })} />
 				</SettingRow>
