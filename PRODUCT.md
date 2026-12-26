@@ -1,7 +1,5 @@
 # Product
 
-<!-- impeccable:product-schema 1 -->
-
 ## Platform
 
 web
@@ -80,7 +78,6 @@ Open product facts:
 - `AGENTS.md` and `docs/architecture/` — implementation architecture and product behavior.
 - `src/web/styles/aura-tokens.css` and `src/web/styles/aura-components.css` — incumbent Aura visual system.
 - `src/web/components/pages/launcher.tsx` and `src/web/components/pages/home-dashboard.tsx` — current homepage and product surface evidence.
-- `.impeccable/audit/2026-11-26T10-08-26Z__src-web-components-pages-launcher-tsx.md` — Impeccable v4.11.1 homepage technical audit.
 
 No external customer testimonials, pricing, public launch claims, or multi-user deployment evidence are on hand; future work must not fabricate them.
 

@@ -1,6 +1,6 @@
 # Configuration
 
-Every value is optional at first. On a new server, Settings › Connections walks through what Anton needs (a model key, GitHub, sandboxes, storage), tests each value and saves it to `data/anton.env`, which is read over `.env` at start. To set values by hand instead, copy `.env.example` to `.env`.
+Every value is optional at first. On a new server, Settings › Connections walks through what Anton needs (a model key, GitHub, sandboxes, storage), tests each value and saves it to `data/anton.env`, which is read over `.env` at start. To set values by hand instead, copy `.env.example` to `.env`. `npm run dev` reads that file, but `npm start` does not: see [Deployment](deployment.md).
 
 ## Environment variables
 

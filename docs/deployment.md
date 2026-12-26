@@ -2,8 +2,10 @@
 
 ```sh
 npm run build
-HOST=127.0.0.1 npm start   # API, UI and terminal on one port (PORT, default 3000)
+HOST=127.0.0.1 node --env-file=.env src/server.ts   # API, UI and terminal on one port (PORT, default 3000)
 ```
+
+**`npm start` and `npm run start:backup` do not read `.env`.** Use the command above, or set the variables in your service manager or shell. Otherwise settings such as `ANTON_SANDBOX=docker` are ignored, and tasks can run with no isolation. Values saved in Settings › Connections apply either way.
 
 Without `HOST`, Anton listens on every network interface.
 
