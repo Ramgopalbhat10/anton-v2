@@ -1,11 +1,11 @@
-# Threat model: Ramgopalbhat10/anton-v2
+# Threat model: Anton
 
 Anton v2 is a **single-user**, browser-based autonomous coding agent (Flue 2.0 runtime, Hono API, React UI). Each task runs on its own `anton/<title>-<id>` branch in its own sandbox; the agent edits code, runs commands, browses, and opens pull requests with the owner's GitHub token.
 
 Source: code exploration plus the owner's answers. There is no infrastructure repository; deployment is `npm run start:backup` (`scripts/start-with-backup.sh`, Litestream → Tigris per `litestream.yml`) on a host behind an access proxy.
 
 ## Owner-provided facts
-- **Deployment:** hosted behind an access proxy (e.g. Cloudflare Access) restricted to the owner only. The app has **no login of its own** (README › Deploy and security); the proxy is the authentication boundary. **Nothing bypasses the proxy**: no GitHub webhook is set up (`ANTON_GITHUB_WEBHOOK_SECRET` unset, so `/api/github/webhook` answers 404), and OAuth callbacks also go through the proxy.
+- **Deployment:** hosted behind an access proxy (e.g. Cloudflare Access) restricted to the owner only. The app has **no login of its own** ([docs/deployment.md](docs/deployment.md)); the proxy is the authentication boundary. **Nothing bypasses the proxy**: no GitHub webhook is set up (`ANTON_GITHUB_WEBHOOK_SECRET` unset, so `/api/github/webhook` answers 404), and OAuth callbacks also go through the proxy.
 - **Sandbox egress:** Modal sandboxes run with an outbound domain allowlist (Settings › Sandboxes `allowedDomains` → `outboundDomainAllowlist` in `src/providers/modal/sandbox.ts`; GitHub always allowed per `src/services/sandbox/sandbox-settings.ts`), so sandbox code cannot exfiltrate to arbitrary hosts.
 - **Attackers:** every attacker class below is relevant; none is ruled out.
 - **Critical assets:** all of: GitHub token / push access, model plan and API keys, Gmail / connector access, task data and conversations (`anton.db`, `flue.db`), and spend (sandbox compute, model costs).

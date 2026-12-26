@@ -8,8 +8,8 @@ const api = vi.hoisted(() => ({ secrets: vi.fn(), sealedSecrets: vi.fn(), saveSe
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
 const { SecretsPage } = await import('@/components/settings/secrets');
 
-const token: SealedSecret = { name: 'BROKER_TOKEN', hosts: ['api.indstocks.com'], proxy: 'https://3-104-97-252.sslip.io', readsDirect: false, source: { by: 'task', taskId: 't1' }, updatedAt: new Date().toISOString() };
-const key: SealedSecret = { name: 'BROKER_MPIN', hosts: ['api.indstocks.com'], proxy: 'https://3-104-97-252.sslip.io', readsDirect: false, source: { by: 'you' }, updatedAt: new Date().toISOString() };
+const token: SealedSecret = { name: 'BROKER_TOKEN', hosts: ['api.indstocks.com'], proxy: 'https://203-0-113-10.sslip.io', readsDirect: false, source: { by: 'task', taskId: 't1' }, updatedAt: new Date().toISOString() };
+const key: SealedSecret = { name: 'BROKER_MPIN', hosts: ['api.indstocks.com'], proxy: 'https://203-0-113-10.sslip.io', readsDirect: false, source: { by: 'you' }, updatedAt: new Date().toISOString() };
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -23,7 +23,7 @@ describe('Settings › Secrets › Sealed', () => {
 		renderWithQueries(<SecretsPage />);
 		const block = await screen.findByRole('region', { name: 'Sealed' });
 		expect(await within(block).findByText('BROKER_MPIN')).toBeTruthy();
-		expect(within(block).getAllByText(/To api\.indstocks\.com · through https:\/\/3-104-97-252\.sslip\.io/)).toHaveLength(2);
+		expect(within(block).getAllByText(/To api\.indstocks\.com · through https:\/\/203-0-113-10\.sslip\.io/)).toHaveLength(2);
 		expect(within(block).getByText(/Kept by a task from an answer/)).toBeTruthy();
 		// What a task kept can be deleted, not edited.
 		expect(within(block).queryByRole('button', { name: 'Change BROKER_TOKEN' })).toBeNull();
