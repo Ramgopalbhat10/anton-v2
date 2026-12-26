@@ -1,101 +1,80 @@
-# Anton v2
+<div align="center">
 
-Anton v2 is a personal coding agent in the browser. You pick a GitHub repo and branch and describe the outcome; Anton works on its own branch in its own sandbox and opens a pull request. It is built on Flue 2.0 with a React UI, and is meant for one person.
+<img src="src/web/public/icons/icon-192.png" alt="" width="72" height="72">
 
-## Requirements
+# Anton
 
-- Node.js `>=22.19` (`.nvmrc` pins 22.22.2)
+**A self-hosted coding agent that works in its own sandbox and opens pull requests.**
+
+[![CI](https://github.com/Ramgopalbhat10/anton-v2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ramgopalbhat10/anton-v2/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-6e6ef7)](LICENSE)
+[![Node.js 22.19+](https://img.shields.io/badge/node-%E2%89%A5%2022.19-5fa04e)](.nvmrc)
+
+[Quick start](#quick-start) · [Features](#features) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+![Anton's home page: a box to describe a task, a question waiting for an answer, and running tasks in the sidebar](docs/images/home.png)
+
+Pick a GitHub repository, describe the outcome, and Anton works on its own branch while you do something else. You can watch it, steer it or answer its questions from a desktop or phone browser, then review the pull request.
+
+Anton runs on your server, with your model keys or plans. It is built for **one person per install** and has [no login of its own](#security).
+
+## Features
+
+- **A branch and workspace for every task.** Run tasks in [Modal](https://modal.com) sandboxes, Docker containers or, for code you trust, local folders.
+- **Pull requests you can review in place.** Read the diff, follow checks, answer review comments and ask for a review by a separate agent.
+- **Your choice of model.** Use OpenRouter, Vercel AI Gateway, Gemini, Fireworks, any OpenAI-compatible provider, or a [supported plan](docs/architecture/models-and-plans.md) such as ChatGPT, Claude or Cursor.
+- **Projects for larger work.** A coordinator splits a goal into threads, runs them in parallel and tells you when one needs you.
+- **More than a terminal.** The agent can use a browser and a desktop, and you can watch or take over.
+- **Work beyond code.** Research a topic, write a document or build a page, with connectors for Gmail and MCP servers.
+- **You stay in control.** Plan mode, approval before sending mail, and spending caps.
+
+![A project board with threads in To do, Needs you, Working, Ready for review and Done, beside the coordinator's chat](docs/images/project-board.png)
+
+<sub>Screenshots show sample data.</sub>
+
+## Quick start
+
+You need Node.js 22.19 or later, Git, a model key (for example from [OpenRouter](https://openrouter.ai)) and a GitHub [fine-grained token](https://github.com/settings/personal-access-tokens) with read and write access to Contents and Pull requests.
 
 ```sh
-nvm use
+git clone https://github.com/Ramgopalbhat10/anton-v2.git
+cd anton-v2
 npm install
 cp .env.example .env
+npm run dev
 ```
 
-Every value is optional at first. On a new server, Settings › Connections walks through what Anton needs (a model key, GitHub, sandboxes, storage), tests each value and saves it to `data/anton.env`, which is read over `.env` at start. With no Modal or Tigris keys, tasks run in local folders under `data/machines/` and checkpoints go to `data/objects/`.
+Open <http://127.0.0.1:43127> and go to **Settings › Connections**. It walks through the keys Anton needs and tests each one.
 
-## Run
+> [!WARNING]
+> Without a Modal token, tasks run in local folders with **no isolation**: the agent's commands run as your user. Set `ANTON_SANDBOX=docker` in `.env` to give each task a container, or add a Modal token.
 
-```sh
-npm run dev                  # UI on http://127.0.0.1:43127, API on :43128
-npm test                     # server tests; npm run test:ui for the React components
-npm run build && npm start   # production on one port (PORT, default 3000)
-```
+To run it on a server, follow the [deployment guide](docs/deployment.md).
 
-`npm run anton:run` runs tasks against a running Anton without the UI, for benchmarks and before/after checks. Each task appears in the UI and prints one JSON line (outcome, reply, time, tokens, cost, model calls, largest context):
+## Security
 
-```sh
-npm run anton:run -- --model openrouter/deepseek/deepseek-v4.1-flash "Fix the failing test in src/date.ts"
-npm run anton:run -- --url http://127.0.0.1:43128 --project <id> --tasks tasks.jsonl --out runs.jsonl --timeout 30m --budget 2.50
-```
+Anyone who can reach Anton can run code in your sandboxes and push with your GitHub token. **Never expose it directly to the internet.** Keep it on `127.0.0.1` or put it behind an access proxy that only lets you in.
 
-A tasks file holds one `{"name", "prompt", "project", "model", "reasoning"}` object per line; only `prompt` is required.
+The [threat model](SECURITY_MODEL.md) covers trust boundaries and accepted risks. To report a vulnerability, see the [security policy](SECURITY.md).
 
-## Environment
+## Documentation
 
-| Variable | Purpose |
+| Guide | What it covers |
 | --- | --- |
-| `OPENROUTER_API_KEY` | OpenRouter key, used while none is pasted in Settings › Subscriptions (optional) |
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway key, used while none is pasted (optional) |
-| `GEMINI_API_KEY` | Gemini API key, used while none is pasted (optional) |
-| `FIREWORKS_API_KEY` | Fireworks Nexus key, used while none is pasted (optional) |
-| `ANTON_GITHUB_TOKEN` | Fine-grained token: Contents and Pull requests read/write |
-| `ANTON_GITHUB_WEBHOOK_SECRET` | Secret for a GitHub webhook on `/api/github/webhook` (optional) |
-| `ANTON_DEFAULT_REPO` | `owner/name` added on first run (optional) |
-| `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` | Modal sandboxes |
-| `TIGRIS_ENDPOINT` / `TIGRIS_BUCKET` / `TIGRIS_ACCESS_KEY_ID` / `TIGRIS_SECRET_ACCESS_KEY` | Object storage for checkpoints, outputs and cached trees |
-| `ANTON_DATA_DIR` | Databases, local machines and disk storage (default `./data`) |
-| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Task records on Turso instead of `anton.db` (optional) |
-| `ANTON_SECRETS_KEY` | Encrypts sealed secrets (default: a key made in the data folder) |
-| `ANTON_IDLE_MINUTES` | Idle minutes before a sandbox stops (default 5) |
-| `ANTON_DOCKER_NETWORK` | Network for `docker` sandboxes; `none` keeps them offline |
-| `ANTON_SANDBOX_CPU` / `ANTON_SANDBOX_MEMORY_MIB` | Sandbox size (default 1 CPU, 2048 MiB) |
-| `ANTON_BASE_IMAGE` | Base image for new repos (default `node:22-bookworm`) |
-| `ANTON_WEB_MCP_URL` | MCP server for `web_search` / `web_fetch` (default Parallel's free one; `off` to disable) |
-| `PARALLEL_API_KEY` | Higher web search rate limits (optional) |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Your Google OAuth client for Gmail (optional; can be pasted in Settings) |
-| `ANTON_MODEL` | Default model (default `openrouter/~deepseek/deepseek-flash-latest`) |
-| `ANTON_DECISION_MODEL` | Cheap OpenRouter model for yes/no decisions (default `~typesafe/jev-latest`; `off` to disable) |
-| `ANTON_CLAUDE_CODE_PATH` | A `claude` binary to use instead of the SDK's bundled one (optional) |
-| `ANTON_CLAUDE_CODE_MAX_OPEN` | Claude Code conversations kept open at once (default 3) |
-| `ANTON_PUSH_CONTACT` | `mailto:` or `https:` contact for push services (default `mailto:anton@example.com`) |
-| `TZ` | Time zone for the daily spending cap's midnight (default the server's) |
-| `ANTON_PREVIEW_URL` | Where previews of tasks run on this server open, one hostname per port, such as `https://preview-{port}.example.com` (optional; see below) |
+| [Configuration](docs/configuration.md) | Environment variables and providers |
+| [Deployment](docs/deployment.md) | Production, access proxy, previews and backups |
+| [Headless runs](docs/headless-runs.md) | Running tasks from the command line |
+| [Architecture](AGENTS.md) | An index of the design docs, by area |
+| [Changelog](CHANGELOG.md) | Release notes |
 
-Which provider fills each port (`ANTON_SANDBOX`, `ANTON_STORE`, plans and gateways) is in [server-and-providers](docs/architecture/server-and-providers.md) and [models-and-plans](docs/architecture/models-and-plans.md).
+Anton is written in TypeScript on [Flue](https://www.npmjs.com/package/@flue/runtime), [Hono](https://hono.dev) and React, with libSQL for storage.
 
-## Deploy and security
+## Contributing
 
-Anton has no login of its own: anyone who reaches it can run code in your sandboxes and push with your token. Put it behind an access proxy (for example Cloudflare Access restricted to your email). When the proxy's tunnel runs on the same machine, start Anton with `HOST=127.0.0.1` so the tunnel is the only way in. If you set up the GitHub webhook, let only `/api/github/webhook` bypass the proxy; Anton refuses unsigned deliveries. See [SECURITY_MODEL.md](SECURITY_MODEL.md).
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup and checks. You can work on the UI with `npm run ui:fixture`, which needs no keys, server or sandbox.
 
-**Previews of tasks run on this server.** Their dev servers listen on this machine's ports, which a browser elsewhere cannot reach as `localhost`. Set `ANTON_PREVIEW_URL` to a hostname template with `{port}` in it, such as `https://preview-{port}.example.com`, and route those hostnames to Anton like its own: a DNS record for each preview port (or a wildcard) on the tunnel, a tunnel rule sending them to Anton's port, and the same access policy as Anton. Anton then serves each port a project previews on, never its own, at its hostname, sockets included, so Vite's live reload works. Keep the hostnames one level below the domain (`preview-43127.example.com`, not `43127.preview.example.com`): Cloudflare's free certificate covers only one level.
+## License
 
-State lives in `anton.db` and `flue.db` in the data folder. `npm run build && npm run start:backup` runs Anton under [Litestream](https://litestream.io) (0.5+, needs the Tigris variables), which restores both files on a fresh server and streams writes to the bucket; details in [development](docs/architecture/development.md).
-
-## Layout
-
-| Path | What it is |
-| --- | --- |
-| `src/agents/coder/` | The Coder agent: entry (`index.ts`), prompts, subagents, workspace, `tools/` |
-| `src/agents/` | Coordinator and Reviewer agents, shared provider registration |
-| `src/app.ts`, `src/routes/` | Flue's HTTP entry and the Hono routes, one module per area |
-| `src/server.ts` | Production server: API, UI and terminal on one port |
-| `src/services/tasks/` | Task lifecycle, agent runs, waiting messages, terminal, runners |
-| `src/services/sandbox/` | Machines: setup, spares, warm images, snapshot reads, background jobs |
-| `src/services/git/` | Git, checkpoints, pull requests, reviews, base merges |
-| `src/services/replies/` | Checks at a reply's end: gates, finish review, todos, asks |
-| `src/services/context/` | Context meter, pruning, tool-result cuts, reply traces |
-| `src/services/models/` | Plans, gateways, decision and vision models, usage, budget |
-| `src/services/browser/` | Browser and Computer panels, the browser tool |
-| `src/services/artifacts/` | Outputs, renders, images, attachments |
-| `src/services/projects/` | Projects (spaces), threads, coordinator state, memory |
-| `src/services/connectors/` | Connectors, MCP servers, Gmail, Composio, tool approvals |
-| `src/services/secrets/`, `settings/`, `automations/`, `notify/` | Secrets, settings and setup, headless runs, notifications |
-| `src/core/` | Ports, shared types and helpers |
-| `src/db/` | libSQL client, migrations, queries, Flue's persistence adapter |
-| `src/flue/` | Adapters into Flue: sandbox driver, model bridges, tools |
-| `src/providers/` | Port implementations (Modal, Docker, S3, GitHub, OpenRouter, plans, …) |
-| `src/web/` | React UI |
-| `scripts/` | `anton:run`, benchmarks, reports, Flue patches, Litestream start |
-| `tests/` | Server tests (`*.test.ts`) and UI tests (`tests/ui/`) |
-| `docs/architecture/` | One doc per area, indexed by [AGENTS.md](AGENTS.md) |
+[Apache 2.0](LICENSE). Dependencies keep their own licenses; the Claude Agent SDK and Cursor SDK are proprietary, and `@ffmpeg/core` is GPL-2.0-or-later.

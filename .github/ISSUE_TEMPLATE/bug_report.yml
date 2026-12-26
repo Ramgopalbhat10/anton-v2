@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove keys, tokens and private code before you post. Report vulnerabilities through the security policy instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a task
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: sandbox
+    attributes:
+      label: Where do tasks run?
+      options: [Modal, Docker, Local folders, Not sure]
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      description: The output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: macOS 15, Node.js 22.22.2, Chrome
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: shell

@@ -1,6 +1,14 @@
 {
 	"name": "anton-v2",
 	"private": true,
+	"description": "A self-hosted coding agent that works in its own sandbox and opens pull requests.",
+	"license": "Apache-2.0",
+	"homepage": "https://github.com/Ramgopalbhat10/anton-v2#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Ramgopalbhat10/anton-v2.git"
+	},
+	"bugs": "https://github.com/Ramgopalbhat10/anton-v2/issues",
 	"type": "module",
 	"engines": {
 		"node": ">=22.19.0"
