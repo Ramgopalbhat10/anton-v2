@@ -16,11 +16,11 @@ const key = (id: string) => `scripts.${id}`;
 const scripts = new Map<string, Record<string, ScriptCall[]>>();
 const loading = new Map<string, Promise<Record<string, ScriptCall[]>>>();
 
-function pruneScripts(): void {
+function pruneScripts(keepId?: string): void {
 	if (scripts.size <= MAX_CACHED_TASKS) return;
 	for (const entryId of scripts.keys()) {
 		if (scripts.size <= MAX_CACHED_TASKS) break;
-		if (saving.has(entryId) || announcing.has(entryId) || isWorking(entryId)) continue;
+		if (entryId === keepId || saving.has(entryId) || announcing.has(entryId) || isWorking(entryId)) continue;
 		scripts.delete(entryId);
 	}
 }
@@ -28,7 +28,7 @@ function pruneScripts(): void {
 function touchScripts(id: string, kept: Record<string, ScriptCall[]>): void {
 	scripts.delete(id);
 	scripts.set(id, kept);
-	pruneScripts();
+	pruneScripts(id);
 }
 
 function scriptsOf(id: string): Promise<Record<string, ScriptCall[]>> {

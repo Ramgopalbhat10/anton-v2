@@ -73,11 +73,11 @@ const key = (id: string) => `subagents.${id}`;
 const runs = new Map<string, SubagentRun[]>();
 const loading = new Map<string, Promise<SubagentRun[]>>();
 
-function pruneRuns(): void {
+function pruneRuns(keepId?: string): void {
 	if (runs.size <= MAX_CACHED_TASKS) return;
 	for (const [entryId, list] of runs) {
 		if (runs.size <= MAX_CACHED_TASKS) break;
-		if (saving.has(entryId) || announcing.has(entryId) || isWorking(entryId) || list.some((run) => run.status === 'running' || stoppers.has(run.id))) {
+		if (entryId === keepId || saving.has(entryId) || announcing.has(entryId) || isWorking(entryId) || list.some((run) => run.status === 'running' || stoppers.has(run.id))) {
 			continue;
 		}
 		runs.delete(entryId);
@@ -87,7 +87,7 @@ function pruneRuns(): void {
 function touchRun(id: string, list: SubagentRun[]): void {
 	runs.delete(id);
 	runs.set(id, list);
-	pruneRuns();
+	pruneRuns(id);
 }
 
 function runsOf(id: string): Promise<SubagentRun[]> {

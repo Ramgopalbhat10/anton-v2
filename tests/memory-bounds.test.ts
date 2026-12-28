@@ -89,6 +89,12 @@ test('subagent-runs bounds cache to 24 tasks, re-hydrates evicted tasks from SQL
 	assert.equal(evicted[0].result, 'Result 0');
 	assert.equal(evicted[0].status, 'done');
 
+	// The newest settled task was never self-evicted before saving.
+	const newestSub = await subagentRuns(`sub-task-${total - 1}`);
+	assert.equal(newestSub.length, 1);
+	assert.equal(newestSub[0].id, `run-${total - 1}`);
+	assert.equal(newestSub[0].result, `Result ${total - 1}`);
+
 	// The running task stayed intact and running.
 	const active = await subagentRuns(activeId);
 	assert.equal(active.length, 1);
@@ -117,6 +123,10 @@ test('script-runs bounds cache to 24 tasks and transparently re-hydrates evicted
 	assert.equal(rehydrated['call-0']?.length, 1);
 	assert.equal(rehydrated['call-0'][0].tool, 'read');
 	assert.equal(rehydrated['call-0'][0].input, 'file-0.ts');
+
+	const newestScript = await scriptCalls(`script-task-${total - 1}`);
+	assert.equal(newestScript[`call-${total - 1}`]?.length, 1);
+	assert.equal(newestScript[`call-${total - 1}`][0].input, `file-${total - 1}.ts`);
 	assert.ok(scriptCacheSizeForTests() <= 24);
 
 	resetScriptRunsForTests();

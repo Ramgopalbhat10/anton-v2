@@ -233,7 +233,7 @@ function touchPrimed(id: string): void {
 	if (primedOrder.size <= MAX_PRIMED_TASKS) return;
 	for (const candidate of [...primedOrder]) {
 		if (primedOrder.size <= MAX_PRIMED_TASKS) break;
-		if (isWorking(candidate)) continue;
+		if (candidate === id || isWorking(candidate)) continue;
 		releaseTaskState(candidate);
 	}
 }

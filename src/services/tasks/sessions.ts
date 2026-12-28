@@ -61,7 +61,7 @@ function setChoice(id: string, choice: ModelChoice): void {
 	if (choices.size <= MAX_CACHED_CHOICES) return;
 	for (const entryId of choices.keys()) {
 		if (choices.size <= MAX_CACHED_CHOICES) break;
-		if (isWorking(entryId)) continue;
+		if (entryId === id || isWorking(entryId)) continue;
 		choices.delete(entryId);
 	}
 }
