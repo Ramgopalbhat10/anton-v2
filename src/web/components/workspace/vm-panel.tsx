@@ -100,12 +100,12 @@ export const VmPanel = memo(function VmPanel({ contentOpen = true, closingExpand
 	const current = props.active && props.tabs.includes(props.active) ? props.active : null;
 	return (
 		<WorkspacePane expanded={props.expanded} closingExpanded={closingExpanded} narrow={current === null && !props.expanded}>
-			{contentOpen || initialized ? <VmPanelContent {...props} /> : null}
+			{contentOpen || initialized ? <VmPanelContent {...props} contentOpen={contentOpen} /> : null}
 		</WorkspacePane>
 	);
 });
 
-function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange, expanded, onToggleExpanded, onClose }: VmPanelProps) {
+function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange, expanded, onToggleExpanded, onClose, contentOpen = true }: VmPanelProps & { contentOpen?: boolean }) {
 	const [menuOpen, setMenuOpen] = useState(false);
 	const changed = useChangesSummary(sessionId, 'unpushed', { enabled: tabs.includes('Changes') }).files.length;
 	const pinned = usePinnedPanels();
@@ -129,6 +129,7 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 	const current = active && tabSet.has(active) ? active : null;
 	const fixedPanel = current === 'Terminal' || current === 'Preview' || current === 'Browser' || current === 'Files' || current === 'Changes' || current === 'Agents';
 	const scrollingFlexPanel = current === 'PR' || current === 'History';
+	const suspendHidden = !contentOpen && (current === 'Computer' || current === 'Browser');
 	const View = current ? VIEWS[current] : null;
 
 	return (
@@ -238,7 +239,7 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 						))}
 					</nav>
 				) : null}
-				{current ? (
+				{current && !suspendHidden ? (
 					<LazyPart key={`${sessionId} ${current}`} label={`The ${current} panel`} className="m-3">
 						{current === 'Preview' ? <PreviewTab sessionId={sessionId} onWatchTest={() => show('Computer')} /> : View ? <View sessionId={sessionId} /> : null}
 					</LazyPart>

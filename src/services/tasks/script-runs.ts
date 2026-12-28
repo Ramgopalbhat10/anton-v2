@@ -1,6 +1,7 @@
 import { announce } from '../../core/changes.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import { logProblem } from '../../core/log.ts';
+import { isWorking } from './activity.ts';
 
 /** The runtime shows only a run_script program and its result, so Anton keeps each call it made, keyed by the run_script call's id. */
 
@@ -9,21 +10,40 @@ export type ScriptCall = { tool: string; input: string; state: 'running' | 'done
 const MAX_SCRIPTS = 40;
 const MAX_CALLS = 100;
 const MAX_INPUT = 160;
+const MAX_CACHED_TASKS = 24;
 
 const key = (id: string) => `scripts.${id}`;
 const scripts = new Map<string, Record<string, ScriptCall[]>>();
 const loading = new Map<string, Promise<Record<string, ScriptCall[]>>>();
 
+function pruneScripts(keepId?: string): void {
+	if (scripts.size <= MAX_CACHED_TASKS) return;
+	for (const entryId of scripts.keys()) {
+		if (scripts.size <= MAX_CACHED_TASKS) break;
+		if (entryId === keepId || saving.has(entryId) || announcing.has(entryId) || isWorking(entryId)) continue;
+		scripts.delete(entryId);
+	}
+}
+
+function touchScripts(id: string, kept: Record<string, ScriptCall[]>): void {
+	scripts.delete(id);
+	scripts.set(id, kept);
+	pruneScripts(id);
+}
+
 function scriptsOf(id: string): Promise<Record<string, ScriptCall[]>> {
 	const known = scripts.get(id);
-	if (known) return Promise.resolve(known);
+	if (known) {
+		touchScripts(id, known);
+		return Promise.resolve(known);
+	}
 	let pending = loading.get(id);
 	if (!pending) {
 		pending = getSetting<Record<string, ScriptCall[]>>(key(id), {})
 			.catch(() => ({}))
 			.then((stored) => {
 				const kept = scripts.get(id) ?? stored ?? {};
-				scripts.set(id, kept);
+				touchScripts(id, kept);
 				loading.delete(id);
 				return kept;
 			});
@@ -65,7 +85,13 @@ function changed(id: string) {
 		setTimeout(() => {
 			saving.delete(id);
 			const kept = scripts.get(id);
-			if (kept) setSetting(key(id), kept).catch((error: unknown) => logProblem('warn', 'Could not save script calls', error, id));
+			if (kept) {
+				void setSetting(key(id), kept)
+					.catch((error: unknown) => logProblem('warn', 'Could not save script calls', error, id))
+					.finally(() => pruneScripts());
+			} else {
+				pruneScripts();
+			}
 		}, SAVE_MS),
 	);
 }
@@ -77,6 +103,7 @@ export async function noteScriptCalls(id: string, toolCallId: string, calls: Scr
 		for (const stale of ids.slice(0, Math.max(0, ids.length - MAX_SCRIPTS + 1))) delete kept[stale];
 	}
 	kept[toolCallId] = calls.slice(0, MAX_CALLS).map((call) => ({ ...call, input: shortInput(call.input) }));
+	touchScripts(id, kept);
 	changed(id);
 }
 
@@ -88,5 +115,20 @@ export async function forgetScriptCalls(id: string): Promise<void> {
 	scripts.delete(id);
 	clearTimeout(saving.get(id));
 	saving.delete(id);
+	clearTimeout(announcing.get(id));
+	announcing.delete(id);
 	await setSetting(key(id), null);
+}
+
+export function scriptCacheSizeForTests(): number {
+	return scripts.size;
+}
+
+export function resetScriptRunsForTests(): void {
+	for (const timer of saving.values()) clearTimeout(timer);
+	for (const timer of announcing.values()) clearTimeout(timer);
+	scripts.clear();
+	loading.clear();
+	saving.clear();
+	announcing.clear();
 }

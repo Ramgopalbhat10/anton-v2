@@ -17,7 +17,8 @@ import { findModel, reasoningFor } from '../models/models.ts';
 import { primeSkills } from '../settings/plugins.ts';
 import { logProblem } from '../../core/log.ts';
 import { isRestoring } from '../git/restore.ts';
-import { type ModelChoice, primeModel } from './sessions.ts';
+import { isWorking } from './activity.ts';
+import { type ModelChoice, onSessionDeleted, primeModel } from './sessions.ts';
 import { primeAutoTask, routeAutoTask } from '../models/auto.ts';
 import { getSpace, type Space } from '../../db/spaces.ts';
 import { primeAllCoordinators, primeCoordinator } from '../projects/coordinator.ts';
@@ -189,6 +190,7 @@ export async function primeAgent(id: string, { warm = true, session: preloaded }
 	else planning.delete(id);
 	if (session?.review && session.prUrl) reviewTasks.set(id, { url: session.prUrl, number: session.review.number, author: session.review.author });
 	else reviewTasks.delete(id);
+	touchPrimed(id);
 }
 
 export async function unsettledTasks(file = path.join(config.dataDir, 'flue.db')): Promise<Set<string> | null> {
@@ -222,6 +224,20 @@ export async function primeAllAgents(file?: string): Promise<void> {
 
 export type DeliveredImage = { type: 'image'; data: string; mimeType: string; filename?: string };
 
+const MAX_PRIMED_TASKS = 48;
+const primedOrder = new Set<string>();
+
+function touchPrimed(id: string): void {
+	primedOrder.delete(id);
+	primedOrder.add(id);
+	if (primedOrder.size <= MAX_PRIMED_TASKS) return;
+	for (const candidate of [...primedOrder]) {
+		if (primedOrder.size <= MAX_PRIMED_TASKS) break;
+		if (candidate === id || isWorking(candidate)) continue;
+		releaseTaskState(candidate);
+	}
+}
+
 export async function primeIncognito(id: string): Promise<void> {
 	const [setUp, sealed] = await Promise.all([setUpConnectors(), sealedSecretBriefs().catch(() => [])]);
 	connectors.set(id, setUp);
@@ -229,9 +245,10 @@ export async function primeIncognito(id: string): Promise<void> {
 	await primeAgentSettings();
 	chats.add(id);
 	if (!memories.has(id)) memories.set(id, '');
+	touchPrimed(id);
 }
 
-export function releaseIncognito(id: string): void {
+export function releaseTaskState(id: string): void {
 	connectors.delete(id);
 	sealedSecrets.delete(id);
 	memories.delete(id);
@@ -242,6 +259,18 @@ export function releaseIncognito(id: string): void {
 	reviewTasks.delete(id);
 	threadProjects.delete(id);
 	threadHelperModels.delete(id);
+	primedOrder.delete(id);
+	registerRoutedModels(`helpers:${id}`, []);
+}
+
+export function releaseIncognito(id: string): void {
+	releaseTaskState(id);
+}
+
+onSessionDeleted(releaseTaskState);
+
+export function primedTaskCountForTests(): number {
+	return primedOrder.size;
 }
 type Deliver = (id: string, text: string, images?: DeliveredImage[]) => Promise<string | void>;
 export type AgentName = 'coder' | 'reviewer' | 'coordinator';
