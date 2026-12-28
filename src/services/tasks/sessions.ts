@@ -52,10 +52,26 @@ export function present(record: SessionRecord, running: Set<string>): Session {
 export type ModelChoice = { model: string; reasoning: Reasoning; route?: ModelRoute | null };
 
 /** The agent renders synchronously, so it reads each session's model choice from here; filled before every prompt. */
+const MAX_CACHED_CHOICES = 64;
 const choices = new Map<string, ModelChoice>();
 
+function setChoice(id: string, choice: ModelChoice): void {
+	choices.delete(id);
+	choices.set(id, choice);
+	if (choices.size <= MAX_CACHED_CHOICES) return;
+	for (const entryId of choices.keys()) {
+		if (choices.size <= MAX_CACHED_CHOICES) break;
+		if (isWorking(entryId)) continue;
+		choices.delete(entryId);
+	}
+}
+
 export function modelFor(id: string): ModelChoice {
-	return choices.get(id) ?? { model: config.model, reasoning: 'off' };
+	const known = choices.get(id);
+	if (!known) return { model: config.model, reasoning: 'off' };
+	choices.delete(id);
+	choices.set(id, known);
+	return known;
 }
 
 export function agentModelFor(id: string): ModelChoice {
@@ -72,7 +88,7 @@ export async function primeModel(id: string, preloaded?: SessionRecord | null): 
 	if (!record) return;
 	const info = await findModel(record.model).catch(() => undefined);
 	const route = routable(record.model) ? record.route : null;
-	choices.set(id, { model: record.model, reasoning: reasoningFor(info, record.reasoning), ...(route ? { route } : {}) });
+	setChoice(id, { model: record.model, reasoning: reasoningFor(info, record.reasoning), ...(route ? { route } : {}) });
 }
 
 /** Kept in memory only. Fields left out keep what is chosen, so the agent's own priming never resets the composer's pick. */
@@ -82,11 +98,22 @@ export async function primeIncognitoModel(id: string, input: { model?: string; r
 	const info = await findModel(model).catch(() => undefined);
 	const reasoning = input.reasoning !== undefined ? reasoningFor(info, input.reasoning) : (current?.reasoning ?? reasoningFor(info, null));
 	const route = input.route !== undefined ? (routable(model) ? input.route : null) : (current?.route ?? null);
-	choices.set(id, { model, reasoning, ...(route ? { route } : {}) });
+	setChoice(id, { model, reasoning, ...(route ? { route } : {}) });
 }
 
 export function forgetModelChoice(id: string): void {
 	choices.delete(id);
+}
+
+const onDeleteListeners: Array<(id: string) => void> = [];
+
+/** Lets companion modules (such as agent-runner) clear per-task state on delete without a circular import. */
+export function onSessionDeleted(listener: (id: string) => void): void {
+	onDeleteListeners.push(listener);
+}
+
+export function modelChoiceCacheSizeForTests(): number {
+	return choices.size;
 }
 
 // An escalation or a risky request moves the writer between the agent's renders.
@@ -380,5 +407,7 @@ export async function deleteSession(id: string): Promise<void> {
 	forgetAutoTask(id);
 	await deleteSessionRecord(id);
 	forgetChatSecrets(id);
+	forgetModelChoice(id);
+	for (const listener of onDeleteListeners) listener(id);
 	await forgetNotificationsOf(id);
 }

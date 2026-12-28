@@ -67,21 +67,42 @@ const MAX_RUNS = 40;
 const MAX_STEPS = 200;
 const MAX_STRING = 1000;
 const MAX_RESULT = 8000;
+const MAX_CACHED_TASKS = 24;
 
 const key = (id: string) => `subagents.${id}`;
 const runs = new Map<string, SubagentRun[]>();
 const loading = new Map<string, Promise<SubagentRun[]>>();
 
+function pruneRuns(): void {
+	if (runs.size <= MAX_CACHED_TASKS) return;
+	for (const [entryId, list] of runs) {
+		if (runs.size <= MAX_CACHED_TASKS) break;
+		if (saving.has(entryId) || announcing.has(entryId) || isWorking(entryId) || list.some((run) => run.status === 'running' || stoppers.has(run.id))) {
+			continue;
+		}
+		runs.delete(entryId);
+	}
+}
+
+function touchRun(id: string, list: SubagentRun[]): void {
+	runs.delete(id);
+	runs.set(id, list);
+	pruneRuns();
+}
+
 function runsOf(id: string): Promise<SubagentRun[]> {
 	const known = runs.get(id);
-	if (known) return Promise.resolve(known);
+	if (known) {
+		touchRun(id, known);
+		return Promise.resolve(known);
+	}
 	let pending = loading.get(id);
 	if (!pending) {
 		pending = getSetting<SubagentRun[]>(key(id), [])
 			.catch(() => [])
 			.then((stored) => {
 				const list = runs.get(id) ?? stored;
-				runs.set(id, list);
+				touchRun(id, list);
 				loading.delete(id);
 				return list;
 			});
@@ -135,6 +156,7 @@ async function save(id: string) {
 	saving.delete(id);
 	const list = runs.get(id);
 	if (list) await setSetting(key(id), list).catch((error: unknown) => logProblem('warn', 'Could not keep the subagents record', error, id));
+	pruneRuns();
 }
 
 /** The runtime's start event names neither the `task` call nor its label, so they are matched here by task and brief. */
@@ -165,6 +187,7 @@ export function recordSubagentEvent(event: Event): void {
 }
 
 function apply(id: string, list: SubagentRun[], event: Event) {
+	touchRun(id, list);
 	const at = event.timestamp ?? new Date().toISOString();
 	if (event.type === 'task_start') {
 		if (list.some((run) => run.id === event.taskId)) return;
@@ -321,6 +344,10 @@ export async function subagentRunSummaries(id: string): Promise<SubagentRun[]> {
 
 export async function forgetSubagentRuns(id: string): Promise<void> {
 	runs.delete(id);
+	clearTimeout(saving.get(id));
+	saving.delete(id);
+	clearTimeout(announcing.get(id));
+	announcing.delete(id);
 	await setSetting(key(id), null);
 }
 
@@ -419,9 +446,17 @@ function stoppedNote(run: SubagentRun): string {
 	].join('\n');
 }
 
+export function subagentCacheSizeForTests(): number {
+	return runs.size;
+}
+
 export function resetSubagentRunsForTests(): void {
+	for (const timer of saving.values()) clearTimeout(timer);
+	for (const timer of announcing.values()) clearTimeout(timer);
 	runs.clear();
 	loading.clear();
+	saving.clear();
+	announcing.clear();
 	stoppers.clear();
 	stopping.clear();
 }

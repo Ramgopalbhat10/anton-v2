@@ -70,6 +70,15 @@ All notable changes to Anton are recorded in this file. The format follows
   13.59 MB → 3.87 MB gzip); the lazy `video-compatibility` chunk is 478.98 KB
   raw / 122.20 KB gzip. Home bundle budget remains **269.96 KB gzip** (270 KB
   cap).
+- **Server and client runtime memory bounds.** Added LRU cache caps with
+  transparent SQLite re-hydration (never evicting active or unsaved tasks) to
+  `subagent-runs.ts` (24 tasks), `script-runs.ts` (24 tasks), `sessions.ts`
+  model choices (64 tasks), and `agent-runner.ts` primed task state (48 idle
+  tasks), wired `onSessionDeleted` cleanup across companion state maps, cleared
+  pending debounce timers on forget, set `gcTime: 60_000` on heavy per-task
+  TanStack Query caches (`files`, `file`, `outputs`, `scripts`, `subagents`,
+  `findings`, `checkpoints`, `pulls`), and suspended hidden `Computer`/`Browser`
+  panel bodies while the workspace drawer is closed.
 
 ## [2.1.0] - 2026-10-11
 
