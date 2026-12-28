@@ -637,8 +637,8 @@ function WorkerPoolOptionsSync({ lineDiffType }: { lineDiffType: DiffViewPrefs['
 
 const DIFF_WORKER_POOL_OPTIONS = {
 	workerFactory: () => new Worker(new URL('@pierre/diffs/worker/worker.js', import.meta.url), { type: 'module' }),
-	poolSize: 2,
-	totalASTLRUCacheSize: 120,
+	poolSize: 1,
+	totalASTLRUCacheSize: 64,
 };
 
 export function DiffWorkerProvider({ children }: { children: ReactNode }) {

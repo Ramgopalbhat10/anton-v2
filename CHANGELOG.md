@@ -52,6 +52,14 @@ All notable changes to Anton are recorded in this file. The format follows
   RSS / ~2.3 s import overhead when unused), removed unused `@tanstack/charts`,
   `clsx`, and direct `tailwind-merge` dependencies, and moved build-only
   `shadcn` and `tw-animate-css` to `devDependencies`.
+- **Syntax highlighter deduplication and diff worker tuning.** Stubbed unused
+  `shiki` subpaths in `vite.config.ui.ts` (since Anton uses
+  `preferredHighlighter: 'highlights'`), removing **456 dead chunk files** and
+  **13.71 MB raw / 2.49 MB gzip** from `dist/client/assets/` (877 → 421 files,
+  56.13 MB → 42.42 MB raw, 16.08 MB → 13.59 MB gzip). Kept
+  `@pierre/highlights/langs` as a single combined 168 KB gz WASM rather than
+  splitting into 150 requests, and tuned `DiffWorkerProvider` from
+  `poolSize: 2` / `totalASTLRUCacheSize: 120` to `poolSize: 1` / `64`.
 
 ## [2.1.0] - 2026-10-11
 
