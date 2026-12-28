@@ -16,6 +16,14 @@ All notable changes to Anton are recorded in this file. The format follows
   temporary incognito **Ask Anton** chat sidebar (`⌘.`) that keeps its
   conversation across toggles and clears on refresh or exit. App links from chat
   cards, frames, and Artifacts now open under `/apps/*`.
+- **Dual-surface WebMCP support for Anton apps.** Sandboxed apps now include a
+  Dec 2026 W3C `document.modelContext` shim supporting imperative
+  `registerTool` (with `AbortSignal` unregistration and cancellation),
+  `waitForToolsUntil`, declarative `<form toolname tooldescription>` actions,
+  and a built-in live state/text snapshot fallback. `/apps/$slug` relays tools
+  across the double-iframe boundary, mirrors them onto the top-level native
+  `document.modelContext` for browser agents like Gemini in Chrome and DevTools,
+  and adds a **WebMCP tools** inspector popover in the app header.
 
 ## [2.1.0] - 2026-10-11
 
