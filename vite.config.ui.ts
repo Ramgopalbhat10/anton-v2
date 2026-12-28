@@ -11,9 +11,10 @@ export default defineConfig({
 	plugins: [react(), tailwindcss()],
 	worker: { format: 'es' },
 	resolve: {
-		alias: {
-			'@': new URL('./src/web', import.meta.url).pathname,
-		},
+		alias: [
+			{ find: '@', replacement: new URL('./src/web', import.meta.url).pathname },
+			{ find: /^shiki(?:$|\/.*)/, replacement: new URL('./src/web/lib/empty-shiki.ts', import.meta.url).pathname },
+		],
 	},
 	server: {
 		host: '127.0.0.1',
