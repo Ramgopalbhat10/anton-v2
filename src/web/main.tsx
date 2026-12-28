@@ -217,9 +217,6 @@ const artifactRoute = createRoute({
 const appsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: '/apps',
-	loader: () => {
-		void queryClient.prefetchQuery({ queryKey: ['apps'], queryFn: api.apps, staleTime: 15_000 });
-	},
 	component: AppsPage,
 });
 

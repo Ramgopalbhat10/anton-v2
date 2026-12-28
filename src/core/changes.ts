@@ -31,6 +31,9 @@ export type Change =
 	/** `from` is the copy that saved, so it skips its own echo. */
 	| { kind: 'page'; id: string; path: string; version: number; from: string }
 	| { kind: 'apps' }
+	| { kind: 'app-call'; clientId: string; chatSessionId: string; callId: string; op: 'tool' | 'snapshot'; tool?: string; args?: Record<string, unknown> }
+	| { kind: 'app-cancel'; clientId: string; callId: string }
+	| { kind: 'app-approval'; clientId: string; chatSessionId: string; approval: { id: string; appTitle: string; tool: string; args: Record<string, unknown> } | null }
 	| { kind: 'now'; id: string; now: AgentNow | null }
 	| { kind: 'join'; id: string; join: Join }
 	| { kind: 'show-preview'; id: string; preview: ShowPreview | null };

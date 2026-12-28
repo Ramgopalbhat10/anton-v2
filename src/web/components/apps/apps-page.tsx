@@ -6,7 +6,7 @@ import { AppArtwork, appVisualFor } from '@/components/apps/app-art';
 import { TopBar } from '@/components/kit/page-frame';
 import { Badge, Btn, EmptyState, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField, Spinner } from '@/components/kit/signal';
 import { api, SAFETY_NET_MS } from '@/lib/api';
-import type { AppSummary } from '@/lib/api/apps';
+import { appsApi, type AppSummary } from '@/lib/api/apps';
 import { outputUrl } from '@/lib/api/outputs';
 import { nameOf } from '@/lib/artifacts';
 import { age, fileSize } from '@/lib/format';
@@ -53,7 +53,7 @@ function downloadApp(app: AppSummary) {
 function usePinApp(app: AppSummary) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: () => api.editApp(app.slug, { pinned: !app.pinned }),
+		mutationFn: () => appsApi.editApp(app.slug, { pinned: !app.pinned }),
 		onMutate: async () => {
 			await queryClient.cancelQueries({ queryKey: ['apps'] });
 			const prev = queryClient.getQueryData<{ apps: AppSummary[] }>(['apps']);
@@ -251,7 +251,7 @@ export function AppsPage() {
 	const navigate = useNavigate();
 	const [query, setQuery] = useState('');
 	const deferredQuery = useDeferredValue(query.trim().toLowerCase());
-	const appsQuery = useQuery({ queryKey: ['apps'], queryFn: api.apps, refetchInterval: SAFETY_NET_MS });
+	const appsQuery = useQuery({ queryKey: ['apps'], queryFn: appsApi.apps, refetchInterval: SAFETY_NET_MS });
 	const all = appsQuery.data?.apps ?? [];
 	const filtered = useMemo(() => {
 		if (!deferredQuery) return all;

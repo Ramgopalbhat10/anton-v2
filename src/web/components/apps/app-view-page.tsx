@@ -9,7 +9,7 @@ import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Badge, Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { ResizeHandle, useStoredState } from '@/components/kit/split-pane';
 import { api, SAFETY_NET_MS } from '@/lib/api';
-import type { AppSummary } from '@/lib/api/apps';
+import { appsApi, type AppSummary } from '@/lib/api/apps';
 import { outputUrl } from '@/lib/api/outputs';
 import { type AppSnapshot, useAppWebMcp, type WebMcpToolDescriptor } from '@/lib/app-webmcp';
 import { nameOf } from '@/lib/artifacts';
@@ -144,7 +144,7 @@ export function AppOpenRedirect() {
 	const navigate = useNavigate();
 	const resolved = useQuery({
 		queryKey: ['app-resolve', sessionId, path],
-		queryFn: () => api.resolveApp(sessionId, path),
+		queryFn: () => appsApi.resolveApp(sessionId, path),
 		enabled: Boolean(sessionId && path),
 		retry: false,
 	});
@@ -188,17 +188,20 @@ export function AppViewPage() {
 
 	const appQuery = useQuery({
 		queryKey: ['app', slug],
-		queryFn: () => api.app(slug),
+		queryFn: () => appsApi.app(slug),
 		refetchInterval: SAFETY_NET_MS,
 	});
 	const app = appQuery.data;
 
-	const { tools, runningTool, readSnapshot } = useAppWebMcp(frame, { slug, title: app?.title ?? slug });
+	const { tools, runningTool, callTool, readSnapshot } = useAppWebMcp(frame, { slug, title: app?.title ?? slug });
 
 	const buildContextNote = useCallback(
-		async (currentApp: AppSummary) => {
+		async (currentApp: AppSummary, clientId: string) => {
 			const snapshot = await readSnapshot(600);
-			return formatAppContextNote(currentApp, tools, snapshot);
+			return [
+				formatAppContextNote(currentApp, tools, snapshot),
+				`Connected app clientId: ${clientId}. Use app_call_tool to run supported actions visibly in the app, or app_inspect to refresh state.`,
+			].join('\n');
 		},
 		[readSnapshot, tools],
 	);
@@ -370,7 +373,10 @@ export function AppViewPage() {
 					onClose={() => setChatOpen(false)}
 					prefill={prefill}
 					onPrefillConsumed={clearPrefill}
+					tools={tools}
 					toolCount={visibleToolCount}
+					callTool={callTool}
+					readSnapshot={readSnapshot}
 					buildContextNote={buildContextNote}
 				/>
 			</div>
