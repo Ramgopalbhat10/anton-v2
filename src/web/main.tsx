@@ -64,6 +64,9 @@ const ThreadPage = lazyRouteComponent(() => import('@/components/projects/projec
 const TasksPage = lazyRouteComponent(() => import('@/components/pages/tasks-page'), 'TasksPage');
 const ArtifactsPage = lazyRouteComponent(() => import('@/components/pages/artifacts-page'), 'ArtifactsPage');
 const ArtifactView = lazyRouteComponent(() => import('@/components/pages/artifacts-page'), 'ArtifactView');
+const AppsPage = lazyRouteComponent(() => import('@/components/apps/apps-page'), 'AppsPage');
+const AppViewPage = lazyRouteComponent(() => import('@/components/apps/app-view-page'), 'AppViewPage');
+const AppOpenRedirect = lazyRouteComponent(() => import('@/components/apps/app-view-page'), 'AppOpenRedirect');
 const ReviewsPage = lazyRouteComponent(() => import('@/components/pages/reviews-page'), 'ReviewsPage');
 const InboxPage = lazyRouteComponent(() => import('@/components/pages/inbox-page'), 'InboxPage');
 const SettingsLayout = lazyRouteComponent(() => import('@/components/settings/layout'), 'SettingsLayout');
@@ -211,6 +214,36 @@ const artifactRoute = createRoute({
 	component: ArtifactView,
 });
 
+const appsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: '/apps',
+	loader: () => {
+		void queryClient.prefetchQuery({ queryKey: ['apps'], queryFn: api.apps, staleTime: 15_000 });
+	},
+	component: AppsPage,
+});
+
+const appOpenRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: '/apps/open',
+	validateSearch: (search: Record<string, unknown>): { sessionId: string; path: string } => ({
+		sessionId: typeof search.sessionId === 'string' ? search.sessionId : '',
+		path: typeof search.path === 'string' ? search.path : '',
+	}),
+	component: AppOpenRedirect,
+});
+
+const appViewRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: '/apps/$slug',
+	remountDeps: ({ params }) => params.slug,
+	validateSearch: (search: Record<string, unknown>): { chat?: 'open' | 'closed'; mode?: 'preview' | 'code' } => ({
+		chat: search.chat === 'open' ? 'open' : search.chat === 'closed' ? 'closed' : undefined,
+		mode: search.mode === 'code' ? 'code' : search.mode === 'preview' ? 'preview' : undefined,
+	}),
+	component: AppViewPage,
+});
+
 const reviewsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: '/reviews',
@@ -296,6 +329,9 @@ const routeTree = rootRoute.addChildren([
 	inboxRoute,
 	artifactsRoute,
 	artifactRoute,
+	appsRoute,
+	appOpenRoute,
+	appViewRoute,
 	oldRepoSettingsRoute,
 	settingsRoute.addChildren([settingsIndexRoute, settingsSectionRoute, skillRoute, connectorRoute, repoSettingsRoute]),
 ]);

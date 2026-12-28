@@ -4,6 +4,19 @@ All notable changes to Anton are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **First-class `/apps` showcase and distraction-free `/apps/$slug` runner.**
+  Added a top-level **Apps** section in the sidebar with a product-style
+  featured hero, artwork cards, search, and pinning backed by persistent slugs
+  (`pages.slug`, `pinned`, `tools_json`). Opening an app hides the left sidebar
+  for a distraction-free viewport with Preview/Code switching and a toggleable
+  temporary incognito **Ask Anton** chat sidebar (`⌘.`) that keeps its
+  conversation across toggles and clears on refresh or exit. App links from chat
+  cards, frames, and Artifacts now open under `/apps/*`.
+
 ## [2.1.0] - 2026-10-11
 
 Browser watching, subagent visibility and the Library. Covers pull requests

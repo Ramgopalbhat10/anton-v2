@@ -36,6 +36,7 @@ export const PERSISTED: ReadonlySet<string> = new Set([
 	'notifications',
 	'recap',
 	'artifacts',
+	'apps',
 	'budget',
 	'usage',
 	'general-settings',

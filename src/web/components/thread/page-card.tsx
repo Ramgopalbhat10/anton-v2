@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { AppWindow, ExternalLink, Eye, EyeOff, PanelRight } from '@/lib/icons';
-import { frameUrl, HtmlFrame } from '@/components/content/html-frame';
+import { HtmlFrame } from '@/components/content/html-frame';
 import { Btn, Icon, Spinner } from '@/components/kit/signal';
-import { notePageRevision, usePageRevision } from '@/lib/page-revisions';
-import { useTheme } from '@/lib/theme';
+import { appOpenUrl } from '@/lib/api/apps';
+import { notePageRevision } from '@/lib/page-revisions';
 import { openViewer, sameItem, useViewer } from '@/lib/viewer';
 import { cn } from '@/lib/utils';
 
@@ -50,8 +50,6 @@ function PageSketch({ title }: { title: string }) {
  */
 export function PageCard({ sessionId, path, title, version }: { sessionId: string; path: string; title: string; version: number }) {
 	useEffect(() => notePageRevision(sessionId, path, version), [sessionId, path, version]);
-	const revision = usePageRevision(sessionId, path);
-	const currentTheme = useTheme();
 	const viewer = useViewer();
 	const [inline, setInline] = useState(false);
 	const item = { sessionId, path };
@@ -98,7 +96,7 @@ export function PageCard({ sessionId, path, title, version }: { sessionId: strin
 						<Btn size="sm" variant="ghost" icon={inline ? EyeOff : Eye} aria-expanded={inline} onClick={() => setInline((current) => !current)}>
 							{inline ? 'Hide' : 'Preview'}
 						</Btn>
-						<a href={frameUrl(sessionId, path, revision, currentTheme)} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} className="sg-btn sg-btn--ghost sg-btn--sm no-underline">
+						<a href={appOpenUrl(sessionId, path)} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} className="sg-btn sg-btn--ghost sg-btn--sm no-underline">
 							<Icon icon={ExternalLink} size={13} />
 							New tab
 						</a>

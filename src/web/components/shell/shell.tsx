@@ -65,8 +65,8 @@ export function AppShell() {
 	const navWidth = Number.isFinite(storedWidth) ? Math.min(NAV_MAX, Math.max(NAV_MIN, storedWidth)) : NAV_DEFAULT;
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	const navigate = useNavigate();
-	// An incognito chat shows no sidebar: its frame covers the whole page.
-	const incognito = pathname === '/incognito';
+	// An incognito chat or an opened app (/apps/$slug) shows no sidebar: its frame covers the whole page.
+	const incognito = pathname === '/incognito' || (pathname.startsWith('/apps/') && pathname.length > '/apps/'.length);
 	const closePalette = useCallback(() => setPaletteOpen(false), []);
 	const closeNav = useCallback(() => setNavOpen(false), []);
 	// The same function on every render, so nothing that opens the sidebar draws again when the shell does.

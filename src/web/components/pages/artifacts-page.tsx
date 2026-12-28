@@ -4,7 +4,6 @@ import { ArrowUpRight, Check, CheckSquare, ChevronDown, ChevronLeft, Download, E
 import { memo, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyButton } from '@/components/content/code-block';
 import { VideoPreview } from '@/components/content/file-previews';
-import { frameUrl } from '@/components/content/html-frame';
 import { LibraryArt } from '@/components/marks/illustrations';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { ArtifactThumb } from '@/components/content/artifact-thumb';
@@ -12,6 +11,7 @@ import { MenuButton } from '@/components/kit/nav';
 import { DeletedArtifact, OutputPreview } from '@/components/content/output-viewer';
 import { TopBar } from '@/components/kit/page-frame';
 import { Btn, EmptyState, FilterChip, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField, Spinner } from '@/components/kit/signal';
+import { appOpenUrl } from '@/lib/api/apps';
 import { ADDED_FILES, type Artifact, outputUrl } from '@/lib/api/outputs';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import { CATEGORIES, type Category, categoryInfo, categoryOf, isMarkdown, isText, nameOf, zipFolder } from '@/lib/artifacts';
@@ -19,7 +19,6 @@ import { useDragScroll } from '@/lib/drag-scroll';
 import { useDeletedOutput } from '@/lib/deleted-outputs';
 import { age, fileSize } from '@/lib/format';
 import { useOnePane } from '@/lib/one-pane';
-import { theme, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { taskQueries } from '@/lib/task-queries';
 
@@ -153,8 +152,8 @@ function ArtifactMenu({ artifact }: { artifact: Artifact }) {
 			</MenuTrigger>
 			<MenuContent align="end" sideOffset={4}>
 				{app ? (
-					<MenuItem icon={ExternalLink} onSelect={() => window.open(frameUrl(artifact.sessionId, artifact.path, 0, theme()), '_blank', 'noopener')}>
-						Open in a new tab
+					<MenuItem icon={ExternalLink} onSelect={() => window.open(appOpenUrl(artifact.sessionId, artifact.path), '_blank', 'noopener')}>
+						Open in Apps
 					</MenuItem>
 				) : null}
 				<MenuItem icon={Download} onSelect={() => download(artifact)}>
@@ -708,7 +707,6 @@ export function ArtifactView() {
 	const navigate = useNavigate();
 	const deleted = useDeletedOutput(sessionId, path);
 	const [confirming, setConfirming] = useState(false);
-	const currentTheme = useTheme();
 	const remove = useDeleteArtifact(artifact, () => void navigate({ to: '/artifacts' }));
 	useEffect(() => {
 		if (!confirming) return;
@@ -752,7 +750,7 @@ export function ArtifactView() {
 						{text ? <CopiedText sessionId={sessionId} path={path} /> : null}
 						<IconBtn icon={Download} size="sm" label="Download" onClick={() => download(artifact)} />
 						{app ? (
-							<a href={frameUrl(sessionId, path, 0, currentTheme)} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--sm">
+							<a href={appOpenUrl(sessionId, path)} target="_blank" rel="noreferrer" aria-label="Open in Apps" title="Open in Apps" className="sg-btn sg-icon-btn sg-btn--ghost sg-btn--sm">
 								<Icon icon={ExternalLink} size={14} />
 							</a>
 						) : null}
