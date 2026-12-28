@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { OfficeParser } from 'officeparser';
-import * as XLSX from 'xlsx';
 
 /** Null for a file with no text to read (an image, an archive, a legacy .doc); the agent opens its original instead. */
 export type DocumentText = { kind: string; text: string };
@@ -61,7 +59,8 @@ function plainText(bytes: Uint8Array): string | null {
 	}
 }
 
-function sheets(bytes: Uint8Array): string {
+async function sheets(bytes: Uint8Array): Promise<string> {
+	const XLSX = await import('xlsx');
 	const book = XLSX.read(bytes, { type: 'array', dense: true });
 	return book.SheetNames.map((name) => {
 		const sheet = book.Sheets[name];
@@ -71,6 +70,7 @@ function sheets(bytes: Uint8Array): string {
 }
 
 async function office(bytes: Uint8Array, ext: string): Promise<string> {
+	const { OfficeParser } = await import('officeparser');
 	const ast = await OfficeParser.parseOffice(Buffer.from(bytes), {
 		// Macro-enabled files are the same format as their plain kind.
 		fileType: (ext === 'docm' ? 'docx' : ext === 'pptm' ? 'pptx' : ext) as 'docx',
@@ -93,7 +93,7 @@ export async function documentText(name: string, bytes: Uint8Array): Promise<Doc
 	const kind = documentKind(name);
 	if (IMAGES[ext]) return null;
 	if (OFFICE[ext]) return { kind, text: await office(bytes, ext) };
-	if (SHEETS[ext]) return { kind, text: sheets(bytes) };
+	if (SHEETS[ext]) return { kind, text: await sheets(bytes) };
 	const text = plainText(bytes);
 	return text === null ? null : { kind, text };
 }

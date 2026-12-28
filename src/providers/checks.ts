@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { createClient } from '@libsql/client';
-import { ModalClient } from 'modal';
 import { githubHost } from './github/host.ts';
 import { geminiDecisions } from './gemini/decisions.ts';
 import { openRouterDecisions } from './openrouter/decisions.ts';
@@ -22,6 +21,7 @@ export async function checkGitHub(token: string, apiUrl: string): Promise<string
 }
 
 export async function checkModal(tokenId: string, tokenSecret: string, app: string): Promise<string> {
+	const { ModalClient } = await import('modal');
 	const client = new ModalClient({ tokenId, tokenSecret, timeoutMs: 10_000, maxRetries: 0 });
 	try {
 		await client.apps.fromName(app, { createIfMissing: true });

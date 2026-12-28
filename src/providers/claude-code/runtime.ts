@@ -2,7 +2,8 @@ import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { type ModelInfo as ClaudeModel, type Options, type Query, type SDKMessage, type SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
+import type { ModelInfo as ClaudeModel, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+const loadSdk = () => import('@anthropic-ai/claude-agent-sdk');
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { linkVariants, parseVariant, sizeOf, variantId, variantName, withVariants } from '../../core/model-variants.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -511,6 +512,7 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 
 	/** No model call is made. It closes once the limits are read, which the sign-in and models do not wait for. */
 	async function probe(): Promise<Probe> {
+		const { query } = await loadSdk();
 		const idle = channel<SDKUserMessage>();
 		const session = query({ prompt: idle, options: baseOptions() });
 		const close = () => {
@@ -601,27 +603,35 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 			const { base, context, fast } = parseVariant(conversation.model);
 			const defaults = baseOptions();
 			const tools = toolServer(conversation);
-			const session = query({
-				prompt: input,
-				options: {
-					...defaults,
-					model: variantId(base, { context }),
-					...(fast ? { settings: { ...(defaults.settings as object), fastMode: true } } : {}),
-					// Claude Code's own prompt stays; Anton's instructions follow it.
-					systemPrompt: { type: 'preset', preset: 'claude_code', append: conversation.instructions },
-					mcpServers: { [SERVER]: tools.mcp },
-					allowedTools: [`mcp__${SERVER}`],
-					// Anything else Claude Code might ask to run is refused without asking.
-					permissionMode: 'dontAsk',
-					includePartialMessages: true,
-					thinking: conversation.effort === 'off' ? { type: 'disabled' } : { type: 'adaptive', display: 'summarized' },
-					...(effort ? { effort } : {}),
-				},
+			let session: Query | null = null;
+			let closed = false;
+			const sessionReady = loadSdk().then(({ query }) => {
+				if (closed) return null;
+				session = query({
+					prompt: input,
+					options: {
+						...defaults,
+						model: variantId(base, { context }),
+						...(fast ? { settings: { ...(defaults.settings as object), fastMode: true } } : {}),
+						// Claude Code's own prompt stays; Anton's instructions follow it.
+						systemPrompt: { type: 'preset', preset: 'claude_code', append: conversation.instructions },
+						mcpServers: { [SERVER]: tools.mcp },
+						allowedTools: [`mcp__${SERVER}`],
+						// Anything else Claude Code might ask to run is refused without asking.
+						permissionMode: 'dontAsk',
+						includePartialMessages: true,
+						thinking: conversation.effort === 'off' ? { type: 'disabled' } : { type: 'adaptive', display: 'summarized' },
+						...(effort ? { effort } : {}),
+					},
+				});
+				return session;
 			});
 			const state = { limited: false, failed: false };
 			async function* events(): AsyncGenerator<RuntimeEvent> {
 				try {
-					for await (const message of session) {
+					const active = await sessionReady;
+					if (!active) return;
+					for await (const message of active) {
 						if (isExtraUsageNotice(message)) yield { type: 'extra_usage' };
 						yield* toRuntimeEvents(message, state);
 					}
@@ -633,8 +643,10 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 				send: (content) => input.push(userMessage(content)),
 				events: events(),
 				close: () => {
+					closed = true;
 					input.close();
-					session.close();
+					if (session) session.close();
+					else void sessionReady.then((active) => active?.close());
 				},
 				setTools: tools.setTools,
 			};

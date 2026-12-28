@@ -46,6 +46,12 @@ All notable changes to Anton are recorded in this file. The format follows
   scaled card artwork proportionally across all four variants and sizes; and
   wired **Build something new** starter cards to prefill the Home launcher
   composer via `pending-prompt`.
+- **Lazy server imports and dead dependency cleanup.** Moved `playwright-core`,
+  `modal`, `@anthropic-ai/claude-agent-sdk`, `officeparser`, and `xlsx` from
+  static boot imports to cached dynamic `import()` calls (removing ~142 MB idle
+  RSS / ~2.3 s import overhead when unused), removed unused `@tanstack/charts`,
+  `clsx`, and direct `tailwind-merge` dependencies, and moved build-only
+  `shadcn` and `tw-animate-css` to `devDependencies`.
 
 ## [2.1.0] - 2026-10-11
 
