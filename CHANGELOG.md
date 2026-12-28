@@ -24,6 +24,13 @@ All notable changes to Anton are recorded in this file. The format follows
   across the double-iframe boundary, mirrors them onto the top-level native
   `document.modelContext` for browser agents like Gemini in Chrome and DevTools,
   and adds a **WebMCP tools** inspector popover in the app header.
+- **Server-to-browser WebMCP agent bridge (`app_inspect` & `app_call_tool`).**
+  Added an in-memory live tab registry, same-origin `/api/apps/bridge/*`
+  endpoints, SSE dispatch (`app-call`, `app-cancel`, `app-approval`), and
+  inline **Run / Don't run** confirmation cards for `consequentialHint` actions
+  so Anton's companion chat can inspect live state and operate any open app
+  visibly in real time (with `outputSchema` validation, `AbortSignal`
+  cancellation, saved-state fallback, and untrusted-data framing).
 
 ## [2.1.0] - 2026-10-11
 

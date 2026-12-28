@@ -13,11 +13,17 @@ const mocks = vi.hoisted(() => ({
 		chooseIncognito: vi.fn(async () => undefined),
 		closeIncognito: vi.fn(async () => undefined),
 		stopIncognito: vi.fn(async () => undefined),
+		registerAppBridge: vi.fn(async () => ({ ok: true as const })),
+		unregisterAppBridge: vi.fn(async () => undefined),
+		submitAppBridgeResult: vi.fn(async () => ({ ok: true as const })),
+		decideAppBridgeApproval: vi.fn(async () => ({ ok: true as const })),
 	},
 }));
 
 vi.mock('@flue/react', () => ({ useFlueAgent: () => mocks.agent }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api: mocks.api }));
+vi.mock('@/lib/api/apps', async (original) => ({ ...(await original<typeof import('@/lib/api/apps')>()), appsApi: mocks.api }));
+vi.mock('@/lib/api/app-bridge', () => ({ appBridgeApi: mocks.api }));
 vi.mock('@/components/composer/model-picker', () => ({ ModelPicker: () => null }));
 vi.mock('@/lib/models', () => ({ useModels: () => ({ data: { default: 'test/model', models: [] } }) }));
 vi.mock('@/components/marks/mascot', () => ({ Mascot: () => null, useMascotMood: () => 'idle' }));

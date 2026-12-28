@@ -23,6 +23,7 @@ import { requestText, routeAutoTask } from '../services/models/auto.ts';
 import { REASONING, ROUTE, body } from './shared.ts';
 import { conversationWindow } from './conversation-window.ts';
 import { logProblem } from '../core/log.ts';
+import { releaseChatBridges } from '../services/apps/bridge.ts';
 
 const app = new Hono();
 
@@ -110,6 +111,7 @@ app.delete('/api/incognito/:id', (c) => {
 				// Already gone.
 			}
 			releaseIncognito(id);
+			releaseChatBridges(id);
 			forgetModelChoice(id);
 			// Purged now, and again after the abort settles so its last writes go too.
 			purgeIncognito(id);

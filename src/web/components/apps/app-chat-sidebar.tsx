@@ -1,17 +1,20 @@
 import { useFlueAgent } from '@flue/react';
-import { AppWindow, ArrowUp, EyeOff, RotateCw, Sparkles, Square, X } from '@/lib/icons';
+import { AppWindow, ArrowUp, CircleAlert, EyeOff, RotateCw, Sparkles, Square, X } from '@/lib/icons';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
 import { ComposerInput } from '@/components/composer/composer-input';
 import { ComposerPlus } from '@/components/composer/composer-plus';
 import { ModelPicker } from '@/components/composer/model-picker';
-import { Icon, IconBtn } from '@/components/kit/signal';
+import { Btn, Icon, IconBtn } from '@/components/kit/signal';
 import { Mascot, useMascotMood } from '@/components/marks/mascot';
 import { Thread } from '@/components/thread/thread';
 import { api } from '@/lib/api';
+import { appBridgeApi } from '@/lib/api/app-bridge';
 import type { AppSummary } from '@/lib/api/apps';
 import type { ModelChoice, ModelRoute } from '@/lib/api/plans';
+import type { AppSnapshot, WebMcpToolDescriptor } from '@/lib/app-webmcp';
 import { deliveredImages, MAX_IMAGES } from '@/lib/attachments';
+import { onAppBridgeEvent } from '@/lib/live-updates';
 import { useModels } from '@/lib/models';
 import { cn } from '@/lib/utils';
 import { withAgentNote, withAttachments } from '../../../core/attachments';
@@ -19,6 +22,7 @@ import { newIncognitoId } from '../../../core/incognito';
 import { parseRouted } from '../../../core/model-route';
 
 const IMAGE_ONLY = 'Look at the attached image.';
+const HEARTBEAT_MS = 3 * 60_000;
 
 const SUGGESTIONS = [
 	'Summarize what this app shows',
@@ -26,7 +30,7 @@ const SUGGESTIONS = [
 	'Help me spot anything unusual in the data',
 ] as const;
 
-export type AppContextNoteBuilder = (app: AppSummary) => Promise<string> | string;
+export type AppContextNoteBuilder = (app: AppSummary, clientId: string) => Promise<string> | string;
 
 async function defaultContextNote(app: AppSummary): Promise<string> {
 	return [
@@ -35,6 +39,19 @@ async function defaultContextNote(app: AppSummary): Promise<string> {
 	].join('\n');
 }
 
+function makeClientId(): string {
+	return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+		? `apc_${crypto.randomUUID()}`
+		: `apc_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+}
+
+type PendingApprovalBanner = {
+	id: string;
+	appTitle: string;
+	tool: string;
+	args: Record<string, unknown>;
+};
+
 export function AppChatSidebar({
 	app,
 	open,
@@ -42,7 +59,10 @@ export function AppChatSidebar({
 	onClose,
 	prefill,
 	onPrefillConsumed,
+	tools = [],
 	toolCount = 0,
+	callTool,
+	readSnapshot,
 	buildContextNote = defaultContextNote,
 	className,
 }: {
@@ -52,19 +72,33 @@ export function AppChatSidebar({
 	onClose: () => void;
 	prefill?: string | null;
 	onPrefillConsumed?: () => void;
+	tools?: WebMcpToolDescriptor[];
 	toolCount?: number;
+	callTool?: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+	readSnapshot?: (timeoutMs?: number) => Promise<AppSnapshot | null>;
 	buildContextNote?: AppContextNoteBuilder;
 	className?: string;
 }) {
 	// One throwaway incognito id per app view mount: toggling open/closed preserves the chat,
 	// while refreshing or leaving destroys it and opens fresh next time.
 	const [chatId, setChatId] = useState(newIncognitoId);
+	const [clientId] = useState(makeClientId);
 	const [sharing, setSharing] = useState(true);
 	const [text, setText] = useState('');
 	const [sending, setSending] = useState(false);
 	const [choice, setChoice] = useState<Partial<ModelChoice>>({});
 	const [route, setRoute] = useState<ModelRoute | null>(null);
+	const [approval, setApproval] = useState<PendingApprovalBanner | null>(null);
+	const [runningApproval, setRunningApproval] = useState(false);
 	const used = useRef(false);
+	const inFlightCalls = useRef(new Map<string, AbortController>());
+	const callToolRef = useRef(callTool);
+	const readSnapshotRef = useRef(readSnapshot);
+	useEffect(() => {
+		callToolRef.current = callTool;
+		readSnapshotRef.current = readSnapshot;
+	}, [callTool, readSnapshot]);
+
 	const attachments = useAttachments();
 	const models = useModels();
 	const agent = useFlueAgent({ url: `/api/agents/incognito/${chatId}` });
@@ -77,13 +111,90 @@ export function AppChatSidebar({
 	const blind = attachments.images.length > 0 && chosenModel !== undefined && !chosenModel.vision;
 	const ready = !sending && !blind && (text.trim().length > 0 || attachments.count > 0);
 	const chatting = agent.messages.length > 0 || busy;
-	const mood = useMascotMood({ busy, waiting: false, stir: text });
+	const mood = useMascotMood({ busy, waiting: Boolean(approval), stir: text });
 
 	useEffect(() => {
 		if (!prefill) return;
 		setText((current) => (current ? `${current}\n${prefill}` : prefill));
 		onPrefillConsumed?.();
 	}, [prefill, onPrefillConsumed]);
+
+	// Register this tab with Anton's server-side WebMCP bridge so app_inspect/app_call_tool reach this exact tab.
+	useEffect(() => {
+		const register = () => {
+			void appBridgeApi
+				.registerAppBridge({
+					clientId,
+					chatSessionId: chatId,
+					slug: app.slug,
+					appSessionId: app.sessionId,
+					appPath: app.path,
+					title: app.title,
+					tools: tools.map((tool) => ({
+						name: tool.name,
+						...(tool.title ? { title: tool.title } : {}),
+						description: tool.description,
+						inputSchema: tool.inputSchema ?? null,
+						outputSchema: tool.outputSchema ?? null,
+						annotations: tool.annotations ?? null,
+					})),
+				})
+				.catch(() => undefined);
+		};
+		register();
+		const timer = setInterval(register, HEARTBEAT_MS);
+		return () => clearInterval(timer);
+	}, [app.path, app.sessionId, app.slug, app.title, chatId, clientId, tools]);
+
+	// Execute incoming bridge calls/cancels/approvals targeting this tab's clientId.
+	useEffect(() => {
+		const calls = inFlightCalls.current;
+		const unsubscribe = onAppBridgeEvent((event) => {
+			if (event.clientId !== clientId) return;
+			if (event.kind === 'app-cancel') {
+				const controller = calls.get(event.callId);
+				if (controller) {
+					controller.abort();
+					calls.delete(event.callId);
+				}
+				return;
+			}
+			if (event.kind === 'app-approval') {
+				setApproval(event.approval);
+				return;
+			}
+			const controller = new AbortController();
+			calls.set(event.callId, controller);
+			const work =
+				event.op === 'snapshot'
+					? (readSnapshotRef.current ? readSnapshotRef.current(10_000) : Promise.resolve(null))
+					: callToolRef.current
+						? callToolRef.current(event.tool ?? '', event.args ?? {}, controller.signal)
+						: Promise.reject(new Error('App frame is not ready.'));
+			void work.then(
+				(result) => {
+					calls.delete(event.callId);
+					void appBridgeApi.submitAppBridgeResult({ clientId, callId: event.callId, result, isError: false }).catch(() => undefined);
+				},
+				(error) => {
+					calls.delete(event.callId);
+					void appBridgeApi
+						.submitAppBridgeResult({
+							clientId,
+							callId: event.callId,
+							isError: true,
+							error: error instanceof Error ? error.message : String(error),
+						})
+						.catch(() => undefined);
+				},
+			);
+		});
+		return () => {
+			unsubscribe();
+			for (const controller of calls.values()) controller.abort();
+			calls.clear();
+		};
+	}, [clientId]);
 
 	const destroy = useCallback(
 		(targetId: string) => {
@@ -95,19 +206,55 @@ export function AppChatSidebar({
 	);
 
 	useEffect(() => {
-		const onHide = () => destroy(chatId);
-		window.addEventListener('pagehide', onHide);
-		return () => {
-			window.removeEventListener('pagehide', onHide);
+		const cleanup = () => {
+			void appBridgeApi.unregisterAppBridge(clientId).catch(() => undefined);
 			destroy(chatId);
 		};
-	}, [chatId, destroy]);
+		window.addEventListener('pagehide', cleanup);
+		return () => {
+			window.removeEventListener('pagehide', cleanup);
+			cleanup();
+		};
+	}, [chatId, clientId, destroy]);
 
 	const resetChat = useCallback(() => {
+		setApproval(null);
 		destroy(chatId);
 		setText('');
 		setChatId(newIncognitoId());
 	}, [chatId, destroy]);
+
+	const decideApproval = useCallback(
+		async (approved: boolean) => {
+			if (!approval || runningApproval) return;
+			const current = approval;
+			if (!approved) {
+				setApproval(null);
+				void appBridgeApi.decideAppBridgeApproval({ clientId, approvalId: current.id, approved: false }).catch(() => undefined);
+				return;
+			}
+			setRunningApproval(true);
+			try {
+				const result = callToolRef.current ? await callToolRef.current(current.tool, current.args) : null;
+				setApproval(null);
+				await appBridgeApi.decideAppBridgeApproval({ clientId, approvalId: current.id, approved: true, result, isError: false });
+			} catch (error) {
+				setApproval(null);
+				await appBridgeApi
+					.decideAppBridgeApproval({
+						clientId,
+						approvalId: current.id,
+						approved: true,
+						isError: true,
+						error: error instanceof Error ? error.message : String(error),
+					})
+					.catch(() => undefined);
+			} finally {
+				setRunningApproval(false);
+			}
+		},
+		[approval, clientId, runningApproval],
+	);
 
 	const send = useCallback(
 		async (override?: string) => {
@@ -123,7 +270,7 @@ export function AppChatSidebar({
 				const base = typed || (taken.images.length && !attached.length ? IMAGE_ONLY : '');
 				let message = withAttachments(base, attached, 'task');
 				if (sharing) {
-					const note = await buildContextNote(app);
+					const note = await buildContextNote(app, clientId);
 					if (note.trim()) message = withAgentNote(message, note);
 				}
 				await agent.sendMessage(message, { images: deliveredImages(taken.images).slice(0, MAX_IMAGES) });
@@ -137,7 +284,7 @@ export function AppChatSidebar({
 				setSending(false);
 			}
 		},
-		[agent, app, attachments, blind, buildContextNote, chatId, encodedRoute, model, reasoning, route, sending, sharing, text],
+		[agent, app, attachments, blind, buildContextNote, chatId, clientId, encodedRoute, model, reasoning, route, sending, sharing, text],
 	);
 
 	function submit(event: FormEvent) {
@@ -203,6 +350,28 @@ export function AppChatSidebar({
 					</div>
 				</div>
 			)}
+
+			{approval ? (
+				<section aria-label="Confirm app action" className="in-callout in-callout--warn mx-3 mb-2 flex flex-col gap-2 p-3">
+					<div className="flex items-center gap-2 text-small font-medium text-(--text)">
+						<Icon icon={CircleAlert} size={14} className="shrink-0 text-(--warn)" />
+						<span className="min-w-0 flex-1 truncate">
+							Run <code className="font-mono text-small">{approval.tool}</code>?
+						</span>
+					</div>
+					<pre className="m-0 max-h-[120px] overflow-auto rounded-control bg-(--bg-panel) px-2.5 py-1.5 font-mono text-micro leading-[16px] text-(--text-2) shadow-[inset_0_0_0_1px_var(--line)]">
+						{JSON.stringify(approval.args, null, 2)}
+					</pre>
+					<div className="flex items-center justify-end gap-1.5">
+						<Btn size="sm" variant="ghost" disabled={runningApproval} onClick={() => void decideApproval(false)}>
+							Don&apos;t run
+						</Btn>
+						<Btn size="sm" variant="primary" disabled={runningApproval} onClick={() => void decideApproval(true)}>
+							{runningApproval ? 'Running…' : 'Run'}
+						</Btn>
+					</div>
+				</section>
+			) : null}
 
 			<form className="relative flex shrink-0 flex-col gap-2 px-3 pt-1 pb-3" onSubmit={submit} {...attachments.dropZone}>
 				<AttachmentTray attachments={attachments} />
