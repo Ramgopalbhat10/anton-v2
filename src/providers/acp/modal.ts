@@ -6,7 +6,7 @@
 // session, through authenticate, and never keeps it.
 
 import { randomUUID } from 'node:crypto';
-import { type App, type ContainerProcess, type Image, ModalClient, type Sandbox, type SidecarContainer } from 'modal';
+import type { App, ContainerProcess, Image, ModalClient, Sandbox, SidecarContainer } from 'modal';
 import type { AcpTransport } from './client.ts';
 import type { AcpAgent, AcpCompute, AcpIsolation, AcpProcess, AcpRelease } from './runtime.ts';
 import { LINKD_SCRIPT, LINK_SCRIPT } from './sidecar-scripts.ts';
@@ -121,7 +121,11 @@ export type ModalComputeOptions = {
 };
 
 export function modalCompute(agent: AcpAgent, appName: string, opts?: ModalComputeOptions): AcpCompute {
-	const client = opts?.client ?? new ModalClient();
+	let clientPromise: Promise<ModalClient> | undefined;
+	const getClient = () =>
+		(clientPromise ??= opts?.client
+			? Promise.resolve(opts.client)
+			: import('modal').then(({ ModalClient }) => new ModalClient()));
 	let sandbox: Promise<Sandbox> | null = null;
 	let imageFor: { key: string; promise: Promise<Image> } | null = null;
 	let releaseCache: { at: number; ttl: number; value: Promise<AcpRelease | null> } | null = null;
@@ -137,7 +141,7 @@ export function modalCompute(agent: AcpAgent, appName: string, opts?: ModalCompu
 	/** The isolation mode warm slots and spawns currently use; a setting flip drains the warm slot. */
 	let activeMode: AcpIsolation | undefined;
 
-	const appRef = retrying(() => client.apps.fromName(appName, { createIfMissing: true }));
+	const appRef = retrying(async () => (await getClient()).apps.fromName(appName, { createIfMissing: true }));
 	const owner = retrying(async () => (await opts?.owner?.()) ?? '');
 	const unique = (prefix: string) => `${prefix}-${++sidecarSeq}-${randomUUID().slice(0, 8)}`;
 	const tags = async (): Promise<Record<string, string>> => {
@@ -160,6 +164,7 @@ export function modalCompute(agent: AcpAgent, appName: string, opts?: ModalCompu
 		bootState[bootKey] = true;
 		void (async () => {
 			try {
+				const client = await getClient();
 				const me = await owner().catch(() => '');
 				for await (const sb of client.sandboxes.list({ appId: (await appRef()).appId })) {
 					const found = await sb.getTags().catch(() => ({}) as Record<string, string>);
@@ -200,7 +205,7 @@ export function modalCompute(agent: AcpAgent, appName: string, opts?: ModalCompu
 		const key = rel?.version ?? 'pinned';
 		if (imageFor?.key === key) return imageFor.promise;
 		const promise = (async () =>
-			client.images
+			(await getClient()).images
 				.fromRegistry(agent.image.base)
 				.dockerfileCommands([
 					`RUN mkdir -p ${agent.workdir} ${agent.linkDir}`,
@@ -219,7 +224,7 @@ export function modalCompute(agent: AcpAgent, appName: string, opts?: ModalCompu
 	}
 
 	// Sidecar create needs a built image; sandboxes.create resolves a registry ref itself.
-	const anchorImage = retrying(async () => client.images.fromRegistry(MAIN_IMAGE).build(await appRef()));
+	const anchorImage = retrying(async () => (await getClient()).images.fromRegistry(MAIN_IMAGE).build(await appRef()));
 
 	async function mainSandbox(): Promise<Sandbox> {
 		if (sandbox) {
@@ -233,7 +238,7 @@ export function modalCompute(agent: AcpAgent, appName: string, opts?: ModalCompu
 		// Set before anything awaits: parallel spawns must share this one create, since a second
 		// create under the same name fails with "sandbox name ... is already in use".
 		const creating = (async () =>
-			client.sandboxes.create(await appRef(), await anchorImage(), {
+			(await getClient()).sandboxes.create(await appRef(), await anchorImage(), {
 				name: sandboxName,
 				command: ['sleep', 'infinity'],
 				workdir: '/',
@@ -260,7 +265,7 @@ export function modalCompute(agent: AcpAgent, appName: string, opts?: ModalCompu
 	async function convFor(name: string, image: Image, workdir: string, egress: string[] | null, isolation: AcpIsolation): Promise<ConvBox> {
 		const net = egress ? { outboundDomainAllowlist: egress } : { outboundCidrAllowlist: [] };
 		if (isolation === 'sandbox') {
-			return client.sandboxes.create(await appRef(), image, {
+			return (await getClient()).sandboxes.create(await appRef(), image, {
 				name: `${agent.id}-${name}`,
 				command: ['sleep', 'infinity'],
 				workdir,

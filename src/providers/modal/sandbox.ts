@@ -1,14 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import {
-	type App,
-	type Image,
-	ModalClient,
-	type Sandbox,
-	SandboxFilesystemIsADirectoryError,
-	SandboxFilesystemNotADirectoryError,
-	SandboxFilesystemNotFoundError,
-	SandboxFilesystemPermissionError,
-} from 'modal';
+import type { App, Image, ModalClient, Sandbox } from 'modal';
 import type { Acquired, AcquireRequest, ExecOptions, ExecResult, Machine, MachineOrigin, Pty, SandboxProvider, SandboxResources } from '../../core/ports.ts';
 import { fileError } from '../../core/machine-fs.ts';
 import { quote } from '../../core/shell.ts';
@@ -74,13 +65,15 @@ export async function collectRunningKeys(
 
 /** A stopped task comes back from the exit snapshot Modal takes when its sandbox ends. */
 export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
-	const client = new ModalClient();
+	let clientPromise: Promise<ModalClient> | undefined;
+	const getClient = () => (clientPromise ??= import('modal').then(({ ModalClient }) => new ModalClient()));
 	const sandboxKeys = new Map<string, string | null>();
 	let app: Promise<App> | undefined;
-	const appRef = () => (app ??= client.apps.fromName(options.app, { createIfMissing: true }));
+	const appRef = () => (app ??= getClient().then((client) => client.apps.fromName(options.app, { createIfMissing: true })));
 	const nameFor = (key: string) => `task-${key}`;
 
 	async function create(key: string, image: Image, ports: number[], resources: SandboxResources): Promise<Sandbox> {
+		const client = await getClient();
 		const sandbox = await client.sandboxes.create(await appRef(), image, {
 			// Unset lets Modal pick, which is gVisor; a VM brings its own kernel for Docker and FUSE at the same price.
 			...(resources.runtime === 'vm' ? { runtime: 'vm' as const } : {}),
@@ -101,12 +94,14 @@ export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
 	}
 
 	async function findRunning(key: string): Promise<Sandbox | null> {
+		const client = await getClient();
 		const sandbox = await client.sandboxes.fromName(options.app, nameFor(key)).catch(() => null);
 		return sandbox && (await sandbox.poll()) === null ? sandbox : null;
 	}
 
 	async function exitImage(state: State | null): Promise<Image | null> {
 		if (!state) return null;
+		const client = await getClient();
 		const previous = await client.sandboxes.fromId(state.sandboxId).catch(() => null);
 		return previous?.experimentalGetExitSnapshot({ timeoutMs: 120_000 }).catch(() => null) ?? null;
 	}
@@ -115,6 +110,7 @@ export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
 	async function startingImage(state: State | null, request: AcquireRequest): Promise<[Image, MachineOrigin]> {
 		const resumed = await exitImage(state);
 		if (resumed) return [resumed, 'resumed'];
+		const client = await getClient();
 		if (request.image) {
 			// Images belong to one Modal workspace: after a token for another workspace, or the image's deletion, the
 			// prepared image is gone for good. Starting from the base still works; the caller sees 'base' and drops it.
@@ -146,6 +142,7 @@ export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
 		},
 		rootOf: () => ROOT,
 		async running() {
+			const client = await getClient();
 			const sandboxes: Sandbox[] = [];
 			for await (const sandbox of client.sandboxes.list({ appId: (await appRef()).appId })) sandboxes.push(sandbox);
 			return collectRunningKeys(sandboxes, sandboxKeys);
@@ -153,11 +150,13 @@ export function modalSandboxProvider(options: ModalOptions): SandboxProvider {
 		async stop(state) {
 			const { sandboxId } = JSON.parse(state) as State;
 			sandboxKeys.delete(sandboxId);
+			const client = await getClient();
 			const sandbox = await client.sandboxes.fromId(sandboxId).catch(() => null);
 			// Wait for shutdown, so a stopped task never reads as running.
 			await sandbox?.terminate({ wait: true });
 		},
 		async snapshot(machine) {
+			const client = await getClient();
 			// A machine's id is its sandbox id, so wrapped machines snapshot too.
 			const sandbox = await client.sandboxes.fromId(machine.id);
 			const image = await sandbox.snapshotFilesystem({ timeoutMs: 300_000, ttlMs: null });
@@ -211,10 +210,11 @@ async function killTagged(sandbox: Sandbox, tag: string): Promise<void> {
 }
 
 function reasonOf(error: unknown): string | null {
-	if (error instanceof SandboxFilesystemNotFoundError) return 'No such file or directory';
-	if (error instanceof SandboxFilesystemIsADirectoryError) return 'Is a directory';
-	if (error instanceof SandboxFilesystemNotADirectoryError) return 'Not a directory';
-	if (error instanceof SandboxFilesystemPermissionError) return 'Permission denied';
+	if (!(error instanceof Error)) return null;
+	if (error.name === 'SandboxFilesystemNotFoundError') return 'No such file or directory';
+	if (error.name === 'SandboxFilesystemIsADirectoryError') return 'Is a directory';
+	if (error.name === 'SandboxFilesystemNotADirectoryError') return 'Not a directory';
+	if (error.name === 'SandboxFilesystemPermissionError') return 'Permission denied';
 	return null;
 }
 

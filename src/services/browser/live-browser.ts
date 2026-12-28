@@ -1,4 +1,4 @@
-import { chromium, type Browser as PlaywrightBrowser, type Page } from 'playwright-core';
+import type { Browser as PlaywrightBrowser, Page } from 'playwright-core';
 import { announce } from '../../core/changes.ts';
 import { CdpConnection, type CdpEvent } from '../../core/cdp.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
@@ -405,6 +405,7 @@ const { browserStep, browserRun } = browserFunctions<Page>();
 async function driver(id: string, browser: Stored): Promise<Driver> {
 	const open = drivers.get(id);
 	if (open?.browser.isConnected() && open.browserId === browser.id) return open;
+	const { chromium } = await import('playwright-core');
 	const connected = await chromium.connectOverCDP(browser.cdpUrl, { timeout: 30_000 });
 	const made: Driver = { browserId: browser.id, browser: connected, errors: [], targets: new WeakMap() };
 	connected.on('disconnected', () => {
