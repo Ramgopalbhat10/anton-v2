@@ -174,4 +174,6 @@ test("the page's fetch goes to its frame page, which has Anton make the request,
 	assert.match(html, /d\.method==="anton\/fetch"/);
 	assert.match(pageGuide(true), /call web APIs with fetch\(\)/);
 	assert.match(pageGuide(false), /It has no network/);
+	assert.match(pageGuide(true), /document\.modelContext\.registerTool/);
+	assert.match(pageGuide(false), /document\.modelContext\.registerTool/);
 });

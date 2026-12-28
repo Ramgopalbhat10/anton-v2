@@ -111,7 +111,7 @@ describe('sidebar', () => {
 		open();
 		const pages = await screen.findByRole('navigation', { name: 'Pages' });
 		expect(within(pages).queryByRole('link', { name: 'Home' })).toBeNull();
-		expect(within(pages).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/inbox', '/tasks', '/reviews', '/projects', '/artifacts']);
+		expect(within(pages).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/inbox', '/tasks', '/reviews', '/projects', '/apps', '/artifacts']);
 	});
 
 	it('collapses in place: the same rows stay, named by tooltips, and the logo opens it again', async () => {

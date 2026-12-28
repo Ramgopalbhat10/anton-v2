@@ -56,6 +56,7 @@ export const pageGuide = (network: boolean) => [
   "It opens beside the chat (~480-960px wide) or in a browser tab, never inside a reply: fluid width from 360px up, its own page padding, transparent html/body.",
   "Use :root CSS vars: --text-primary, --text-secondary, --text-tertiary, --accent, --accent-text, --border, --surface, --surface-inset, --success, --warning, --danger, --data-1..--data-5, --radius, --font-sans, --font-mono.",
   'External links confirm in new tab. window.anton.send("text") prefills input. Share state via window.anton.setState(json) (read window.anton.state ?? null; subscribe window.anton.onStateChange(fn)) or localStorage; form inputs auto-sync.',
+  'Register app capabilities via WebMCP: document.modelContext.registerTool({ name, description, inputSchema, outputSchema?, annotations: { readOnlyHint, consequentialHint, untrustedContentHint }, execute }) (or declarative <form toolname tooldescription toolautosubmit>); include at least one readOnlyHint: true state/summary tool plus action tools that update the UI visibly, persist via window.anton.setState, and forward { signal } to fetch() (names <= 30 chars snake_case, tool descriptions <= 500 chars, param descriptions <= 150 chars).',
 ].join(" ");
 
 export type PageTheme = "dark" | "light";

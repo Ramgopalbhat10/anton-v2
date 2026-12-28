@@ -78,7 +78,7 @@ export const TODO_HINT =
 export const WHILE_WORKING_HINT = 'User messages arriving mid-work appear between steps; acknowledge in one sentence and continue.';
 
 export const APP_HINT =
-	'For client-only interactive tools/apps, use a single save_page page with window.anton.setState, and change it later with save_page edits rather than resending it; use files and a server only if a backend, packages, a build, or source files are required. ' +
+	'For client-only interactive tools/apps, use a single save_page page with window.anton.setState, and change it later with save_page edits rather than resending it; expose interactive actions via WebMCP (document.modelContext.registerTool or <form toolname>) so companion chat and browser agents can inspect state and operate the app; use files and a server only if a backend, packages, a build, or source files are required. ' +
 	'Library file apps (index.html with relative assets) keep localStorage if scripts are plain or single-module.';
 
 export const REMEMBER_HINT = 'Save non-obvious, lasting repository facts for future tasks with remember.';
