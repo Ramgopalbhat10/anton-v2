@@ -31,6 +31,11 @@ All notable changes to Anton are recorded in this file. The format follows
   so Anton's companion chat can inspect live state and operate any open app
   visibly in real time (with `outputSchema` validation, `AbortSignal`
   cancellation, saved-state fallback, and untrusted-data framing).
+- **WebMCP authoring guidance and legacy app upgrade action.** Updated
+  `pageGuide` and `APP_HINT` so newly built apps expose `document.modelContext`
+  tools by default, and added a one-click **Add WebMCP tools in task** button in
+  the WebMCP tools inspector to prefill an upgrade prompt in the source task for
+  older apps without registered tools.
 
 ## [2.1.0] - 2026-10-11
 

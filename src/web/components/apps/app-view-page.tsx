@@ -13,6 +13,7 @@ import { appsApi, type AppSummary } from '@/lib/api/apps';
 import { outputUrl } from '@/lib/api/outputs';
 import { type AppSnapshot, useAppWebMcp, type WebMcpToolDescriptor } from '@/lib/app-webmcp';
 import { nameOf } from '@/lib/artifacts';
+import { addToComposer } from '@/lib/composer-inbox';
 import { cn } from '@/lib/utils';
 
 const CHAT_DEFAULT_W = 420;
@@ -53,9 +54,11 @@ export function formatAppContextNote(app: AppSummary, tools: WebMcpToolDescripto
 function ToolsInspector({
 	tools,
 	runningTool,
+	onAddWebMcp,
 }: {
 	tools: WebMcpToolDescriptor[];
 	runningTool: string | null;
+	onAddWebMcp?: () => void;
 }) {
 	const [open, setOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -105,7 +108,22 @@ function ToolsInspector({
 					</div>
 					{tools.length === 0 ? (
 						<div className="p-3 text-small leading-[18px] text-(--text-3)">
-							No WebMCP tools registered yet. The assistant still receives a live snapshot of visible text and state when sharing is on.
+							<p className="m-0">
+								No WebMCP tools registered yet. The assistant still receives a live snapshot of visible text and state when sharing is on.
+							</p>
+							{onAddWebMcp ? (
+								<Btn
+									size="sm"
+									variant="secondary"
+									className="mt-2.5 w-full"
+									onClick={() => {
+										setOpen(false);
+										onAddWebMcp();
+									}}
+								>
+									Add WebMCP tools in task
+								</Btn>
+							) : null}
 						</div>
 					) : (
 						<ul className="m-0 flex max-h-[340px] list-none flex-col divide-y divide-(--line) overflow-y-auto p-0">
@@ -305,7 +323,21 @@ export function AppViewPage() {
 					)}
 				</div>
 
-				<ToolsInspector tools={tools} runningTool={runningTool} />
+				<ToolsInspector
+					tools={tools}
+					runningTool={runningTool}
+					onAddWebMcp={
+						app.added
+							? undefined
+							: () => {
+									addToComposer(app.sessionId, {
+										kind: 'text',
+										text: `Add WebMCP tools (document.modelContext.registerTool) to "${app.title}" (${app.path}) using save_page edits: include a readOnlyHint: true state/summary tool and action tools for its main operations (with annotations and inputSchema). Keep existing visuals and state intact.`,
+									});
+									void navigate(taskLink);
+								}
+					}
+				/>
 
 				<Segmented label="Show" role="radiogroup" className="shrink-0">
 					<SegmentedItem role="radio" size="sm" on={!code} onClick={() => setCode(false)}>

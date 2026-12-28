@@ -1203,7 +1203,7 @@ describe('response details', () => {
 		// No frame of the page at all, not even a thumbnail, until it is opened.
 		expect(document.querySelector('iframe')).toBeNull();
 		expect(screen.getByText('renders/explainer-abc123.html')).toBeTruthy();
-		expect(screen.getByRole('link', { name: 'Open Explainer in a new tab' }).getAttribute('href')).toBe('/api/sessions/s1/render-frame?path=renders%2Fexplainer-abc123.html');
+		expect(screen.getByRole('link', { name: 'Open Explainer in a new tab' }).getAttribute('href')).toBe('/apps/open?sessionId=s1&path=renders%2Fexplainer-abc123.html');
 		fireEvent.click(screen.getByRole('button', { name: 'Open' }));
 		expect(await screen.findByRole('complementary', { name: 'Viewing explainer-abc123.html' })).toBeTruthy();
 		expect(screen.getByText('· Open beside the chat')).toBeTruthy();
@@ -1226,7 +1226,7 @@ describe('response details', () => {
 		const saved = { ...tool('save_page', { path: 'apps/chart.html', edits: [{ oldText: 'a', newText: 'b' }] }, { output: { path: 'apps/chart.html', title: 'Chart workspace', version: 3 } }), toolCallId: 'page-2' };
 		show(agent([user('u1', 'Add padding'), assistant('a1', [wrote, saved])]));
 		expect(screen.getByText('· v3')).toBeTruthy();
-		expect(screen.getByRole('link', { name: 'Open Chart workspace in a new tab' }).getAttribute('href')).toBe('/api/sessions/s1/render-frame?path=apps%2Fchart.html&v=3');
+		expect(screen.getByRole('link', { name: 'Open Chart workspace in a new tab' }).getAttribute('href')).toBe('/apps/open?sessionId=s1&path=apps%2Fchart.html');
 		expect(screen.queryByRole('list', { name: 'Files from this reply' })).toBeNull();
 	});
 

@@ -4,6 +4,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSummary } from '@/lib/api/apps';
+import { takeFromInbox } from '@/lib/composer-inbox';
 
 const mocks = vi.hoisted(() => ({
 	agent: { messages: [] as unknown[], status: 'idle', sendMessage: vi.fn(async () => undefined) },
@@ -197,5 +198,36 @@ describe('AppViewPage WebMCP mirror & Tools Inspector E2E', () => {
 		// Unmounting aborts all remaining mirrors cleanly.
 		view.unmount();
 		expect(registered.size).toBe(0);
+	});
+
+	it('queues an upgrade prompt into the source task and navigates to it when clicking Add WebMCP tools in task', async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const root = createRootRoute({ component: Outlet });
+		const tree = root.addChildren([
+			createRoute({ getParentRoute: () => root, path: '/apps', component: () => <div>Apps</div> }),
+			createRoute({ getParentRoute: () => root, path: '/apps/$slug', component: AppViewPage }),
+			createRoute({ getParentRoute: () => root, path: '/agents/$sessionId', component: () => <div data-testid="task-view">Task View</div> }),
+		]);
+		const history = createMemoryHistory({ initialEntries: ['/apps/nse-board'] });
+		const router = createRouter({ routeTree: tree, history });
+		render(
+			<QueryClientProvider client={client}>
+				<RouterProvider router={router} />
+			</QueryClientProvider>,
+		);
+
+		const inspectorBtn = await screen.findByRole('button', { name: 'WebMCP tools (0)' });
+		await userEvent.click(inspectorBtn);
+
+		const upgradeBtn = screen.getByRole('button', { name: 'Add WebMCP tools in task' });
+		await userEvent.click(upgradeBtn);
+
+		await screen.findByTestId('task-view');
+		expect(router.state.location.pathname).toBe('/agents/s1');
+		const queued = takeFromInbox(testApp.sessionId);
+		expect(queued).toHaveLength(1);
+		expect(queued[0]).toMatchObject({ kind: 'text' });
+		expect((queued[0] as { kind: 'text'; text: string }).text).toContain('document.modelContext.registerTool');
+		expect((queued[0] as { kind: 'text'; text: string }).text).toContain(testApp.path);
 	});
 });
