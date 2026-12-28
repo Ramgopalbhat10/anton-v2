@@ -30,6 +30,7 @@ export type Change =
 	| { kind: 'advanced' }
 	/** `from` is the copy that saved, so it skips its own echo. */
 	| { kind: 'page'; id: string; path: string; version: number; from: string }
+	| { kind: 'apps' }
 	| { kind: 'now'; id: string; now: AgentNow | null }
 	| { kind: 'join'; id: string; join: Join }
 	| { kind: 'show-preview'; id: string; preview: ShowPreview | null };

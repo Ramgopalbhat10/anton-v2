@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import {
+	AppWindow,
 	ArrowUpDown,
 	ChevronRight,
 	Eye,
@@ -657,6 +658,10 @@ export function ChatSidebar({
 				<Link to="/projects" onClick={onNavigate} title={tip('Projects')} className={NAV_ROW}>
 					<NavIcon icon={FolderKanban} />
 					<span className="sg-nav-label min-w-0 flex-1 truncate">Projects</span>
+				</Link>
+				<Link to="/apps" onClick={onNavigate} title={tip('Apps')} className={NAV_ROW}>
+					<NavIcon icon={AppWindow} />
+					<span className="sg-nav-label min-w-0 flex-1 truncate">Apps</span>
 				</Link>
 				<Link to="/artifacts" onClick={onNavigate} title={tip('Artifacts')} className={NAV_ROW}>
 					<NavIcon icon={Shapes} />

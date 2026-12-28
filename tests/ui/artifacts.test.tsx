@@ -356,7 +356,7 @@ describe('Artifacts', () => {
 		open('/artifacts/s1?path=renders%2Fbudget-planner-a1b2c3.html');
 		const frame = (await screen.findByTitle('Budget planner')) as HTMLIFrameElement;
 		expect(frame.getAttribute('src')).toBe('/api/sessions/s1/render-frame?path=renders%2Fbudget-planner-a1b2c3.html');
-		expect(screen.getByRole('link', { name: 'Open in a new tab' }).getAttribute('href')).toBe(frame.getAttribute('src'));
+		expect(screen.getByRole('link', { name: 'Open in Apps' }).getAttribute('href')).toBe('/apps/open?sessionId=s1&path=renders%2Fbudget-planner-a1b2c3.html');
 		expect(screen.getByRole('link', { name: /Budget task/ })).toBeTruthy();
 		await userEvent.click(screen.getByRole('radio', { name: 'Code' }));
 		expect(screen.queryByTitle('Budget planner')).toBeNull();

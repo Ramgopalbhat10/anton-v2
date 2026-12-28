@@ -1,11 +1,55 @@
+import { randomBytes } from 'node:crypto';
 import { appDb } from './client.ts';
 
 /** Its own value (`window.anton.setState`), its form fields' values when it keeps none, and its localStorage. */
 export type PageState = { state: unknown; fields: Record<string, string | boolean>; storage: Record<string, string>; version: number };
 
-export type PageRow = { sessionId: string; path: string; title: string; updatedAt: string };
+export type PageRow = {
+	sessionId: string;
+	path: string;
+	title: string;
+	updatedAt: string;
+	slug: string | null;
+	revision: number;
+	pinned: boolean;
+	toolsJson: string | null;
+};
 
 const EMPTY = { state: null, fields: {}, storage: {} };
+
+export function makeSlug(seed: string): string {
+	const cleaned = seed
+		.replace(/^.*\//, '')
+		.replace(/\.html?$/i, '')
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-')
+		.replace(/^-+|-+$/g, '')
+		.slice(0, 56);
+	return cleaned || 'app';
+}
+
+function rowToPage(row: Record<string, unknown>): PageRow {
+	return {
+		sessionId: String(row.session_id),
+		path: String(row.path),
+		title: String(row.title),
+		updatedAt: String(row.updated_at),
+		slug: row.slug ? String(row.slug) : null,
+		revision: Number(row.revision ?? 0),
+		pinned: Boolean(Number(row.pinned ?? 0)),
+		toolsJson: row.tools_json ? String(row.tools_json) : null,
+	};
+}
+
+async function allocateUniqueSlug(db: Awaited<ReturnType<typeof appDb>>, base: string): Promise<string> {
+	const root = makeSlug(base);
+	for (let attempt = 0; attempt < 8; attempt++) {
+		const candidate = attempt === 0 ? root : `${root.slice(0, 49)}-${randomBytes(3).toString('hex')}`;
+		const existing = await db.execute({ sql: 'SELECT 1 FROM pages WHERE slug = ?', args: [candidate] });
+		if (!existing.rows.length) return candidate;
+	}
+	return `${root.slice(0, 47)}-${randomBytes(4).toString('hex')}`;
+}
 
 export async function getPageState(sessionId: string, path: string): Promise<PageState> {
 	const db = await appDb();
@@ -22,15 +66,17 @@ export async function getPageTitle(sessionId: string, path: string): Promise<str
 	return result.rows[0] ? String(result.rows[0].title) : null;
 }
 
-/** Saving it again under the same path keeps its state. Returns how many times it has been saved. */
+/** Saving it again under the same path keeps its state and slug. Returns how many times it has been saved. */
 export async function notePage(sessionId: string, path: string, title: string): Promise<number> {
 	const db = await appDb();
 	const now = new Date().toISOString();
+	const existing = await db.execute({ sql: 'SELECT slug FROM pages WHERE session_id = ? AND path = ?', args: [sessionId, path] });
+	const slug = existing.rows[0]?.slug ? String(existing.rows[0].slug) : await allocateUniqueSlug(db, path);
 	const result = await db.execute({
-		sql: `INSERT INTO pages (session_id, path, title, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
-			ON CONFLICT(session_id, path) DO UPDATE SET title = excluded.title, revision = pages.revision + 1, updated_at = excluded.updated_at
+		sql: `INSERT INTO pages (session_id, path, title, revision, slug, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)
+			ON CONFLICT(session_id, path) DO UPDATE SET title = excluded.title, revision = pages.revision + 1, slug = COALESCE(pages.slug, excluded.slug), updated_at = excluded.updated_at
 			RETURNING revision`,
-		args: [sessionId, path, title, now, now],
+		args: [sessionId, path, title, slug, now, now],
 	});
 	return Number(result.rows[0]?.revision ?? 1);
 }
@@ -66,10 +112,61 @@ export async function deletePage(sessionId: string, path: string): Promise<void>
 	await db.execute({ sql: 'DELETE FROM pages WHERE session_id = ? AND path = ?', args: [sessionId, path] });
 }
 
+export async function getPageBySlug(slug: string): Promise<PageRow | null> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: 'SELECT session_id, path, title, updated_at, slug, revision, pinned, tools_json FROM pages WHERE slug = ?',
+		args: [slug],
+	});
+	return result.rows[0] ? rowToPage(result.rows[0] as Record<string, unknown>) : null;
+}
+
+export async function getPageByKey(sessionId: string, path: string): Promise<PageRow | null> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: 'SELECT session_id, path, title, updated_at, slug, revision, pinned, tools_json FROM pages WHERE session_id = ? AND path = ?',
+		args: [sessionId, path],
+	});
+	return result.rows[0] ? rowToPage(result.rows[0] as Record<string, unknown>) : null;
+}
+
+/** Ensures a Library HTML output has a `pages` row and a unique `slug` without bumping its revision. */
+export async function ensurePageRow(sessionId: string, path: string, title: string): Promise<PageRow> {
+	const existing = await getPageByKey(sessionId, path);
+	if (existing?.slug) return existing;
+	const db = await appDb();
+	const slug = await allocateUniqueSlug(db, path);
+	const now = new Date().toISOString();
+	await db.execute({
+		sql: `INSERT INTO pages (session_id, path, title, revision, slug, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?)
+			ON CONFLICT(session_id, path) DO UPDATE SET slug = COALESCE(pages.slug, excluded.slug)`,
+		args: [sessionId, path, title, slug, now, now],
+	});
+	return (await getPageByKey(sessionId, path))!;
+}
+
+export async function updatePageMeta(slug: string, patch: { title?: string; pinned?: boolean }): Promise<PageRow | null> {
+	const current = await getPageBySlug(slug);
+	if (!current) return null;
+	const db = await appDb();
+	const nextTitle = patch.title !== undefined ? patch.title : current.title;
+	const nextPinned = patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : (current.pinned ? 1 : 0);
+	await db.execute({
+		sql: 'UPDATE pages SET title = ?, pinned = ?, updated_at = ? WHERE slug = ?',
+		args: [nextTitle, nextPinned, new Date().toISOString(), slug],
+	});
+	return getPageBySlug(slug);
+}
+
+export async function updatePageTools(slug: string, toolsJson: string): Promise<void> {
+	const db = await appDb();
+	await db.execute({ sql: 'UPDATE pages SET tools_json = ? WHERE slug = ?', args: [toolsJson, slug] });
+}
+
 export async function listPages(): Promise<PageRow[]> {
 	const db = await appDb();
-	const result = await db.execute('SELECT session_id, path, title, updated_at FROM pages');
-	return result.rows.map((row) => ({ sessionId: String(row.session_id), path: String(row.path), title: String(row.title), updatedAt: String(row.updated_at) }));
+	const result = await db.execute('SELECT session_id, path, title, updated_at, slug, revision, pinned, tools_json FROM pages');
+	return result.rows.map((row) => rowToPage(row as Record<string, unknown>));
 }
 
 /* Each task's Library as last listed, so the Artifacts page reads one table rather than every task's storage. */

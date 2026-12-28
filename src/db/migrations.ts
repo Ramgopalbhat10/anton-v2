@@ -348,6 +348,13 @@ export const migrations: string[][] = [
 		`CREATE TABLE IF NOT EXISTS chat_secrets (session_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, name))`,
 		`CREATE TRIGGER IF NOT EXISTS chat_secrets_go_with_session AFTER DELETE ON sessions BEGIN DELETE FROM chat_secrets WHERE session_id = OLD.id; END`,
 	],
+	// 75: first-class /apps/* routes: slug, pin state, and last-observed WebMCP tool descriptors.
+	[
+		`ALTER TABLE pages ADD COLUMN slug TEXT`,
+		`ALTER TABLE pages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE pages ADD COLUMN tools_json TEXT`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS pages_slug ON pages (slug) WHERE slug IS NOT NULL`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

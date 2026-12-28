@@ -60,6 +60,7 @@ import { automationRoutes } from './routes/automations.ts';
 import { spaceRoutes } from './routes/spaces.ts';
 import { sessionRoutes } from './routes/sessions.ts';
 import { artifactRoutes } from './routes/artifacts.ts';
+import { appRoutes } from './routes/apps.ts';
 
 const app = new Hono();
 
@@ -141,5 +142,6 @@ app.route('/', automationRoutes);
 app.route('/', spaceRoutes);
 app.route('/', sessionRoutes);
 app.route('/', artifactRoutes);
+app.route('/', appRoutes);
 
 export default app;

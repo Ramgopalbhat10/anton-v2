@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { ExternalLink, Maximize2 } from '@/lib/icons';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/kit/signal';
+import { appOpenUrl } from '@/lib/api/apps';
 import { addToComposer } from '@/lib/composer-inbox';
 import { onPageChange } from '@/lib/live-updates';
 import { usePageRevision } from '@/lib/page-revisions';
@@ -59,6 +60,8 @@ export const HtmlFrame = memo(function HtmlFrame({
 	height: initial = 360,
 	fill = false,
 	actions = true,
+	onSendText,
+	onFrameRef,
 }: {
 	sessionId: string;
 	path: string;
@@ -66,8 +69,16 @@ export const HtmlFrame = memo(function HtmlFrame({
 	height?: number;
 	fill?: boolean;
 	actions?: boolean;
+	/** Optional override for `window.anton.send(...)` (e.g. fills the ephemeral `/apps/$slug` chat sidebar). */
+	onSendText?: (text: string) => void;
+	/** Exposes the outer `<iframe>` element to host bridges such as WebMCP. */
+	onFrameRef?: (element: HTMLIFrameElement | null) => void;
 }) {
 	const frame = useRef<HTMLIFrameElement>(null);
+	const setFrame = (element: HTMLIFrameElement | null) => {
+		frame.current = element;
+		onFrameRef?.(element);
+	};
 	const current = useTheme();
 	const [initialTheme] = useState(current);
 	const revision = usePageRevision(sessionId, path);
@@ -118,28 +129,32 @@ export const HtmlFrame = memo(function HtmlFrame({
 						.map((item) => (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string' ? (item as { text: string }).text : ''))
 						.join('\n')
 						.trim();
-					if (text) addToComposer(sessionId, { kind: 'text', text: text.slice(0, 4000) });
+					if (text) {
+						const clipped = text.slice(0, 4000);
+						if (onSendText) onSendText(clipped);
+						else addToComposer(sessionId, { kind: 'text', text: clipped });
+					}
 					break;
 				}
 			}
 		};
 		window.addEventListener('message', onMessage);
 		return () => window.removeEventListener('message', onMessage);
-	}, [sessionId, title]);
+	}, [onSendText, sessionId, title]);
 	const url = frameUrl(sessionId, path, revision, initialTheme);
-	const tabUrl = frameUrl(sessionId, path, revision, current);
+	const openAppUrl = appOpenUrl(sessionId, path);
 	if (fill) {
-		return <iframe ref={frame} src={url} title={title} className="block size-full border-0 bg-transparent" style={{ colorScheme: current }} />;
+		return <iframe ref={setFrame} src={url} title={title} className="block size-full border-0 bg-transparent" style={{ colorScheme: current }} />;
 	}
 	return (
 		<figure className="group/page relative m-0">
-			<iframe ref={frame} src={url} title={title} loading="lazy" className="block w-full rounded-control border-0 bg-transparent" style={{ height, colorScheme: current }} />
+			<iframe ref={setFrame} src={url} title={title} loading="lazy" className="block w-full rounded-control border-0 bg-transparent" style={{ height, colorScheme: current }} />
 			{actions ? (
 			<div className="absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity duration-(--t-fast) group-hover/page:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
-				<Link to="/artifacts/$taskId" params={{ taskId: sessionId }} search={{ path }} aria-label={`Open ${title} in Artifacts`} title="Open in Artifacts" className={chrome}>
+				<Link to="/apps/open" search={{ sessionId, path }} aria-label={`Open ${title} in Apps`} title="Open in Apps" className={chrome}>
 					<Icon icon={Maximize2} size={13} />
 				</Link>
-				<a href={tabUrl} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} title="Open in a new tab" className={chrome}>
+				<a href={openAppUrl} target="_blank" rel="noreferrer" aria-label={`Open ${title} in a new tab`} title="Open in a new tab" className={chrome}>
 					<Icon icon={ExternalLink} size={13} />
 				</a>
 			</div>

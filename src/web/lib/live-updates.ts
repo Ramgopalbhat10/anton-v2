@@ -178,6 +178,7 @@ export const LIVE_KEYS: ReadonlySet<string> = new Set([
 	'automations',
 	'space-automations',
 	'artifacts',
+	'apps',
 	'projects',
 	'general-settings',
 	'advanced-settings',
