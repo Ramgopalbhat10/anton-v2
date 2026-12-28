@@ -30,6 +30,7 @@ import type { RunOn } from '@/lib/api/sessions';
 import { expandCommand } from '@/lib/completion';
 import { useChatSecrets } from '@/lib/chat-secrets';
 import { useCreateChat } from '@/lib/create-chat';
+import { takePendingPrompt } from '@/lib/pending-prompt';
 import { useDraftWake } from '@/lib/wake';
 import { chooseProject, NO_REPO, useProjects } from '@/lib/projects';
 import { parseRouted } from '../../../core/model-route';
@@ -203,7 +204,7 @@ export function Launcher() {
 	const { progress, update } = useOnboarding();
 	const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, staleTime: 60_000 });
 	const needsSetup = setup.data ? !setup.data.canRunTasks : false;
-	const [prompt, setPrompt] = useState('');
+	const [prompt, setPrompt] = useState(() => takePendingPrompt('home')?.prompt ?? '');
 	const input = useRef<DraftHandle>(null);
 	const scroll = useRef<HTMLDivElement>(null);
 	const [tab, setTab] = useState('home');

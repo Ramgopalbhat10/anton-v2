@@ -117,8 +117,10 @@ beforeEach(() => {
 });
 
 describe('Apps showcase and distraction-free runner E2E', () => {
-	it('renders the product-style /apps showcase with featured hero, tool count badges, and search filtering', async () => {
-		renderRoute('/apps');
+	it('renders the /apps showcase with filters, sort, Large/Small/List views, search, and starter template handoff', async () => {
+		localStorage.removeItem('anton.appsView');
+		sessionStorage.clear();
+		const { router } = renderRoute('/apps');
 		expect(await screen.findByRole('region', { name: 'Featured app' })).toBeTruthy();
 		expect(screen.getByText('NSE Chart Board')).toBeTruthy();
 		expect(screen.getByText('Loan Calculator')).toBeTruthy();
@@ -126,11 +128,46 @@ describe('Apps showcase and distraction-free runner E2E', () => {
 		// Never mounts live iframes inside the showcase gallery.
 		expect(document.querySelectorAll('iframe')).toHaveLength(0);
 
-		const search = screen.getByRole('searchbox');
-		await userEvent.type(search, 'Loan');
+		// Filter chips narrow apps and hide the featured hero.
+		await userEvent.click(screen.getByRole('button', { name: /With tools/ }));
 		expect(screen.queryByRole('region', { name: 'Featured app' })).toBeNull();
+		expect(screen.getByText('NSE Chart Board')).toBeTruthy();
+		expect(screen.queryByText('Loan Calculator')).toBeNull();
+
+		await userEvent.click(screen.getByRole('button', { name: /^All,/ }));
+		expect(screen.getByRole('region', { name: 'Featured app' })).toBeTruthy();
+
+		// Switch between Small grid and List view (persisted in localStorage) and verify hero hides.
+		await userEvent.click(screen.getByRole('radio', { name: 'Small grid' }));
+		expect(screen.queryByRole('region', { name: 'Featured app' })).toBeNull();
+		expect(JSON.parse(localStorage.getItem('anton.appsView')!)).toBe('small');
+
+		await userEvent.click(screen.getByRole('radio', { name: 'List' }));
+		expect(screen.queryByRole('region', { name: 'Featured app' })).toBeNull();
+		expect(JSON.parse(localStorage.getItem('anton.appsView')!)).toBe('list');
+		expect(screen.getByText('NSE Chart Board')).toBeTruthy();
 		expect(screen.getByText('Loan Calculator')).toBeTruthy();
-		expect(screen.queryByText('NSE Chart Board')).toBeNull();
+
+		// Sort by Name A–Z orders Loan Calculator before NSE Chart Board.
+		await userEvent.click(screen.getByRole('button', { name: 'Newest first' }));
+		await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Name A–Z' }).catch(() => screen.getByRole('menuitem', { name: 'Name A–Z' })));
+		const order = Array.from(document.querySelectorAll('[data-app-slug]')).map((el) => el.getAttribute('data-app-slug'));
+		expect(order).toEqual(['loan-calc', 'nse-chart-board']);
+
+		// Search matches tool names too, and Clear filters resets state.
+		const search = screen.getByRole('searchbox', { name: 'Search apps' });
+		await userEvent.type(search, 'get_quote');
+		expect(screen.getByText('NSE Chart Board')).toBeTruthy();
+		expect(screen.queryByText('Loan Calculator')).toBeNull();
+
+		await userEvent.type(search, '-missing');
+		await userEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
+		expect(screen.getByText('Loan Calculator')).toBeTruthy();
+
+		// Clicking a starter template stores the pending prompt and navigates to Home.
+		await userEvent.click(screen.getByRole('button', { name: /Analytics dashboard/ }));
+		await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+		expect(sessionStorage.getItem('anton.pending.home')).toContain('analytics dashboard');
 	});
 
 	it('preserves ephemeral incognito chat across sidebar toggles and cleans it up on unmount/pagehide', async () => {

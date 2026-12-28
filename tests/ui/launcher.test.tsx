@@ -2,6 +2,7 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setPendingPrompt } from '@/lib/pending-prompt';
 import { renderWithQueries } from './render';
 
 const mocks = vi.hoisted(() => ({ mutate: vi.fn(), navigate: vi.fn() }));
@@ -363,5 +364,13 @@ describe('new task composer', () => {
 		const [chat] = mocks.mutate.mock.calls[0]!;
 		expect(chat.prompt).toBe('Try the API');
 		expect(Object.keys(chat.secrets)).toHaveLength(50);
+	});
+
+	it('prefills the homepage composer from a pending home prompt and consumes it once', async () => {
+		const starter = 'Build an interactive analytics dashboard web app.';
+		setPendingPrompt('home', starter);
+		setup();
+		expect(screen.getByRole('textbox').textContent).toBe(starter);
+		expect(sessionStorage.getItem('anton.pending.home')).toBeNull();
 	});
 });

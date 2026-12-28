@@ -1,16 +1,62 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowUpRight, Blocks, ChartColumn, Compass, Download, Layers, MoreVertical, Pin, PinOff, Plus, Sparkles, Trash2 } from '@/lib/icons';
-import { memo, useDeferredValue, useMemo, useState } from 'react';
+import {
+	ArrowUpRight,
+	Blocks,
+	ChartColumn,
+	ChevronDown,
+	Compass,
+	Download,
+	Layers,
+	LayoutDashboard,
+	LayoutGrid,
+	MoreVertical,
+	Pin,
+	PinOff,
+	Plus,
+	Rows3,
+	Sparkles,
+	Trash2,
+} from '@/lib/icons';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AppArtwork, appVisualFor } from '@/components/apps/app-art';
+import { Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { TopBar } from '@/components/kit/page-frame';
-import { Badge, Btn, EmptyState, Icon, IconBtn, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SearchField, Spinner } from '@/components/kit/signal';
+import {
+	Badge,
+	Btn,
+	EmptyState,
+	FilterChip,
+	Icon,
+	IconBtn,
+	Kbd,
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuSeparator,
+	MenuTrigger,
+	SearchField,
+	Spinner,
+} from '@/components/kit/signal';
+import { useStoredState } from '@/components/kit/split-pane';
 import { api, SAFETY_NET_MS } from '@/lib/api';
 import { appsApi, type AppSummary } from '@/lib/api/apps';
 import { outputUrl } from '@/lib/api/outputs';
 import { nameOf } from '@/lib/artifacts';
 import { age, fileSize } from '@/lib/format';
+import { setPendingPrompt } from '@/lib/pending-prompt';
 import { cn } from '@/lib/utils';
+
+type AppsFilter = 'all' | 'pinned' | 'tools';
+type AppsView = 'large' | 'small' | 'list';
+
+const SORTS = [
+	{ id: 'newest', label: 'Newest first' },
+	{ id: 'oldest', label: 'Oldest first' },
+	{ id: 'name', label: 'Name A–Z' },
+	{ id: 'largest', label: 'Largest first' },
+] as const;
+type AppsSort = (typeof SORTS)[number]['id'];
 
 const STARTERS = [
 	{
@@ -42,6 +88,10 @@ const STARTERS = [
 		tint: 'bg-(--warn-soft)',
 	},
 ] as const;
+
+function normalizeView(value: unknown): AppsView {
+	return value === 'small' || value === 'list' ? value : 'large';
+}
 
 function downloadApp(app: AppSummary) {
 	const link = document.createElement('a');
@@ -147,13 +197,46 @@ function AppMenu({ app }: { app: AppSummary }) {
 	);
 }
 
+function SortMenu({ sort, onPick }: { sort: AppsSort; onPick: (sort: AppsSort) => void }) {
+	const label = SORTS.find((entry) => entry.id === sort)?.label ?? 'Newest first';
+	return (
+		<Menu>
+			<MenuTrigger asChild>
+				<button
+					type="button"
+					className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-control px-2 text-small text-(--text-3) outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) hover:text-(--text) focus-visible:shadow-(--focus)"
+				>
+					{label}
+					<Icon icon={ChevronDown} size={12} className="text-(--text-4)" />
+				</button>
+			</MenuTrigger>
+			<MenuContent align="end">
+				{SORTS.map((entry) => (
+					<MenuItem key={entry.id} checked={sort === entry.id} onSelect={() => onPick(entry.id)}>
+						{entry.label}
+					</MenuItem>
+				))}
+			</MenuContent>
+		</Menu>
+	);
+}
+
+function sortApps(items: AppSummary[], sort: AppsSort): AppSummary[] {
+	const sorted = [...items];
+	if (sort === 'oldest') sorted.sort((a, b) => a.mtimeMs - b.mtimeMs);
+	else if (sort === 'name') sorted.sort((a, b) => a.title.localeCompare(b.title));
+	else if (sort === 'largest') sorted.sort((a, b) => b.size - a.size);
+	else sorted.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	return sorted;
+}
+
 const FeaturedAppHero = memo(function FeaturedAppHero({ app }: { app: AppSummary }) {
 	const visual = appVisualFor(app.slug);
 	const taskLink = app.task.spaceId
 		? { to: '/projects/$spaceId/threads/$threadId' as const, params: { spaceId: app.task.spaceId, threadId: app.sessionId } }
 		: { to: '/agents/$sessionId' as const, params: { sessionId: app.sessionId }, search: { app: 'code' as const } };
 	return (
-		<section aria-label="Featured app" className={cn('in-card @container group relative grid min-h-[248px] overflow-hidden md:grid-cols-[1.05fr_1fr]', visual.tint)}>
+		<section aria-label="Featured app" className={cn('in-card @container group relative grid min-h-[256px] overflow-hidden md:grid-cols-[0.95fr_1.15fr]', visual.tint)}>
 			<div className="relative z-10 flex flex-col justify-center gap-3 p-6 md:p-8">
 				<div className="flex flex-wrap items-center gap-2">
 					{app.pinned ? (
@@ -190,44 +273,44 @@ const FeaturedAppHero = memo(function FeaturedAppHero({ app }: { app: AppSummary
 			</div>
 			<div
 				aria-hidden
-				className="pointer-events-none relative hidden min-h-[220px] overflow-hidden motion-safe:transition-transform motion-safe:duration-(--t-slow) motion-safe:ease-(--ease) motion-safe:group-hover:-translate-y-1 md:block"
+				className="pointer-events-none relative hidden min-h-[240px] overflow-hidden motion-safe:transition-transform motion-safe:duration-(--t-slow) motion-safe:ease-(--ease) motion-safe:group-hover:-translate-y-1 md:block"
 			>
-				<AppArtwork visual={visual} large />
+				<AppArtwork visual={visual} size="hero" />
 			</div>
 		</section>
 	);
 });
 
-const AppCard = memo(function AppCard({ app }: { app: AppSummary }) {
+const AppCard = memo(function AppCard({ app, compact = false }: { app: AppSummary; compact?: boolean }) {
 	const visual = appVisualFor(app.slug);
 	return (
 		<article
 			data-app-slug={app.slug}
 			className="in-card cv-card group relative flex flex-col overflow-hidden transition-shadow duration-(--t-fast) hover:shadow-[inset_0_0_0_1px_var(--line-strong)] has-[:focus-visible]:shadow-(--focus)"
 		>
-			<div aria-hidden className={cn('relative aspect-[16/10] overflow-hidden border-b border-(--line)', visual.tint)}>
+			<div aria-hidden className={cn('relative overflow-hidden border-b border-(--line)', compact ? 'aspect-[16/9]' : 'aspect-[16/10]', visual.tint)}>
 				<span className="absolute inset-0 motion-safe:transition-transform motion-safe:duration-(--t-slow) motion-safe:ease-(--ease) motion-safe:group-hover:-translate-y-1">
-					<AppArtwork visual={visual} />
+					<AppArtwork visual={visual} size={compact ? 'compact' : 'large'} />
 				</span>
 				{app.pinned ? (
-					<span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-(--bg-overlay) px-2 py-0.5 text-micro font-medium text-(--text) shadow-(--sh-1)">
+					<span className={cn('absolute inline-flex items-center gap-1 rounded-full bg-(--bg-overlay) font-medium text-(--text) shadow-(--sh-1)', compact ? 'top-2 left-2 px-1.5 py-0.5 text-nano' : 'top-2.5 left-2.5 px-2 py-0.5 text-micro')}>
 						<Icon icon={Pin} size={10} className="text-(--accent-text)" />
 						Pinned
 					</span>
 				) : null}
 				{app.tools.length > 0 ? (
-					<span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-(--bg-overlay) px-2 py-0.5 text-micro font-medium text-(--text) shadow-(--sh-1)">
+					<span className={cn('absolute inline-flex items-center gap-1 rounded-full bg-(--bg-overlay) font-medium text-(--text) shadow-(--sh-1)', compact ? 'right-2 bottom-2 px-1.5 py-0.5 text-nano' : 'right-2.5 bottom-2.5 px-2 py-0.5 text-micro')}>
 						<Icon icon={Blocks} size={10} className="text-(--ok)" />
 						{app.tools.length} {app.tools.length === 1 ? 'tool' : 'tools'}
 					</span>
 				) : null}
 			</div>
-			<div className="flex min-w-0 items-start gap-2 p-3.5">
+			<div className={cn('flex min-w-0 items-start gap-2', compact ? 'p-2.5' : 'p-3.5')}>
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-					<h3 className="m-0 truncate text-body-lg leading-[20px] font-semibold text-(--text)" title={app.title}>
+					<h3 className={cn('m-0 truncate font-semibold text-(--text)', compact ? 'text-body leading-[18px]' : 'text-body-lg leading-[20px]')} title={app.title}>
 						{app.title}
 					</h3>
-					<span className="truncate text-small leading-4 text-(--text-3)">{app.task.title}</span>
+					{compact ? null : <span className="truncate text-small leading-4 text-(--text-3)">{app.task.title}</span>}
 					<span className="in-num mt-0.5 truncate text-micro leading-4 text-(--text-4)">
 						{fileSize(app.size)} · {age(new Date(app.mtimeMs).toISOString())}
 						{app.revision > 1 ? ` · v${app.revision}` : ''}
@@ -247,29 +330,176 @@ const AppCard = memo(function AppCard({ app }: { app: AppSummary }) {
 	);
 });
 
+const AppListRow = memo(function AppListRow({ app }: { app: AppSummary }) {
+	const visual = appVisualFor(app.slug);
+	return (
+		<article
+			data-app-slug={app.slug}
+			className="group relative flex items-center gap-3 px-3 py-2.5 transition-colors duration-(--t-fast) hover:bg-(--bg-hover) has-[:focus-visible]:shadow-(--focus-inset)"
+		>
+			<div aria-hidden className={cn('relative h-9 w-12 shrink-0 overflow-hidden rounded-inner border border-(--line)', visual.tint)}>
+				<AppArtwork visual={visual} size="mini" />
+			</div>
+			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<div className="flex min-w-0 items-center gap-2">
+					<h3 className="m-0 truncate text-body leading-[18px] font-semibold text-(--text)" title={app.title}>
+						{app.title}
+					</h3>
+					{app.revision > 1 ? <span className="in-num shrink-0 text-micro text-(--text-4)">v{app.revision}</span> : null}
+					{app.pinned ? (
+						<Badge tone="accent">
+							<Icon icon={Pin} size={9} />
+							Pinned
+						</Badge>
+					) : null}
+					{app.tools.length > 0 ? (
+						<Badge tone="success">
+							<Icon icon={Blocks} size={9} />
+							{app.tools.length} {app.tools.length === 1 ? 'tool' : 'tools'}
+						</Badge>
+					) : null}
+				</div>
+				<span className="truncate text-small leading-4 text-(--text-3)">{app.task.title}</span>
+			</div>
+			<span className="in-num hidden shrink-0 text-micro text-(--text-4) sm:inline">
+				{fileSize(app.size)} · {age(new Date(app.mtimeMs).toISOString())}
+			</span>
+			<div className="relative z-10">
+				<AppMenu app={app} />
+			</div>
+			<Link
+				to="/apps/$slug"
+				params={{ slug: app.slug }}
+				aria-label={`Open ${app.title}`}
+				className="absolute inset-0 outline-none"
+			/>
+		</article>
+	);
+});
+
+function AppCollection({ apps, view }: { apps: AppSummary[]; view: AppsView }) {
+	if (view === 'list') {
+		return (
+			<div className="in-card divide-y divide-(--line) overflow-hidden">
+				{apps.map((app) => (
+					<AppListRow key={app.slug} app={app} />
+				))}
+			</div>
+		);
+	}
+	return (
+		<div className={view === 'small' ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4' : 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'}>
+			{apps.map((app) => (
+				<AppCard key={app.slug} app={app} compact={view === 'small'} />
+			))}
+		</div>
+	);
+}
+
 export function AppsPage() {
 	const navigate = useNavigate();
 	const [query, setQuery] = useState('');
+	const [filter, setFilter] = useState<AppsFilter>('all');
+	const [sort, setSort] = useState<AppsSort>('newest');
+	const [storedView, setView] = useStoredState<AppsView>('anton.appsView', 'large');
+	const view = normalizeView(storedView);
+	const searchRef = useRef<HTMLInputElement>(null);
 	const deferredQuery = useDeferredValue(query.trim().toLowerCase());
 	const appsQuery = useQuery({ queryKey: ['apps'], queryFn: appsApi.apps, refetchInterval: SAFETY_NET_MS });
 	const all = appsQuery.data?.apps ?? [];
-	const filtered = useMemo(() => {
+
+	const searched = useMemo(() => {
 		if (!deferredQuery) return all;
-		return all.filter((app) => `${app.title} ${app.task.title} ${app.slug}`.toLowerCase().includes(deferredQuery));
+		return all.filter((app) => {
+			const toolText = app.tools.map((tool) => `${tool.name} ${tool.description}`).join(' ');
+			return `${app.title} ${app.task.title} ${app.slug} ${toolText}`.toLowerCase().includes(deferredQuery);
+		});
 	}, [all, deferredQuery]);
-	const featured = !deferredQuery && filtered.length > 0 ? filtered[0] : null;
-	const gridApps = featured ? filtered.slice(1) : filtered;
-	const pinnedApps = useMemo(() => gridApps.filter((app) => app.pinned), [gridApps]);
-	const otherApps = useMemo(() => gridApps.filter((app) => !app.pinned), [gridApps]);
+
+	const pinnedCount = useMemo(() => searched.filter((app) => app.pinned).length, [searched]);
+	const toolsCount = useMemo(() => searched.filter((app) => app.tools.length > 0).length, [searched]);
+
+	const filtered = useMemo(() => {
+		const byFilter =
+			filter === 'pinned'
+				? searched.filter((app) => app.pinned)
+				: filter === 'tools'
+					? searched.filter((app) => app.tools.length > 0)
+					: searched;
+		return sortApps(byFilter, sort);
+	}, [searched, filter, sort]);
+
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent) => {
+			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			const target = event.target;
+			if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+			if (event.key === '/' && all.length > 0) {
+				event.preventDefault();
+				searchRef.current?.focus();
+			}
+		};
+		window.addEventListener('keydown', onKey);
+		return () => window.removeEventListener('keydown', onKey);
+	}, [all.length]);
+
+	const hasActiveFilter = Boolean(deferredQuery || filter !== 'all');
+	const featured = view === 'large' && !hasActiveFilter && sort === 'newest' && filtered.length > 0 ? filtered[0] : null;
+	const listApps = featured ? filtered.slice(1) : filtered;
+	const showPinnedSplit = sort === 'newest' && filter === 'all';
+	const pinnedApps = useMemo(() => (showPinnedSplit ? listApps.filter((app) => app.pinned) : []), [listApps, showPinnedSplit]);
+	const otherApps = useMemo(() => (showPinnedSplit ? listApps.filter((app) => !app.pinned) : listApps), [listApps, showPinnedSplit]);
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<TopBar crumbs={['Apps']}>
-				<SearchField value={query} onChange={setQuery} placeholder="Search apps" className="w-[180px] sm:w-[240px]" />
 				<Btn size="sm" variant="primary" icon={Plus} onClick={() => void navigate({ to: '/' })}>
-					<span className="hidden sm:inline">Build an app</span>
+					Build an app
 				</Btn>
 			</TopBar>
+			<div role="group" aria-label="App controls" data-noscrollbar className="sg-fade-x flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--line) px-4">
+				<SearchField
+					value={query}
+					onChange={setQuery}
+					placeholder="Search apps"
+					label="Search apps"
+					size="sm"
+					inputRef={searchRef}
+					trailing={<Kbd keys="/" size="sm" />}
+					className="w-[180px] shrink-0 sm:w-[230px]"
+				/>
+				<FilterChip label="All" count={searched.length} on={filter === 'all'} onToggle={() => setFilter('all')} />
+				<FilterChip
+					label="Pinned"
+					icon={Pin}
+					count={pinnedCount}
+					on={filter === 'pinned'}
+					onToggle={() => setFilter(filter === 'pinned' ? 'all' : 'pinned')}
+				/>
+				<FilterChip
+					label="With tools"
+					icon={Blocks}
+					count={toolsCount}
+					on={filter === 'tools'}
+					onToggle={() => setFilter(filter === 'tools' ? 'all' : 'tools')}
+				/>
+				<span className="min-w-2 flex-1" />
+				<SortMenu sort={sort} onPick={setSort} />
+				<Segmented label="App layout" role="radiogroup" className="shrink-0">
+					<SegmentedItem role="radio" size="sm" on={view === 'large'} onClick={() => setView('large')} title="Large grid">
+						<Icon icon={LayoutDashboard} size={14} />
+						<span className="sr-only">Large grid</span>
+					</SegmentedItem>
+					<SegmentedItem role="radio" size="sm" on={view === 'small'} onClick={() => setView('small')} title="Small grid">
+						<Icon icon={LayoutGrid} size={14} />
+						<span className="sr-only">Small grid</span>
+					</SegmentedItem>
+					<SegmentedItem role="radio" size="sm" on={view === 'list'} onClick={() => setView('list')} title="List">
+						<Icon icon={Rows3} size={14} />
+						<span className="sr-only">List</span>
+					</SegmentedItem>
+				</Segmented>
+			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
 				<div className="mx-auto flex max-w-[1160px] flex-col gap-8">
 					{appsQuery.isPending ? (
@@ -289,7 +519,18 @@ export function AppsPage() {
 							</Btn>
 						</EmptyState>
 					) : filtered.length === 0 ? (
-						<EmptyState title="No apps match" body="Try a different search term or clear the filter." />
+						<EmptyState title="No apps match" body="Try a different search term or clear the active filter.">
+							<Btn
+								size="sm"
+								variant="secondary"
+								onClick={() => {
+									setQuery('');
+									setFilter('all');
+								}}
+							>
+								Clear filters
+							</Btn>
+						</EmptyState>
 					) : (
 						<>
 							{featured ? <FeaturedAppHero app={featured} /> : null}
@@ -299,24 +540,18 @@ export function AppsPage() {
 										<h2 className="m-0 text-body-lg font-semibold text-(--text)">Pinned</h2>
 										<span className="in-num text-small text-(--text-4)">{pinnedApps.length}</span>
 									</div>
-									<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-										{pinnedApps.map((app) => (
-											<AppCard key={app.slug} app={app} />
-										))}
-									</div>
+									<AppCollection apps={pinnedApps} view={view} />
 								</section>
 							) : null}
 							{otherApps.length > 0 ? (
 								<section className="flex flex-col gap-3">
 									<div className="flex items-baseline gap-2">
-										<h2 className="m-0 text-body-lg font-semibold text-(--text)">{featured || pinnedApps.length ? 'All apps' : 'Results'}</h2>
+										<h2 className="m-0 text-body-lg font-semibold text-(--text)">
+											{hasActiveFilter ? 'Results' : featured || pinnedApps.length ? 'All apps' : 'Apps'}
+										</h2>
 										<span className="in-num text-small text-(--text-4)">{otherApps.length}</span>
 									</div>
-									<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-										{otherApps.map((app) => (
-											<AppCard key={app.slug} app={app} />
-										))}
-									</div>
+									<AppCollection apps={otherApps} view={view} />
 								</section>
 							) : null}
 						</>
@@ -332,11 +567,15 @@ export function AppsPage() {
 						</div>
 						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 							{STARTERS.map((starter) => (
-								<Link
+								<button
 									key={starter.title}
-									to="/"
+									type="button"
+									onClick={() => {
+										setPendingPrompt('home', starter.prompt);
+										void navigate({ to: '/' });
+									}}
 									className={cn(
-										'in-card group flex flex-col gap-2 p-4 no-underline outline-none transition-shadow duration-(--t-fast) hover:shadow-[inset_0_0_0_1px_var(--line-strong)] focus-visible:shadow-(--focus)',
+										'in-card group flex flex-col gap-2 p-4 text-left outline-none transition-shadow duration-(--t-fast) hover:shadow-[inset_0_0_0_1px_var(--line-strong)] focus-visible:shadow-(--focus)',
 										starter.tint,
 									)}
 								>
@@ -345,7 +584,7 @@ export function AppsPage() {
 									</span>
 									<span className="text-body font-semibold text-(--text)">{starter.title}</span>
 									<span className="text-small leading-4 text-(--text-2)">{starter.description}</span>
-								</Link>
+								</button>
 							))}
 						</div>
 					</section>
