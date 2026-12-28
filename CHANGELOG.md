@@ -60,6 +60,16 @@ All notable changes to Anton are recorded in this file. The format follows
   `@pierre/highlights/langs` as a single combined 168 KB gz WASM rather than
   splitting into 150 requests, and tuned `DiffWorkerProvider` from
   `poolSize: 2` / `totalASTLRUCacheSize: 120` to `poolSize: 1` / `64`.
+- **Replace `@ffmpeg/core.wasm` with `mediabunny` + WebCodecs.** Swapped
+  `@ffmpeg/ffmpeg` and `@ffmpeg/core` for tree-shakeable `mediabunny@1.66.8`
+  (MPL-2.0, zero dependencies) using native browser WebCodecs
+  (`VideoDecoder`/`VideoEncoder`), keeping the 64 MiB input/output caps, 120 s
+  timeout, `AbortSignal` cancellation, and graceful unsupported-browser fallback.
+  Removed `ffmpeg-core-*.wasm` and shrank `dist/client/assets/` by **30.38 MB
+  raw / 9.72 MB gzip** (421 → 418 files, 42.42 MB → 12.04 MB raw,
+  13.59 MB → 3.87 MB gzip); the lazy `video-compatibility` chunk is 478.98 KB
+  raw / 122.20 KB gzip. Home bundle budget remains **269.96 KB gzip** (270 KB
+  cap).
 
 ## [2.1.0] - 2026-10-11
 

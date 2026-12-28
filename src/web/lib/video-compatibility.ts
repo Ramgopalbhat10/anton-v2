@@ -1,9 +1,21 @@
-import { FFmpeg } from '@ffmpeg/ffmpeg';
-import classWorkerURL from '@ffmpeg/ffmpeg/worker?worker&url';
-import coreURL from '@ffmpeg/core?url';
-import wasmURL from '@ffmpeg/core/wasm?url';
+import {
+	BufferSource,
+	BufferTarget,
+	Conversion,
+	Input,
+	MATROSKA,
+	MP4,
+	MPEG_TS,
+	OGG,
+	Output,
+	QTFF,
+	QUALITY_MEDIUM,
+	WEBM,
+	WebMOutputFormat,
+} from 'mediabunny';
 
 const MAX_BYTES = 64 * 1024 * 1024;
+const INPUT_FORMATS = [MP4, QTFF, MATROSKA, WEBM, OGG, MPEG_TS];
 
 async function readVideo(url: string, signal: AbortSignal): Promise<Uint8Array> {
 	const response = await fetch(url, { signal });
@@ -40,28 +52,48 @@ async function readVideo(url: string, signal: AbortSignal): Promise<Uint8Array> 
 
 export async function convertVideo(url: string, cancelled: AbortSignal): Promise<Blob> {
 	const signal = AbortSignal.any([cancelled, AbortSignal.timeout(120_000)]);
-	const input = await readVideo(url, signal);
+	const bytes = await readVideo(url, signal);
 	signal.throwIfAborted();
-	const ffmpeg = new FFmpeg();
-	const stop = () => ffmpeg.terminate();
+	if (typeof VideoDecoder === 'undefined' || typeof VideoEncoder === 'undefined') {
+		throw new Error('Browser video conversion is not supported');
+	}
+	const input = new Input({ source: new BufferSource(bytes), formats: INPUT_FORMATS });
+	const target = new BufferTarget();
+	const output = new Output({ format: new WebMOutputFormat(), target });
+	let conversion: Conversion | null = null;
+	const stop = () => {
+		void conversion?.cancel().catch(() => undefined);
+	};
 	signal.addEventListener('abort', stop, { once: true });
-	const absolute = (asset: string) => new URL(asset, location.href).href;
 	try {
-		await ffmpeg.load({ classWorkerURL: absolute(classWorkerURL), coreURL: absolute(coreURL), wasmURL: absolute(wasmURL) });
-		await ffmpeg.writeFile('input', input);
-		const success = await ffmpeg.exec([
-			'-max_alloc', String(128 * 1024 * 1024), '-protocol_whitelist', 'file', '-i', 'input', '-map', '0:V:0', '-map', '0:a:0?',
-			'-vf', 'scale=min(1280\\,iw):min(720\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2',
-			'-c:v', 'libvpx', '-pix_fmt', 'yuv420p', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '1M',
-			'-c:a', 'libopus', '-ac', '2', '-b:a', '96k', '-fs', String(MAX_BYTES), 'preview.webm',
-		]);
-		if (success !== 0) throw new Error('Conversion failed');
-		const output = await ffmpeg.readFile('preview.webm');
-		if (typeof output === 'string' || !output.byteLength) throw new Error('No converted video');
-		if (output.byteLength >= MAX_BYTES) throw new RangeError('The converted video is too large');
-		return new Blob([output as Uint8Array<ArrayBuffer>], { type: 'video/webm' });
+		conversion = await Conversion.init({
+			input,
+			output,
+			tracks: 'primary',
+			showWarnings: false,
+			video: (track) => {
+				const w = track.displayWidth;
+				const h = track.displayHeight;
+				const scale = w > 1280 || h > 720 ? Math.min(1280 / w, 720 / h) : 1;
+				const width = scale < 1 ? Math.max(2, Math.floor((w * scale) / 2) * 2) : undefined;
+				const height = scale < 1 ? Math.max(2, Math.floor((h * scale) / 2) * 2) : undefined;
+				return {
+					...(width ? { width, height, fit: 'contain' as const } : {}),
+					quality: QUALITY_MEDIUM,
+				};
+			},
+			audio: { numberOfChannels: 2, quality: QUALITY_MEDIUM },
+		});
+		signal.throwIfAborted();
+		if (!conversion.isValid) throw new Error('Conversion failed');
+		await conversion.execute();
+		signal.throwIfAborted();
+		const buffer = target.buffer;
+		if (!buffer || !buffer.byteLength) throw new Error('No converted video');
+		if (buffer.byteLength >= MAX_BYTES) throw new RangeError('The converted video is too large');
+		return new Blob([buffer], { type: 'video/webm' });
 	} finally {
 		signal.removeEventListener('abort', stop);
-		stop();
+		input.dispose();
 	}
 }
