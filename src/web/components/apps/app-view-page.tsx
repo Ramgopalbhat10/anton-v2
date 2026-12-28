@@ -1,21 +1,142 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { AppWindow, ArrowUpRight, ChevronLeft, Download, Sparkles, Trash2 } from '@/lib/icons';
-import { useCallback, useEffect, useState } from 'react';
+import { AppWindow, ArrowUpRight, Blocks, ChevronLeft, Download, Sparkles, Trash2 } from '@/lib/icons';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppChatSidebar } from '@/components/apps/app-chat-sidebar';
 import { HtmlFrame } from '@/components/content/html-frame';
 import { OutputPreview } from '@/components/content/output-viewer';
 import { Segmented, SegmentedItem } from '@/components/kit/instrument';
-import { Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
+import { Badge, Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { ResizeHandle, useStoredState } from '@/components/kit/split-pane';
 import { api, SAFETY_NET_MS } from '@/lib/api';
+import type { AppSummary } from '@/lib/api/apps';
 import { outputUrl } from '@/lib/api/outputs';
+import { type AppSnapshot, useAppWebMcp, type WebMcpToolDescriptor } from '@/lib/app-webmcp';
 import { nameOf } from '@/lib/artifacts';
 import { cn } from '@/lib/utils';
 
 const CHAT_DEFAULT_W = 420;
 const CHAT_MIN_W = 320;
 const CHAT_MAX_W = 640;
+
+/** Formats live WebMCP tool schemas + snapshot into a concise `<for-agent>` note (capped to stay lean). */
+export function formatAppContextNote(app: AppSummary, tools: WebMcpToolDescriptor[], snapshot: AppSnapshot | null): string {
+	const lines = [
+		`The user is chatting beside a live Anton app: "${app.title}" (slug: ${app.slug}, path: ../outputs/${app.path}).`,
+		'This is a temporary incognito companion chat. Answer questions about the app concisely and clearly.',
+	];
+	if (tools.length > 0) {
+		const catalog = tools
+			.filter((tool) => !tool.annotations?.debugging)
+			.slice(0, 20)
+			.map((tool) => {
+				const flags = [
+					tool.annotations?.readOnlyHint ? 'read-only' : '',
+					tool.annotations?.consequentialHint ? 'needs confirmation' : '',
+				]
+					.filter(Boolean)
+					.join(', ');
+				return `- ${tool.name}${flags ? ` (${flags})` : ''}: ${tool.description}${tool.inputSchema ? ` | schema: ${JSON.stringify(tool.inputSchema).slice(0, 300)}` : ''}`;
+			});
+		if (catalog.length) lines.push(`Available WebMCP tools:\n${catalog.join('\n')}`);
+	}
+	if (snapshot) {
+		if (snapshot.state !== null && snapshot.state !== undefined) {
+			lines.push(`Current app state: ${JSON.stringify(snapshot.state).slice(0, 2_000)}`);
+		}
+		if (snapshot.headings.length) lines.push(`Headings: ${snapshot.headings.slice(0, 10).join(' · ')}`);
+		if (snapshot.visibleText) lines.push(`Visible page text (excerpt): ${snapshot.visibleText.slice(0, 2_000)}`);
+	}
+	return lines.join('\n');
+}
+
+function ToolsInspector({
+	tools,
+	runningTool,
+}: {
+	tools: WebMcpToolDescriptor[];
+	runningTool: string | null;
+}) {
+	const [open, setOpen] = useState(false);
+	const rootRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!open) return;
+		const onPointer = (event: MouseEvent) => {
+			if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') setOpen(false);
+		};
+		document.addEventListener('mousedown', onPointer);
+		document.addEventListener('keydown', onKey);
+		return () => {
+			document.removeEventListener('mousedown', onPointer);
+			document.removeEventListener('keydown', onKey);
+		};
+	}, [open]);
+
+	return (
+		<div ref={rootRef} className="relative shrink-0">
+			<button
+				type="button"
+				aria-expanded={open}
+				aria-label={`WebMCP tools (${tools.length})`}
+				onClick={() => setOpen((current) => !current)}
+				className={cn(
+					'sg-btn sg-btn--ghost sg-btn--sm gap-1.5',
+					open && 'in-chosen',
+				)}
+			>
+				{runningTool ? <Spinner size={12} /> : <Icon icon={Blocks} size={13} className={tools.length ? 'text-(--ok)' : 'text-(--text-3)'} />}
+				<span className="in-num hidden sm:inline">
+					{runningTool ? `Running ${runningTool}…` : `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`}
+				</span>
+			</button>
+			{open ? (
+				<div
+					role="dialog"
+					aria-label="WebMCP tools inspector"
+					className="in-pop absolute top-[calc(100%+6px)] right-0 z-40 flex w-[320px] max-w-[90vw] flex-col overflow-hidden rounded-card"
+				>
+					<div className="flex items-center justify-between border-b border-(--line) px-3 py-2">
+						<span className="text-small font-semibold text-(--text)">WebMCP tools</span>
+						<span className="in-num text-micro text-(--text-3)">{tools.length} registered</span>
+					</div>
+					{tools.length === 0 ? (
+						<div className="p-3 text-small leading-[18px] text-(--text-3)">
+							No WebMCP tools registered yet. The assistant still receives a live snapshot of visible text and state when sharing is on.
+						</div>
+					) : (
+						<ul className="m-0 flex max-h-[340px] list-none flex-col divide-y divide-(--line) overflow-y-auto p-0">
+							{tools.map((tool) => {
+								const props =
+									tool.inputSchema && typeof tool.inputSchema.properties === 'object' && tool.inputSchema.properties
+										? Object.keys(tool.inputSchema.properties as Record<string, unknown>)
+										: [];
+								return (
+									<li key={tool.name} className="flex flex-col gap-1 px-3 py-2.5">
+										<div className="flex flex-wrap items-center gap-1.5">
+											<code className="font-mono text-small font-medium text-(--text)">{tool.name}</code>
+											{tool.annotations?.readOnlyHint ? <Badge tone="success">Read-only</Badge> : null}
+											{tool.annotations?.consequentialHint ? <Badge tone="warning">Needs approval</Badge> : null}
+											{tool.annotations?.debugging ? <Badge>Debug</Badge> : null}
+											{tool.kind === 'declarative' ? <Badge>Form</Badge> : null}
+										</div>
+										{tool.description ? <p className="m-0 text-micro leading-[16px] text-(--text-2)">{tool.description}</p> : null}
+										{props.length > 0 ? (
+											<span className="truncate font-mono text-nano text-(--text-4)">args: {props.join(', ')}</span>
+										) : null}
+									</li>
+								);
+							})}
+						</ul>
+					)}
+				</div>
+			) : null}
+		</div>
+	);
+}
 
 /** Resolves a `(sessionId, path)` pair to its persistent `/apps/$slug` route. */
 export function AppOpenRedirect() {
@@ -61,6 +182,7 @@ export function AppViewPage() {
 	const [code, setCode] = useState(search.mode === 'code');
 	const [confirming, setConfirming] = useState(false);
 	const [prefill, setPrefill] = useState<string | null>(null);
+	const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
 	const [storedWidth, setChatWidth] = useStoredState('anton.appChatWidth', CHAT_DEFAULT_W);
 	const chatWidth = Number.isFinite(storedWidth) ? Math.min(CHAT_MAX_W, Math.max(CHAT_MIN_W, storedWidth)) : CHAT_DEFAULT_W;
 
@@ -70,6 +192,16 @@ export function AppViewPage() {
 		refetchInterval: SAFETY_NET_MS,
 	});
 	const app = appQuery.data;
+
+	const { tools, runningTool, readSnapshot } = useAppWebMcp(frame, { slug, title: app?.title ?? slug });
+
+	const buildContextNote = useCallback(
+		async (currentApp: AppSummary) => {
+			const snapshot = await readSnapshot(600);
+			return formatAppContextNote(currentApp, tools, snapshot);
+		},
+		[readSnapshot, tools],
+	);
 
 	const remove = useMutation({
 		mutationFn: () => api.deleteOutput(app!.sessionId, app!.path),
@@ -142,6 +274,8 @@ export function AppViewPage() {
 		link.click();
 	};
 
+	const visibleToolCount = tools.length || app.tools.length;
+
 	return (
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--bg-app)">
 			<header className="flex h-11 shrink-0 items-center gap-1.5 border-b border-(--line) bg-(--bg-panel) px-2 md:px-3">
@@ -167,6 +301,8 @@ export function AppViewPage() {
 						</Link>
 					)}
 				</div>
+
+				<ToolsInspector tools={tools} runningTool={runningTool} />
 
 				<Segmented label="Show" role="radiogroup" className="shrink-0">
 					<SegmentedItem role="radio" size="sm" on={!code} onClick={() => setCode(false)}>
@@ -211,6 +347,7 @@ export function AppViewPage() {
 							title={app.title}
 							fill
 							onSendText={handleSendFromApp}
+							onFrameRef={setFrame}
 						/>
 					)}
 				</div>
@@ -233,7 +370,8 @@ export function AppViewPage() {
 					onClose={() => setChatOpen(false)}
 					prefill={prefill}
 					onPrefillConsumed={clearPrefill}
-					toolCount={app.tools.length}
+					toolCount={visibleToolCount}
+					buildContextNote={buildContextNote}
 				/>
 			</div>
 		</div>

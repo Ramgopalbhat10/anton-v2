@@ -248,7 +248,7 @@ test('light theme frames and pages use light color-scheme and palette, sync them
 	assert.match(lightFrame.html, /src="\/api\/sessions\/r1\/render\?path=renders%2Fchart-ab12cd\.html&theme=light"/);
 	// Wrapper syncs colorScheme on live theme changes and only forwards allowlisted ui/ methods to location.origin.
 	assert.match(lightFrame.html, /document\.documentElement\.style\.colorScheme=d\.params\.theme/);
-	assert.match(lightFrame.html, /UI_METHODS=\{"ui\/notifications\/initialized":1,"ui\/notifications\/size-changed":1,"ui\/open-link":1,"ui\/message":1\}/);
+	assert.match(lightFrame.html, /UI_METHODS=\{"ui\/notifications\/initialized":1,"ui\/notifications\/size-changed":1,"ui\/open-link":1,"ui\/message":1,"anton\/webmcp\/tools-changed":1,"anton\/webmcp\/result":1,"anton\/webmcp\/snapshot-result":1,"anton\/webmcp\/event":1\}/);
 	assert.match(lightFrame.html, /window\.parent\.postMessage\(d,location\.origin\)/);
 	assert.doesNotMatch(lightFrame.html, /window\.parent\.postMessage\(d,"\*"\)/);
 

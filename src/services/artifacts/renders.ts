@@ -7,6 +7,7 @@ import { getPageState, getPageTitle, notePage, putPageState } from "../../db/pag
 import { getSessionRecord } from "../../db/sessions.ts";
 import { outputReader, readCurrentOutput, saveToLibrary } from "./files.ts";
 import { inlineAssets } from "./page-assets.ts";
+import { WEBMCP_BOOTSTRAP } from "../apps/webmcp-bootstrap.ts";
 
 /*
  * Pages from `save_page` (and any HTML file in the Library) never reach the network themselves: a CSP sandboxes them (unique origin, no requests), and they
@@ -122,7 +123,8 @@ function baseCss(mode: PageTheme): string {
     ":where(button){background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 11px;cursor:pointer}:where(button:hover){border-color:var(--text-tertiary)}" +
     ":where(input:not([type=range],[type=checkbox],[type=radio]),select,textarea){background:var(--surface-inset);border:1px solid var(--border);border-radius:6px;padding:5px 8px}" +
     ":where(input,progress){accent-color:var(--accent)}:where(a){color:var(--accent-text)}" +
-    ":where(table){border-collapse:collapse}:where(th,td){padding:6px 10px;border-bottom:1px solid var(--border);text-align:left}:where(th){color:var(--text-secondary);font-weight:500}"
+    ":where(table){border-collapse:collapse}:where(th,td){padding:6px 10px;border-bottom:1px solid var(--border);text-align:left}:where(th){color:var(--text-secondary);font-weight:500}" +
+    "[data-anton-tool-active]{outline:1px dashed var(--accent);outline-offset:2px}[data-anton-tool-submit-active]{outline:2px solid var(--accent);outline-offset:2px}"
   );
 }
 
@@ -174,7 +176,7 @@ function seedScript(seed: Seed): string {
 /** Ahead of anything the page has, so its own styles still win. */
 export function injectBootstrap(html: string, seed: Seed = { state: null, fields: {}, storage: {}, version: 0 }, theme: PageTheme = "dark"): string {
   const mode: PageTheme = theme === "light" ? "light" : "dark";
-  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${baseCss(mode)}</style><style id="anton-theme"></style>${seedScript(seed)}<script>${BOOTSTRAP}</script><script>${STATE_BOOTSTRAP}</script><script>${NET_BOOTSTRAP}</script>`;
+  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${baseCss(mode)}</style><style id="anton-theme"></style>${seedScript(seed)}<script>${BOOTSTRAP}</script><script>${STATE_BOOTSTRAP}</script><script>${NET_BOOTSTRAP}</script><script>${WEBMCP_BOOTSTRAP}</script>`;
   const opening = /<head(\s[^>]*)?>/i.exec(html);
   if (opening)
     return (
@@ -376,7 +378,7 @@ function b64(b){var a=new Uint8Array(b),s="";for(var i=0;i<a.length;i+=32768)s+=
 function bytes(t){var s=atob(t||""),a=new Uint8Array(s.length);for(var i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a.buffer}
 function relay(q){var id=q.id;function done(r){r.id=id;toPage("anton/fetch/result",r)}var u;try{u=new URL(String(q.url))}catch(x){done({error:"not a URL"});return}if(u.origin===location.origin){done({error:"a page can't call Anton itself"});return}fetch(furl,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({url:u.href,method:q.method,headers:q.headers,body:q.body instanceof ArrayBuffer?b64(q.body):null})}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok)throw new Error(j.error||"Anton answered "+r.status);done({status:j.status,statusText:j.statusText,url:j.url,headers:j.headers,body:bytes(j.body)})})}).catch(function(e){done({error:String(e&&e.message||e)})})}
 window.addEventListener("pagehide",function(){flush(true)});
-var UI_METHODS={"ui/notifications/initialized":1,"ui/notifications/size-changed":1,"ui/open-link":1,"ui/message":1};
+var UI_METHODS={"ui/notifications/initialized":1,"ui/notifications/size-changed":1,"ui/open-link":1,"ui/message":1,"anton/webmcp/tools-changed":1,"anton/webmcp/result":1,"anton/webmcp/snapshot-result":1,"anton/webmcp/event":1};
 window.addEventListener("message",function(e){var d=e.data;if(e.source===f.contentWindow){if(d&&d.jsonrpc==="2.0"&&typeof d.method==="string"&&d.method.indexOf("anton/state/")===0){var q=d.params||{};if(d.method==="anton/state/set")queue(q);else if(d.method==="anton/state/ready"){if(known<0)known=Number(q.version)||0;pull()}return}if(d&&d.jsonrpc==="2.0"&&d.method==="anton/fetch"&&d.params){relay(d.params);return}if(!alone){if(d&&d.jsonrpc==="2.0"&&typeof d.method==="string"&&Object.prototype.hasOwnProperty.call(UI_METHODS,d.method))window.parent.postMessage(d,location.origin)}else if(d&&d.method==="ui/open-link"&&d.params&&/^https?:/.test(d.params.url))window.open(d.params.url,"_blank","noopener")}else if(e.source===window.parent&&e.origin===location.origin){if(d&&d.method==="anton/page-changed"){changed(d.params);return}if(d&&d.jsonrpc==="2.0"&&d.method==="ui/notifications/host-context-changed"&&d.params&&(d.params.theme==="light"||d.params.theme==="dark")){document.documentElement.style.colorScheme=d.params.theme;f.style.colorScheme=d.params.theme}if(f.contentWindow)f.contentWindow.postMessage(d,"*")}});
 if(alone&&window.EventSource){var events=new EventSource("/api/events"),dropped=false;events.onmessage=function(e){var c;try{c=JSON.parse(e.data)}catch(x){return}if(c&&c.kind==="page"&&c.id===PAGE.id&&c.path===PAGE.path)changed(c)};events.onerror=function(){dropped=true};events.onopen=function(){if(dropped){dropped=false;pull()}}}`;
 
