@@ -37,6 +37,16 @@ All notable changes to Anton are recorded in this file. The format follows
   the WebMCP tools inspector to prefill an upgrade prompt in the source task for
   older apps without registered tools.
 
+### Changed
+
+- **Apps showcase controls, views, artwork, and template prefill.** Added a
+  dedicated controls bar on `/apps` with search (`/` shortcut, matching titles,
+  tasks, slugs, and tool names), **All / Pinned / With tools** filter chips,
+  sorting, and a persisted **Large grid / Small grid / List** layout switcher;
+  scaled card artwork proportionally across all four variants and sizes; and
+  wired **Build something new** starter cards to prefill the Home launcher
+  composer via `pending-prompt`.
+
 ## [2.1.0] - 2026-10-11
 
 Browser watching, subagent visibility and the Library. Covers pull requests
