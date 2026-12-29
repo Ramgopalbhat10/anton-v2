@@ -201,10 +201,23 @@ const suggestionKey = (toolCallId: string, index: number) => `${toolCallId}:${in
 
 const squash = (text: string) => splitAttachments(text).text.replace(/\s+/g, ' ').trim();
 
-/** Whether a listed thread's repository can be the one a suggestion names; one that names none takes the project's first. */
-const inRepo = (suggestion: Suggestion, repo: string | undefined) => {
+const NO_REPO = new Set(['none', 'no repository', 'chat']);
+
+/** The repository the start endpoint picks for a suggestion, or '' when it starts a chat. */
+function effectiveRepo(suggestion: Suggestion, repos: Space['repos']): string {
 	const wanted = suggestion.repo?.trim().toLowerCase();
-	return !wanted || !repo || repo.toLowerCase() === wanted || repo.toLowerCase().endsWith(`/${wanted}`);
+	if (!wanted) return repos[0]?.repoFullName.toLowerCase() ?? '';
+	if (NO_REPO.has(wanted)) return '';
+	const match = repos.find((repo) => repo.repoFullName.toLowerCase() === wanted || repo.repoFullName.split('/').pop()?.toLowerCase() === wanted);
+	return match?.repoFullName.toLowerCase() ?? wanted;
+}
+
+/** Whether a listed thread's repository matches what the start endpoint would pick for a suggestion. */
+const inRepo = (suggestion: Suggestion, repo: string | undefined, repos: Space['repos']) => {
+	if (repo === undefined) return true;
+	const wanted = effectiveRepo(suggestion, repos);
+	const actual = repo.toLowerCase();
+	return wanted === actual || (Boolean(wanted) && actual.endsWith(`/${wanted}`));
 };
 
 /**
@@ -212,20 +225,22 @@ const inRepo = (suggestion: Suggestion, repo: string | undefined) => {
  * and until that report arrives the project lists a thread made since that reply, where this coordinator starts its own (`isHere`).
  * A start that fits suggestions of different work marks none, so each can still be started.
  */
-function startedSuggestions(messages: FlueConversationMessage[], threads: Session[], isHere: (threadId: string) => boolean): Set<string> {
+function startedSuggestions(messages: FlueConversationMessage[], threads: Session[], repos: Space['repos'], isHere: (threadId: string) => boolean): Set<string> {
 	const keys = new Set<string>();
 	const suggested: Array<{ key: string; suggestion: Suggestion; at: number }> = [];
 	const mark = (title: string, brief: string, cut: boolean, repo: string | undefined, from = suggested) => {
-		const same = from.filter(({ suggestion }) => suggestion.title.trim() === title.trim() && inRepo(suggestion, repo));
+		const same = from.filter(({ suggestion }) => suggestion.title.trim() === title.trim() && inRepo(suggestion, repo, repos));
 		if (!same.length) return;
 		const words = squash(brief);
 		const fits = same.filter(({ suggestion }) => (cut && words ? squash(suggestion.brief).startsWith(words) : squash(suggestion.brief) === words));
-		if (new Set(fits.map(({ suggestion }) => JSON.stringify([squash(suggestion.brief), suggestion.repo]))).size === 1) for (const { key } of fits) keys.add(key);
+		if (new Set(fits.map(({ suggestion }) => JSON.stringify([squash(suggestion.brief), effectiveRepo(suggestion, repos)]))).size === 1) for (const { key } of fits) keys.add(key);
 	};
 	for (const message of messages) {
 		for (const report of reportsIn(message) ?? []) {
-			// A report clips a long brief and ends it with an ellipsis.
-			if (report.started === 'you') mark(report.title, report.text.replace(/…$/, ''), report.text.endsWith('…'), byPrefix(threads, report.id)?.repo);
+			if (report.started !== 'you') continue;
+			// A report clips a long brief and ends it with an ellipsis; `brief` keeps it when a fast reply or failure took the body.
+			const brief = report.brief ?? report.text;
+			mark(report.title, brief.replace(/…$/, ''), brief.endsWith('…'), byPrefix(threads, report.id)?.repo);
 		}
 		if (message.role !== 'assistant') continue;
 		const at = message.metadata?.startedAt;
@@ -1352,8 +1367,8 @@ export function ProjectFeed({
 	const { view: channels, loaded: channelsLoaded } = useSpaceChannels(space.id);
 	const startsIn = channel && !channel.archived ? channel.id : null;
 	const suggestionsStarted = useMemo(
-		() => startedSuggestions(messages, threads, (id) => channelsLoaded && (channels.threads[id] ?? null) === startsIn),
-		[messages, threads, channels, channelsLoaded, startsIn],
+		() => startedSuggestions(messages, threads, space.repos, (id) => channelsLoaded && (channels.threads[id] ?? null) === startsIn),
+		[messages, threads, space.repos, channels, channelsLoaded, startsIn],
 	);
 	const joined = useJoinedTodoHandoffs(space.id, messages, agent.settlements, liveAssistant);
 	// Every task, not only this project's: a thread moved to another project is not gone.

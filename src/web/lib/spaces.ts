@@ -146,7 +146,7 @@ export function saveThreadPanels<Name extends string>(threadId: string, panels: 
 }
 
 /** One thread's line in a coordinator report; `started` says who started it just now, when the coordinator did not. */
-export type Report = { id: string; title: string; state: ThreadState; text: string; started: 'you' | 'routine' | null; pr?: string; refresh?: boolean };
+export type Report = { id: string; title: string; state: ThreadState; text: string; started: 'you' | 'routine' | null; brief?: string; pr?: string; refresh?: boolean };
 
 export function parseReports(text: string): Report[] | null {
 	const match = /^\s*<thread-reports>([\s\S]*)<\/thread-reports>\s*$/.exec(text);
@@ -160,7 +160,7 @@ export function parseReports(text: string): Report[] | null {
 		reports.push({
 			id: attrs.id ?? '', title: attrs.title ?? 'A thread', state, text: unescape(line[2] ?? attrs.asks ?? '').trim(),
 			started: attrs.started === 'you' || attrs.started === 'routine' ? attrs.started : null,
-			...(pr ? { pr } : {}), ...(attrs.refresh === 'true' ? { refresh: true } : {}),
+			...(attrs.brief ? { brief: attrs.brief } : {}), ...(pr ? { pr } : {}), ...(attrs.refresh === 'true' ? { refresh: true } : {}),
 		});
 	}
 	return reports;
