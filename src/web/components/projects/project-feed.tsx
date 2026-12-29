@@ -175,15 +175,37 @@ function ReportLines({ reports: all, threads }: { reports: Report[]; threads: Se
 
 const reportCache = new WeakMap<FlueConversationPart[], Report[] | null>();
 
-/** A report message's lines about threads whose state changed; a thread just started keeps its own row. Cached by parts, which stay the same object for a sent message. */
-function changedReports(message: FlueConversationMessage): Report[] | null {
+/** A report message's lines. Cached by parts, which stay the same object for a sent message. */
+function reportsIn(message: FlueConversationMessage): Report[] | null {
 	if (message.role !== 'user') return null;
 	let reports = reportCache.get(message.parts);
 	if (reports === undefined) {
-		reports = parseReports(textOf(message))?.filter((report) => !report.started) ?? null;
+		reports = parseReports(textOf(message));
 		reportCache.set(message.parts, reports);
 	}
 	return reports;
+}
+
+/** The lines about threads whose state changed; a thread just started keeps its own row. */
+const changedReports = (message: FlueConversationMessage) => reportsIn(message)?.filter((report) => !report.started) ?? null;
+
+const suggestionKey = (toolCallId: string, index: number) => `${toolCallId}:${index}`;
+
+/** The suggestions you have started: the conversation reports each start, by its title, after the reply that suggested it. */
+function startedSuggestions(messages: FlueConversationMessage[]): Set<string> {
+	const keys = new Set<string>();
+	const titles = new Set<string>();
+	for (const message of messages.toReversed()) {
+		for (const report of reportsIn(message) ?? []) if (report.started === 'you') titles.add(report.title.trim());
+		if (message.role !== 'assistant' || !titles.size) continue;
+		for (const part of message.parts) {
+			if (part.type !== 'dynamic-tool' || part.toolName !== 'suggest_threads') continue;
+			suggestionsIn(part).forEach((suggestion, index) => {
+				if (titles.has(suggestion.title?.trim())) keys.add(suggestionKey(part.toolCallId, index));
+			});
+		}
+	}
+	return keys;
 }
 
 /**
@@ -455,13 +477,16 @@ type Suggestion = { title: string; brief: string; repo?: string };
 /** The channel whose coordinator the feed shows, for what its replies start there. */
 const ShownChannel = createContext<FeedChannel | undefined>(undefined);
 
-function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: Suggestion[] }) {
+const StartedSuggestions = createContext<ReadonlySet<string>>(new Set());
+
+/** What is left to start: a started one shows as its thread's own row instead. */
+function SuggestedThreads({ id, space, suggestions }: { id: string; space: Space; suggestions: Suggestion[] }) {
 	const queryClient = useQueryClient();
-	const [started, setStarted] = useState<Record<number, string>>({});
-	const openThread = useOpenThread();
+	// Started here, until the conversation reports it.
+	const [started, setStarted] = useState<ReadonlySet<number>>(new Set());
+	const reported = useContext(StartedSuggestions);
 	// A channel's coordinator suggests work for its channel, so it starts there.
 	const channel = useContext(ShownChannel);
-	const { data } = useQuery({ queryKey: ['sessions'], queryFn: api.sessions });
 	const start = useMutation({
 		mutationFn: async (indexes: number[]) => {
 			await Promise.all(
@@ -469,51 +494,47 @@ function SuggestedThreads({ space, suggestions }: { space: Space; suggestions: S
 					const suggestion = suggestions[index];
 					const thread = await api.startThread(space.id, { title: suggestion.title, brief: suggestion.brief, repo: suggestion.repo, ...(channel && !channel.archived ? { channelId: channel.id } : {}) });
 					rememberOpeningThread(queryClient, thread);
-					setStarted((current) => ({ ...current, [index]: thread.id }));
+					setStarted((current) => new Set(current).add(index));
 				}),
 			);
 		},
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: ['sessions'] }),
 	});
-	const left = suggestions.map((_, index) => index).filter((index) => !started[index]);
+	const left = suggestions.map((_, index) => index).filter((index) => !started.has(index) && !reported.has(suggestionKey(id, index)));
+	if (!left.length) return null;
 	return (
 		<section className="in-card overflow-hidden" aria-label="Suggested threads">
 			<header className="flex items-center gap-2 px-3.5 pt-3 pb-2">
 				<Icon icon={ListPlus} size={13} className="text-(--text-3)" />
 				<span className="flex-1 text-body font-medium">Suggested threads</span>
-				<Caption>{suggestions.length} proposed</Caption>
+				<Caption>{left.length} proposed</Caption>
 			</header>
 			<ol className="m-0 flex list-none flex-col p-0">
-				{suggestions.map((suggestion, index) => {
-					const threadId = started[index];
-					const thread = threadId ? data?.sessions.find((session) => session.id === threadId) : undefined;
+				{left.map((index, position) => {
+					const suggestion = suggestions[index];
 					return (
 						<li key={index} className="flex items-start gap-3 border-t border-(--line) px-3.5 py-2.5">
-							<span className="in-num mt-px w-4 shrink-0 text-micro text-(--text-4)">{String(index + 1).padStart(2, '0')}</span>
+							<span className="in-num mt-px w-4 shrink-0 text-micro text-(--text-4)">{String(position + 1).padStart(2, '0')}</span>
 							<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<span className="truncate text-body text-(--text)">{suggestion.title}</span>
 								<span className="line-clamp-2 text-small leading-[17px] text-(--text-3)">{suggestion.brief}</span>
 								{suggestion.repo ? <Caption>{suggestion.repo.split('/').pop()}</Caption> : null}
 							</div>
-							{thread ? (
-								<Btn size="xs" variant="ghost" icon={Check} onClick={() => openThread(thread)}>
-									Started
-								</Btn>
-							) : (
-								<Btn size="xs" variant="secondary" disabled={start.isPending} onClick={() => start.mutate([index])}>
-									Start
-								</Btn>
-							)}
+							<Btn size="xs" variant="secondary" disabled={start.isPending} onClick={() => start.mutate([index])}>
+								Start
+							</Btn>
 						</li>
 					);
 				})}
 			</ol>
-			{left.length > 1 ? (
+			{left.length > 1 || start.isError ? (
 				<footer className="flex items-center justify-between gap-2 border-t border-(--line) px-3.5 py-2">
-					<Caption>{start.isError ? <span className="text-(--bad)">{start.error.message}</span> : `Up to ${space.maxParallel} work at once; the rest queue`}</Caption>
-					<Btn size="sm" variant="primary" disabled={start.isPending} onClick={() => start.mutate(left)}>
-						Start all {left.length}
-					</Btn>
+					<Caption>{start.isError ? <span role="alert" className="text-(--bad)">{start.error.message}</span> : `Up to ${space.maxParallel} work at once; the rest queue`}</Caption>
+					{left.length > 1 ? (
+						<Btn size="sm" variant="primary" disabled={start.isPending} onClick={() => start.mutate(left)}>
+							Start all {left.length}
+						</Btn>
+					) : null}
 				</footer>
 			) : null}
 		</section>
@@ -583,7 +604,7 @@ function ToolBlock({ part, space, threads }: { part: ToolPart; space: Space; thr
 			return <ChannelHandoffRow part={part} spaceId={space.id} />;
 		case 'suggest_threads': {
 			const list = suggestionsIn(part);
-			return list.length ? <SuggestedThreads space={space} suggestions={list} /> : null;
+			return list.length ? <SuggestedThreads id={part.toolCallId} space={space} suggestions={list} /> : null;
 		}
 		case 'message_thread':
 			return (
@@ -754,7 +775,7 @@ const CoordinatorMessage = memo(function CoordinatorMessage({
 	return (
 		<OutputLinks.Provider value={outputLinks}>
 		<div
-			className={cn('flex flex-col gap-2.5', stale && FADED)}
+			className={cn('flex flex-col gap-2.5 empty:hidden', stale && FADED)}
 			title={stale ? FADED_TITLE : undefined}
 		>
 			{shown.some((block) => block.kind === 'text') ? null : <ReportLines reports={reports} threads={threads} />}
@@ -1293,6 +1314,7 @@ export function ProjectFeed({
 		|| handoffs.some((entry) => entry.state === 'accepted' && entry.submissionId === lastAssistant.submissionId)) ? lastAssistant : undefined;
 	const newThread = useCallback(() => setStarting(true), [setStarting]);
 	const answered = useMemo(() => answeredReports(messages, agent.settlements), [messages, agent.settlements]);
+	const suggestionsStarted = useMemo(() => startedSuggestions(messages), [messages]);
 	const joined = useJoinedTodoHandoffs(space.id, messages, agent.settlements, liveAssistant);
 	// Every task, not only this project's: a thread moved to another project is not gone.
 	const everyTask = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchOnMount: false }).data?.sessions;
@@ -1332,6 +1354,7 @@ export function ProjectFeed({
 	}, [starting, sendingTodo, follow]);
 	return (
 		<ShownChannel.Provider value={channel}>
+		<StartedSuggestions.Provider value={suggestionsStarted}>
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-2">
 				<div className="mx-auto flex max-w-[720px] flex-col gap-5">
@@ -1393,6 +1416,7 @@ export function ProjectFeed({
 			</div>
 			<CoordinatorComposer space={space} channel={channel} unsent={unsent} busy={busy} send={send} draft={draft} onDraft={setDraft} onNewThread={newThread} onPending={showPending} />
 		</div>
+		</StartedSuggestions.Provider>
 		</ShownChannel.Provider>
 	);
 }

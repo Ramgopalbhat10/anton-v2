@@ -907,6 +907,40 @@ describe('threads', () => {
 		expect(onStartingChange).toHaveBeenCalledWith(false);
 	});
 
+	const suggest = (id: string, titles: string[]) => ({ id, role: 'assistant', display: 'visible', parts: [{ type: 'dynamic-tool', toolName: 'suggest_threads', toolCallId: `call-${id}`, state: 'output-available', input: { threads: titles.map((title) => ({ title, brief: `Do: ${title}` })) }, output: 'Shown' }] });
+	const suggesting = (messages: unknown[]) => {
+		const agent = { messages, status: 'idle', historyReady: true, settlements: [], sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => <ProjectFeed space={space} agent={agent as never} threads={threads} onStartingChange={() => {}} />);
+	};
+
+	it('drops suggestions the conversation says you started, but not ones suggested since', async () => {
+		const report = '<thread-reports>\n  <thread id="deadbeef" title="Tax &amp; totals" state="working" started="you">Do it</thread>\n  <thread id="deadbee2" title="Nightly" state="working" started="routine"/>\n</thread-reports>';
+		suggesting([
+			suggest('a', ['Tax & totals']),
+			suggest('b', ['Tax & totals', 'Nightly']),
+			{ id: 'r', role: 'user', display: 'visible', parts: [{ type: 'text', text: report }] },
+			suggest('c', ['Tax & totals']),
+		]);
+		const cards = await screen.findAllByRole('region', { name: 'Suggested threads' });
+		expect(cards).toHaveLength(2);
+		expect(within(cards[0]).queryByText('Tax & totals')).toBeNull();
+		expect(within(cards[0]).getByText('Nightly')).toBeTruthy();
+		expect(within(cards[1]).getByText('Tax & totals')).toBeTruthy();
+	});
+
+	it('removes each suggestion as it starts, and keeps one that could not start with the reason', async () => {
+		suggesting([suggest('a', ['First', 'Second'])]);
+		const card = within(await screen.findByRole('region', { name: 'Suggested threads' }));
+		await userEvent.click(card.getAllByRole('button', { name: 'Start' })[0]);
+		await waitFor(() => expect(card.queryByText('First')).toBeNull());
+		expect(card.getByText('1 proposed')).toBeTruthy();
+		api.startThread.mockRejectedValueOnce(new Error('The project is archived'));
+		await userEvent.click(card.getByRole('button', { name: 'Start' }));
+		expect((await card.findByRole('alert')).textContent).toBe('The project is archived');
+		await userEvent.click(card.getByRole('button', { name: 'Start' }));
+		await waitFor(() => expect(screen.queryByRole('region', { name: 'Suggested threads' })).toBeNull());
+	});
+
 	it('folds a message the coordinator sent a thread into one line that opens to the message', async () => {
 		const message = 'New follow-up: check the latest pull from main.\n\nCompare it with the current visual reply pipeline.';
 		const parts = [
