@@ -11,6 +11,19 @@ export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9-]+/g,
 /** Unique per call, so an earlier one in the conversation never shows a later image. */
 export const screenshotFile = (name: string) => `screenshots/${slug(name) || 'page'}-${Date.now()}.png`;
 
+/** Unique per call under outputs/traces/. */
+export const traceFile = (name: string) => `traces/${slug(name) || 'trace'}-${Date.now()}.zip`;
+
+export function formatNetworkResponse(status: number, method: string, url: string): string | null {
+	if (status < 400 || /\/favicon\.ico(\?|$)/i.test(url)) return null;
+	return `${status} ${method} ${url.slice(0, 240)}`;
+}
+
+export function formatNetworkFailure(method: string, url: string, errorText?: string | null): string | null {
+	if (!errorText || errorText === 'net::ERR_ABORTED') return null;
+	return `FAILED ${method} ${url.slice(0, 240)} (${errorText})`;
+}
+
 /** Only a browser inside the sandbox can reach these. */
 export const isLocalAddress = (url: string | undefined) => Boolean(url && /^(https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(url.trim()));
 
@@ -78,7 +91,7 @@ const PAGE_FACADE = `function antonPage(call) {
 		return self;
 	};
 	const page = { url: () => known.url };
-	for (const name of ['goto', 'goBack', 'goForward', 'reload', 'title', 'content', 'evaluate', '$eval', '$$eval', 'waitForTimeout', 'waitForLoadState', 'waitForURL', 'waitForSelector', 'waitForFunction', 'snapshot']) {
+	for (const name of ['goto', 'goBack', 'goForward', 'reload', 'title', 'content', 'evaluate', '$eval', '$$eval', 'waitForTimeout', 'waitForLoadState', 'waitForURL', 'waitForSelector', 'waitForFunction', 'snapshot', 'setViewportSize', 'checkLayout']) {
 		page[name] = (...args) => send({ method: name, args });
 	}
 	for (const name of CHAIN.slice(0, 8)) page[name] = (...args) => locator([[name].concat(args)]);
@@ -353,7 +366,35 @@ const ANTON_LOCATOR = {
 	fill: 1, press: 1, selectOption: 1, pressSequentially: 1, type: 1, setChecked: 1, getAttribute: 1,
 	count: -1, isVisible: -1, isHidden: -1, allTextContents: -1, allInnerTexts: -1, boundingBox: 0, evaluate: -1, evaluateAll: -1, ariaSnapshot: -1,
 };
-const ANTON_PAGE = { goto: 1, goBack: 0, goForward: 0, reload: 0, title: -1, content: -1, evaluate: -1, $eval: -1, $$eval: -1, waitForTimeout: -1, waitForLoadState: 1, waitForURL: 1, waitForSelector: 1, waitForFunction: 2, snapshot: -1 };
+const ANTON_PAGE = { goto: 1, goBack: 0, goForward: 0, reload: 0, title: -1, content: -1, evaluate: -1, $eval: -1, $$eval: -1, waitForTimeout: -1, waitForLoadState: 1, waitForURL: 1, waitForSelector: 1, waitForFunction: 2, snapshot: -1, setViewportSize: -1, checkLayout: -1 };
+
+const ANTON_LAYOUT_CHECK = () => {
+	const w = window.innerWidth;
+	const h = window.innerHeight;
+	const horizontalOverflow = Math.max(0, Math.round(document.documentElement.scrollWidth - w));
+	const brokenImages = [];
+	for (const img of document.querySelectorAll('img')) {
+		if (brokenImages.length >= 10) break;
+		const r = img.getBoundingClientRect();
+		if (r.width > 0 && r.height > 0 && img.complete && img.naturalWidth === 0) {
+			brokenImages.push({ src: (img.currentSrc || img.src || '').slice(0, 160), alt: (img.alt || '').slice(0, 80) });
+		}
+	}
+	const clippedControls = [];
+	for (const el of document.querySelectorAll('button, a, input, select, textarea, [role="button"]')) {
+		if (clippedControls.length >= 10) break;
+		const r = el.getBoundingClientRect();
+		if (r.width > 0 && r.height > 0 && (r.right > w + 1 || r.left < -1)) {
+			clippedControls.push({
+				tag: el.tagName.toLowerCase(),
+				text: (el.getAttribute('aria-label') || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
+				left: Math.round(r.left),
+				right: Math.round(r.right),
+			});
+		}
+	}
+	return { viewport: { width: w, height: h }, horizontalOverflow, brokenImages, clippedControls };
+};
 
 /** A value as it goes back to the code: plain JSON, a response as its status and address, a handle as true. */
 function antonPlain(value) {
@@ -419,7 +460,14 @@ async function antonOp(page, op, run) {
 		if (!(method in ANTON_PAGE)) throw new Error('page.' + method + ' is not available in run');
 		if (method === 'snapshot') value = (await antonDescribe(page, ANTON_MAX_SNAPSHOT)).tree;
 		else if (method === 'waitForTimeout') value = await antonWait(page, args[0], run.pending);
-		else {
+		else if (method === 'setViewportSize') {
+			const size = args[0] && typeof args[0] === 'object' ? args[0] : {};
+			const width = Math.min(2560, Math.max(320, Math.round(Number(size.width) || 1280)));
+			const height = Math.min(2560, Math.max(320, Math.round(Number(size.height) || 800)));
+			value = await page.setViewportSize({ width, height });
+		} else if (method === 'checkLayout') {
+			value = await page.evaluate(ANTON_LAYOUT_CHECK);
+		} else {
 			if (method === 'waitForSelector' && typeof args[0] === 'string') args[0] = antonTarget(args[0]);
 			timed(ANTON_PAGE[method], ['goto', 'goBack', 'goForward', 'reload'].includes(method) ? 30000 : 10000);
 			value = await page[method](...args);
