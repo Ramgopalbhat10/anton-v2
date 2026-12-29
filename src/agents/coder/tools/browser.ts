@@ -57,6 +57,8 @@ function browserTool(id: string, places: BrowserPlace[]) {
 			fullPage: v.optional(v.boolean()),
 			width: v.optional(v.pipe(v.number(), v.integer(), v.minValue(320), v.maxValue(2560))),
 			height: v.optional(v.pipe(v.number(), v.integer(), v.minValue(320), v.maxValue(2560))),
+			trace: v.optional(v.pipe(v.picklist(['start', 'stop']), v.description('Record a Playwright .zip trace: start before a flow, stop to save to outputs/traces/'))),
+			traceName: v.optional(v.pipe(v.string(), v.description('Short name for the saved trace when trace is "stop"'))),
 		}),
 		async run({ data, toolCallId, signal }) {
 			const { in: chosen, goal, values, maxActions, confirm, ...rest } = data;
@@ -123,7 +125,7 @@ function browserTool(id: string, places: BrowserPlace[]) {
 					if (confirm?.trim() && name.toLowerCase().includes(confirm.trim().toLowerCase())) return true;
 					return !(await mayNotUndo(id, name, brief, tally));
 				};
-				state = await go({ action: 'run', code: rest.code, ask, screenshot: rest.screenshot, fullPage: rest.fullPage, width: rest.width, height: rest.height });
+				state = await go({ action: 'run', code: rest.code, ask, screenshot: rest.screenshot, fullPage: rest.fullPage, width: rest.width, height: rest.height, trace: rest.trace, traceName: rest.traceName });
 				report = codeReport(state.result, state.logs);
 			} else {
 				const step = rest as BrowserInput;

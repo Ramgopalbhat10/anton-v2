@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { Browser as PlaywrightBrowser, Page } from 'playwright-core';
 import { announce } from '../../core/changes.ts';
 import { CdpConnection, type CdpEvent } from '../../core/cdp.ts';
@@ -10,7 +13,7 @@ import { getSetting, setSetting } from '../../db/settings.ts';
 import { getProviders } from '../../providers/index.ts';
 import type { BrowserInput, BrowserState } from './browser.ts';
 import { quickjsExecute } from './browser-run.ts';
-import { addressToUrl, browserFunctions, clipSnapshot, screenshotFile } from './browser-step.ts';
+import { addressToUrl, browserFunctions, clipSnapshot, formatNetworkFailure, formatNetworkResponse, screenshotFile, traceFile } from './browser-step.ts';
 import { saveOutput } from '../git/checkpoints.ts';
 import { DESCRIBE_ELEMENT } from './describe-element.ts';
 import { logProblem } from '../../core/log.ts';
@@ -396,7 +399,7 @@ export const browserScreenshot = (id: string): Promise<{ data: string; width: nu
 // ---- The agent in the same browser ----
 
 /** Playwright over the same DevTools endpoint, on the tab the live view shows, so you can watch and take over. */
-type Driver = { browserId: string; browser: PlaywrightBrowser; errors: string[]; targets: WeakMap<Page, string> };
+type Driver = { browserId: string; browser: PlaywrightBrowser; errors: string[]; networkErrors: string[]; tracing: boolean; targets: WeakMap<Page, string> };
 const drivers = new Map<string, Driver>();
 
 /** A run's code runs in a QuickJS VM here, never in Anton's own process. */
@@ -407,7 +410,7 @@ async function driver(id: string, browser: Stored): Promise<Driver> {
 	if (open?.browser.isConnected() && open.browserId === browser.id) return open;
 	const { chromium } = await import('playwright-core');
 	const connected = await chromium.connectOverCDP(browser.cdpUrl, { timeout: 30_000 });
-	const made: Driver = { browserId: browser.id, browser: connected, errors: [], targets: new WeakMap() };
+	const made: Driver = { browserId: browser.id, browser: connected, errors: [], networkErrors: [], tracing: false, targets: new WeakMap() };
 	connected.on('disconnected', () => {
 		if (drivers.get(id) === made) drivers.delete(id);
 	});
@@ -431,6 +434,14 @@ async function targetOf(current: Driver, page: Page): Promise<string> {
 	current.targets.set(page, targetInfo.targetId);
 	page.on('console', (message) => message.type() === 'error' && current.errors.push(message.text()));
 	page.on('pageerror', (error) => current.errors.push(String(error)));
+	page.on('response', (res) => {
+		const line = formatNetworkResponse(res.status(), res.request().method(), res.url());
+		if (line) current.networkErrors.push(line);
+	});
+	page.on('requestfailed', (req) => {
+		const line = formatNetworkFailure(req.method(), req.url(), req.failure()?.errorText);
+		if (line) current.networkErrors.push(line);
+	});
 	return targetInfo.targetId;
 }
 
@@ -490,6 +501,27 @@ async function saveScreenshot(id: string, page: Page, input: BrowserInput): Prom
 	return `../outputs/${file}`;
 }
 
+async function saveTrace(id: string, page: Page, name?: string): Promise<string> {
+	const file = traceFile(name || 'trace');
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'anton-trace-'));
+	const tmpZip = path.join(dir, 'trace.zip');
+	try {
+		await page.context().tracing.stop({ path: tmpZip });
+		const bytes = new Uint8Array(await readFile(tmpZip));
+		const machine = await liveMachine(id);
+		if (machine) {
+			await machine.exec(`mkdir -p ${quote(`${machine.root}/outputs/traces`)}`);
+			await writeMachineFile(machine, `${machine.root}/outputs/${file}`, bytes);
+		} else {
+			await saveOutput(id, file, bytes, 'application/zip');
+			announce({ kind: 'task', id, what: 'files' });
+		}
+		return `../outputs/${file}`;
+	} finally {
+		await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+	}
+}
+
 export async function agentBrowse(id: string, input: BrowserInput): Promise<BrowserState> {
 	await requireTask(id);
 	host(); // Throws, saying how to set one up, when there is no browser host.
@@ -498,13 +530,33 @@ export async function agentBrowse(id: string, input: BrowserInput): Promise<Brow
 			const browser = await ensureBrowser(id);
 			const current = await driver(id, browser);
 			const page = await shownPage(id, browser, current);
+			if (input.trace === 'start' && !current.tracing) {
+				await page.context().tracing.start({ screenshots: true, snapshots: true, sources: false });
+				current.tracing = true;
+			}
 			const { ask, ...command } = input;
 			const result = input.action === 'run' ? await browserRun(page, command, ask, quickjsExecute) : await browserStep(page, { ...command, url: input.url && addressToUrl(input.url) });
 			const screenshot = input.screenshot ? await saveScreenshot(id, page, input) : null;
+			let trace: string | undefined;
+			if (input.trace === 'stop' && current.tracing) {
+				current.tracing = false;
+				trace = await saveTrace(id, page, input.traceName).catch((error: unknown) => {
+					result.problem = `${result.problem ? `${result.problem} ` : ''}No trace: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`;
+					return undefined;
+				});
+			}
 			// Where the agent left the page, for the panel's address bar once the connection is let go.
 			const shown = connections.get(id);
 			if (shown?.cdp.isOpen) await pageState(id, shown).catch(() => undefined);
-			return { ...result, errors: current.errors.splice(0).slice(0, 20), screenshot, snapshot: clipSnapshot(result.snapshot) };
+			const networkErrors = current.networkErrors.splice(0).slice(0, 20);
+			return {
+				...result,
+				errors: current.errors.splice(0).slice(0, 20),
+				...(networkErrors.length ? { networkErrors } : {}),
+				screenshot,
+				...(trace ? { trace } : {}),
+				snapshot: clipSnapshot(result.snapshot),
+			};
 		}),
 	);
 }

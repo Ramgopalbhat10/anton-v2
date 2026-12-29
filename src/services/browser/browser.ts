@@ -1,34 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { config } from '../../config.ts';
 import { desktopLayout } from '../../core/desktop.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
 import type { Machine } from '../../core/ports.ts';
 import { quote, run } from '../../core/shell.ts';
-import { addressToUrl, BROWSER_SOURCE, clipSnapshot, screenshotFile } from './browser-step.ts';
-
-const SCRIPT = `
-const { chromium } = require('playwright');
-const { url, out, width, height, fullPage } = JSON.parse(process.argv[2]);
-(async () => {
-	const browser = await chromium.launch();
-	const page = await browser.newPage({ viewport: { width, height } });
-	const errors = [];
-	page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-	page.on('pageerror', (error) => errors.push(String(error)));
-	let status = null;
-	try {
-		status = (await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 }))?.status() ?? null;
-	} catch (error) {
-		errors.push('Navigation: ' + error.message);
-	}
-	await page.screenshot({ path: out, fullPage });
-	console.log(JSON.stringify({ title: await page.title(), status, errors: errors.slice(0, 20) }));
-	await browser.close();
-})().catch((error) => {
-	console.error(error.message);
-	process.exit(1);
-});
-`;
+import { addressToUrl, BROWSER_SOURCE, clipSnapshot, screenshotFile, traceFile } from './browser-step.ts';
 
 /** Sandbox images built since the browser was added already have it. */
 const ENSURE_BROWSER = `
@@ -40,21 +16,29 @@ if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then playwright install 
 `;
 
 export type ScreenshotInput = { url: string; name?: string; fullPage?: boolean; width?: number; height?: number };
-export type Screenshot = { path: string; title: string; status: number | null; errors: string[] };
+export type Screenshot = { path: string; title: string; status: number | null; errors: string[]; networkErrors?: string[] };
 
 export async function takeScreenshot(machine: Machine, input: ScreenshotInput): Promise<Screenshot> {
-	await run(machine, ENSURE_BROWSER, { timeoutMs: 10 * 60_000 });
 	const file = screenshotFile(input.name || 'shot');
-	const out = `${machine.root}/outputs/${file}`;
-	// Its own script per call, so two screenshots at once never read each other's half-written file.
-	const script = `/tmp/anton-screenshot-${randomUUID()}.cjs`;
-	await writeMachineFile(machine, script, new TextEncoder().encode(SCRIPT));
-	const args = JSON.stringify({ url: input.url, out, width: input.width ?? 1280, height: input.height ?? 800, fullPage: input.fullPage ?? false });
-	const stdout = await run(machine, `mkdir -p ${quote(`${machine.root}/outputs/screenshots`)} && NODE_PATH="$(npm root -g)" node ${script} ${quote(args)}`, {
-		timeoutMs: 90_000,
-	}).finally(() => machine.exec(`rm -f ${script}`).catch(() => undefined));
-	const report = JSON.parse(stdout.trim().split('\n').pop() ?? '{}') as Omit<Screenshot, 'path'>;
-	return { path: `../outputs/${file}`, ...report };
+	const answer = await sendServerCommand(
+		machine,
+		{
+			action: 'screenshot',
+			url: addressToUrl(input.url),
+			out: file,
+			width: input.width ?? 1280,
+			height: input.height ?? 800,
+			fullPage: Boolean(input.fullPage),
+		},
+	);
+	if (answer.problem) throw new Error(answer.problem);
+	return {
+		path: `../outputs/${file}`,
+		title: answer.title ?? '',
+		status: answer.status ?? null,
+		errors: answer.errors ?? [],
+		...(answer.networkErrors?.length ? { networkErrors: answer.networkErrors } : {}),
+	};
 }
 
 /** Sends the tab as JPEG frames from Chromium's screencast. WebSocket framing is written out, as the sandbox has no WebSocket server package. */
@@ -235,17 +219,32 @@ let browser = null;
 let page = null;
 const NO_GOOGLE_KEYS = { GOOGLE_API_KEY: 'no', GOOGLE_DEFAULT_CLIENT_ID: 'no', GOOGLE_DEFAULT_CLIENT_SECRET: 'no' };
 let errors = [];
+let networkErrors = [];
+let tracing = false;
 let quit = null;
 process.on('SIGTERM', () => { void (async () => { await browser?.close().catch(() => {}); process.exit(0); })(); });
 // Set when the tab the agent was on went away (its browser quit or crashed, or the page crashed), so the next step says so.
 let lost = false;
 const idle = () => { clearTimeout(quit); quit = setTimeout(async () => { await browser?.close().catch(() => {}); process.exit(0); }, IDLE_MS); };
 
-async function tab(width, height) {
+function recordNetwork(list, target) {
+	target.on('response', (res) => {
+		if (res.status() >= 400 && !/\\/favicon\\.ico(\\?|$)/i.test(res.url())) {
+			list.push(res.status() + ' ' + res.request().method() + ' ' + res.url().slice(0, 240));
+		}
+	});
+	target.on('requestfailed', (req) => {
+		const err = req.failure()?.errorText;
+		if (err && err !== 'net::ERR_ABORTED') list.push('FAILED ' + req.method() + ' ' + req.url().slice(0, 240) + ' (' + err + ')');
+	});
+}
+
+async function ensureBrowser() {
 	// A browser that quit or crashed is started again, rather than every later step failing on it.
 	if (browser && !browser.isConnected()) {
 		browser = null;
 		page = null;
+		tracing = false;
 		lost = true;
 	}
 	if (!browser) {
@@ -255,20 +254,29 @@ async function tab(width, height) {
 			if (browser !== launched) return;
 			browser = null;
 			page = null;
+			tracing = false;
 			lost = true;
 			recast();
 		});
 		browser = launched;
 	}
+	return browser;
+}
+
+async function tab(width, height) {
+	const current = await ensureBrowser();
 	if (!page || page.isClosed()) {
 		if (page) lost = true;
-		const opened = await browser.newPage({ viewport: { width, height } });
+		tracing = false;
+		const opened = await current.newPage({ viewport: { width, height } });
 		opened.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
 		opened.on('pageerror', (error) => errors.push(String(error)));
+		recordNetwork(networkErrors, opened);
 		// A crashed tab answers every later action with an error; the next step opens a new one.
 		opened.on('crash', () => {
 			if (page !== opened) return;
 			page = null;
+			tracing = false;
 			lost = true;
 			opened.close().catch(() => {});
 			recast();
@@ -279,6 +287,37 @@ async function tab(width, height) {
 		await page.setViewportSize({ width, height });
 	}
 	return page;
+}
+
+/** Uses an isolated context so screenshots never disturb the live tab or screencast. */
+async function captureScreenshot(command) {
+	const current = await ensureBrowser();
+	const ctx = await current.newContext({ viewport: { width: command.width ?? 1280, height: command.height ?? 800 } });
+	const shotErrors = [];
+	const shotNet = [];
+	try {
+		const shotPage = await ctx.newPage();
+		shotPage.on('console', (message) => message.type() === 'error' && shotErrors.push(message.text()));
+		shotPage.on('pageerror', (error) => shotErrors.push(String(error)));
+		recordNetwork(shotNet, shotPage);
+		let status = null;
+		try {
+			status = (await shotPage.goto(command.url, { waitUntil: 'networkidle', timeout: 30000 }))?.status() ?? null;
+		} catch (error) {
+			shotErrors.push('Navigation: ' + error.message);
+		}
+		fs.mkdirSync(outputs + '/screenshots', { recursive: true });
+		await shotPage.screenshot({ path: outputs + '/' + command.out, fullPage: Boolean(command.fullPage) });
+		const title = await shotPage.title();
+		return {
+			title,
+			status,
+			errors: shotErrors.slice(0, 20),
+			...(shotNet.length ? { networkErrors: shotNet.slice(0, 20) } : {}),
+		};
+	} finally {
+		await ctx.close().catch(() => {});
+	}
 }
 
 ${LIVE_VIEW}
@@ -322,6 +361,7 @@ async function nextOf(run) {
 }
 
 async function act(command) {
+	if (command.action === 'screenshot') return captureScreenshot(command);
 	if (command.action === 'resume') {
 		const run = runs.get(String(command.run));
 		if (!run) return { ...failed('That run has ended.'), problem: 'That run has ended.' };
@@ -332,6 +372,10 @@ async function act(command) {
 	}
 	dropRuns();
 	const page = await tab(command.width ?? 1280, command.height ?? 800);
+	if (command.trace === 'start' && !tracing) {
+		await page.context().tracing.start({ screenshots: true, snapshots: true, sources: false });
+		tracing = true;
+	}
 	const reopened = lost;
 	lost = false;
 	const result = command.action === 'run' ? await nextOf(startRun(page, command)) : await browserStep(page, command);
@@ -341,7 +385,7 @@ async function act(command) {
 	return finish(command, result);
 }
 
-/** A step's answer with its console errors, and the screenshot it asked for once it has ended. */
+/** A step's answer with its console/network errors, optional trace, and screenshot once it has ended. */
 async function finish(command, result) {
 	let screenshot = null;
 	if (command.screenshot && !result.pending && page && !page.isClosed()) {
@@ -353,7 +397,20 @@ async function finish(command, result) {
 			result.problem = (result.problem ? result.problem + ' ' : '') + 'No screenshot: ' + String(error.message || error).split('\\n')[0];
 		}
 	}
-	return { ...result, errors: errors.splice(0).slice(0, 20), screenshot };
+	let trace = undefined;
+	if (command.trace === 'stop' && tracing && !result.pending && page && !page.isClosed()) {
+		try {
+			fs.mkdirSync(outputs + '/traces', { recursive: true });
+			await page.context().tracing.stop({ path: outputs + '/' + command.tracePath });
+			tracing = false;
+			trace = command.tracePath;
+		} catch (error) {
+			tracing = false;
+			result.problem = (result.problem ? result.problem + ' ' : '') + 'No trace: ' + String(error.message || error).split('\\n')[0];
+		}
+	}
+	const net = networkErrors.splice(0).slice(0, 20);
+	return { ...result, errors: errors.splice(0).slice(0, 20), ...(net.length ? { networkErrors: net } : {}), screenshot, ...(trace ? { trace } : {}) };
 }
 
 /** A step that failed before it acted, answered in the same shape as any other. */
@@ -364,6 +421,7 @@ async function restart() {
 	const old = browser;
 	browser = null;
 	page = null;
+	tracing = false;
 	lost = true;
 	recast();
 	await old?.close().catch(() => {});
@@ -439,6 +497,8 @@ export type BrowserInput = {
 	fullPage?: boolean;
 	width?: number;
 	height?: number;
+	trace?: 'start' | 'stop';
+	traceName?: string;
 };
 
 export type BrowserState = {
@@ -448,7 +508,9 @@ export type BrowserState = {
 	problem: string | null;
 	notice?: string;
 	errors: string[];
+	networkErrors?: string[];
 	screenshot: string | null;
+	trace?: string;
 	snapshot: string;
 	view?: string;
 	result?: string;
@@ -581,81 +643,91 @@ async function prepare(machine: Machine, signal?: AbortSignal): Promise<void> {
 	prepared.add(machineKey(machine));
 }
 
+type ServerAnswer = Partial<BrowserState> & { pending?: { run: string; name: string }; version?: string; token?: string };
+
+async function sendServerCommand(machine: Machine, body: Record<string, unknown>, signal?: AbortSignal): Promise<ServerAnswer> {
+	signal?.throwIfAborted();
+	await prepare(machine, signal);
+	signal?.throwIfAborted();
+	const outputs = `${machine.root}/outputs`;
+	const files = browserFiles(machine);
+	const start = async () => {
+		await writeMachineFile(machine, files.server, new TextEncoder().encode(SERVER));
+		signal?.throwIfAborted();
+		await run(
+			machine,
+			`env -u DISPLAY NODE_PATH="$(npm root -g)" setsid nohup node ${files.server} ${files.socket} ${quote(outputs)} ${browserLivePort(machine)} ${SERVER_VERSION} < /dev/null > ${files.log} 2>&1 & echo $! > ${files.pid}; ` +
+				`for i in $(seq 1 50); do [ -S ${files.socket} ] && exit 0; sleep 0.2; done; cat ${files.log} >&2; exit 1`,
+			{ signal },
+		);
+		signal?.throwIfAborted();
+	};
+	const key = machineKey(machine);
+	const sendOnce = (payload: Record<string, unknown>) => machine.exec(`node ${files.client} ${files.socket} ${quote(JSON.stringify(payload))}`, { timeoutMs: 120_000, signal });
+	const viaExec = async (payload: Record<string, unknown>): Promise<ServerAnswer> => {
+		let result = await sendOnce(payload);
+		signal?.throwIfAborted();
+		// The client went (a machine's /tmp cleared, say): set the machine up again and send once more.
+		if (result.exitCode !== 0 && result.exitCode !== 4 && /Cannot find module/.test(result.stderr)) {
+			prepared.delete(key);
+			await prepare(machine, signal);
+			signal?.throwIfAborted();
+			result = await sendOnce(payload);
+			signal?.throwIfAborted();
+		}
+		if (result.exitCode === 4) {
+			// A new server has a new token: its command connection is opened again after the next check.
+			servers.delete(key);
+			dropChannel(key);
+			await start();
+			result = await sendOnce(payload);
+		}
+		if (result.exitCode !== 0) throw new Error(`The browser failed: ${result.stderr.trim() || 'no answer'}`);
+		return JSON.parse(new TextDecoder().decode(result.stdout).trim()) as ServerAnswer;
+	};
+	// A browser server an older Anton started knows no run: it is stopped, and this build's starts in its place.
+	if (!servers.has(key)) {
+		let running = await viaExec({ action: 'version' });
+		if (running.version !== SERVER_VERSION) {
+			await closeBrowser(machine);
+			signal?.throwIfAborted();
+			running = await viaExec({ action: 'version' });
+		}
+		// Checked once either way: a server that still answers otherwise is used as it is, without a command connection.
+		servers.set(key, running.version === SERVER_VERSION ? (running.token ?? '') : '');
+	}
+	const token = servers.get(key);
+	if (token) {
+		if (!channels.has(key)) channels.set(key, connectChannel(machine, token).catch(() => null));
+		const channel = await channels.get(key);
+		if (channel) {
+			try {
+				return (await channel.request(body, signal)) as ServerAnswer;
+			} catch (error) {
+				dropChannel(key);
+				if (!(error instanceof NotSent)) throw error;
+			}
+		}
+	}
+	return viaExec(body);
+}
+
 export async function browse(machine: Machine, input: BrowserInput, signal?: AbortSignal): Promise<BrowserState> {
 	signal?.throwIfAborted();
 	try {
-		await prepare(machine, signal);
-		signal?.throwIfAborted();
-		const outputs = `${machine.root}/outputs`;
-		const files = browserFiles(machine);
-		const start = async () => {
-			await writeMachineFile(machine, files.server, new TextEncoder().encode(SERVER));
-			signal?.throwIfAborted();
-			await run(
-				machine,
-				`env -u DISPLAY NODE_PATH="$(npm root -g)" setsid nohup node ${files.server} ${files.socket} ${quote(outputs)} ${browserLivePort(machine)} ${SERVER_VERSION} < /dev/null > ${files.log} 2>&1 & echo $! > ${files.pid}; ` +
-					`for i in $(seq 1 50); do [ -S ${files.socket} ] && exit 0; sleep 0.2; done; cat ${files.log} >&2; exit 1`,
-				{ signal },
-			);
-			signal?.throwIfAborted();
+		const payload: Record<string, unknown> = {
+			...input,
+			ask: undefined,
+			url: input.url && addressToUrl(input.url),
+			screenshot: input.screenshot && screenshotFile(input.screenshot),
+			...(input.trace === 'stop' ? { tracePath: traceFile(input.traceName || 'trace') } : {}),
 		};
-		const key = machineKey(machine);
-		const sendOnce = (body: Record<string, unknown>) => machine.exec(`node ${files.client} ${files.socket} ${quote(JSON.stringify(body))}`, { timeoutMs: 120_000, signal });
-		type Answer = Partial<BrowserState> & { pending?: { run: string; name: string }; version?: string; token?: string };
-		const viaExec = async (body: Record<string, unknown>): Promise<Answer> => {
-			let result = await sendOnce(body);
-			signal?.throwIfAborted();
-			// The client went (a machine's /tmp cleared, say): set the machine up again and send once more.
-			if (result.exitCode !== 0 && result.exitCode !== 4 && /Cannot find module/.test(result.stderr)) {
-				prepared.delete(key);
-				await prepare(machine, signal);
-				signal?.throwIfAborted();
-				result = await sendOnce(body);
-				signal?.throwIfAborted();
-			}
-			if (result.exitCode === 4) {
-				// A new server has a new token: its command connection is opened again after the next check.
-				servers.delete(key);
-				dropChannel(key);
-				await start();
-				result = await sendOnce(body);
-			}
-			if (result.exitCode !== 0) throw new Error(`The browser failed: ${result.stderr.trim() || 'no answer'}`);
-			return JSON.parse(new TextDecoder().decode(result.stdout).trim());
-		};
-		// A browser server an older Anton started knows no run: it is stopped, and this build's starts in its place.
-		if (!servers.has(key)) {
-			let running = await viaExec({ action: 'version' });
-			if (running.version !== SERVER_VERSION) {
-				await closeBrowser(machine);
-				signal?.throwIfAborted();
-				running = await viaExec({ action: 'version' });
-			}
-			// Checked once either way: a server that still answers otherwise is used as it is, without a command connection.
-			servers.set(key, running.version === SERVER_VERSION ? (running.token ?? '') : '');
-		}
-		const token = servers.get(key);
-		const send = async (body: Record<string, unknown>): Promise<Answer> => {
-			if (token) {
-				if (!channels.has(key)) channels.set(key, connectChannel(machine, token).catch(() => null));
-				const channel = await channels.get(key);
-				if (channel) {
-					try {
-						return (await channel.request(body, signal)) as Answer;
-					} catch (error) {
-						dropChannel(key);
-						if (!(error instanceof NotSent)) throw error;
-					}
-				}
-			}
-			return viaExec(body);
-		};
-		let state = await send({ ...input, ask: undefined, url: input.url && addressToUrl(input.url), screenshot: input.screenshot && screenshotFile(input.screenshot) });
+		let state = await sendServerCommand(machine, payload, signal);
 		// A run asks before a risky click; its answer goes back as a resume, until the run ends.
 		while (state.pending) {
 			const allow = input.ask ? await input.ask(state.pending.name) : true;
 			signal?.throwIfAborted();
-			state = await send({ action: 'resume', run: state.pending.run, allow });
+			state = await sendServerCommand(machine, { action: 'resume', run: state.pending.run, allow }, signal);
 		}
 		// Every field filled, whatever the server answered, so a failed step reads as a problem rather than breaking the tool.
 		return {
@@ -664,7 +736,9 @@ export async function browse(machine: Machine, input: BrowserInput, signal?: Abo
 			status: state.status ?? null,
 			problem: state.problem ?? null,
 			errors: state.errors ?? [],
+			...(state.networkErrors?.length ? { networkErrors: state.networkErrors } : {}),
 			screenshot: state.screenshot ? `../outputs/${state.screenshot}` : null,
+			...(state.trace ? { trace: `../outputs/${state.trace}` } : {}),
 			snapshot: clipSnapshot(state.snapshot ?? ''),
 			view: state.view,
 			...(input.action === 'run' ? { result: state.result ?? '', logs: state.logs ?? [] } : {}),

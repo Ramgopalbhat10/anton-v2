@@ -6,6 +6,22 @@ All notable changes to Anton are recorded in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Native Playwright browser testing improvements (Phase 2).**
+  - Zero-cold-start `takeScreenshot()` now reuses the persistent sandbox browser
+    server in an isolated `browser.newContext()` instead of launching a new
+    Chromium process per screenshot.
+  - Native Playwright network error telemetry (`response` >= 400 excluding
+    `/favicon.ico`, `requestfailed` excluding `net::ERR_ABORTED`) returned as
+    optional `networkErrors` across `browse()`, `takeScreenshot()`, and
+    `agentBrowse()`.
+  - On-demand Playwright `.zip` tracing (`trace: "start" | "stop"`, optional
+    `traceName`) saved to `outputs/traces/` in both sandbox and hosted browsers.
+  - Added `page.setViewportSize` (clamped 320–2560) and `page.checkLayout()`
+    (horizontal overflow, broken images, clipped controls) to the `run` facade
+    for both QuickJS and sandbox Node execution.
+
 ### Changed
 
 - **Replaced custom `desktop-daemon.ts` (918 lines) with native Selkies 2.3.2 integration.**
