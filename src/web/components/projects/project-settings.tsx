@@ -1,7 +1,7 @@
 import { unrouted } from '../../../core/model-route';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { BookOpen, ChevronRight, Coins, FolderGit2, Gauge, Layers, type IconComponent, Plus, ScrollText, Settings2, Trash2, Waypoints, X } from '@/lib/icons';
+import { BookOpen, ChevronRight, Pin, Coins, FolderGit2, Gauge, Layers, type IconComponent, Plus, ScrollText, Settings2, Trash2, Waypoints, X } from '@/lib/icons';
 import { useState } from 'react';
 import { Caption } from '@/components/kit/instrument';
 import { ModelPicker } from '@/components/composer/model-picker';
@@ -19,6 +19,7 @@ import { api } from '@/lib/api';
 import type { Autonomy, Space, SpaceChange } from '@/lib/api/spaces';
 import type { HelperAgent } from '@/lib/api/settings';
 import type { ModelChoice } from '@/lib/api/plans';
+import { ProjectSkills } from './project-skills';
 import { ProjectUsage } from './project-usage';
 import { useProjects } from '@/lib/projects';
 import { closeProjectSettings, openProjectSettings, type ProjectSection } from '@/lib/project-settings-modal';
@@ -291,6 +292,19 @@ function Repositories({ space }: { space: Space }) {
 	);
 }
 
+function Skills({ space }: { space: Space }) {
+	const save = useSave(space);
+	return (
+		<ProjectSkills
+			spaceId={space.id}
+			pinned={space.alwaysOnSkills ?? []}
+			saving={save.isPending}
+			error={save.error?.message}
+			onChange={(alwaysOnSkills) => save.mutate({ alwaysOnSkills })}
+		/>
+	);
+}
+
 /** Pause or archive keeps everything; delete removes the project but keeps its threads as tasks. */
 function Lifecycle({ space }: { space: Space }) {
 	const queryClient = useQueryClient();
@@ -350,6 +364,7 @@ const SECTIONS: Array<{ id: ProjectSection; label: string; icon: IconComponent }
 	{ id: 'instructions', label: 'Instructions', icon: ScrollText },
 	{ id: 'memory', label: 'Memory', icon: BookOpen },
 	{ id: 'repositories', label: 'Repositories', icon: FolderGit2 },
+	{ id: 'skills', label: 'Skills', icon: Pin },
 	{ id: 'usage', label: 'Usage', icon: Coins },
 	{ id: 'lifecycle', label: 'Pause, archive or delete', icon: Trash2 },
 ];
@@ -394,6 +409,8 @@ function Section({ space, section }: { space: Space; section: ProjectSection }) 
 			);
 		case 'repositories':
 			return <Repositories space={space} />;
+		case 'skills':
+			return <Skills space={space} />;
 		case 'usage':
 			return <ProjectUsage spaceId={space.id} />;
 		case 'lifecycle':

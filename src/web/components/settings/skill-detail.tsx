@@ -14,7 +14,6 @@ import { api } from '@/lib/api';
 import type { PluginPick, PluginPreview } from '@/lib/api/plugins';
 import { owner, usePluginMutation, usePlugins, type ViewSearch } from './skills';
 import { skillArt, SkillIllustration, SkillTile } from './skill-art';
-import { AlwaysOnButton } from './always-on-skills';
 import { SkillCommand } from './skill-command';
 
 type DetailTab = 'overview' | 'skills' | 'files';
@@ -418,7 +417,6 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 		return (
 			<>
 				<SkillCommand name={name} inactive={off ? 'This plugin is off' : !skill.active ? 'An earlier plugin supplies this skill' : undefined} />
-				<AlwaysOnButton name={name} />
 				{!off && !skill.active && <span className="text-small text-(--warn)">Used from an earlier plugin</span>}
 			</>
 		);

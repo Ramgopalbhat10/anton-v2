@@ -982,6 +982,14 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			return json(res, digest);
 		}
 		if (/^\/api\/spaces\/[^/]+\/usage$/.test(path)) return json(res, { today: 0, month: 0, byThread: [], byModel: [], daily: [] });
+		if (/^\/api\/spaces\/[^/]+\/skills$/.test(path)) {
+			return json(res, {
+				skills: [
+					{ name: 'house-style', description: 'How this repository writes code.', from: 'acme/billing-api', tokens: 1_240 },
+					...skills.view().plugins.flatMap((plugin) => plugin.skills.map((skill) => ({ name: skill.name, description: skill.description, from: 'Installed', tokens: 420 }))),
+				],
+			});
+		}
 		const channelsRoute = path.match(/^\/api\/spaces\/([^/]+)\/(channels|channel-groups)(?:\/([^/]+))?$/);
 		if (channelsRoute) {
 			const [, spaceId, resource, rest] = channelsRoute;
@@ -1089,6 +1097,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		const spaceId = path.match(/^\/api\/spaces\/([^/]+)$/)?.[1];
 		if (spaceId) {
 			const found = spaces.find((item) => item.id === spaceId);
+			if (found && req.method === 'PATCH') return readJsonObject((body) => json(res, Object.assign(found, body)));
 			if (found) return json(res, found);
 			res.statusCode = 404;
 			return json(res, { error: 'No such project' });
@@ -1317,7 +1326,6 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 		if (path === '/api/secrets') return json(res, { shared: ['NPM_TOKEN', 'SENTRY_DSN'], repos: [{ projectId: 'p-billing', repo: 'acme/billing-api', names: ['STRIPE_KEY'] }] });
 		if (path === '/api/push') return json(res, { publicKey: '', devices: [], finished: false });
 		if (path === '/api/plugins' && req.method === 'GET') return json(res, skills.view());
-		if (path === '/api/settings/always-on-skills' && req.method === 'PUT') return readJsonObject((body) => json(res, skills.pin(body.skills)));
 		if (path === '/api/skills/search') return json(res, skills.search(url.searchParams.get('q') ?? ''));
 		if (path === '/api/settings/marketplaces') return readJsonObject((body) => json(res, skills.saveSources(body.marketplaces)));
 		if (path === '/api/marketplaces/catalog') return json(res, { entries: skills.catalog(url.searchParams.get('repo')) });

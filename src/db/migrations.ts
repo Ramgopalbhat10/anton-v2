@@ -355,6 +355,8 @@ export const migrations: string[][] = [
 		`ALTER TABLE pages ADD COLUMN tools_json TEXT`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS pages_slug ON pages (slug) WHERE slug IS NOT NULL`,
 	],
+	// 76: a project's always-on skills, names as JSON.
+	[`ALTER TABLE spaces ADD COLUMN always_on_skills TEXT`],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

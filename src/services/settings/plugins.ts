@@ -6,7 +6,6 @@ import {
 	type ParsedSkill,
 	type PluginSource,
 	parseFrontMatter,
-	SKILL_NAME,
 	parseGitHub,
 	type PluginPick,
 	readCatalog,
@@ -19,6 +18,7 @@ import {
 import { deletePlugin, getPlugin, type InstalledPlugin, listPlugins, savePlugin, setPluginEnabled } from '../../db/plugins.ts';
 import { getProject } from '../../db/projects.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
+import { getSpace } from '../../db/spaces.ts';
 import { withheldSkillsFor } from '../../db/skill-evals.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
 import type { FileHit } from '../../core/ports.ts';
@@ -446,21 +446,6 @@ export async function removePlugin(id: string): Promise<void> {
 	pluginsChanged();
 }
 
-const ALWAYS_ON = 'alwaysOnSkills';
-
-/** Skill names pinned in Settings › Skills, installed or a repository's own; each task reads them before its message. */
-export async function alwaysOnSkills(): Promise<string[]> {
-	const names = await getSetting<unknown>(ALWAYS_ON, []);
-	return Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
-}
-
-export async function setAlwaysOnSkills(names: string[]): Promise<string[]> {
-	const pinned = [...new Set(names.map((name) => name.trim().replace(/^\/+/, '').toLowerCase()))];
-	const bad = pinned.find((name) => !SKILL_NAME.test(name));
-	if (bad !== undefined) throw new InvalidInputError(`"${bad}": a skill name uses lowercase letters, digits and single dashes`);
-	await setSetting(ALWAYS_ON, pinned);
-	return pinned;
-}
 
 export type MountedSkill = {
 	name: string;
@@ -617,8 +602,9 @@ export async function primeSkills(id: string, preloaded?: SessionRecord | null):
 				return NO_CONTEXT;
 			});
 	// A with-and-without replay's arm without a skill is never offered it, by the repository or a plugin (`skill-evals.ts`); fixed before its first reply.
-	const [plugins, withheld, pinned] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id), alwaysOnSkills()]);
-	const alwaysOn = new Set(pinned);
+	// Only a project's threads have always-on skills, pinned in its settings.
+	const [plugins, withheld, space] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id), session.spaceId ? getSpace(session.spaceId) : null]);
+	const alwaysOn = new Set(space?.alwaysOnSkills);
 	primed.set(id, withheld.length ? { repo: without(repo, new Set(withheld)), plugins: plugins.filter((skill) => !withheld.includes(skill.name)), alwaysOn } : { repo, plugins, alwaysOn });
 }
 
@@ -633,6 +619,25 @@ export function skillsFor(id: string, workspace: boolean): MountedSkill[] {
 	const own = [...repo.agents, ...repo.claude];
 	const taken = new Set(own.map((skill) => skill.name));
 	return [...(workspace ? repo.claude : own), ...plugins.filter((skill) => !taken.has(skill.name))];
+}
+
+export type ProjectSkill = { name: string; description: string; from: string; tokens: number };
+
+/** What a project can pin: each repository's own skills at its default branch, which win a name, then the installed ones. */
+export async function projectSkills(repos: Array<{ repoFullName: string; defaultBranch: string }>): Promise<ProjectSkill[]> {
+	const git = getProviders().git;
+	const own = await Promise.all(
+		repos.map(async ({ repoFullName, defaultBranch }) => {
+			const sha = await git.branchHead(repoFullName, defaultBranch).catch(() => null);
+			const repo = sha ? await repoContext(repoFullName, sha).catch(() => NO_CONTEXT) : NO_CONTEXT;
+			return [...repo.agents, ...repo.claude].map((skill) => ({ skill, from: repoFullName }));
+		}),
+	);
+	const installed = (await mountedPluginSkills()).map((skill) => ({ skill, from: 'Installed' }));
+	const seen = new Set<string>();
+	return [...own.flat(), ...installed]
+		.filter(({ skill }) => !seen.has(skill.name) && Boolean(seen.add(skill.name)))
+		.map(({ skill, from }) => ({ name: skill.name, description: skill.description, from, tokens: tokensOf(skill.instructions) }));
 }
 
 /** Pinned skills this task has. Their instructions are in the system prompt (`alwaysOnSkillsPrompt`). */
