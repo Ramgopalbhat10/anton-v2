@@ -67,7 +67,15 @@ function outputText(output: unknown): string {
 const textOf = (message: FlueConversationMessage) => message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
 
 const DISPLAYED_TOOLS = new Set(['start_thread', 'message_thread', 'hand_to_channel', 'remember', 'resolve_thread', 'stop_thread', 'add_repo', 'create_todo']);
-const suggestionsIn = (part: ToolPart) => (part.input as { threads?: Suggestion[] } | undefined)?.threads ?? [];
+const isSuggestion = (value: unknown): value is Suggestion => {
+	const { title, brief, repo } = (value ?? {}) as Record<string, unknown>;
+	return typeof title === 'string' && typeof brief === 'string' && (repo === undefined || typeof repo === 'string');
+};
+/** The input is the model's own, unchecked: a call the tool refused stays in the conversation as it was sent. */
+const suggestionsIn = (part: ToolPart): Suggestion[] => {
+	const threads = (part.input as { threads?: unknown } | null | undefined)?.threads;
+	return Array.isArray(threads) ? threads.filter(isSuggestion) : [];
+};
 const shownPart = (part: FlueConversationPart) => part.type === 'text' ? Boolean(part.text.trim())
 	: part.type === 'dynamic-tool' && (part.toolName === 'suggest_threads' ? suggestionsIn(part).length > 0 : DISPLAYED_TOOLS.has(part.toolName));
 
@@ -191,25 +199,46 @@ const changedReports = (message: FlueConversationMessage) => reportsIn(message)?
 
 const suggestionKey = (toolCallId: string, index: number) => `${toolCallId}:${index}`;
 
+const squash = (text: string) => splitAttachments(text).text.replace(/\s+/g, ' ').trim();
+
+/** Whether a listed thread's repository can be the one a suggestion names; one that names none takes the project's first. */
+const inRepo = (suggestion: Suggestion, repo: string | undefined) => {
+	const wanted = suggestion.repo?.trim().toLowerCase();
+	return !wanted || !repo || repo.toLowerCase() === wanted || repo.toLowerCase().endsWith(`/${wanted}`);
+};
+
 /**
- * The suggestions already started, by title: the conversation reports each start after the reply that suggested it,
- * and until that report arrives the project lists a thread made since that reply.
+ * The suggestions already started, by title and brief: the conversation reports each start after the reply that suggested it,
+ * and until that report arrives the project lists a thread made since that reply, where this coordinator starts its own (`isHere`).
+ * A start that fits suggestions of different work marks none, so each can still be started.
  */
-function startedSuggestions(messages: FlueConversationMessage[], threads: Session[]): Set<string> {
+function startedSuggestions(messages: FlueConversationMessage[], threads: Session[], isHere: (threadId: string) => boolean): Set<string> {
 	const keys = new Set<string>();
-	const titles = new Set<string>();
-	for (const message of messages.toReversed()) {
-		for (const report of reportsIn(message) ?? []) if (report.started === 'you') titles.add(report.title.trim());
+	const suggested: Array<{ key: string; suggestion: Suggestion; at: number }> = [];
+	const mark = (title: string, brief: string, cut: boolean, repo: string | undefined, from = suggested) => {
+		const same = from.filter(({ suggestion }) => suggestion.title.trim() === title.trim() && inRepo(suggestion, repo));
+		if (!same.length) return;
+		const words = squash(brief);
+		const fits = same.filter(({ suggestion }) => (cut && words ? squash(suggestion.brief).startsWith(words) : squash(suggestion.brief) === words));
+		if (new Set(fits.map(({ suggestion }) => JSON.stringify([squash(suggestion.brief), suggestion.repo]))).size === 1) for (const { key } of fits) keys.add(key);
+	};
+	for (const message of messages) {
+		for (const report of reportsIn(message) ?? []) {
+			// A report clips a long brief and ends it with an ellipsis.
+			if (report.started === 'you') mark(report.title, report.text.replace(/…$/, ''), report.text.endsWith('…'), byPrefix(threads, report.id)?.repo);
+		}
 		if (message.role !== 'assistant') continue;
 		const at = message.metadata?.startedAt;
-		const suggestedAt = typeof at === 'number' ? at : Date.parse(String(at));
 		for (const part of message.parts) {
 			if (part.type !== 'dynamic-tool' || part.toolName !== 'suggest_threads') continue;
-			suggestionsIn(part).forEach((suggestion, index) => {
-				const title = suggestion.title?.trim();
-				if (titles.has(title) || threads.some((thread) => thread.title === title && Date.parse(thread.createdAt) > suggestedAt)) keys.add(suggestionKey(part.toolCallId, index));
-			});
+			suggestionsIn(part).forEach((suggestion, index) => suggested.push({ key: suggestionKey(part.toolCallId, index), suggestion, at: typeof at === 'number' ? at : Date.parse(String(at)) }));
 		}
+	}
+	if (!suggested.length) return keys;
+	for (const thread of threads) {
+		if (thread.automationId || !isHere(thread.id)) continue;
+		const field = (['brief', 'handingBrief', 'lastInput'] as const).find((name) => thread[name]);
+		if (field) mark(thread.title, thread[field]!, Boolean(thread.cut?.includes(field)), thread.repo, suggested.filter(({ at }) => Date.parse(thread.createdAt) > at));
 	}
 	return keys;
 }
@@ -1320,7 +1349,12 @@ export function ProjectFeed({
 		|| handoffs.some((entry) => entry.state === 'accepted' && entry.submissionId === lastAssistant.submissionId)) ? lastAssistant : undefined;
 	const newThread = useCallback(() => setStarting(true), [setStarting]);
 	const answered = useMemo(() => answeredReports(messages, agent.settlements), [messages, agent.settlements]);
-	const suggestionsStarted = useMemo(() => startedSuggestions(messages, threads), [messages, threads]);
+	const { view: channels, loaded: channelsLoaded } = useSpaceChannels(space.id);
+	const startsIn = channel && !channel.archived ? channel.id : null;
+	const suggestionsStarted = useMemo(
+		() => startedSuggestions(messages, threads, (id) => channelsLoaded && (channels.threads[id] ?? null) === startsIn),
+		[messages, threads, channels, channelsLoaded, startsIn],
+	);
 	const joined = useJoinedTodoHandoffs(space.id, messages, agent.settlements, liveAssistant);
 	// Every task, not only this project's: a thread moved to another project is not gone.
 	const everyTask = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchOnMount: false }).data?.sessions;
