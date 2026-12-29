@@ -10,7 +10,6 @@ import { getProviders } from '../../providers/index.ts';
 import { onSessionDeleted } from '../tasks/sessions.ts';
 import { browse, browserLiveUrl, browserRunning, BrowserStopError, closeBrowser, type BrowserInput, type BrowserState } from './browser.ts';
 import { addressToUrl, screenshotFile } from './browser-step.ts';
-import { closeDesktopDaemon, desktopDaemonDriver } from './desktop-daemon.ts';
 import { forgetPages } from './page-memory.ts';
 import { forgetVisionSession } from '../models/vision.ts';
 import { liveMachine, machineFor } from '../sandbox/workspace.ts';
@@ -243,7 +242,6 @@ export async function stopComputer(id: string): Promise<ComputerView> {
 	userControl.delete(id);
 	// The sandbox's browser too; it opens again at the agent's next step.
 	await closeBrowser(machine);
-	await closeDesktopDaemon(machine);
 	await getProviders().desktop?.close?.(machine).catch(() => undefined);
 	browsing.delete(id);
 	desktopControls.delete(id);
@@ -373,8 +371,6 @@ export async function captureScreen(machine: Machine, signal?: AbortSignal): Pro
 async function activeDriver(machine: Machine, signal?: AbortSignal): Promise<DesktopDriver | null> {
 	const configured = getProviders().desktop;
 	if (configured && (await configured.available(machine, signal).catch(() => false))) return configured;
-	const daemon = desktopDaemonDriver();
-	if (await daemon.available(machine, signal).catch(() => false)) return daemon;
 	return null;
 }
 
@@ -424,8 +420,8 @@ export async function actBatch(
 			return await driver.act(machine, normalized, options);
 		} catch (error) {
 			if (signal?.aborted) throw error;
-			// Only fall back on transport/availability errors before executing mutations if daemon failed to start.
-			if (!(error instanceof Error) || !/daemon unavailable|daemon failed/i.test(error.message)) throw error;
+			// Only fall back on transport/availability errors before assuming a tool call failed.
+			if (!(error instanceof Error) || !/fetch failed|ECONNREFUSED|unavailable/i.test(error.message)) throw error;
 		}
 	}
 	// Fallback: sequential shell xdotool + import.

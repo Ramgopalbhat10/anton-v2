@@ -219,13 +219,13 @@ function production(): Providers {
 		keyPlans: [openCodeGoPlan(), cursorPlan({ dir: path.join(config.dataDir, 'cursor') })],
 		browsers: config.kernel.apiKey ? kernelBrowsers(config.kernel) : null,
 		desktop:
-			process.env.ANTON_DESKTOP_BACKEND === 'selkies' || process.env.ANTON_SELKIES_URL
-				? selkiesDesktopDriver({
-						baseUrl: process.env.ANTON_SELKIES_URL || 'http://127.0.0.1:3001',
+			process.env.ANTON_DESKTOP_BACKEND === 'legacy' || process.env.ANTON_DESKTOP_BACKEND === 'off'
+				? null
+				: selkiesDesktopDriver({
+						...(process.env.ANTON_SELKIES_URL ? { baseUrl: process.env.ANTON_SELKIES_URL } : {}),
 						token: process.env.ANTON_SELKIES_TOKEN,
 						pelorusToken: process.env.ANTON_SELKIES_PELORUS_TOKEN,
-					})
-				: null,
+					}),
 		// Other gateways' and plans' models answer too, through the agents' providers (src/flue/background-models.ts).
 		get vision() {
 			return eitherVision(openRouterKey() ? vision : null);
