@@ -214,7 +214,7 @@ test('follow-up messages separate Markdown lists and indent multiline, 10+ and b
 	const { message } = nextFollowUp('https://github.com/acme/api/pull/7', activity, { sha: null, seen: [], sent: 0 });
 	assert.ok(message);
 	assert.doesNotMatch(message, /\r/);
-	assert.ok(message.includes('Checks failed on your pull request (https://github.com/acme/api/pull/7) at abc1234:\n\n- test: 1 failed (https://ci.test/1)\n<anton-guidance>\nFind the cause'));
+	assert.ok(message.includes('Checks failed on your pull request (https://github.com/acme/api/pull/7) at abc1234:\n\n- test: 1 failed (https://ci.test/1)\n<anton-guidance>\nStart from the failure shown'));
 	assert.ok(message.includes('New comments on your pull request (https://github.com/acme/api/pull/7):\n\n1. [line-1] @reviewer on src/f1.ts line 1:\n\n   ```ts\n   const x = 1;\n   ```'));
 	assert.ok(message.includes('2. [line-2] @reviewer on src/f2.ts line 2:\n\n   - first\n   - second'));
 	assert.ok(message.includes('10. [line-10] @reviewer on src/f10.ts line 10: First line\n\n    Second line\n<anton-guidance>\nFor each one, first check'));

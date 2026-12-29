@@ -11,6 +11,7 @@ import { claimCommentFindings, linkFindingComments } from './findings.ts';
 import { generalSettings } from '../models/general.ts';
 import { decide, yesOf } from '../models/decisions.ts';
 import { logProblem } from '../../core/log.ts';
+import { withFailureExcerpts } from './ci-log.ts';
 import { readPullRequest } from './pr-status.ts';
 import { ANSWER_MARK, guidance, PR_COMMENTS_HEAD } from '../../core/review-follow-up.ts';
 
@@ -80,7 +81,7 @@ function checksMessage(url: string, sha: string, failed: CheckResult[]): string 
 		`Checks failed on your pull request (${url}) at ${sha.slice(0, 7)}:`,
 		'',
 		...failed.map(formatCheck),
-		guidance('Find the cause, fix it, run the relevant checks in the sandbox, then call open_pull_request to update the pull request.'),
+		guidance('Start from the failure shown: run only the failing test or check in the sandbox, not the whole suite, and if more of the log is needed, read_ci_log searches it. If it passes in the sandbox, look in the test for what depends on timing, order or the machine. Fix the cause, then call open_pull_request to update the pull request.'),
 	].join('\n');
 }
 
@@ -217,7 +218,9 @@ async function followUpNow(session: SessionRecord, read?: PullRequestActivity): 
 	const settled = linked.filter((finding) => finding.status !== 'open' && finding.commentId).map((finding) => finding.commentId!);
 	const held = heldBack(unseen, (await generalSettings()).fixSeverities, settled);
 	const quiet = [...held, ...(await askingNothing(session.id, unseen.filter((comment) => !held.includes(comment.id))))];
-	const next = nextFollowUp(session.prUrl, activity, state, quiet, session.baseBranch);
+	let next = nextFollowUp(session.prUrl, activity, state, quiet, session.baseBranch);
+	// Logs are read only for a message that reports checks, which comes once for each head.
+	if (next.state.sha !== state.sha) next = nextFollowUp(session.prUrl, { ...activity, checks: await withFailureExcerpts(activity.checks) }, state, quiet, session.baseBranch);
 	if (next.message) {
 		await sendToAgent(session.id, next.message);
 		// What the message carried is the reply's to fix now, so Bugs offers no Fix for it until the reply ends.

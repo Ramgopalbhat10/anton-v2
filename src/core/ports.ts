@@ -185,6 +185,8 @@ export type GitHost = {
 	answerComment?(url: string, comment: string, body: string, resolve: boolean): Promise<void>;
 	/** The pull request's line comment threads, oldest first, each with its replies and whether it is resolved. */
 	reviewThreads?(url: string): Promise<ReviewThread[]>;
+	/** A check's whole log, by the `CheckResult.url` it was reported with; null when that check has no log Anton can read (not a GitHub Actions job). */
+	checkLog?(url: string): Promise<string | null>;
 	/** Open pull requests the account was asked to review or opened, across every repository it can read, in one request. */
 	reviewInbox?(): Promise<ReviewInbox>;
 	/** A review from the person whose account Anton uses: their words, their verdict, their line comments. */

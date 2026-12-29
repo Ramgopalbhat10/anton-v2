@@ -49,6 +49,7 @@ export const READ_ONLY_TOOLS = new Set([
 	'read_full_result',
 	'read_attachment',
 	'read_review_comments',
+	'read_ci_log',
 	'read_project_file',
 	'agent_runs',
 	'connector_tools',
