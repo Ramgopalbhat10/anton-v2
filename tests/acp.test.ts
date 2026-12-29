@@ -1140,3 +1140,18 @@ test('an agent that runs tool calls one at a time is asked to gather reads and s
 	// A read without more is not told to use it.
 	assert.doesNotMatch(acpNotes({ ...agent, callsOneAtATime: true }, [{ ...tools[0], inputSchema: { type: 'object', properties: { path: {} } } }]), /more list/);
 });
+
+test('an agent whose own tools stay in its jail is sent to Anton\'s tools for the repository', () => {
+	const tool = (name: string): RuntimeTool => ({ name, description: name, inputSchema: { type: 'object', properties: {} } });
+	const agent = { mcpServerName: 'anton', workdir: '/work' };
+	// Devin's own reads reach the repository through the bridge, and its notes say so.
+	assert.match(acpNotes(agent, [tool('read')]), /Your own file reads, writes and shell commands run in the task's sandbox/);
+	const notes = acpNotes({ ...agent, ownToolsJailed: true }, ['read', 'grep', 'edit', 'bash'].map(tool));
+	assert.doesNotMatch(notes, /Your own file reads, writes and shell commands run in the task's sandbox/);
+	assert.match(notes, /\/work, is empty/);
+	assert.match(notes, /only through Anton's tools listed below: read, grep to look, edit to change files, bash to run commands\./);
+	// What it reads stays in its context and goes again with every call, so it is asked to read ranges, not whole files.
+	assert.match(notes, /stays in your context[^\n]*find the place with grep[^\n]*offset and limit\. Read a whole file only when you need all of it/);
+	// Plan mode has no edit, write or bash; the note names only what is there.
+	assert.match(acpNotes({ ...agent, ownToolsJailed: true }, ['read', 'glob'].map(tool)), /listed below: read, glob to look\./);
+});

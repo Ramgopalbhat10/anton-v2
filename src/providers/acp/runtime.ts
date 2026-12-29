@@ -92,6 +92,13 @@ export type AcpAgent = {
 	 * another, though one model step queued six edits), so its notes ask it to gather what a call can take into one call.
 	 */
 	callsOneAtATime?: boolean;
+	/**
+	 * The agent never hands its own file and shell tools to the client (`fs/*`, `terminal/*`), so they run in its jail,
+	 * whose working directory is empty. agy does: in prod (29 Dec 2026) all 42 of its own file reads failed and its shell
+	 * listed an empty /work, and neither its 1.5.13 nor its 1.6.5 binary holds those method names. Told its reads reached
+	 * the repository, it tried them first in every reply; its notes now send all repository work to Anton's tools.
+	 */
+	ownToolsJailed?: boolean;
 	/** configOptions id carrying the model list in session/new. */
 	modelConfigId: string;
 	/** _meta key on model options that marks image support; absent means assume every model has it. */
@@ -910,12 +917,10 @@ function steerPrompt(said: RuntimeContent[], when: 'working' | 'cancelled' | 'fa
 }
 
 /** What differs for an agent Anton drives over ACP from Anton's own instructions, which follow and were written for its own loop. */
-export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir' | 'callsOneAtATime'>, tools: RuntimeTool[] = []): string {
+export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir' | 'callsOneAtATime' | 'ownToolsJailed'>, tools: RuntimeTool[] = []): string {
 	return [
 		"You are working for Anton. Where Anton's instructions below differ from these notes, follow these:",
-		// Anton's instructions name the repository by its path in the task's sandbox; the agent's session says its jail's.
-		`- Your working directory, ${agent.workdir}, is the task's repository: Anton's instructions below name the same folder by its path in Anton's sandbox, and either path reaches it. Prefer paths relative to the repository root.`,
-		"- Your own file reads, writes and shell commands run in the task's sandbox, in the repository. Your own file search and listing tools cannot see the repository: search with shell commands such as rg, find and ls, or with Anton's grep and glob tools.",
+		...(agent.ownToolsJailed ? jailedNotes(agent, tools) : servedNotes(agent)),
 		callNote(agent, tools),
 		...(agent.callsOneAtATime ? [batchNote(tools)] : []),
 		"- Run a test suite, build or other long command with Anton's run_in_background and read its end with check_job (wait waits for it), rather than polling with sleep. Start a server that should keep running with nohup and & and never in the foreground; a command still running after 30 seconds keeps running while you get its output so far.",
@@ -924,12 +929,47 @@ export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'wo
 	].join('\n');
 }
 
+/** For an agent whose own file and shell requests Anton runs on the task's sandbox. */
+function servedNotes(agent: Pick<AcpAgent, 'workdir'>): string[] {
+	return [
+		// Anton's instructions name the repository by its path in the task's sandbox; the agent's session says its jail's.
+		`- Your working directory, ${agent.workdir}, is the task's repository: Anton's instructions below name the same folder by its path in Anton's sandbox, and either path reaches it. Prefer paths relative to the repository root.`,
+		"- Your own file reads, writes and shell commands run in the task's sandbox, in the repository. Your own file search and listing tools cannot see the repository: search with shell commands such as rg, find and ls, or with Anton's grep and glob tools.",
+	];
+}
+
+/** For an agent whose own tools never leave its jail: the repository is reachable only through Anton's. */
+function jailedNotes(agent: Pick<AcpAgent, 'workdir'>, tools: RuntimeTool[]): string[] {
+	const has = (name: string) => tools.some((tool) => tool.name === name);
+	const ways = [
+		[['read', 'grep', 'glob'], 'to look'],
+		[['edit', 'write'], 'to change files'],
+		[['bash'], 'to run commands'],
+	]
+		.map(([names, why]) => [(names as string[]).filter(has), why] as const)
+		.filter(([names]) => names.length)
+		.map(([names, why]) => `${names.join(', ')} ${why}`);
+	const which = ways.length ? `: ${ways.join(', ')}` : '';
+	return [
+		`- Your own file, search and shell tools run in a container of your own whose working directory, ${agent.workdir}, is empty: the repository is not there, so they fail or find nothing. Do not use them on the repository, not even to check where you are.`,
+		`- Reach the task's repository only through Anton's tools listed below${which}. They take paths relative to the repository root (a path under ${agent.workdir} means the same file in the repository), and Anton's instructions below name that folder by its path in Anton's sandbox.`,
+		// Anton prunes old tool results in its own loop, but this agent keeps its own context, so every result it reads is
+		// sent again with each later model call. Prod, 29 Dec 2026: 110 whole-file reads put 258K tokens in its context in
+		// its first 3.5 minutes, and 82 calls averaging 348K made 28.6M tokens.
+		...(has('read')
+			? [
+					`- Everything Anton's tools return stays in your context for the rest of the task and is sent again with every later step, so take only what you need: ${has('grep') ? 'find the place with grep (its context argument shows the lines around a match), then ' : ''}read just those lines with offset and limit. Read a whole file only when you need all of it, and do not read again what is still in your context.`,
+				]
+			: []),
+	];
+}
+
 /** For an agent that runs Anton's calls one after another: what one call can take, so it asks for it in one. */
 function batchNote(tools: RuntimeTool[]): string {
 	const has = (name: string, arg?: string) =>
 		tools.some((tool) => tool.name === name && (!arg || arg in ((tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {})));
 	const ways = [
-		has('read', 'more') ? 'read every file you already know you need in one read call, the first as path and the others in its more list, each with its own offset and limit' : '',
+		has('read', 'more') ? 'read the files or line ranges you need next in one read call, the first as path and the others in its more list, each with its own offset and limit' : '',
 		has('grep') ? 'look for several things in one grep with a pattern such as a|b|c' : '',
 	].filter(Boolean);
 	const how = ways.length ? `: ${ways.join(', and ')}` : '';

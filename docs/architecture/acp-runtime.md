@@ -111,7 +111,9 @@ Devin's model never sees MCP tools by name. It has `mcp_list_tools` and `mcp_cal
 
 The other route, running the agent inside the task sandbox, would give it the real checkout but let code in the repo read the vendor credential.
 
-Seen on live Devin threads (24 Nov 2026): Devin's native read, edit and shell work come through these capabilities as `read`/`write`/`bash` steps; its native search does not and fails in the empty jail, so it falls back to `rg` in the shell. Not yet verified for agy.
+Seen on live Devin threads (24 Nov 2026): Devin's native read, edit and shell work come through these capabilities as `read`/`write`/`bash` steps; its native search does not and fails in the empty jail, so it falls back to `rg` in the shell.
+
+agy never uses these capabilities: across every Antigravity trace in prod (29 Dec 2026) it sent no `fs/` or `terminal/` request, all 42 of its own file reads failed, and its own shell listed an empty `/work`; its 1.5.13 and 1.6.5 binaries hold neither method name. Its descriptor sets `ownToolsJailed`, so `acpNotes` tells it that its own tools see an empty container and sends all repository work to Anton's read, grep, glob, edit, write and bash (whichever the task has). Before, the notes told it that its own reads reached the repository, and it opened replies with a round of failed reads and a `pwd && ls` before turning to Anton's tools. The same notes ask it to read line ranges found with grep rather than whole files: Anton prunes old tool results in its own loop, but agy keeps its own context, so everything it reads goes again with each later call. On 29 Dec 2026 one thread's 110 whole-file reads put 258K tokens in its context within 3.5 minutes, and its 82 model calls averaging 348K came to 28.6M tokens (Nov threads averaged about 220K a call).
 
 ## Auth and sign-in
 
