@@ -953,6 +953,14 @@ function jailedNotes(agent: Pick<AcpAgent, 'workdir'>, tools: RuntimeTool[]): st
 	return [
 		`- Your own file, search and shell tools run in a container of your own whose working directory, ${agent.workdir}, is empty: the repository is not there, so they fail or find nothing. Do not use them on the repository, not even to check where you are.`,
 		`- Reach the task's repository only through Anton's tools listed below${which}. They take paths relative to the repository root (a path under ${agent.workdir} means the same file in the repository), and Anton's instructions below name that folder by its path in Anton's sandbox.`,
+		// Anton prunes old tool results in its own loop, but this agent keeps its own context, so every result it reads is
+		// sent again with each later model call. Prod, 29 Dec 2026: 110 whole-file reads put 258K tokens in its context in
+		// its first 3.5 minutes, and 82 calls averaging 348K made 28.6M tokens.
+		...(has('read')
+			? [
+					`- Everything Anton's tools return stays in your context for the rest of the task and is sent again with every later step, so take only what you need: ${has('grep') ? 'find the place with grep (its context argument shows the lines around a match), then ' : ''}read just those lines with offset and limit. Read a whole file only when you need all of it, and do not read again what is still in your context.`,
+				]
+			: []),
 	];
 }
 
@@ -961,7 +969,7 @@ function batchNote(tools: RuntimeTool[]): string {
 	const has = (name: string, arg?: string) =>
 		tools.some((tool) => tool.name === name && (!arg || arg in ((tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {})));
 	const ways = [
-		has('read', 'more') ? 'read every file you already know you need in one read call, the first as path and the others in its more list, each with its own offset and limit' : '',
+		has('read', 'more') ? 'read the files or line ranges you need next in one read call, the first as path and the others in its more list, each with its own offset and limit' : '',
 		has('grep') ? 'look for several things in one grep with a pattern such as a|b|c' : '',
 	].filter(Boolean);
 	const how = ways.length ? `: ${ways.join(', and ')}` : '';
