@@ -15,6 +15,10 @@ export type LookPaths = {
 export const lookEnv = ({ home }: LookPaths) =>
 	`XDG_CONFIG_HOME=${home}/config XDG_DATA_HOME=${home}/data GTK_THEME=Adwaita:dark GTK2_RC_FILES=${home}/gtkrc-2.0 NO_AT_BRIDGE=1 SHELL=${home}/bin/anton-shell`;
 
+/** Enables the AT-SPI2 accessibility bridge only when a D-Bus session bus is active; otherwise keeps NO_AT_BRIDGE=1 so GTK apps never hang. */
+export const accessibilityEnv = (): string =>
+	'$([ "${ANTON_DESKTOP_AT_SPI:-1}" != "0" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && echo "GTK_MODULES=gail:atk-bridge QT_ACCESSIBILITY=1" || echo "NO_AT_BRIDGE=1")';
+
 const ISO_ORIGIN = { x: 790, y: 360 };
 const COS30 = Math.cos(Math.PI / 6);
 
@@ -116,7 +120,7 @@ b=$(NODE_PATH="$(npm root -g 2>/dev/null)" node -e "process.stdout.write(require
 [ -x "$b" ] || b=$(command -v chromium || command -v chromium-browser || command -v google-chrome)
 [ -n "$b" ] || { echo 'No browser in the sandbox' >&2; exit 3; }
 # Its own profile, apart from the browser tool's; --test-type and no Google keys keep infobars off the page.
-exec env GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no "$b" --no-sandbox --test-type --no-first-run --no-default-browser-check --start-maximized --user-data-dir=${home}/browser "$@"
+exec env GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no "$b" --no-sandbox --test-type --no-first-run --no-default-browser-check --force-renderer-accessibility --start-maximized --user-data-dir=${home}/browser "$@"
 `;
 
 /** The terminal's shell keeps the machine's own settings, not the desktop's, for git, npm and the rest. */
