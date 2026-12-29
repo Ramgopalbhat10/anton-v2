@@ -5,8 +5,9 @@ import { Badge, Btn, Spinner } from '@/components/kit/signal';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { api } from '@/lib/api';
+import { api as sharedApi } from '@/lib/api';
 import type { EvalRunView, SkillEvalView } from '@/lib/api/plugins';
+import { api } from '@/lib/api/skill-evals';
 import { dollars } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -167,7 +168,7 @@ function EvalBlock({ item, skill }: { item: Eval; skill: string }) {
 }
 
 function Golden({ view, skill }: { view: SkillEvalView; skill: string }) {
-	const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, staleTime: 60_000 });
+	const projects = useQuery({ queryKey: ['projects'], queryFn: sharedApi.projects, staleTime: 60_000 });
 	const [adding, setAdding] = useState(false);
 	const [projectId, setProjectId] = useState('');
 	const [prompt, setPrompt] = useState('');

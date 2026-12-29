@@ -206,11 +206,19 @@ export async function updateEvalRun(id: string, fields: Partial<Omit<SkillEvalRu
 	await db.execute({ sql: `UPDATE skill_eval_runs SET ${entries.map(([key]) => `${RUN_COLUMNS[key]} = ?`).join(', ')} WHERE id = ?`, args: [...entries.map(([, entry]) => value(entry)), id] as never });
 }
 
-/** The skills a replay task must not be offered: its eval's skill, when it is the arm without it. */
-export async function withheldSkillsFor(sessionId: string): Promise<string[]> {
+/** Each replay pair has a dedicated task on each side. */
+export async function evalSkillsFor(sessionId: string): Promise<{ withheld: string[]; tested?: string }> {
 	const db = await appDb();
-	const result = await db.execute({ sql: 'SELECT e.skill AS skill FROM skill_eval_runs r JOIN skill_evals e ON e.id = r.eval_id WHERE r.without_session = ?', args: [sessionId] });
-	return result.rows.map((row) => String((row as Row).skill));
+	const { rows } = await db.execute({
+		sql: `SELECT e.skill, r.with_session, r.without_session FROM skill_eval_runs r JOIN skill_evals e ON e.id = r.eval_id
+			WHERE r.without_session = ? OR r.with_session = ?`,
+		args: [sessionId, sessionId],
+	});
+	const tested = rows.find((row) => row.with_session === sessionId);
+	return {
+		withheld: rows.filter((row) => row.without_session === sessionId).map((row) => String(row.skill)),
+		tested: tested ? String(tested.skill) : undefined,
+	};
 }
 
 export async function isEvalArm(sessionId: string): Promise<boolean> {

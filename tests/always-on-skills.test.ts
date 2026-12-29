@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
-import { type AgentProps, init, useModel } from '@flue/runtime';
+import { type AgentProps, init, observe, useModel } from '@flue/runtime';
 import { start } from '@flue/runtime/node';
 import type { GitHost } from '../src/core/ports.ts';
 
@@ -15,8 +15,11 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { normalizeSkillName } = await import('../src/core/plugins.ts');
 const { savePlugin } = await import('../src/db/plugins.ts');
 const { upsertProject } = await import('../src/db/projects.ts');
-const { insertSession } = await import('../src/db/sessions.ts');
-const { saveEval } = await import('../src/db/skill-evals.ts');
+const { insertSession, updateSession } = await import('../src/db/sessions.ts');
+const { getEvalRun, saveEval, updateEvalRun } = await import('../src/db/skill-evals.ts');
+const { listSkillEvents } = await import('../src/db/skill-events.ts');
+const { advanceSkillEvals, judgeRunYourself, summarizeRuns } = await import('../src/services/insights/skill-evals.ts');
+const { recordSkillEvent, settleSkillEvents } = await import('../src/services/insights/skill-usage.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const {
 	alwaysOnSkills,
@@ -65,7 +68,18 @@ test('normalizeSkillName strips leading slashes, lowercases, and rejects invalid
 	assert.equal(normalizeSkillName('a'.repeat(64)), 'a'.repeat(64));
 });
 
-test('always-on persistence, validation, deduplication, pluginsView, and removePlugin pruning', async () => {
+test('parallel pins and unpins preserve independent changes', async () => {
+	try {
+		await Promise.all([setAlwaysOnSkill('alpha', true), setAlwaysOnSkill('beta', true)]);
+		assert.deepEqual((await alwaysOnSkills()).sort(), ['alpha', 'beta']);
+		await Promise.all([setAlwaysOnSkill('alpha', false), setAlwaysOnSkill('gamma', true), setAlwaysOnSkill('/GAMMA', true)]);
+		assert.deepEqual(await alwaysOnSkills(), ['beta', 'gamma']);
+	} finally {
+		for (const name of ['alpha', 'beta', 'gamma']) await setAlwaysOnSkill(name, false);
+	}
+});
+
+test('always-on persistence, validation, deduplication, pluginsView, and pins surviving uninstall', async () => {
 	await savePlugin({
 		id: 'p1',
 		name: 'pack-one',
@@ -147,7 +161,7 @@ test('priming, shadowing, disabled plugins, eval withholding, offeredSkills excl
 	await saveEval(
 		{ id: 'eval-1', skill: 'helper', status: 'running', createdAt: new Date().toISOString(), finishedAt: null, draftFix: null, draftAt: null },
 		[],
-		[{ id: 'run-1', evalId: 'eval-1', position: 0, caseId: 'c1', caseKind: 'golden', grader: 'model', withSession: 'repo-task', withoutSession: 'eval-without', aIsWith: true, status: 'queued', verdict: null, reason: null, withPatch: null, withoutPatch: null, withCost: null, withoutCost: null, withActivated: null, judgeCost: null, error: null, startedAt: null, decidedAt: null }],
+		[{ id: 'run-1', evalId: 'eval-1', position: 0, caseId: 'c1', caseKind: 'real', grader: 'you', withSession: 'repo-task', withoutSession: 'eval-without', aIsWith: true, status: 'queued', verdict: null, reason: null, withPatch: null, withoutPatch: null, withCost: null, withoutCost: null, withActivated: null, judgeCost: null, error: null, startedAt: null, decidedAt: null }],
 	);
 
 	await primeSkills('repo-task');
@@ -191,6 +205,45 @@ test('priming, shadowing, disabled plugins, eval withholding, offeredSkills excl
 	const incognitoPrompt = alwaysOnSkillsPrompt('inco_test', false, false);
 	assert.match(incognitoPrompt, /<skill name="helper">\n<skill_instructions>\nBe helpful\.\n<\/skill_instructions>\n<\/skill>/);
 	assert.doesNotMatch(incognitoPrompt, /read_skill_resource|\.\.\/skills\/helper/);
+
+	await updateEvalRun('run-1', { status: 'running', startedAt: new Date().toISOString() });
+	const faux = fauxProvider({ provider: 'pinned-eval-fixture' });
+	function Coder({ id }: AgentProps) {
+		useModel(`${faux.provider.id}/${faux.getModel().id}`);
+		useSkills(id, false);
+		return `You are Anton.${alwaysOnSkillsPrompt(id, true)}`;
+	}
+	const runtime = await start({ agents: [Coder], providers: [faux.provider] });
+	const unsubscribe = observe((event) => recordSkillEvent(event as Parameters<typeof recordSkillEvent>[0]));
+	try {
+		for (const id of ['repo-task', 'eval-without']) {
+			let prompt = '';
+			faux.setResponses([({ messages }) => {
+				prompt = getCurrentSystemPrompt(messages) ?? '';
+				return fauxAssistantMessage([fauxText('Finished.')]);
+			}]);
+			const agent = init(Coder, { id });
+			const receipt = await agent.dispatch('Review the repository.');
+			await agent.read(receipt, { signal: AbortSignal.timeout(5000) });
+			assert.equal(prompt.includes('Be helpful.'), id === 'repo-task');
+			await updateSession(id, { lastReply: 'Finished.' });
+		}
+	} finally {
+		unsubscribe();
+		await runtime.stop();
+	}
+	// Settlement uses what the model actually received, not the current pins or a surviving in-memory task.
+	forgetPrimedSkills('repo-task');
+	await setAlwaysOnSkill('helper', false);
+	await advanceSkillEvals();
+	await judgeRunYourself('run-1', 'tie');
+	const run = (await getEvalRun('run-1'))!;
+	assert.equal(run.withActivated, true);
+	assert.equal(summarizeRuns([run]).activated, 1);
+	await settleSkillEvents();
+	assert.deepEqual((await listSkillEvents('repo-task')).filter((event) => event.skill === 'helper').map((event) => event.kind), ['activated']);
+	assert.ok(!(await listSkillEvents('eval-without')).some((event) => event.skill === 'helper'));
+	await setAlwaysOnSkill('helper', true);
 
 	// Removing the installed plugin keeps the `caveman` pin so the matching repository skill stays always-on.
 	await removePlugin('installed-pack');

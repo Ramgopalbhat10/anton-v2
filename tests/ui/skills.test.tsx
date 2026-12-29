@@ -90,6 +90,7 @@ const api = vi.hoisted(() => ({
 	pluginFile: vi.fn(async (_repo: string, _sha: string, path: string) => text(path.endsWith('README.md') ? '# Brand kit\n\nEverything on brand.' : '---\nname: colors\n---\nUse the palette.')),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
+vi.mock('@/lib/api/skill-evals', () => ({ api }));
 
 const { SkillsPage } = await import('@/components/settings/skills');
 const { SkillDetailPage } = await import('@/components/settings/skill-detail');
@@ -252,6 +253,28 @@ describe('Skills settings', () => {
 		await waitFor(() => expect(router.state.location.pathname).toBe('/settings/skills/view'));
 		expect(api.previewPlugin).toHaveBeenCalledWith({ address: 'acme/kit' });
 		expect(api.searchGitHub).not.toHaveBeenCalled();
+	});
+
+	it.each(['late success', 'late error'])('keeps a second pin when the first request finishes last: %s', async (outcome) => {
+		const user = userEvent.setup();
+		const view = (...names: string[]) => ({
+			plugins: ['alpha', 'beta'].map((name) => ({ ...installed, id: name, name, skills: [{ name, description: name, active: true, alwaysOn: names.includes(name) }] })),
+			alwaysOn: names,
+			marketplaces: [],
+		});
+		api.plugins.mockResolvedValue(view());
+		const first = Promise.withResolvers<ReturnType<typeof view>>();
+		api.setAlwaysOnSkill.mockReturnValueOnce(first.promise).mockResolvedValueOnce(outcome === 'late success' ? view('alpha', 'beta') : view('beta'));
+		open();
+		await user.click(await screen.findByRole('button', { name: 'Always load /alpha' }));
+		await user.click(screen.getByRole('button', { name: 'Always load /beta' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Stop always loading /beta' }).hasAttribute('disabled')).toBe(false));
+		if (outcome === 'late success') first.resolve(view('alpha'));
+		else first.reject(new Error('Save failed'));
+		const label = outcome === 'late success' ? 'Stop always loading /alpha' : 'Always load /alpha';
+		await waitFor(() => expect(screen.getByRole('button', { name: label }).hasAttribute('disabled')).toBe(false));
+		expect(screen.getByRole('button', { name: 'Stop always loading /beta' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Remove /beta from always-on skills' })).toBeTruthy();
 	});
 
 	it('pins an individual skill always-on without navigating, adds a repo skill by name, removes it, and filters by Always on', async () => {

@@ -20,6 +20,19 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
 	await db.execute(writeSetting(key, value));
 }
 
+/** Retry a pure edit if another writer changed the value between the read and the upsert. */
+export async function updateSetting<T>(key: string, edit: (current: unknown) => T): Promise<T> {
+	const db = await appDb();
+	for (;;) {
+		const result = await db.execute({ sql: 'SELECT value FROM settings WHERE key = ?', args: [key] });
+		const before = result.rows[0]?.value ?? null;
+		const next = edit(before === null ? null : JSON.parse(String(before)));
+		const write = writeSetting(key, next);
+		const saved = await db.execute({ sql: `${write.sql} WHERE settings.value IS ?`, args: [...write.args, before] });
+		if (saved.rowsAffected) return next;
+	}
+}
+
 export async function setSettingsTogether(values: Record<string, unknown>): Promise<void> {
 	const db = await appDb();
 	await db.batch(Object.entries(values).map(([key, value]) => writeSetting(key, value)), 'write');

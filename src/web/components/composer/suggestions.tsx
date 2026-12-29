@@ -58,7 +58,7 @@ const pathsQuery = (sessionId?: string, projectId?: string, branch?: string): { 
 	sessionId ? { queryKey: ['files', sessionId], queryFn: () => api.files(sessionId) } : { queryKey: ['project-files', projectId, branch], queryFn: () => api.projectFiles(projectId ?? '', branch) };
 
 function activeSkills(plugins: Plugin[]): SkillSummary[] {
-	return plugins.flatMap((plugin) => plugin.skills.filter((skill) => skill.active).map(({ name, description, alwaysOn }) => ({ name, description, alwaysOn })));
+	return plugins.flatMap((plugin) => plugin.skills.filter((skill) => skill.active));
 }
 
 /** Pass `onKeyDown` first in the box's key handler; it returns true when it used the key. */

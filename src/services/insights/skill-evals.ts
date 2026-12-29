@@ -34,6 +34,7 @@ import { isWorking, stopAgent } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { firstInput } from '../tasks/latest-input.ts';
 import { createSession, stopSession } from '../tasks/sessions.ts';
+import { settleSkillEvents } from './skill-usage.ts';
 
 /*
  * Phase 4 of skill metrics: does a skill help, or is it picked for tasks that would have shipped anyway? Uber's
@@ -382,7 +383,11 @@ async function settleRun(item: SkillEval, run: SkillEvalRun, now: number): Promi
 		const [record, patch] = await Promise.all([getSessionRecord(id), changesView(id).then((view) => view.patch, () => '')]);
 		return { cost: record?.usage.cost ?? 0, patch: patch.length > PATCH_CHARS ? `${patch.slice(0, PATCH_CHARS)}\n… (cut)` : patch };
 	};
-	const [withArm, withoutArm, events] = await Promise.all([read(run.withSession), read(run.withoutSession), listSkillEvents(run.withSession)]);
+	const [withArm, withoutArm, events] = await Promise.all([
+		read(run.withSession),
+		read(run.withoutSession),
+		settleSkillEvents().then(() => listSkillEvents(run.withSession)),
+	]);
 	const next = run.grader === 'you' ? 'waiting_you' : 'judging';
 	await updateEvalRun(run.id, {
 		status: next,

@@ -54,31 +54,36 @@ export function usePluginMutation<T>(run: (input: T) => Promise<{ plugins: Plugi
 
 export function useAlwaysOnMutation() {
 	const queryClient = useQueryClient();
+	// Independent pin requests can finish in either order. Never replace another pin on success or rollback.
+	function setPin(name: string, alwaysOn: boolean) {
+		queryClient.setQueryData<PluginsView>(['plugins'], (current) => {
+			if (!current) return current;
+			const pins = new Set(current.alwaysOn);
+			if (alwaysOn) pins.add(name);
+			else pins.delete(name);
+			return {
+				...current,
+				alwaysOn: [...pins],
+				plugins: current.plugins.map((plugin) => ({
+					...plugin,
+					skills: plugin.skills.map((item) => (item.name === name ? { ...item, alwaysOn } : item)),
+				})),
+			};
+		});
+	}
 	return useMutation({
 		mutationFn: ({ skill, alwaysOn }: { skill: string; alwaysOn: boolean }) => api.setAlwaysOnSkill(skill, alwaysOn),
 		onMutate: async ({ skill, alwaysOn }) => {
 			await queryClient.cancelQueries({ queryKey: ['plugins'] });
-			const prev = queryClient.getQueryData<PluginsView>(['plugins']);
-			if (prev) {
-				const name = skill.trim().replace(/^\/+/, '').toLowerCase();
-				const currentList = prev.alwaysOn ?? [];
-				const nextList = alwaysOn ? (currentList.includes(name) ? currentList : [...currentList, name]) : currentList.filter((item) => item !== name);
-				queryClient.setQueryData<PluginsView>(['plugins'], {
-					...prev,
-					alwaysOn: nextList,
-					plugins: prev.plugins.map((plugin) => ({
-						...plugin,
-						skills: plugin.skills.map((item) => (item.name === name ? { ...item, alwaysOn } : item)),
-					})),
-				});
-			}
+			const prev = queryClient.getQueryData<PluginsView>(['plugins'])?.alwaysOn?.includes(skill) ?? false;
+			setPin(skill, alwaysOn);
 			return prev;
 		},
-		onError: (_, __, prev) => {
-			if (prev !== undefined) queryClient.setQueryData(['plugins'], prev);
+		onError: (_, { skill }, prev) => {
+			if (prev !== undefined) setPin(skill, prev);
 		},
-		onSuccess: (result) => {
-			queryClient.setQueryData<PluginsView>(['plugins'], (current) => current && { ...current, plugins: result.plugins, alwaysOn: result.alwaysOn });
+		onSuccess: (result, { skill }) => {
+			setPin(skill, result.alwaysOn.includes(skill));
 			void queryClient.invalidateQueries({ queryKey: ['plugin-preview'] });
 			void queryClient.invalidateQueries({ queryKey: ['skills'] });
 		},
@@ -337,7 +342,7 @@ function AlwaysOnBar({ plugins, alwaysOn }: { plugins: Plugin[]; alwaysOn: strin
 									aria-label={`Remove /${name} from always-on skills`}
 									disabled={toggle.isPending}
 									onClick={() => toggle.mutate({ skill: name, alwaysOn: false })}
-									className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-(--text-3) focus-visible:outline-hidden hover:bg-(--bg-active) hover:text-(--text) focus-visible:shadow-(--focus) disabled:opacity-50"
+									className="inline-flex size-4 shrink-0 items-center justify-center rounded-inner text-(--text-3) focus-visible:outline-hidden hover:bg-(--bg-active) hover:text-(--text) focus-visible:shadow-(--focus) disabled:opacity-50"
 								>
 									<Icon icon={X} size={10} />
 								</button>

@@ -19,8 +19,8 @@ import {
 import { deletePlugin, getPlugin, type InstalledPlugin, listPlugins, savePlugin, setPluginEnabled } from '../../db/plugins.ts';
 import { getProject } from '../../db/projects.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
-import { withheldSkillsFor } from '../../db/skill-evals.ts';
-import { getSetting, setSetting } from '../../db/settings.ts';
+import { evalSkillsFor } from '../../db/skill-evals.ts';
+import { getSetting, setSetting, updateSetting } from '../../db/settings.ts';
 import type { FileHit } from '../../core/ports.ts';
 import type { SessionRecord } from '../../core/types.ts';
 import { getProviders } from '../../providers/index.ts';
@@ -409,8 +409,7 @@ export async function searchGitHub(raw: string): Promise<GitHubSearch> {
 const ALWAYS_ON_KEY = 'alwaysOnSkills';
 let cachedAlwaysOn: Promise<ReadonlySet<string>> | null = null;
 
-export async function alwaysOnSkills(): Promise<string[]> {
-	const raw = await getSetting<unknown>(ALWAYS_ON_KEY, []);
+function pinNames(raw: unknown): string[] {
 	if (!Array.isArray(raw)) return [];
 	const seen = new Set<string>();
 	const out: string[] = [];
@@ -423,6 +422,10 @@ export async function alwaysOnSkills(): Promise<string[]> {
 		}
 	}
 	return out;
+}
+
+export async function alwaysOnSkills(): Promise<string[]> {
+	return pinNames(await getSetting(ALWAYS_ON_KEY, []));
 }
 
 function alwaysOnSet(): Promise<ReadonlySet<string>> {
@@ -438,9 +441,12 @@ function alwaysOnSet(): Promise<ReadonlySet<string>> {
 export async function setAlwaysOnSkill(rawName: string, alwaysOn: boolean): Promise<string[]> {
 	const name = normalizeSkillName(rawName);
 	if (!name) throw new InvalidInputError(`"${rawName}": a skill name uses lowercase letters, digits and single dashes`);
-	const current = await alwaysOnSkills();
-	const next = alwaysOn ? (current.includes(name) ? current : [...current, name]) : current.filter((item) => item !== name);
-	await setSetting(ALWAYS_ON_KEY, next);
+	const next = await updateSetting(ALWAYS_ON_KEY, (raw) => {
+		const pins = new Set(pinNames(raw));
+		if (alwaysOn) pins.add(name);
+		else pins.delete(name);
+		return [...pins];
+	});
 	pluginsChanged();
 	return next;
 }
@@ -605,7 +611,7 @@ function repoContext(repo: string, sha: string): Promise<RepoContext> {
 }
 
 /** The agent renders synchronously; filled before every message. */
-const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[]; alwaysOn: ReadonlySet<string> }>();
+const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[]; alwaysOn: ReadonlySet<string>; tested?: string }>();
 
 /**
  * Every task mounts the same installed skills, so they are read and unpacked once and the tasks share them: a copy per
@@ -646,8 +652,13 @@ export async function primeSkills(id: string, preloaded?: SessionRecord | null):
 				return NO_CONTEXT;
 			});
 	// A with-and-without replay's arm without a skill is never offered it, by the repository or a plugin (`skill-evals.ts`); fixed before its first reply.
-	const [plugins, withheld, alwaysOn] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id), alwaysOnSet()]);
-	primed.set(id, withheld.length ? { repo: without(repo, new Set(withheld)), plugins: plugins.filter((skill) => !withheld.includes(skill.name)), alwaysOn } : { repo, plugins, alwaysOn });
+	const [plugins, { withheld, tested }, alwaysOn] = await Promise.all([mountedPluginSkills(), evalSkillsFor(id), alwaysOnSet()]);
+	primed.set(id, {
+		repo: withheld.length ? without(repo, new Set(withheld)) : repo,
+		plugins: withheld.length ? plugins.filter((skill) => !withheld.includes(skill.name)) : plugins,
+		alwaysOn,
+		tested,
+	});
 }
 
 export async function primeIncognitoSkills(id: string): Promise<void> {
@@ -677,6 +688,11 @@ export function alwaysOnSkillsFor(id: string): MountedSkill[] {
 	const entry = primed.get(id);
 	if (!entry || entry.alwaysOn.size === 0) return [];
 	return skillsFor(id, false).filter((skill) => entry.alwaysOn.has(skill.name));
+}
+
+export function pinnedEvalSkill(id: string): MountedSkill | undefined {
+	const tested = primed.get(id)?.tested;
+	return tested ? alwaysOnSkillsFor(id).find((skill) => skill.name === tested) : undefined;
 }
 
 /** Skills listed on demand via `useSkill`, excluding those injected into the system prompt. */

@@ -269,14 +269,14 @@ test('a refresh with the marketplace unchanged browses bundles from other repos 
 	try {
 		const installed = await installPlugin({ marketplace: 'acme/listing', name: 'follow/lead' });
 		assert.equal(installed.sha, git(follow, 'rev-parse', 'HEAD'), 'not the commit first browsed');
-		assert.deepEqual(changes, [], 'the listing itself did not change');
+		assert.deepEqual(changes, ['plugins'], 'the install changed the installed plugins, not the marketplace listing');
 		writeFileSync(path.join(repos['acme/listing'], 'README.md'), 'Listing');
 		git(repos['acme/listing'], 'add', '.');
 		git(repos['acme/listing'], '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Readme');
 		Date.now = () => clock() + 22 * 60_000;
 		await catalog('acme/listing');
 		await new Promise((resolve) => setTimeout(resolve, 300));
-		assert.deepEqual(changes, ['catalog']);
+		assert.deepEqual(changes, ['plugins', 'catalog']);
 	} finally {
 		Date.now = clock;
 		stop();

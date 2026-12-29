@@ -6,7 +6,7 @@ import { isIncognitoId } from '../../core/incognito.ts';
 import { logProblem } from '../../core/log.ts';
 import { listSkillEvents, openMainSkills, saveSkillEvents, saveSkillVersions, type SkillEvent, type SkillEventDetail, type SkillPrLink, type SkillTrigger, type SkillVersion } from '../../db/skill-events.ts';
 import { onMainCoder } from '../context/context-usage.ts';
-import { type OfferedSkill, offeredSkills as primedOffered, skillFolder as primedFolder } from '../settings/plugins.ts';
+import { type OfferedSkill, offeredSkills as primedOffered, pinnedEvalSkill, skillFolder as primedFolder, skillVersion } from '../settings/plugins.ts';
 
 /*
  * Which skills a task is offered, asked for, activates and puts to work, read off the runtime's event stream (the same
@@ -21,6 +21,8 @@ export type RuntimeSkillEvent = {
 	taskId?: string;
 	agentName?: string;
 	session?: string;
+	purpose?: string;
+	request?: { input?: { systemPrompt?: string } };
 	toolName?: string;
 	toolCallId?: string;
 	args?: unknown;
@@ -197,14 +199,23 @@ function push(event: Omit<SkillEvent, 'id' | 'submissionId' | 'lane' | 'skill' |
 	timer ??= setTimeout(() => void flushSkillEvents(), FLUSH_MS);
 }
 
-/** Written off the tool path; a failed write loses only those events. */
-export async function flushSkillEvents(): Promise<void> {
+let flushing = Promise.resolve();
+
+/** Settlement must also wait for a batch already taken by the timer or the end of a submission. */
+export function flushSkillEvents(): Promise<void> {
+	if (!buffer.length) return flushing;
 	if (timer) clearTimeout(timer);
 	timer = null;
 	const events = buffer;
 	const versions = versionBuffer;
 	buffer = [];
 	versionBuffer = [];
+	flushing = flushing.then(() => writeSkillEvents(events, versions));
+	return flushing;
+}
+
+/** Written off the tool path; a failed write loses only those events. */
+async function writeSkillEvents(events: SkillEvent[], versions: SkillVersion[]): Promise<void> {
 	try {
 		await saveSkillVersions(versions);
 		await saveSkillEvents(events);
@@ -337,6 +348,19 @@ export function recordSkillEvent(event: RuntimeSkillEvent): void {
 	}
 	if (!lane) return;
 	const at = event.timestamp ?? new Date().toISOString();
+	if (event.type === 'turn_request' && lane === 'main' && event.purpose === 'agent') {
+		// A pinned replay skill loads without a tool call. Priming alone isn't evidence a request was sent.
+		const skill = pinnedEvalSkill(id);
+		const prompt = event.request?.input?.systemPrompt;
+		if (!skill || !prompt?.includes('<always_on_skills>') || !prompt.includes(`<skill name="${skill.name}">`)) return;
+		enqueue(id, (state) => {
+			if (state.main.has(skill.name)) return;
+			const version = skillVersion(skill);
+			state.main.set(skill.name, version);
+			push({ id: `pinned:${id}:${version}`, sessionId: id, lane, kind: 'activated', skill: skill.name, version, at }, state);
+		});
+		return;
+	}
 	if (event.type === 'tool_start' && event.toolCallId) {
 		starts.set(`${id}:${event.toolCallId}`, { toolName: event.toolName ?? '', input: event.args && typeof event.args === 'object' ? (event.args as Record<string, unknown>) : {} });
 		return;

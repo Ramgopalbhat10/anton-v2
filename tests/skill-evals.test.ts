@@ -9,7 +9,7 @@ process.env.ANTON_DATA_DIR = path.join(dir, 'data');
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const { evalMix, judgePrompt, readJudgement, realCandidates, summarizeRuns, verdictOf, WEAK_MIN_JUDGED } = await import('../src/services/insights/skill-evals.ts');
-const { evalArmSessions, isEvalArm, saveEval, withheldSkillsFor } = await import('../src/db/skill-evals.ts');
+const { evalArmSessions, evalSkillsFor, isEvalArm, saveEval } = await import('../src/db/skill-evals.ts');
 const { savePlugin } = await import('../src/db/plugins.ts');
 const { insertSession } = await import('../src/db/sessions.ts');
 const { offeredSkills, primeSkills, skillsFor } = await import('../src/services/settings/plugins.ts');
@@ -93,8 +93,9 @@ test('the arm without the skill is never offered it; replays are known and kept 
 	assert.deepEqual(skillsFor('arm-with', false).map((skill) => skill.name), ['tdd', 'pdf']);
 	assert.deepEqual(skillsFor('arm-without', false).map((skill) => skill.name), ['pdf']);
 	assert.deepEqual(offeredSkills('arm-without').map((skill) => skill.name), ['pdf']);
-	assert.deepEqual(await withheldSkillsFor('arm-without'), ['tdd']);
-	assert.deepEqual(await withheldSkillsFor('arm-with'), []);
+	assert.deepEqual(await evalSkillsFor('arm-without'), { withheld: ['tdd'], tested: undefined });
+	assert.deepEqual(await evalSkillsFor('arm-with'), { withheld: [], tested: 'tdd' });
+	assert.deepEqual(await evalSkillsFor('ordinary'), { withheld: [], tested: undefined });
 	assert.equal(await isEvalArm('arm-with'), true);
 	assert.equal(await isEvalArm('ordinary'), false);
 	assert.deepEqual([...(await evalArmSessions())].sort(), ['arm-with', 'arm-without']);
