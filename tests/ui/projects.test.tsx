@@ -928,6 +928,19 @@ describe('threads', () => {
 		expect(within(cards[1]).getByText('Tax & totals')).toBeTruthy();
 	});
 
+	it('drops a suggestion whose thread is listed before its start is reported, not one that only shares an older thread’s title', async () => {
+		const made = Date.parse(threads[0].createdAt);
+		suggesting([
+			{ ...suggest('a', [threads[0].title, 'Other']), metadata: { startedAt: new Date(made - 1000).toISOString() } },
+			{ ...suggest('b', [threads[0].title]), metadata: { startedAt: new Date(made + 1000).toISOString() } },
+		]);
+		const cards = await screen.findAllByRole('region', { name: 'Suggested threads' });
+		expect(cards).toHaveLength(2);
+		expect(within(cards[0]).queryByText(threads[0].title)).toBeNull();
+		expect(within(cards[0]).getByText('Other')).toBeTruthy();
+		expect(within(cards[1]).getByText(threads[0].title)).toBeTruthy();
+	});
+
 	it('removes each suggestion as it starts, and keeps one that could not start with the reason', async () => {
 		suggesting([suggest('a', ['First', 'Second'])]);
 		const card = within(await screen.findByRole('region', { name: 'Suggested threads' }));

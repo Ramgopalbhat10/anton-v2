@@ -191,17 +191,23 @@ const changedReports = (message: FlueConversationMessage) => reportsIn(message)?
 
 const suggestionKey = (toolCallId: string, index: number) => `${toolCallId}:${index}`;
 
-/** The suggestions you have started: the conversation reports each start, by its title, after the reply that suggested it. */
-function startedSuggestions(messages: FlueConversationMessage[]): Set<string> {
+/**
+ * The suggestions already started, by title: the conversation reports each start after the reply that suggested it,
+ * and until that report arrives the project lists a thread made since that reply.
+ */
+function startedSuggestions(messages: FlueConversationMessage[], threads: Session[]): Set<string> {
 	const keys = new Set<string>();
 	const titles = new Set<string>();
 	for (const message of messages.toReversed()) {
 		for (const report of reportsIn(message) ?? []) if (report.started === 'you') titles.add(report.title.trim());
-		if (message.role !== 'assistant' || !titles.size) continue;
+		if (message.role !== 'assistant') continue;
+		const at = message.metadata?.startedAt;
+		const suggestedAt = typeof at === 'number' ? at : Date.parse(String(at));
 		for (const part of message.parts) {
 			if (part.type !== 'dynamic-tool' || part.toolName !== 'suggest_threads') continue;
 			suggestionsIn(part).forEach((suggestion, index) => {
-				if (titles.has(suggestion.title?.trim())) keys.add(suggestionKey(part.toolCallId, index));
+				const title = suggestion.title?.trim();
+				if (titles.has(title) || threads.some((thread) => thread.title === title && Date.parse(thread.createdAt) > suggestedAt)) keys.add(suggestionKey(part.toolCallId, index));
 			});
 		}
 	}
@@ -1314,7 +1320,7 @@ export function ProjectFeed({
 		|| handoffs.some((entry) => entry.state === 'accepted' && entry.submissionId === lastAssistant.submissionId)) ? lastAssistant : undefined;
 	const newThread = useCallback(() => setStarting(true), [setStarting]);
 	const answered = useMemo(() => answeredReports(messages, agent.settlements), [messages, agent.settlements]);
-	const suggestionsStarted = useMemo(() => startedSuggestions(messages), [messages]);
+	const suggestionsStarted = useMemo(() => startedSuggestions(messages, threads), [messages, threads]);
 	const joined = useJoinedTodoHandoffs(space.id, messages, agent.settlements, liveAssistant);
 	// Every task, not only this project's: a thread moved to another project is not gone.
 	const everyTask = useQuery({ queryKey: ['sessions'], queryFn: api.sessions, refetchOnMount: false }).data?.sessions;
