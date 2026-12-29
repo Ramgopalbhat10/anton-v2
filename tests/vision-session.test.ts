@@ -13,11 +13,11 @@ const { diskStore } = await import('../src/providers/disk/store.ts');
 const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts');
 const { insertSession } = await import('../src/db/sessions.ts');
 const { deleteSession } = await import('../src/services/tasks/sessions.ts');
-const { desktopLayout } = await import('../src/core/desktop.ts');
+const { desktopLayout, selkiesRunning, startDesktop } = await import('../src/core/desktop.ts');
 const { buildSessionMessages, forgetVisionSession, locateTarget, describeScreen } = await import('../src/services/models/vision.ts');
 const { openRouterVision } = await import('../src/providers/openrouter/vision.ts');
 const { riskyLabelForStep } = await import('../src/agents/coder/tools/computer.ts');
-const { lastDesktopControls, rememberDesktopControls } = await import('../src/services/browser/computer.ts');
+const { asAgentStep, computerView, lastDesktopControls, noteAgentAction, rememberDesktopControls } = await import('../src/services/browser/computer.ts');
 
 const local = localSandboxProvider(path.join(dir, 'data'));
 
@@ -134,4 +134,32 @@ test('openRouterVision.lookSession serializes multi-turn text + image messages',
 	assert.equal(typeof received.messages?.[0]?.content, 'string');
 	assert.equal(typeof received.messages?.[1]?.content, 'string');
 	assert.ok(Array.isArray(received.messages?.[2]?.content));
+});
+
+test('startDesktop enables chromeless Selkies iframe embedding and selkiesRunning checks selkiesPort', () => {
+	const layout = desktopLayout('/workspace/selkies-check');
+	const script = startDesktop(layout);
+	assert.match(script, /--ui-show-sidebar=false --frame-ancestors=\* --allowed-origins=\*/);
+	const probe = selkiesRunning(layout);
+	assert.ok(probe.includes(String(layout.selkiesPort)));
+	assert.ok(probe.includes(`${layout.files}-selkies.pid`));
+});
+
+test('noteAgentAction appears in computerView while busy and clears on deleteSession', async () => {
+	const id = 'agent-action-sess-1';
+	await insertSession({ id, projectId: null, title: 'Overlay', model: 'x', reasoning: null, branch: '', baseBranch: '', baseSha: '', planMode: false });
+
+	noteAgentAction(id, { action: 'click', x: 320, y: 200, label: 'Save' });
+	assert.equal((await computerView(id)).lastAction, undefined, 'hidden when agent is not busy');
+
+	await asAgentStep(id, async () => {
+		const view = await computerView(id);
+		assert.equal(view.agentBusy, true);
+		assert.equal(view.lastAction?.action, 'click');
+		assert.equal(view.lastAction?.x, 320);
+		assert.equal(view.lastAction?.y, 200);
+		assert.equal(view.lastAction?.label, 'Save');
+	});
+
+	await deleteSession(id);
 });

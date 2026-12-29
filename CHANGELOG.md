@@ -8,6 +8,17 @@ All notable changes to Anton are recorded in this file. The format follows
 
 ### Added
 
+- **Computer panel UX: Selkies WebCodecs view, double-Esc takeover, and agent overlay (Phase 3).**
+  - `src/core/desktop.ts` & `src/services/browser/computer.ts` negotiate
+    `transport: "selkies"` (chromeless Selkies iframe with
+    `--ui-show-sidebar=false --frame-ancestors=* --allowed-origins=*`) when
+    Selkies is running, falling back seamlessly to noVNC (`transport: "novnc"`).
+  - Watching mode renders a transparent shield over the Selkies iframe so
+    accidental input never leaks into the sandbox; double-clicking the screen
+    or pressing `Escape` twice within 600ms triggers instant takeover.
+  - Added LRU-bounded `noteAgentAction()` (announced over SSE) and a
+    click-through `AgentActionOverlay` showing the agent's latest action/target
+    and pulsing coordinate ring while watching.
 - **Native Playwright browser testing improvements (Phase 2).**
   - Zero-cold-start `takeScreenshot()` now reuses the persistent sandbox browser
     server in an isolated `browser.newContext()` instead of launching a new

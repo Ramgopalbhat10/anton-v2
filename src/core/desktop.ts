@@ -77,6 +77,9 @@ export const desktopEnv = (layout: DesktopLayout) => `DISPLAY=${layout.display} 
 export const desktopRunning = ({ display, socketPort }: DesktopLayout) =>
 	`DISPLAY=${display} xdpyinfo >/dev/null 2>&1 && (exec 3<>/dev/tcp/127.0.0.1/${socketPort}) 2>/dev/null`;
 
+export const selkiesRunning = ({ files, selkiesPort }: DesktopLayout) =>
+	`[ -f ${files}-selkies.pid ] && kill -0 "$(cat ${files}-selkies.pid)" 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/${selkiesPort}) 2>/dev/null`;
+
 export function stopDesktop({ display, files }: DesktopLayout): string {
 	return `
 for name in selkies socket panel icons wm x; do [ -f ${files}-$name.pid ] && kill "$(cat ${files}-$name.pid)" 2>/dev/null; rm -f ${files}-$name.pid; done
@@ -112,7 +115,7 @@ if command -v selkies >/dev/null 2>&1; then
 	selkies_token=$(cat ${files}-selkies.token)
 	# Selkies refuses to start if both --addr and --public are passed.
 	if [ -n "\${ANTON_SCREEN_BIND:-}" ]; then selkies_bind="--addr=\${ANTON_SCREEN_BIND}"; else selkies_bind="--public"; fi
-	${env} SELKIES_COMPUTER_USE_TOKEN="$selkies_token" ${detach(`selkies --mode=websockets --port=${selkiesPort} $selkies_bind --enable-basic-auth=false --enable-https=false --use-cpu --auto-gpu=false --audio-enabled=false --manual-resolution --manual-width=${width} --manual-height=${height} --enable-resize=false --wm --pelorus`, `${files}-selkies.log`)}
+	${env} SELKIES_COMPUTER_USE_TOKEN="$selkies_token" ${detach(`selkies --mode=websockets --port=${selkiesPort} $selkies_bind --enable-basic-auth=false --enable-https=false --use-cpu --auto-gpu=false --audio-enabled=false --manual-resolution --manual-width=${width} --manual-height=${height} --enable-resize=false --ui-show-sidebar=false --frame-ancestors=* --allowed-origins=* --wm --pelorus`, `${files}-selkies.log`)}
 	echo $! > ${files}-selkies.pid
 	for i in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/${selkiesPort}) 2>/dev/null && break; sleep 0.1; done
 fi

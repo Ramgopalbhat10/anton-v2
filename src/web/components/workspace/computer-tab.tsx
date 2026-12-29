@@ -6,7 +6,7 @@ import { useWindowShown } from '@/components/workspace/browser-tab';
 import { Sketch } from '@/components/content/sketch';
 import { Btn, EmptyState, Icon, IconBtn, Spinner } from '@/components/kit/signal';
 import { api } from '@/lib/api';
-import type { ComputerView } from '@/lib/api/workspace';
+import type { AgentScreenAction, ComputerView } from '@/lib/api/workspace';
 import { imageFromDataUrl } from '@/lib/attachments';
 import { addToComposer } from '@/lib/composer-inbox';
 import { useElementSize } from '@/lib/use-element-size';
@@ -63,7 +63,7 @@ function useScreenAwake(on: boolean, agentBusy: boolean): [boolean, () => void] 
 type Link = { state: 'connecting' | 'connected' | 'closed'; error?: string };
 
 /** A connection that drops uncleanly is tried again twice, each with a fresh address. */
-function Screen({ sessionId, viewOnly, onLink }: { sessionId: string; viewOnly: boolean; onLink: (link: Link) => void }) {
+function Screen({ sessionId, viewOnly, onLink, onTakeOver }: { sessionId: string; viewOnly: boolean; onLink: (link: Link) => void; onTakeOver?: () => void }) {
 	const target = useRef<HTMLDivElement>(null);
 	const client = useRef<RFB | null>(null);
 	const readOnly = useRef(viewOnly);
@@ -71,15 +71,22 @@ function Screen({ sessionId, viewOnly, onLink }: { sessionId: string; viewOnly: 
 		readOnly.current = viewOnly;
 	}, [viewOnly]);
 	const [attempt, setAttempt] = useState(0);
+	const [selkiesUrl, setSelkiesUrl] = useState<string | null>(null);
 	useEffect(() => {
 		let cancelled = false;
 		let rfb: RFB | null = null;
 		let retryTimer: ReturnType<typeof setTimeout> | undefined;
+		setSelkiesUrl(null);
 		onLink({ state: 'connecting' });
 		api
 			.connectComputer(sessionId)
-			.then(({ url }) => {
-				if (cancelled || !target.current) return;
+			.then(({ url, transport }) => {
+				if (cancelled) return;
+				if (transport === 'selkies') {
+					setSelkiesUrl(url);
+					return;
+				}
+				if (!target.current) return;
 				rfb = new RFB(target.current, url, { shared: true, wsProtocols: ['binary'] });
 				rfb.scaleViewport = true;
 				rfb.resizeSession = false;
@@ -114,7 +121,30 @@ function Screen({ sessionId, viewOnly, onLink }: { sessionId: string; viewOnly: 
 		client.current.viewOnly = viewOnly;
 		if (!viewOnly) client.current.focus();
 	}, [viewOnly]);
-	return <div ref={target} data-testid="computer-screen" aria-label="Computer screen" className={cn('absolute inset-0', viewOnly && '[&_canvas]:cursor-default!')} />;
+	if (selkiesUrl) {
+		return (
+			<div className="absolute inset-0">
+				<iframe
+					data-testid="selkies-screen"
+					title="Computer screen"
+					src={selkiesUrl}
+					className="absolute inset-0 h-full w-full border-0"
+					allow="clipboard-read; clipboard-write"
+					onLoad={() => onLink({ state: 'connected' })}
+				/>
+				{viewOnly ? <div data-testid="selkies-shield" className="absolute inset-0 z-[5] cursor-default" onDoubleClick={onTakeOver} /> : null}
+			</div>
+		);
+	}
+	return (
+		<div
+			ref={target}
+			data-testid="computer-screen"
+			aria-label="Computer screen"
+			onDoubleClick={viewOnly ? onTakeOver : undefined}
+			className={cn('absolute inset-0', viewOnly && '[&_canvas]:cursor-default!')}
+		/>
+	);
 }
 
 const BUTTONS = ['left', 'middle', 'right'] as const;
@@ -254,7 +284,7 @@ function StartComputer({ sessionId, live }: { sessionId: string; live: boolean }
 	const queryClient = useQueryClient();
 	const start = useMutation({
 		mutationFn: () => api.startComputer(sessionId),
-		onSuccess: ({ url: _, ...next }) => queryClient.setQueryData<ComputerView>(['computer', sessionId], next),
+		onSuccess: ({ url: _, transport: __, ...next }) => queryClient.setQueryData<ComputerView>(['computer', sessionId], next),
 	});
 	return (
 		<EmptyState
@@ -271,6 +301,26 @@ function StartComputer({ sessionId, live }: { sessionId: string; live: boolean }
 			</Btn>
 			{start.isError ? <p className="m-0 text-small text-(--bad)">{start.error.message}</p> : null}
 		</EmptyState>
+	);
+}
+
+function AgentActionOverlay({ action, screen }: { action: AgentScreenAction; screen: { width: number; height: number } }) {
+	const text = action.label ? `${action.action} · ${action.label}` : action.action;
+	const hasPoint = action.x !== undefined && action.y !== undefined;
+	const leftPct = hasPoint ? Math.min(96, Math.max(4, (action.x! / screen.width) * 100)) : 0;
+	const topPct = hasPoint ? Math.min(96, Math.max(4, (action.y! / screen.height) * 100)) : 0;
+	return (
+		<div data-testid="agent-action-overlay" className="pointer-events-none absolute inset-0 z-15 overflow-hidden">
+			{hasPoint ? (
+				<div className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${leftPct}%`, top: `${topPct}%` }}>
+					<span className="block size-7 animate-ping rounded-full border-2 border-(--accent) opacity-70" />
+					<span className="absolute left-1/2 top-1/2 block size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--accent)" />
+					<span className="in-pop absolute left-1/2 top-6 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 text-small text-(--text)">{text}</span>
+				</div>
+			) : (
+				<span className="in-pop absolute bottom-2 left-2 whitespace-nowrap px-2 py-0.5 text-small text-(--text)">{text}</span>
+			)}
+		</div>
 	);
 }
 
@@ -310,6 +360,32 @@ export function ComputerTab({ sessionId }: { sessionId: string }) {
 			queryClient.setQueryData(['computer', sessionId], next);
 		},
 	});
+	const { mutate: switchControl, isPending: switchingControl } = control;
+	const takeOver = useCallback(() => {
+		if (!switchingControl) switchControl('user');
+	}, [switchingControl, switchControl]);
+	const lastEscRef = useRef(0);
+	const watching = (running || browsing) && Boolean(computer && !computer.userControl);
+
+	useEffect(() => {
+		if (!watching) {
+			lastEscRef.current = 0;
+			return;
+		}
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape') return;
+			const now = Date.now();
+			if (now - lastEscRef.current < 600) {
+				lastEscRef.current = 0;
+				setNotice('Taking over…');
+				takeOver();
+			} else {
+				lastEscRef.current = now;
+			}
+		};
+		window.addEventListener('keydown', onKeyDown, { capture: true });
+		return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+	}, [watching, takeOver]);
 
 	useEffect(() => {
 		if (!notice) return;
@@ -378,7 +454,14 @@ export function ComputerTab({ sessionId }: { sessionId: string }) {
 					onClick={() => turnOff.mutate()}
 					className={cn(turnOff.isPending && '[&_svg]:animate-pulse')}
 				/>
-				<Btn size="sm" variant={yours ? 'primary' : 'secondary'} icon={yours ? Bot : Hand} disabled={control.isPending} onClick={() => control.mutate(yours ? 'agent' : 'user')}>
+				<Btn
+					size="sm"
+					variant={yours ? 'primary' : 'secondary'}
+					icon={yours ? Bot : Hand}
+					title={yours ? undefined : 'Take over (or press Esc twice)'}
+					disabled={control.isPending}
+					onClick={() => control.mutate(yours ? 'agent' : 'user')}
+				>
 					{yours ? 'Give back' : 'Take over'}
 				</Btn>
 			</div>
@@ -388,9 +471,10 @@ export function ComputerTab({ sessionId }: { sessionId: string }) {
 						mode === 'browser' ? (
 							<BrowserScreen key={`browser-${connection}`} sessionId={sessionId} viewOnly={!yours} onLink={setLink} canvas={browserCanvas} />
 						) : (
-							<Screen key={connection} sessionId={sessionId} viewOnly={!yours} onLink={setLink} />
+							<Screen key={connection} sessionId={sessionId} viewOnly={!yours} onLink={setLink} onTakeOver={takeOver} />
 						)
 					) : null}
+					{!yours && computer.agentBusy && computer.lastAction && !sketch ? <AgentActionOverlay action={computer.lastAction} screen={screen} /> : null}
 					{!showing ? (
 						<Overlay>
 							<Icon icon={Pause} size={16} className="text-(--text-3)" />

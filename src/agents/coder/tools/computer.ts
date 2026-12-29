@@ -13,6 +13,7 @@ import {
 	COMPUTER_ACTIONS,
 	ensureDesktop,
 	lastDesktopControls,
+	noteAgentAction,
 	rememberDesktopControls,
 	saveScreen,
 	userHasControl,
@@ -190,6 +191,16 @@ function computerTool(id: string) {
 				}
 
 				if (givenUp || signal?.aborted) return { output: { problem: 'The computer step was stopped.' } };
+				const lead = resolved.find((s) => s.action !== 'look' && s.action !== 'wait') ?? resolved[0];
+				if (lead && lead.action !== 'look' && lead.action !== 'wait') {
+					const refMatch = lead.ref ? knownControls.find((c) => c.ref === lead.ref) : undefined;
+					const label = (refMatch?.name || rawSteps.find((s) => s.action === lead.action)?.target || lead.keys || lead.url || lead.command || '').slice(0, 60) || undefined;
+					noteAgentAction(id, {
+						action: lead.action,
+						...(lead.x !== undefined && lead.y !== undefined ? { x: Math.round(lead.x), y: Math.round(lead.y) } : {}),
+						...(label ? { label } : {}),
+					});
+				}
 				const needsPng = Boolean(screenshot);
 				const needsVision = Boolean(question?.trim() || visual);
 				const state = await actBatch(machine, resolved, {

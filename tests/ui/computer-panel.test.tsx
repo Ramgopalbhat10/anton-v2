@@ -231,4 +231,48 @@ describe('The Computer panel', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('renders chromeless Selkies iframe with watching shield and removes shield after Take over', async () => {
+		api.computer.mockResolvedValue(view());
+		api.connectComputer.mockResolvedValue({ ...view(), url: 'https://selkies.example/?_modal_connect_token=s1', transport: 'selkies' });
+		api.setComputerControl.mockImplementation(async (_id: string, driver: 'user' | 'agent') => view({ userControl: driver === 'user' }));
+		renderWithQueries(<ComputerTab sessionId="s1" />);
+		const iframe = (await screen.findByTestId('selkies-screen')) as HTMLIFrameElement;
+		expect(iframe.src).toBe('https://selkies.example/?_modal_connect_token=s1');
+		expect(clients).toHaveLength(0);
+		expect(screen.getByTestId('selkies-shield')).toBeTruthy();
+
+		fireEvent.load(iframe);
+		expect(screen.queryByText('Connecting to the computer')).toBeNull();
+
+		await userEvent.click(screen.getByRole('button', { name: 'Take over' }));
+		await screen.findByText(/You have the computer/);
+		expect(screen.queryByTestId('selkies-shield')).toBeNull();
+	});
+
+	it('takes over when Escape is pressed twice quickly, but not on a single Escape', async () => {
+		api.computer.mockResolvedValue(view({ agentBusy: true }));
+		api.setComputerControl.mockImplementation(async (_id: string, driver: 'user' | 'agent') => view({ userControl: driver === 'user' }));
+		renderWithQueries(<ComputerTab sessionId="s1" />);
+		await waitFor(() => expect(clients).toHaveLength(1));
+
+		fireEvent.keyDown(window, { key: 'Escape' });
+		expect(api.setComputerControl).not.toHaveBeenCalled();
+
+		fireEvent.keyDown(window, { key: 'Escape' });
+		await waitFor(() => expect(api.setComputerControl).toHaveBeenCalledWith('s1', 'user'));
+	});
+
+	it('shows the click-through agent action overlay while busy and hides it after Take over', async () => {
+		api.computer.mockResolvedValue(view({ agentBusy: true, lastAction: { action: 'click', x: 640, y: 400, label: 'Save', at: Date.now() } }));
+		api.setComputerControl.mockImplementation(async (_id: string, driver: 'user' | 'agent') => view({ userControl: driver === 'user' }));
+		renderWithQueries(<ComputerTab sessionId="s1" />);
+		const overlay = await screen.findByTestId('agent-action-overlay');
+		expect(overlay.className).toContain('pointer-events-none');
+		expect(screen.getByText('click · Save')).toBeTruthy();
+
+		await userEvent.click(screen.getByRole('button', { name: 'Take over' }));
+		await screen.findByText(/You have the computer/);
+		expect(screen.queryByTestId('agent-action-overlay')).toBeNull();
+	});
 });
