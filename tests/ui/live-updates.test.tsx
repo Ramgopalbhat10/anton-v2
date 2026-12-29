@@ -128,6 +128,10 @@ describe('changing pages while the event stream is up', () => {
 		expect(staleFor({ kind: 'connectors' })).toContainEqual(['mcp-tools']);
 	});
 
+	it('marks plugins, plugin previews, and skill suggestions stale when plugins change', () => {
+		expect(staleFor({ kind: 'plugins' })).toEqual([['plugins'], ['plugin-preview'], ['skills']]);
+	});
+
 	it('narrows task meta updates to single-row refresh without invalidating full sessions list', () => {
 		// The project board lists its threads' titles, so it reads them again.
 		expect(staleFor({ kind: 'task', id: 't', what: 'meta' })).toEqual([['session', 't'], ['space']]);

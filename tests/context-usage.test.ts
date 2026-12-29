@@ -73,6 +73,18 @@ test('a request is measured in parts: the skills list apart from the rest of the
 		messages: [{ role: 'user', content: [{ type: 'text', text: 'Look at this' }, { type: 'image', data: 'A'.repeat(400_000), mimeType: 'image/png' }] }],
 	});
 	assert.ok(withImage.messages > 1_600 && withImage.messages < 2_000, `expected IMAGE_TOKENS instead of base64 chars, got ${withImage.messages}`);
+
+	const alwaysOnly = measureRequest({
+		systemPrompt: `You are Anton.\n\n<always_on_skills>\n${'rules '.repeat(80)}\n</always_on_skills>`,
+		messages: [],
+	});
+	assert.ok(alwaysOnly.skills > 100 && alwaysOnly.systemPrompt < 10, `expected always_on_skills under skills, got ${JSON.stringify(alwaysOnly)}`);
+
+	const both = measureRequest({
+		systemPrompt: `You are Anton.\n\n## Available Skills\n\n- **review** — Review code\n\n## Available Agents\n\nexplorer\n\n<always_on_skills>\n${'be terse '.repeat(40)}\n</always_on_skills>`,
+		messages: [],
+	});
+	assert.ok(both.skills > alwaysOnly.skills * 0.5 && both.systemPrompt < 20, `expected both sections under skills, got ${JSON.stringify(both)}`);
 });
 
 test('the parts are scaled to the count the provider gave, in whole tokens that add up exactly', () => {

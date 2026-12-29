@@ -2,7 +2,7 @@ import { config } from '../../config.ts';
 import type { ToolProfile } from '../../core/tool-profile.ts';
 import type { ReviewTask, ThreadProject } from '../../services/tasks/agent-runner.ts';
 import { REVIEW_GUIDE } from '../../services/git/code-review.ts';
-import { skillsFor } from '../../services/settings/plugins.ts';
+import { alwaysOnSkillsFor, onDemandSkillsFor, skillFolder } from '../../services/settings/plugins.ts';
 import { toolsOnHost } from '../../services/tasks/runners.ts';
 import type { SealedSecretBrief } from '../../services/secrets/sealed-secrets.ts';
 import { hoursText } from '../../services/replies/reply-clock.ts';
@@ -93,8 +93,31 @@ const SKILL_FILES_HINT =
 	"Skill supporting files live in the folder its activation names: a repository's own skill in its folder in the repository, an installed one at ../skills/<skill name>/; use them directly or via read_skill_resource's full path.";
 
 export function skillHint(id: string, workspace: boolean): string {
-	const withFiles = workspace && skillsFor(id, false).some((skill) => Object.keys(skill.files).length > 0);
+	const withFiles = workspace && onDemandSkillsFor(id, false).some((skill) => Object.keys(skill.files).length > 0);
 	return withFiles ? `${SKILL_HINT} ${SKILL_FILES_HINT}` : SKILL_HINT;
+}
+
+function groupSkillFiles(paths: string[]): string {
+	const folders = new Map<string, string[]>();
+	for (const file of paths) {
+		const cut = file.lastIndexOf('/');
+		const folder = cut < 0 ? '' : file.slice(0, cut + 1);
+		folders.set(folder, [...(folders.get(folder) ?? []), file.slice(cut + 1)]);
+	}
+	return [...folders].map(([folder, names]) => (folder ? `${folder} ${names.join(', ')}` : names.join(', '))).join('; ');
+}
+
+/** Instructions for skills pinned always-on, sent directly in the system prompt so the agent follows them without calling activate_skill. */
+export function alwaysOnSkillsPrompt(id: string, hasSandbox: boolean): string {
+	const skills = alwaysOnSkillsFor(id);
+	if (!skills.length) return '';
+	const blocks = skills.map((skill) => {
+		const folder = skillFolder(id, skill.name);
+		const fileKeys = Object.keys(skill.files).sort();
+		const folderLine = fileKeys.length > 0 && folder && (hasSandbox || !folder.startsWith('../skills/')) ? `Supporting files in ${folder}/: ${groupSkillFiles(fileKeys)}\n` : '';
+		return `<skill name="${skill.name}">\n${folderLine}<skill_instructions>\n${skill.instructions}\n</skill_instructions>\n</skill>`;
+	});
+	return `\n\n<always_on_skills>\nThe following skills are always active for this session. Follow their instructions from the start without calling activate_skill for them.\n\n${blocks.join('\n\n')}\n</always_on_skills>`;
 }
 
 export function hostHint(): string {

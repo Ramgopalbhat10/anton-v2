@@ -1326,13 +1326,19 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			return json(res, preview ?? { error: 'Not in the fixture catalog' });
 		}
 		if (path === '/api/plugins/file') return res.end(`# ${url.searchParams.get('path')}\n\nExample skill instructions.`);
+		if (path === '/api/plugins/always-on' && req.method === 'PUT') {
+			return readJsonObject((body) => {
+				const result = skills.setAlwaysOn(body.skill, body.alwaysOn);
+				if ('error' in result) res.statusCode = 400;
+				return json(res, result);
+			});
+		}
 		const plugin = path.match(/^\/api\/plugins\/([^/]+)$/)?.[1];
 		if ((plugin && req.method === 'PATCH') || (path === '/api/plugins' && req.method === 'POST')) {
 			return readJsonObject((body) => json(res, skills.change(plugin, body)));
 		}
 		if (plugin && req.method === 'DELETE') {
-			skills.plugins.delete(plugin);
-			return json(res, skills.view());
+			return json(res, skills.remove(plugin));
 		}
 		if (path === '/api/logs') return json(res, { logs: [] });
 		if (path === '/api/image-models') {

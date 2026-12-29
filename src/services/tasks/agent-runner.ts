@@ -14,7 +14,7 @@ import { enabledMcpServers } from '../connectors/mcp-servers.ts';
 import { type SealedSecretBrief, sealedSecretBriefs } from '../secrets/sealed-secrets.ts';
 import { serverTools } from '../connectors/mcp-tools.ts';
 import { findModel, reasoningFor } from '../models/models.ts';
-import { primeSkills } from '../settings/plugins.ts';
+import { forgetPrimedSkills, primeIncognitoSkills, primeSkills } from '../settings/plugins.ts';
 import { logProblem } from '../../core/log.ts';
 import { isRestoring } from '../git/restore.ts';
 import { isWorking } from './activity.ts';
@@ -239,7 +239,7 @@ function touchPrimed(id: string): void {
 }
 
 export async function primeIncognito(id: string): Promise<void> {
-	const [setUp, sealed] = await Promise.all([setUpConnectors(), sealedSecretBriefs().catch(() => [])]);
+	const [setUp, sealed] = await Promise.all([setUpConnectors(), sealedSecretBriefs().catch(() => []), primeIncognitoSkills(id)]);
 	connectors.set(id, setUp);
 	sealedSecrets.set(id, sealed);
 	await primeAgentSettings();
@@ -260,6 +260,7 @@ export function releaseTaskState(id: string): void {
 	threadProjects.delete(id);
 	threadHelperModels.delete(id);
 	primedOrder.delete(id);
+	forgetPrimedSkills(id);
 	registerRoutedModels(`helpers:${id}`, []);
 }
 

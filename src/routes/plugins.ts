@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
-import { catalog, installPlugin, marketplaces, pluginFile, pluginsView, previewPlugin, removePlugin, searchGitHub, setEnabled, setMarketplaces } from '../services/settings/plugins.ts';
+import { alwaysOnSkills, catalog, installPlugin, marketplaces, pluginFile, pluginsView, previewPlugin, removePlugin, searchGitHub, setAlwaysOnSkill, setEnabled, setMarketplaces } from '../services/settings/plugins.ts';
 import { valid, body, bytes, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
@@ -8,8 +8,8 @@ app.use('/api/plugins/*', sameOriginSettings);
 app.use('/api/settings/marketplaces', sameOriginSettings);
 
 app.get('/api/plugins', async (c) => {
-	const [plugins, list] = await Promise.all([pluginsView(), marketplaces()]);
-	return c.json({ plugins, marketplaces: list });
+	const [plugins, list, alwaysOn] = await Promise.all([pluginsView(), marketplaces(), alwaysOnSkills()]);
+	return c.json({ plugins, marketplaces: list, alwaysOn });
 });
 app.put('/api/settings/marketplaces', async (c) => {
 	const input = await body(c, v.object({ marketplaces: v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1))), v.maxLength(20)) }));
@@ -23,7 +23,13 @@ const PLUGIN_PICK = v.union([
 ]);
 app.post('/api/plugins', async (c) => {
 	await installPlugin(await body(c, PLUGIN_PICK));
-	return c.json({ plugins: await pluginsView() });
+	const [plugins, alwaysOn] = await Promise.all([pluginsView(), alwaysOnSkills()]);
+	return c.json({ plugins, alwaysOn });
+});
+app.put('/api/plugins/always-on', async (c) => {
+	const { skill, alwaysOn } = await body(c, v.object({ skill: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(65)), alwaysOn: v.boolean() }));
+	const list = await setAlwaysOnSkill(skill, alwaysOn);
+	return c.json({ plugins: await pluginsView(), alwaysOn: list });
 });
 app.get('/api/plugins/preview', async (c) => c.json(await previewPlugin(valid(PLUGIN_PICK, c.req.query()))));
 app.get('/api/plugins/file', async (c) => bytes(c, await pluginFile(c.req.query('repo') ?? '', c.req.query('sha') ?? '', c.req.query('path') ?? '')));
@@ -31,11 +37,13 @@ app.get('/api/skills/search', async (c) => c.json(await searchGitHub(c.req.query
 app.patch('/api/plugins/:id', async (c) => {
 	const { enabled } = await body(c, v.object({ enabled: v.boolean() }));
 	await setEnabled(c.req.param('id'), enabled);
-	return c.json({ plugins: await pluginsView() });
+	const [plugins, alwaysOn] = await Promise.all([pluginsView(), alwaysOnSkills()]);
+	return c.json({ plugins, alwaysOn });
 });
 app.delete('/api/plugins/:id', async (c) => {
 	await removePlugin(c.req.param('id'));
-	return c.json({ plugins: await pluginsView() });
+	const [plugins, alwaysOn] = await Promise.all([pluginsView(), alwaysOnSkills()]);
+	return c.json({ plugins, alwaysOn });
 });
 
 export const pluginRoutes = app;

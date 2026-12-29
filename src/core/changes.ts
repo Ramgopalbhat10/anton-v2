@@ -16,6 +16,7 @@ export type Change =
 	| { kind: 'skill-evals'; skill: string }
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
+	| { kind: 'plugins' }
 	| { kind: 'models' }
 	/** A marketplace's catalog was refreshed behind the copy a page shows. */
 	| { kind: 'catalog' }

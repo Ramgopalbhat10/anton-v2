@@ -12,6 +12,7 @@ type Change =
 	| { kind: 'skill-evals'; skill: string }
 	| { kind: 'setup' }
 	| { kind: 'connectors' }
+	| { kind: 'plugins' }
 	| { kind: 'models' }
 	| { kind: 'catalog' }
 	| { kind: 'spaces' }
@@ -70,6 +71,7 @@ export function staleFor(change: Exclude<Change, { kind: 'now' | 'join' | 'show-
 	if (change.kind === 'general') return [['general-settings'], ['models']];
 	if (change.kind === 'advanced') return [['advanced-settings']];
 	if (change.kind === 'connectors') return [['connectors'], ['connections'], ['sealed-secrets'], ['mcp-tools']];
+	if (change.kind === 'plugins') return [['plugins'], ['plugin-preview'], ['skills']];
 	if (change.kind === 'automations') return [['automations'], ['space-automations']];
 	// Projects count their threads by state, and Reviews lists tasks by their pull request, so a change to any task can move them.
 	if (change.kind === 'sessions') return [['sessions'], ['budget'], ['usage'], ['compute'], ['spaces'], ['space'], ['space-todos'], ['space-replies'], ['artifacts'], ['apps'], ['app'], ['reviews']];

@@ -51,11 +51,23 @@ type ContextEvent = {
 };
 
 function splitSkills(prompt: string): { skills: string; rest: string } {
-	const start = prompt.indexOf('## Available Skills');
-	if (start === -1) return { skills: '', rest: prompt };
-	const next = prompt.indexOf('\n## ', start + 1);
-	const end = next === -1 ? prompt.length : next;
-	return { skills: prompt.slice(start, end), rest: prompt.slice(0, start) + prompt.slice(end) };
+	let skills = '';
+	let rest = prompt;
+	const alwaysStart = rest.indexOf('<always_on_skills>');
+	const alwaysEnd = alwaysStart === -1 ? -1 : rest.lastIndexOf('</always_on_skills>');
+	if (alwaysStart !== -1 && alwaysEnd > alwaysStart) {
+		const end = alwaysEnd + '</always_on_skills>'.length;
+		skills += rest.slice(alwaysStart, end);
+		rest = rest.slice(0, alwaysStart) + rest.slice(end);
+	}
+	const start = rest.indexOf('## Available Skills');
+	if (start !== -1) {
+		const next = rest.indexOf('\n## ', start + 1);
+		const end = next === -1 ? rest.length : next;
+		skills += (skills ? '\n' : '') + rest.slice(start, end);
+		rest = rest.slice(0, start) + rest.slice(end);
+	}
+	return { skills, rest };
 }
 
 /** About what providers charge for a screenshot (`IMAGE_TOKENS` in context-prune.ts). */

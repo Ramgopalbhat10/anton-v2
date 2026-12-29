@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { Blocks, ChevronDown, ChevronRight, FileText, Github, type IconComponent, Layers, List, Plus, Settings2, SlidersHorizontal, Star, Store, Trash2, X } from '@/lib/icons';
+import { Blocks, ChevronDown, ChevronRight, FileText, Github, type IconComponent, Layers, List, Pin, Plus, Settings2, SlidersHorizontal, Star, Store, Trash2, X } from '@/lib/icons';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Caption, Count, Segmented, SegmentedItem, Status } from '@/components/kit/instrument';
@@ -8,6 +8,7 @@ import { Btn, EmptyLine, EmptyState, Icon, IconBtn, InfoTip, Menu, MenuContent, 
 import { ADDED_FILES } from '@/lib/api/outputs';
 import { api } from '@/lib/api';
 import type { CatalogItem, GitHubSearch, Plugin, PluginPick } from '@/lib/api/plugins';
+import { tokens } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { skillArt, SkillIllustration, SkillTile } from './skill-art';
 import { SkillCommand } from './skill-command';
@@ -22,13 +23,13 @@ const SEARCH_DELAY_MS = 400;
 export type SkillsTab = 'installed' | 'discover' | 'usage';
 export type ViewSearch = { marketplace?: string; name?: string; address?: string; plugin?: string; command?: string };
 
-type PluginsView = { plugins: Plugin[]; marketplaces: string[] };
+type PluginsView = { plugins: Plugin[]; marketplaces: string[]; alwaysOn?: string[] };
 
 export function usePlugins() {
 	return useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
 }
 
-export function usePluginMutation<T>(run: (input: T) => Promise<{ plugins: Plugin[] }>, optimistic?: (plugins: Plugin[], input: T) => Plugin[]) {
+export function usePluginMutation<T>(run: (input: T) => Promise<{ plugins: Plugin[]; alwaysOn?: string[] }>, optimistic?: (plugins: Plugin[], input: T) => Plugin[]) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: run,
@@ -43,11 +44,71 @@ export function usePluginMutation<T>(run: (input: T) => Promise<{ plugins: Plugi
 			if (prev !== undefined) queryClient.setQueryData(['plugins'], prev);
 		},
 		onSuccess: (result) => {
-			queryClient.setQueryData<PluginsView>(['plugins'], (current) => current && { ...current, plugins: result.plugins });
+			queryClient.setQueryData<PluginsView>(['plugins'], (current) => current && { ...current, plugins: result.plugins, alwaysOn: result.alwaysOn ?? current.alwaysOn });
 			void queryClient.invalidateQueries({ queryKey: ['catalog'] });
 			void queryClient.invalidateQueries({ queryKey: ['plugin-preview'] });
+			void queryClient.invalidateQueries({ queryKey: ['skills'] });
 		},
 	});
+}
+
+export function useAlwaysOnMutation() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: ({ skill, alwaysOn }: { skill: string; alwaysOn: boolean }) => api.setAlwaysOnSkill(skill, alwaysOn),
+		onMutate: async ({ skill, alwaysOn }) => {
+			await queryClient.cancelQueries({ queryKey: ['plugins'] });
+			const prev = queryClient.getQueryData<PluginsView>(['plugins']);
+			if (prev) {
+				const name = skill.trim().replace(/^\/+/, '').toLowerCase();
+				const currentList = prev.alwaysOn ?? [];
+				const nextList = alwaysOn ? (currentList.includes(name) ? currentList : [...currentList, name]) : currentList.filter((item) => item !== name);
+				queryClient.setQueryData<PluginsView>(['plugins'], {
+					...prev,
+					alwaysOn: nextList,
+					plugins: prev.plugins.map((plugin) => ({
+						...plugin,
+						skills: plugin.skills.map((item) => (item.name === name ? { ...item, alwaysOn } : item)),
+					})),
+				});
+			}
+			return prev;
+		},
+		onError: (_, __, prev) => {
+			if (prev !== undefined) queryClient.setQueryData(['plugins'], prev);
+		},
+		onSuccess: (result) => {
+			queryClient.setQueryData<PluginsView>(['plugins'], (current) => current && { ...current, plugins: result.plugins, alwaysOn: result.alwaysOn });
+			void queryClient.invalidateQueries({ queryKey: ['plugin-preview'] });
+			void queryClient.invalidateQueries({ queryKey: ['skills'] });
+		},
+	});
+}
+
+export function AlwaysOnButton({ name, alwaysOn, inactive, compact = false }: { name: string; alwaysOn: boolean; inactive?: string; compact?: boolean }) {
+	const toggle = useAlwaysOnMutation();
+	const blocked = Boolean(inactive) && !alwaysOn;
+	const label = alwaysOn ? `Stop always loading /${name}` : `Always load /${name}`;
+	const title = toggle.error ? toggle.error.message : blocked ? inactive : alwaysOn ? `Remove /${name} from the system prompt` : `Always include /${name} in the system prompt`;
+	return (
+		<button
+			type="button"
+			aria-pressed={alwaysOn}
+			aria-label={label}
+			title={title}
+			disabled={toggle.isPending || blocked}
+			onClick={() => toggle.mutate({ skill: name, alwaysOn: !alwaysOn })}
+			className={cn(
+				'relative inline-flex h-6 shrink-0 items-center gap-1 rounded-control border px-2 text-micro font-medium focus-visible:outline-hidden focus-visible:shadow-(--focus) disabled:opacity-50',
+				alwaysOn
+					? 'border-(--accent-line) bg-(--accent-soft) text-(--accent-text) enabled:hover:brightness-95'
+					: 'border-(--line-strong) bg-transparent text-(--text-3) enabled:hover:bg-(--bg-hover) enabled:hover:text-(--text)',
+			)}
+		>
+			<Icon icon={Pin} size={11} />
+			{compact ? (alwaysOn ? <span className="hidden @sm/settings:inline">Always on</span> : null) : <span>Always on</span>}
+		</button>
+	);
 }
 
 export const viewSearch = (pick: PluginPick): ViewSearch => ({ ...pick });
@@ -103,6 +164,7 @@ function PluginControls({ plugin }: { plugin: Plugin }) {
 function Pack({ plugin }: { plugin: Plugin }) {
 	const art = skillArt(plugin);
 	const inactive = plugin.enabled ? plugin.skills.filter((skill) => !skill.active) : [];
+	const alwaysOnCount = plugin.skills.filter((skill) => skill.alwaysOn).length;
 	return (
 		<article className="skill-cover flex min-h-42 min-w-0 snap-start flex-col items-start gap-2.5 p-4 @3xl/settings:p-5" style={art.style}>
 			<SkillIllustration art={art} />
@@ -115,11 +177,17 @@ function Pack({ plugin }: { plugin: Plugin }) {
 				{plugin.description || plugin.skills.map((skill) => `/${skill.name}`).join(', ')}
 			</p>
 			<div className="mt-auto flex w-full items-center justify-between gap-2">
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					<Link to="/settings/skills/view" search={{ plugin: plugin.id, command: '' }} aria-label={`Skills in ${plugin.name}`}
 						className="relative inline-flex h-7 items-center gap-1.5 rounded-full bg-(--bg-active) px-2.5 text-small font-medium focus-visible:outline-hidden hover:bg-(--bg-overlay) focus-visible:shadow-(--focus)">
 						<Icon icon={Layers} size={13} />{plugin.skills.length} skills<Icon icon={ChevronRight} size={13} />
 					</Link>
+					{alwaysOnCount > 0 && (
+						<Link to="/settings/skills/view" search={{ plugin: plugin.id, command: '' }} aria-label={`${alwaysOnCount} always-on ${alwaysOnCount === 1 ? 'skill' : 'skills'} in ${plugin.name}`}
+							className="relative inline-flex h-7 items-center gap-1 rounded-full border border-(--accent-line) bg-(--accent-soft) px-2.5 text-small font-medium text-(--accent-text) focus-visible:outline-hidden focus-visible:shadow-(--focus)">
+							<Icon icon={Pin} size={12} />{alwaysOnCount} always on
+						</Link>
+					)}
 					{inactive.length > 0 && (
 						<span className="relative">
 							<InfoTip label={`${inactive.length} overlapping ${inactive.length === 1 ? 'skill' : 'skills'}`}>An earlier plugin supplies {inactive.map((s) => `/${s.name}`).join(', ')}.</InfoTip>
@@ -150,6 +218,7 @@ function InstalledRow({ plugin, needle }: { plugin: Plugin; needle: string }) {
 					<Link className="relative text-small text-(--text-2) hover:underline" to="/settings/skills/view" search={{ ...open, command: skill?.name ?? '' }}>{plugin.skills.length} skills</Link>
 				)}
 			</div>
+			{single && skill && <AlwaysOnButton name={skill.name} alwaysOn={Boolean(skill.alwaysOn)} inactive={inactive} compact />}
 			<PluginControls plugin={plugin} />
 		</article>
 	);
@@ -172,13 +241,126 @@ function ShelfMenu({ label, options, value, onSelect, icon }: {
 	);
 }
 
-function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: string; onDiscover: () => void }) {
+function AddAlwaysOn({ onAdded }: { onAdded?: () => void }) {
+	const [name, setName] = useState('');
+	const [open, setOpen] = useState(false);
+	const toggle = useAlwaysOnMutation();
+	return (
+		<PopoverPrimitive.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) { setName(''); toggle.reset(); } }}>
+			<PopoverPrimitive.Trigger asChild>
+				<Btn size="xs" variant="ghost" icon={Plus}>Add by name</Btn>
+			</PopoverPrimitive.Trigger>
+			<PopoverPrimitive.Portal>
+				<PopoverPrimitive.Content align="end" sideOffset={6} collisionPadding={12} className="in-pop z-50 flex w-[300px] max-w-[calc(100vw-24px)] flex-col gap-2.5 p-3 text-(--text) outline-none">
+					<Caption>Always load a skill</Caption>
+					<p className="m-0 text-small leading-[17px] text-(--text-3)">Enter any installed or repository skill name, such as <code>caveman</code> or <code>/ponytail</code>.</p>
+					<form className="flex items-center gap-1.5" onSubmit={(event) => {
+						event.preventDefault();
+						const value = name.trim().replace(/^\/+/, '').toLowerCase();
+						if (!value) return;
+						toggle.mutate({ skill: value, alwaysOn: true }, { onSuccess: () => { setName(''); setOpen(false); onAdded?.(); } });
+					}}>
+						<input
+							value={name}
+							onChange={(event) => { setName(event.target.value); if (toggle.isError) toggle.reset(); }}
+							placeholder="caveman"
+							aria-label="Skill name to always load"
+							className={cn(FIELD, 'h-7 flex-1 font-mono')}
+						/>
+						<Btn type="submit" size="sm" variant="primary" disabled={!name.trim() || toggle.isPending}>Add</Btn>
+					</form>
+					{toggle.isError ? <p role="alert" className="m-0 text-small text-(--bad)">{toggle.error.message}</p> : null}
+				</PopoverPrimitive.Content>
+			</PopoverPrimitive.Portal>
+		</PopoverPrimitive.Root>
+	);
+}
+
+function AlwaysOnBar({ plugins, alwaysOn }: { plugins: Plugin[]; alwaysOn: string[] }) {
+	const toggle = useAlwaysOnMutation();
+	const byName = new Map<string, { plugin: Plugin; active: boolean; tokens?: number }>();
+	for (const plugin of plugins) {
+		for (const skill of plugin.skills) {
+			const prev = byName.get(skill.name);
+			if (!prev || (!prev.active && skill.active)) byName.set(skill.name, { plugin, active: plugin.enabled && skill.active, tokens: skill.tokens });
+		}
+	}
+	const totalTokens = alwaysOn.reduce((sum, name) => {
+		const found = byName.get(name);
+		return sum + (found?.active && found.tokens ? found.tokens : 0);
+	}, 0);
+	return (
+		<section aria-label="Always in system prompt" className="in-card flex min-w-0 flex-col gap-2.5 px-3.5 py-3">
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+				<span className="inline-flex min-w-0 items-center gap-1.5 text-small font-medium text-(--text)">
+					<Icon icon={Pin} size={13} className="text-(--accent-text)" />
+					Always in system prompt
+					<InfoTip label="About always-on skills">
+						Always-on skills are included in the system prompt at the start of every new chat and task without calling activate_skill. Repository skills (.agents/skills and .claude/skills) can be added by name and load whenever a task’s repository provides them.
+					</InfoTip>
+				</span>
+				{totalTokens > 0 && <span className="in-num text-micro text-(--text-3)">~{tokens(totalTokens)} tokens</span>}
+				<div className="ml-auto flex shrink-0 items-center gap-2">
+					{toggle.isError && <span role="alert" className="text-(--bad)"><InfoTip label={`Could not update always-on skill: ${toggle.error.message}`}>{toggle.error.message}</InfoTip></span>}
+					<AddAlwaysOn />
+				</div>
+			</div>
+			{alwaysOn.length > 0 ? (
+				<div className="flex flex-wrap items-center gap-1.5">
+					{alwaysOn.map((name) => {
+						const found = byName.get(name);
+						const inactive = Boolean(found && !found.active);
+						const repoOnly = !found;
+						return (
+							<span
+								key={name}
+								title={repoOnly ? `Loads automatically whenever a task’s repository defines /${name}` : inactive ? 'The installed plugin providing this skill is off' : undefined}
+								className={cn(
+									'inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-control border pr-1 pl-2 font-mono text-micro',
+									found && !inactive
+										? 'border-(--accent-line) bg-(--accent-soft) text-(--accent-text)'
+										: 'border-(--line-strong) bg-(--bg-hover) text-(--text-3)',
+								)}
+							>
+								{found ? (
+									<Link to="/settings/skills/view" search={{ plugin: found.plugin.id, command: found.plugin.skills.length > 1 ? name : undefined }} className="min-w-0 truncate focus-visible:outline-hidden hover:underline focus-visible:shadow-(--focus)">
+										/{name}
+									</Link>
+								) : (
+									<span className="min-w-0 truncate">/{name}</span>
+								)}
+								{found?.active && found.tokens ? <span className="font-sans text-(--text-3)">~{tokens(found.tokens)}</span> : null}
+								{inactive ? <span className="font-sans">· off</span> : null}
+								{repoOnly ? <span className="font-sans">· repo</span> : null}
+								<button
+									type="button"
+									aria-label={`Remove /${name} from always-on skills`}
+									disabled={toggle.isPending}
+									onClick={() => toggle.mutate({ skill: name, alwaysOn: false })}
+									className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-(--text-3) focus-visible:outline-hidden hover:bg-(--bg-active) hover:text-(--text) focus-visible:shadow-(--focus) disabled:opacity-50"
+								>
+									<Icon icon={X} size={10} />
+								</button>
+							</span>
+						);
+					})}
+				</div>
+			) : (
+				<p className="m-0 text-small text-(--text-3)">None yet. Pin any skill below — or add a repository skill by name — to include its instructions in every new chat.</p>
+			)}
+		</section>
+	);
+}
+
+function Installed({ plugins, alwaysOn, query, onDiscover }: { plugins: Plugin[]; alwaysOn: string[]; query: string; onDiscover: () => void }) {
 	const [filter, setFilter] = useState('All skills');
 	const [sort, setSort] = useState('Recent');
 	const needle = query.toLowerCase();
 	const shown = plugins.filter((plugin) => {
 		const source = plugin.source.repo === ADDED_FILES ? 'Artifacts' : plugin.marketplace ? 'Marketplace' : 'GitHub';
-		if (!['All skills', source, plugin.enabled ? 'Enabled' : 'Disabled'].includes(filter)) return false;
+		if (filter === 'Always on') {
+			if (!plugin.skills.some((skill) => skill.alwaysOn)) return false;
+		} else if (!['All skills', source, plugin.enabled ? 'Enabled' : 'Disabled'].includes(filter)) return false;
 		return !needle || [plugin.name, displayName(plugin.name), plugin.description, plugin.source.repo, plugin.source.path, plugin.marketplace,
 			...plugin.skills.map((skill) => skill.name)].some((text) => text?.toLowerCase().includes(needle));
 	});
@@ -189,9 +371,12 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 	});
 	if (!plugins.length) {
 		return (
-			<EmptyState icon={Blocks} title="No skills installed yet" body="Browse your marketplaces or preview a GitHub repository before installing.">
-				<Btn size="sm" variant="primary" icon={Store} onClick={onDiscover}>Discover skills</Btn>
-			</EmptyState>
+			<div className="flex min-w-0 flex-col gap-5">
+				<EmptyState icon={Blocks} title="No skills installed yet" body="Browse your marketplaces or preview a GitHub repository before installing.">
+					<Btn size="sm" variant="primary" icon={Store} onClick={onDiscover}>Discover skills</Btn>
+				</EmptyState>
+				<AlwaysOnBar plugins={plugins} alwaysOn={alwaysOn} />
+			</div>
 		);
 	}
 	const packs = needle ? [] : shown.filter((plugin) => plugin.skills.length > 1);
@@ -199,11 +384,12 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 	const heading = needle || !shown.length ? 'Search results' : packs.length ? 'Skill packs' : 'Individual skills';
 	return (
 		<div className="flex min-w-0 flex-col gap-5">
+			<AlwaysOnBar plugins={plugins} alwaysOn={alwaysOn} />
 			<section aria-label={heading}>
 				<div className="mb-3 flex items-center justify-between gap-1">
 					<h2 className="flex items-center gap-2 text-body-lg font-semibold @sm/settings:text-h3">{heading}<Count>{packs.length || rows.length}</Count></h2>
 					<div className="flex items-center gap-1">
-						<ShelfMenu label="Filter" icon={SlidersHorizontal} options={['All skills', 'Enabled', 'Disabled', 'GitHub', 'Marketplace', 'Artifacts']} value={filter} onSelect={setFilter} />
+						<ShelfMenu label="Filter" icon={SlidersHorizontal} options={['All skills', 'Always on', 'Enabled', 'Disabled', 'GitHub', 'Marketplace', 'Artifacts']} value={filter} onSelect={setFilter} />
 						<ShelfMenu label="Sort" icon={List} options={['Recent', 'Name', 'Source']} value={sort} onSelect={setSort} />
 					</div>
 				</div>
@@ -572,7 +758,7 @@ export function SkillsPage() {
 				<SkillUsageTab onFind={(name) => go('installed', name)} />
 			) : plugins.data ? (
 				tab === 'installed' ? (
-					<Installed plugins={plugins.data.plugins} query={searchTerm} onDiscover={() => go('discover')} />
+					<Installed plugins={plugins.data.plugins} alwaysOn={plugins.data.alwaysOn ?? []} query={searchTerm} onDiscover={() => go('discover')} />
 				) : (
 					<Discover marketplaces={plugins.data.marketplaces} query={searchTerm} />
 				)

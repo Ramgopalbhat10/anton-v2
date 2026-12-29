@@ -3,6 +3,7 @@ import { unzipSync } from 'fflate';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import {
 	type CatalogEntry,
+	normalizeSkillName,
 	type ParsedSkill,
 	type PluginSource,
 	parseFrontMatter,
@@ -405,7 +406,48 @@ export async function searchGitHub(raw: string): Promise<GitHubSearch> {
 	return result;
 }
 
-export type PluginView = Omit<InstalledPlugin, 'skills'> & { skills: Array<{ name: string; description: string; active: boolean }> };
+const ALWAYS_ON_KEY = 'alwaysOnSkills';
+let cachedAlwaysOn: Promise<ReadonlySet<string>> | null = null;
+
+export async function alwaysOnSkills(): Promise<string[]> {
+	const raw = await getSetting<unknown>(ALWAYS_ON_KEY, []);
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== 'string') continue;
+		const name = normalizeSkillName(item);
+		if (name && !seen.has(name)) {
+			seen.add(name);
+			out.push(name);
+		}
+	}
+	return out;
+}
+
+function alwaysOnSet(): Promise<ReadonlySet<string>> {
+	if (cachedAlwaysOn) return cachedAlwaysOn;
+	const reading = alwaysOnSkills().then((list) => new Set(list));
+	cachedAlwaysOn = reading;
+	reading.catch(() => {
+		if (cachedAlwaysOn === reading) cachedAlwaysOn = null;
+	});
+	return reading;
+}
+
+export async function setAlwaysOnSkill(rawName: string, alwaysOn: boolean): Promise<string[]> {
+	const name = normalizeSkillName(rawName);
+	if (!name) throw new InvalidInputError(`"${rawName}": a skill name uses lowercase letters, digits and single dashes`);
+	const current = await alwaysOnSkills();
+	const next = alwaysOn ? (current.includes(name) ? current : [...current, name]) : current.filter((item) => item !== name);
+	await setSetting(ALWAYS_ON_KEY, next);
+	pluginsChanged();
+	return next;
+}
+
+const tokensOf = (text: string) => Math.ceil(text.length / 4);
+
+export type PluginView = Omit<InstalledPlugin, 'skills'> & { skills: Array<{ name: string; description: string; active: boolean; alwaysOn: boolean; tokens: number }> };
 
 /** Used when the plugin is on and no earlier plugin has a skill by that name. */
 function marked(plugins: InstalledPlugin[]): Array<{ plugin: InstalledPlugin; skill: ParsedSkill; active: boolean }> {
@@ -426,11 +468,13 @@ export async function installedSkillFile(skill: string, path: string): Promise<s
 }
 
 export async function pluginsView(): Promise<PluginView[]> {
-	const plugins = await listPlugins();
+	const [plugins, alwaysOn] = await Promise.all([listPlugins(), alwaysOnSet()]);
 	const all = marked(plugins);
 	return plugins.map(({ skills: _skills, ...plugin }) => ({
 		...plugin,
-		skills: all.filter((item) => item.plugin.id === plugin.id).map(({ skill, active }) => ({ name: skill.name, description: skill.description, active })),
+		skills: all
+			.filter((item) => item.plugin.id === plugin.id)
+			.map(({ skill, active }) => ({ name: skill.name, description: skill.description, active, alwaysOn: alwaysOn.has(skill.name), tokens: tokensOf(skill.instructions) })),
 	}));
 }
 
@@ -441,7 +485,15 @@ export async function setEnabled(id: string, enabled: boolean): Promise<void> {
 }
 
 export async function removePlugin(id: string): Promise<void> {
+	const existing = await getPlugin(id);
 	await deletePlugin(id);
+	if (existing?.skills.length) {
+		const [remaining, current] = await Promise.all([listPlugins(), alwaysOnSkills()]);
+		const stillInstalled = new Set(remaining.flatMap((plugin) => plugin.skills.map((skill) => skill.name)));
+		const removed = new Set(existing.skills.map((skill) => skill.name).filter((name) => !stillInstalled.has(name)));
+		const next = current.filter((name) => !removed.has(name));
+		if (next.length !== current.length) await setSetting(ALWAYS_ON_KEY, next);
+	}
 	pluginsChanged();
 }
 
@@ -561,7 +613,7 @@ function repoContext(repo: string, sha: string): Promise<RepoContext> {
 }
 
 /** The agent renders synchronously; filled before every message. */
-const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[] }>();
+const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[]; alwaysOn: ReadonlySet<string> }>();
 
 /**
  * Every task mounts the same installed skills, so they are read and unpacked once and the tasks share them: a copy per
@@ -571,6 +623,8 @@ let installedSkills: Promise<MountedSkill[]> | null = null;
 
 function pluginsChanged(): void {
 	installedSkills = null;
+	cachedAlwaysOn = null;
+	announce({ kind: 'plugins' });
 }
 
 function mountedPluginSkills(): Promise<MountedSkill[]> {
@@ -600,8 +654,17 @@ export async function primeSkills(id: string, preloaded?: SessionRecord | null):
 				return NO_CONTEXT;
 			});
 	// A with-and-without replay's arm without a skill is never offered it, by the repository or a plugin (`skill-evals.ts`); fixed before its first reply.
-	const [plugins, withheld] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id)]);
-	primed.set(id, withheld.length ? { repo: without(repo, new Set(withheld)), plugins: plugins.filter((skill) => !withheld.includes(skill.name)) } : { repo, plugins });
+	const [plugins, withheld, alwaysOn] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id), alwaysOnSet()]);
+	primed.set(id, withheld.length ? { repo: without(repo, new Set(withheld)), plugins: plugins.filter((skill) => !withheld.includes(skill.name)), alwaysOn } : { repo, plugins, alwaysOn });
+}
+
+export async function primeIncognitoSkills(id: string): Promise<void> {
+	const [plugins, alwaysOn] = await Promise.all([mountedPluginSkills(), alwaysOnSet()]);
+	primed.set(id, { repo: NO_CONTEXT, plugins, alwaysOn });
+}
+
+export function forgetPrimedSkills(id: string): void {
+	primed.delete(id);
 }
 
 function without(repo: RepoContext, names: Set<string>): RepoContext {
@@ -615,6 +678,21 @@ export function skillsFor(id: string, workspace: boolean): MountedSkill[] {
 	const own = [...repo.agents, ...repo.claude];
 	const taken = new Set(own.map((skill) => skill.name));
 	return [...(workspace ? repo.claude : own), ...plugins.filter((skill) => !taken.has(skill.name))];
+}
+
+/** Always-on skills for this task; includes repo `.agents/skills` even in a sandbox because they go in the system prompt. */
+export function alwaysOnSkillsFor(id: string): MountedSkill[] {
+	const entry = primed.get(id);
+	if (!entry || entry.alwaysOn.size === 0) return [];
+	return skillsFor(id, false).filter((skill) => entry.alwaysOn.has(skill.name));
+}
+
+/** Skills listed on demand via `useSkill`, excluding those injected into the system prompt. */
+export function onDemandSkillsFor(id: string, workspace: boolean): MountedSkill[] {
+	const entry = primed.get(id);
+	const list = skillsFor(id, workspace);
+	if (!entry || entry.alwaysOn.size === 0) return list;
+	return list.filter((skill) => !entry.alwaysOn.has(skill.name));
 }
 
 export function pluginSkillsFor(id: string): MountedSkill[] {
@@ -641,8 +719,6 @@ export function skillFolder(id: string, name: string): string | null {
  */
 export type OfferedSkill = { name: string; version: string; source: 'repo' | 'installed'; origin: string; listingTokens: number; bodyTokens: number };
 
-const tokensOf = (text: string) => Math.ceil(text.length / 4);
-
 const versions = new WeakMap<MountedSkill, string>();
 
 export function skillVersion(skill: MountedSkill): string {
@@ -658,9 +734,9 @@ export function skillVersion(skill: MountedSkill): string {
 
 /** What `skillsFor` lists, in its order; empty until the task is primed. */
 export function offeredSkills(id: string): OfferedSkill[] {
-	const { repo, plugins } = primed.get(id) ?? { repo: NO_CONTEXT, plugins: [] };
+	const { repo, plugins } = primed.get(id) ?? { repo: NO_CONTEXT, plugins: [] as MountedSkill[] };
 	const own = new Set([...repo.agents, ...repo.claude]);
-	return skillsFor(id, false).map((skill) => ({
+	return onDemandSkillsFor(id, false).map((skill) => ({
 		name: skill.name,
 		version: skillVersion(skill),
 		source: own.has(skill) ? 'repo' : 'installed',
@@ -689,7 +765,8 @@ export async function sessionSkill(id: string, name: string): Promise<{ name: st
 	return skill ? { name: skill.name, description: skill.description, instructions: skill.instructions } : null;
 }
 
-export async function sessionSkills(id: string): Promise<Array<{ name: string; description: string }>> {
+export async function sessionSkills(id: string): Promise<Array<{ name: string; description: string; alwaysOn: boolean }>> {
 	if (!primed.has(id)) await primeSkills(id);
-	return skillsFor(id, false).map(({ name, description }) => ({ name, description }));
+	const alwaysOn = primed.get(id)?.alwaysOn ?? new Set<string>();
+	return skillsFor(id, false).map(({ name, description }) => ({ name, description, alwaysOn: alwaysOn.has(name) }));
 }

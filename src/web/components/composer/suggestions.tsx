@@ -39,7 +39,7 @@ function itemsFor(trigger: Trigger | null, paths: string[], commands: Command[],
 			})),
 			...skills
 				.filter((skill) => skill.name.startsWith(query) && !named.has(skill.name))
-				.map((skill) => ({ key: `skill:${skill.name}`, label: `/${skill.name}`, detail: skill.description, skill: true, replace: keepName(skill.name) })),
+				.map((skill) => ({ key: `skill:${skill.name}`, label: `/${skill.name}`, detail: skill.alwaysOn ? `Always on · ${skill.description}` : skill.description, skill: true, replace: keepName(skill.name) })),
 		].slice(0, SHOWN);
 	}
 	return matchPaths(paths, trigger.query).map((path) => ({
@@ -58,7 +58,7 @@ const pathsQuery = (sessionId?: string, projectId?: string, branch?: string): { 
 	sessionId ? { queryKey: ['files', sessionId], queryFn: () => api.files(sessionId) } : { queryKey: ['project-files', projectId, branch], queryFn: () => api.projectFiles(projectId ?? '', branch) };
 
 function activeSkills(plugins: Plugin[]): SkillSummary[] {
-	return plugins.flatMap((plugin) => plugin.skills.filter((skill) => skill.active).map(({ name, description }) => ({ name, description })));
+	return plugins.flatMap((plugin) => plugin.skills.filter((skill) => skill.active).map(({ name, description, alwaysOn }) => ({ name, description, alwaysOn })));
 }
 
 /** Pass `onKeyDown` first in the box's key handler; it returns true when it used the key. */

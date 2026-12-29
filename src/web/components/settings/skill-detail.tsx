@@ -12,7 +12,7 @@ import { Btn, EmptyState, Icon, IconBtn, Spinner, Switch } from '@/components/ki
 import { ADDED_FILES } from '@/lib/api/outputs';
 import { api } from '@/lib/api';
 import type { PluginPick, PluginPreview } from '@/lib/api/plugins';
-import { owner, usePluginMutation, usePlugins, type ViewSearch } from './skills';
+import { AlwaysOnButton, owner, usePluginMutation, usePlugins, type ViewSearch } from './skills';
 import { skillArt, SkillIllustration, SkillTile } from './skill-art';
 import { SkillCommand } from './skill-command';
 
@@ -263,10 +263,11 @@ function Overview({ preview, onOpenFile }: { preview: PluginPreview; onOpenFile:
 	);
 }
 
-function Skills({ preview, command, renderCommand, onView }: {
+function Skills({ preview, command, renderCommand, renderAlwaysOn, onView }: {
 	preview: PluginPreview;
 	command?: string;
 	renderCommand: (name: string) => ReactNode;
+	renderAlwaysOn: (name: string) => ReactNode;
 	onView: (path: string) => void;
 }) {
 	const selected = preview.skills.find((skill) => skill.name === command);
@@ -290,6 +291,7 @@ function Skills({ preview, command, renderCommand, onView }: {
 						{skill.license ? <span className="in-num truncate text-micro text-(--text-4)">{skill.license}</span> : null}
 					</div>
 					<div className="col-span-2 flex flex-wrap items-center gap-1 @lg/settings:col-span-1">
+						{renderAlwaysOn(skill.name)}
 						<Btn size="xs" variant="ghost" onClick={() => onView(within(preview, skill.folder ? `${skill.folder}/SKILL.md` : 'SKILL.md'))}>
 							View SKILL.md
 						</Btn>
@@ -421,6 +423,12 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 			</>
 		);
 	}
+	function renderAlwaysOn(name: string) {
+		const skill = commands.get(name);
+		if (!preview.installed || !skill) return null;
+		const off = !preview.installed.enabled || !installed?.enabled;
+		return <AlwaysOnButton name={name} alwaysOn={Boolean(skill.alwaysOn)} inactive={off ? 'This plugin is off' : !skill.active ? 'An earlier plugin supplies this skill' : undefined} />;
+	}
 	const [file, setFile] = useState(() => firstFile(preview));
 	const openFile = useCallback((path: string) => {
 		setFile(path);
@@ -464,6 +472,7 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 				<div className="flex min-w-0 flex-wrap items-center gap-3">
 					<Actions preview={preview} />
 					{preview.installed && single && renderCommand(single.name)}
+					{preview.installed && single && renderAlwaysOn(single.name)}
 				</div>
 			</header>
 			<Tabs label="Plugin" className="sticky-veil sticky top-0 z-20 gap-3 @min-[260px]/settings:gap-5">
@@ -483,6 +492,7 @@ function Detail({ preview, command }: { preview: PluginPreview; command?: string
 					preview={preview}
 					command={command}
 					renderCommand={renderCommand}
+					renderAlwaysOn={renderAlwaysOn}
 					onView={(path) => {
 						setFile(path);
 						setTab('files');

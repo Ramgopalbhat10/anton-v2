@@ -36,8 +36,32 @@ export function skillFixture() {
 		...['mcp-builder', 'skill-creator', 'web-artifacts-builder', 'webapp-testing'].map((name) => plugin(anthropic, name, `Instructions for /${name}.`, name, anthropic)),
 	];
 	const plugins = new Map(shelf.map((p) => [p.id, p]));
+	const alwaysOn = new Set<string>();
 	let marketplaces = [anthropic, devin];
-	const view = () => ({ plugins: [...plugins.values()], marketplaces });
+	const view = () => ({
+		plugins: [...plugins.values()].map((p) => ({
+			...p,
+			skills: p.skills.map((skill) => ({ ...skill, alwaysOn: alwaysOn.has(skill.name), tokens: 420 })),
+		})),
+		marketplaces,
+		alwaysOn: [...alwaysOn],
+	});
+	function setAlwaysOn(raw: unknown, on: unknown) {
+		const name = typeof raw === 'string' ? raw.trim().replace(/^\/+/, '').toLowerCase() : '';
+		if (!name || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return { error: `"${String(raw ?? '')}": a skill name uses lowercase letters, digits and single dashes` };
+		if (on) alwaysOn.add(name);
+		else alwaysOn.delete(name);
+		return view();
+	}
+	function remove(id: string) {
+		const existing = plugins.get(id);
+		plugins.delete(id);
+		if (existing) {
+			const remaining = new Set([...plugins.values()].flatMap((p) => p.skills.map((s) => s.name)));
+			for (const skill of existing.skills) if (!remaining.has(skill.name)) alwaysOn.delete(skill.name);
+		}
+		return view();
+	}
 	function saveSources(sources: unknown) {
 		if (Array.isArray(sources)) marketplaces = sources.filter((source) => typeof source === 'string');
 		return { marketplaces };
@@ -71,5 +95,5 @@ export function skillFixture() {
 		}
 		return view();
 	}
-	return { view, catalog, preview, change, plugins, saveSources, search };
+	return { view, catalog, preview, change, setAlwaysOn, remove, plugins, saveSources, search };
 }

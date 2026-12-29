@@ -66,9 +66,10 @@ const api = vi.hoisted(() => ({
 	catalog: vi.fn(async (repo: string) => ({
 		entries: repo === 'anthropics/skills' ? [entry('document-skills'), entry('brand-kit'), entry('document-skills/pdf', { bundle: 'document-skills' })] : [entry('devin-tools')],
 	})),
-	installPlugin: vi.fn(async () => ({ plugins: [] as Plugin[] })),
-	setPluginEnabled: vi.fn(async () => ({ plugins: [] as Plugin[] })),
-	removePlugin: vi.fn(async () => ({ plugins: [] as Plugin[] })),
+	installPlugin: vi.fn(async () => ({ plugins: [] as Plugin[], alwaysOn: [] as string[] })),
+	setPluginEnabled: vi.fn(async () => ({ plugins: [] as Plugin[], alwaysOn: [] as string[] })),
+	setAlwaysOnSkill: vi.fn(async () => ({ plugins: [] as Plugin[], alwaysOn: [] as string[] })),
+	removePlugin: vi.fn(async () => ({ plugins: [] as Plugin[], alwaysOn: [] as string[] })),
 	saveMarketplaces: vi.fn(async (marketplaces: string[]) => ({ marketplaces })),
 	searchGitHub: vi.fn(async () => ({
 		skills: [{ address: 'someone/agents/skills/lint', repo: 'someone/agents', name: 'lint', description: 'Lints before commits' }],
@@ -251,6 +252,76 @@ describe('Skills settings', () => {
 		await waitFor(() => expect(router.state.location.pathname).toBe('/settings/skills/view'));
 		expect(api.previewPlugin).toHaveBeenCalledWith({ address: 'acme/kit' });
 		expect(api.searchGitHub).not.toHaveBeenCalled();
+	});
+
+	it('pins an individual skill always-on without navigating, adds a repo skill by name, removes it, and filters by Always on', async () => {
+		const user = userEvent.setup();
+		const slide: Plugin = { ...installed, id: 'plugin_slide', name: 'slide', enabled: true, skills: [{ name: 'slide', description: 'Slides', active: true, alwaysOn: false, tokens: 300 }] };
+		const withCaveman: Plugin = { ...installed, id: 'plugin_notes', name: 'notes', enabled: true, skills: [{ name: 'notes', description: 'Notes', active: true, alwaysOn: true, tokens: 500 }] };
+		api.plugins.mockResolvedValue({ plugins: [installed, slide, withCaveman], marketplaces: ['anthropics/skills'], alwaysOn: ['notes'] });
+		api.setAlwaysOnSkill.mockResolvedValueOnce({
+			plugins: [installed, { ...slide, skills: [{ ...slide.skills[0]!, alwaysOn: true }] }, withCaveman],
+			alwaysOn: ['notes', 'slide'],
+		});
+		api.setAlwaysOnSkill.mockResolvedValueOnce({
+			plugins: [installed, { ...slide, skills: [{ ...slide.skills[0]!, alwaysOn: true }] }, withCaveman],
+			alwaysOn: ['notes', 'slide', 'caveman'],
+		});
+		api.setAlwaysOnSkill.mockResolvedValueOnce({
+			plugins: [installed, { ...slide, skills: [{ ...slide.skills[0]!, alwaysOn: true }] }, withCaveman],
+			alwaysOn: ['notes', 'slide'],
+		});
+		open();
+		const bar = await screen.findByRole('region', { name: 'Always in system prompt' });
+		expect(within(bar).getByText('/notes')).toBeTruthy();
+
+		await user.click(screen.getByRole('button', { name: 'Always load /slide' }));
+		expect(api.setAlwaysOnSkill).toHaveBeenCalledWith('slide', true);
+		expect(api.previewPlugin).not.toHaveBeenCalled();
+
+		await user.click(within(bar).getByRole('button', { name: 'Add by name' }));
+		await user.type(screen.getByLabelText('Skill name to always load'), '/caveman');
+		await user.click(screen.getByRole('button', { name: 'Add' }));
+		await waitFor(() => expect(api.setAlwaysOnSkill).toHaveBeenCalledWith('caveman', true));
+		expect(await within(bar).findByText('/caveman')).toBeTruthy();
+
+		await user.click(within(bar).getByRole('button', { name: 'Remove /caveman from always-on skills' }));
+		await waitFor(() => expect(api.setAlwaysOnSkill).toHaveBeenCalledWith('caveman', false));
+
+		await user.click(screen.getByRole('button', { name: 'Filter: All skills' }));
+		await user.click(screen.getByRole('menuitem', { name: 'Always on' }));
+		expect(screen.queryByRole('link', { name: 'document-skills' })).toBeNull();
+		expect(screen.getByRole('link', { name: 'notes' })).toBeTruthy();
+	});
+
+	it('shows the always-on count badge on a pack and toggles individual skills in its Skills tab', async () => {
+		const user = userEvent.setup();
+		const pack: Plugin = {
+			...installed,
+			skills: [
+				{ name: 'pdf', description: 'Work with PDFs', active: true, alwaysOn: true, tokens: 400 },
+				{ name: 'xlsx', description: 'Work with spreadsheets', active: true, alwaysOn: false, tokens: 600 },
+			],
+		};
+		api.plugins.mockResolvedValue({ plugins: [pack], marketplaces: ['anthropics/skills'], alwaysOn: ['pdf'] });
+		api.previewPlugin.mockResolvedValueOnce({
+			...preview,
+			id: pack.id,
+			name: pack.name,
+			installed: { enabled: true, sha: pack.sha },
+			skills: pack.skills.map((skill) => ({ name: skill.name, description: skill.description, folder: skill.name, license: null })),
+		});
+		api.setAlwaysOnSkill.mockResolvedValueOnce({
+			plugins: [{ ...pack, skills: [pack.skills[0]!, { ...pack.skills[1]!, alwaysOn: true }] }],
+			alwaysOn: ['pdf', 'xlsx'],
+		});
+		open();
+		const badge = await screen.findByLabelText('1 always-on skill in document-skills');
+		expect(badge.textContent).toContain('1 always on');
+		await user.click(badge);
+		expect(await screen.findByRole('button', { name: 'Stop always loading /pdf' })).toBeTruthy();
+		await user.click(screen.getByRole('button', { name: 'Always load /xlsx' }));
+		expect(api.setAlwaysOnSkill).toHaveBeenCalledWith('xlsx', true);
 	});
 });
 
@@ -443,7 +514,7 @@ describe('A plugin page', () => {
 	});
 	it('requires confirmation on the preview before removing an installed pack', async () => {
 		api.previewPlugin.mockResolvedValue({ ...preview, id: installed.id, installed: { sha: installed.sha, enabled: true } });
-		api.removePlugin.mockResolvedValue({ plugins: [] });
+		api.removePlugin.mockResolvedValue({ plugins: [], alwaysOn: [] });
 		open('/settings/skills/view?plugin=plugin_1');
 		await userEvent.click(await screen.findByRole('button', { name: 'Remove' }));
 		expect(api.removePlugin).not.toHaveBeenCalled();

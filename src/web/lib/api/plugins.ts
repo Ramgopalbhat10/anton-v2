@@ -13,7 +13,7 @@ export type Plugin = {
 	sha: string;
 	marketplace: string | null;
 	/** A skill is inactive when its plugin is off, or an earlier plugin has a skill by that name. */
-	skills: Array<{ name: string; description: string; active: boolean }>;
+	skills: Array<{ name: string; description: string; active: boolean; alwaysOn?: boolean; tokens?: number }>;
 	/** MCP servers the plugin declares; Anton does not run them. */
 	mcpServers: string[];
 	skipped: string[];
@@ -52,7 +52,7 @@ export type GitHubSearch = { skills: GitHubSkill[]; repos: GitHubRepo[]; problem
 
 export type CatalogItem = { id: string; name: string; description: string; source: PluginSource; skills: string[] | null; bundle?: string; browseable?: boolean; installed: boolean };
 
-export type SkillSummary = { name: string; description: string };
+export type SkillSummary = { name: string; description: string; alwaysOn?: boolean };
 /** A skill's part in one task; lines are split between the skills active when they were written. */
 export type TaskSkillUsage = {
 	skill: string;
@@ -157,18 +157,20 @@ export type SkillEvalView = {
 };
 
 export const pluginsApi = {
-	plugins: () => json<{ plugins: Plugin[]; marketplaces: string[] }>('/api/plugins'),
+	plugins: () => json<{ plugins: Plugin[]; marketplaces: string[]; alwaysOn?: string[] }>('/api/plugins'),
 	saveMarketplaces: (marketplaces: string[]) =>
 		json<{ marketplaces: string[] }>('/api/settings/marketplaces', { method: 'PUT', body: JSON.stringify({ marketplaces }) }),
 	catalog: (repo: string, bundle?: string) => json<{ entries: CatalogItem[] }>(`/api/marketplaces/catalog?repo=${encodeURIComponent(repo)}${bundle ? `&bundle=${encodeURIComponent(bundle)}` : ''}`),
-	installPlugin: (input: PluginPick) => post<{ plugins: Plugin[] }>('/api/plugins', input),
+	installPlugin: (input: PluginPick) => post<{ plugins: Plugin[]; alwaysOn?: string[] }>('/api/plugins', input),
 	previewPlugin: (pick: PluginPick) => json<PluginPreview>(`/api/plugins/preview?${new URLSearchParams(pick)}`),
 	pluginFile: async (repo: string, sha: string, path: string) =>
 		new Uint8Array(await (await request(`/api/plugins/file?${new URLSearchParams({ repo, sha, path })}`)).arrayBuffer()),
 	searchGitHub: (q: string, signal?: AbortSignal) => json<GitHubSearch>(`/api/skills/search?q=${encodeURIComponent(q)}`, { signal }),
 	setPluginEnabled: (id: string, enabled: boolean) =>
-		json<{ plugins: Plugin[] }>(`/api/plugins/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
-	removePlugin: (id: string) => json<{ plugins: Plugin[] }>(`/api/plugins/${id}`, { method: 'DELETE' }),
+		json<{ plugins: Plugin[]; alwaysOn?: string[] }>(`/api/plugins/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+	setAlwaysOnSkill: (skill: string, alwaysOn: boolean) =>
+		json<{ plugins: Plugin[]; alwaysOn: string[] }>('/api/plugins/always-on', { method: 'PUT', body: JSON.stringify({ skill, alwaysOn }) }),
+	removePlugin: (id: string) => json<{ plugins: Plugin[]; alwaysOn?: string[] }>(`/api/plugins/${id}`, { method: 'DELETE' }),
 	sessionSkills: (id: string) => json<{ skills: SkillSummary[] }>(`/api/sessions/${id}/skills`),
 	skillUsage: (id: string) => json<{ skills: TaskSkillUsage[] }>(`/api/sessions/${id}/skill-usage`),
 	skillInsights: (days: number) => json<SkillInsights>(`/api/insights/skills?days=${days}`),

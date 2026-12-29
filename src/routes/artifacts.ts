@@ -5,7 +5,7 @@ import { artifactArchive } from '../services/artifacts/artifact-archive.ts';
 import { listArtifacts } from '../services/artifacts/artifacts.ts';
 import { ADDED_FILES, addFile } from '../services/artifacts/added-files.ts';
 import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
-import { installAddedSkill, pluginsView } from '../services/settings/plugins.ts';
+import { alwaysOnSkills, installAddedSkill, pluginsView } from '../services/settings/plugins.ts';
 import { body } from './shared.ts';
 
 const app = new Hono();
@@ -32,7 +32,8 @@ app.post('/api/artifacts', async (c) => {
 app.post('/api/artifacts/skill', async (c) => {
 	const { path } = await body(c, v.object({ path: v.pipe(v.string(), v.minLength(1), v.maxLength(500)) }));
 	await installAddedSkill(path);
-	return c.json({ plugins: await pluginsView() });
+	const [plugins, alwaysOn] = await Promise.all([pluginsView(), alwaysOnSkills()]);
+	return c.json({ plugins, alwaysOn });
 });
 
 export const artifactRoutes = app;

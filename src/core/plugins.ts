@@ -42,7 +42,13 @@ export type ParsedPlugin = {
 	skipped: string[];
 };
 
-const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** Strips a leading `/` and lowercases; null when not a valid skill name. */
+export function normalizeSkillName(raw: string): string | null {
+	const name = raw.trim().replace(/^\/+/, '').toLowerCase();
+	return name && name.length <= 64 && SKILL_NAME.test(name) ? name : null;
+}
 const MAX_DESCRIPTION = 1024;
 /** Supporting files beyond these are left out, the least needed first. */
 const MAX_FILE_BYTES = 256 * 1024;
