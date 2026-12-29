@@ -89,6 +89,8 @@ const api = vi.hoisted(() => ({
 	pluginFile: vi.fn(async (_repo: string, _sha: string, path: string) => text(path.endsWith('README.md') ? '# Brand kit\n\nEverything on brand.' : '---\nname: colors\n---\nUse the palette.')),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
+const alwaysOnApi = vi.hoisted(() => ({ setAlwaysOnSkills: vi.fn(async (skills: string[]) => ({ alwaysOn: skills })) }));
+vi.mock('@/lib/api/always-on', () => ({ alwaysOnApi }));
 
 const { SkillsPage } = await import('@/components/settings/skills');
 const { SkillDetailPage } = await import('@/components/settings/skill-detail');
@@ -132,6 +134,23 @@ describe('Skills settings', () => {
 		expect(screen.getByRole('region', { name: 'Skill packs' }).querySelector('.skill-print')).toBeTruthy();
 		await userEvent.click(screen.getByRole('switch', { name: 'Use document-skills' }));
 		expect(api.setPluginEnabled).toHaveBeenCalledWith('plugin_1', false);
+	});
+
+	it('pins a skill, a repository skill by name, and unpins from the list', async () => {
+		const user = userEvent.setup();
+		api.plugins.mockResolvedValue({ plugins: [{ ...installed, id: 'slide', name: 'slide', skills: [{ name: 'slide', description: '', active: true }] }], marketplaces: [], alwaysOn: ['repo-rules'] });
+		open();
+		const pin = await screen.findByRole('button', { name: 'Always load /slide' });
+		expect(pin.getAttribute('aria-pressed')).toBe('false');
+		await user.click(pin);
+		expect(alwaysOnApi.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide']);
+		expect(pin.getAttribute('aria-pressed')).toBe('true');
+		expect(pin.textContent).toBe('Always on');
+		await user.type(screen.getByRole('textbox', { name: 'Skill name to always load' }), '/Caveman{Enter}');
+		expect(alwaysOnApi.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide', 'caveman']);
+		await user.click(screen.getByRole('button', { name: 'Stop always loading /repo-rules' }));
+		await waitFor(() => expect(alwaysOnApi.setAlwaysOnSkills).toHaveBeenLastCalledWith(['slide', 'caveman']));
+		expect(screen.queryByText('/repo-rules')).toBeNull();
 	});
 
 	it('derives repeatable geometry from the plugin identity, including unknown subjects', () => {

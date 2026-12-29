@@ -37,7 +37,12 @@ export function skillFixture() {
 	];
 	const plugins = new Map(shelf.map((p) => [p.id, p]));
 	let marketplaces = [anthropic, devin];
-	const view = () => ({ plugins: [...plugins.values()], marketplaces });
+	let alwaysOn: string[] = [];
+	const view = () => ({ plugins: [...plugins.values()], marketplaces, alwaysOn });
+	function pin(names: unknown) {
+		if (Array.isArray(names)) alwaysOn = names.filter((name) => typeof name === 'string');
+		return { alwaysOn };
+	}
 	function saveSources(sources: unknown) {
 		if (Array.isArray(sources)) marketplaces = sources.filter((source) => typeof source === 'string');
 		return { marketplaces };
@@ -71,5 +76,5 @@ export function skillFixture() {
 		}
 		return view();
 	}
-	return { view, catalog, preview, change, plugins, saveSources, search };
+	return { view, pin, catalog, preview, change, plugins, saveSources, search };
 }

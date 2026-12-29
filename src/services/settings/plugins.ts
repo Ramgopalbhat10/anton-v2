@@ -6,6 +6,7 @@ import {
 	type ParsedSkill,
 	type PluginSource,
 	parseFrontMatter,
+	SKILL_NAME,
 	parseGitHub,
 	type PluginPick,
 	readCatalog,
@@ -445,6 +446,22 @@ export async function removePlugin(id: string): Promise<void> {
 	pluginsChanged();
 }
 
+const ALWAYS_ON = 'alwaysOnSkills';
+
+/** Skill names pinned in Settings › Skills, installed or a repository's own; each task reads them before its message. */
+export async function alwaysOnSkills(): Promise<string[]> {
+	const names = await getSetting<unknown>(ALWAYS_ON, []);
+	return Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
+}
+
+export async function setAlwaysOnSkills(names: string[]): Promise<string[]> {
+	const pinned = [...new Set(names.map((name) => name.trim().replace(/^\/+/, '').toLowerCase()))];
+	const bad = pinned.find((name) => !SKILL_NAME.test(name));
+	if (bad !== undefined) throw new InvalidInputError(`"${bad}": a skill name uses lowercase letters, digits and single dashes`);
+	await setSetting(ALWAYS_ON, pinned);
+	return pinned;
+}
+
 export type MountedSkill = {
 	name: string;
 	description: string;
@@ -561,7 +578,7 @@ function repoContext(repo: string, sha: string): Promise<RepoContext> {
 }
 
 /** The agent renders synchronously; filled before every message. */
-const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[] }>();
+const primed = new Map<string, { repo: RepoContext; plugins: MountedSkill[]; alwaysOn: ReadonlySet<string> }>();
 
 /**
  * Every task mounts the same installed skills, so they are read and unpacked once and the tasks share them: a copy per
@@ -600,8 +617,9 @@ export async function primeSkills(id: string, preloaded?: SessionRecord | null):
 				return NO_CONTEXT;
 			});
 	// A with-and-without replay's arm without a skill is never offered it, by the repository or a plugin (`skill-evals.ts`); fixed before its first reply.
-	const [plugins, withheld] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id)]);
-	primed.set(id, withheld.length ? { repo: without(repo, new Set(withheld)), plugins: plugins.filter((skill) => !withheld.includes(skill.name)) } : { repo, plugins });
+	const [plugins, withheld, pinned] = await Promise.all([mountedPluginSkills(), withheldSkillsFor(id), alwaysOnSkills()]);
+	const alwaysOn = new Set(pinned);
+	primed.set(id, withheld.length ? { repo: without(repo, new Set(withheld)), plugins: plugins.filter((skill) => !withheld.includes(skill.name)), alwaysOn } : { repo, plugins, alwaysOn });
 }
 
 function without(repo: RepoContext, names: Set<string>): RepoContext {
@@ -615,6 +633,18 @@ export function skillsFor(id: string, workspace: boolean): MountedSkill[] {
 	const own = [...repo.agents, ...repo.claude];
 	const taken = new Set(own.map((skill) => skill.name));
 	return [...(workspace ? repo.claude : own), ...plugins.filter((skill) => !taken.has(skill.name))];
+}
+
+/** Pinned skills this task has. Their instructions are in the system prompt (`alwaysOnSkillsPrompt`). */
+export function alwaysOnSkillsFor(id: string): MountedSkill[] {
+	const pinned = primed.get(id)?.alwaysOn;
+	return pinned?.size ? skillsFor(id, false).filter((skill) => pinned.has(skill.name)) : [];
+}
+
+/** What `activate_skill` lists: a pinned skill is left out unless it has files, which only activation gives paths for. */
+export function listedSkillsFor(id: string, workspace: boolean): MountedSkill[] {
+	const pinned = primed.get(id)?.alwaysOn;
+	return skillsFor(id, workspace).filter((skill) => !pinned?.has(skill.name) || Object.keys(skill.files).length > 0);
 }
 
 export function pluginSkillsFor(id: string): MountedSkill[] {
@@ -656,11 +686,11 @@ export function skillVersion(skill: MountedSkill): string {
 	return version;
 }
 
-/** What `skillsFor` lists, in its order; empty until the task is primed. */
+/** What `listedSkillsFor` lists, in its order; empty until the task is primed. */
 export function offeredSkills(id: string): OfferedSkill[] {
-	const { repo, plugins } = primed.get(id) ?? { repo: NO_CONTEXT, plugins: [] };
+	const { repo, plugins } = primed.get(id) ?? { repo: NO_CONTEXT, plugins: [] as MountedSkill[] };
 	const own = new Set([...repo.agents, ...repo.claude]);
-	return skillsFor(id, false).map((skill) => ({
+	return listedSkillsFor(id, false).map((skill) => ({
 		name: skill.name,
 		version: skillVersion(skill),
 		source: own.has(skill) ? 'repo' : 'installed',

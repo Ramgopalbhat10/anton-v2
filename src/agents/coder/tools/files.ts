@@ -1,6 +1,6 @@
 import { defineTool, useSkill, useTool } from '@flue/runtime';
 import * as v from 'valibot';
-import { skillsFor } from '../../../services/settings/plugins.ts';
+import { listedSkillsFor } from '../../../services/settings/plugins.ts';
 import { readProjectFileForAgent } from '../../../services/projects/space-files.ts';
 import { readAttachment } from '../../../services/artifacts/attachments.ts';
 
@@ -49,7 +49,7 @@ export function listedDescription(description: string): string {
  * whole description comes with the skill's instructions once it is activated.
  */
 export function useSkills(id: string, workspace: boolean, lean = false) {
-	for (const skill of skillsFor(id, workspace)) {
+	for (const skill of listedSkillsFor(id, workspace)) {
 		const listed = lean ? listedDescription(skill.description) : skill.description;
 		useSkill(listed === skill.description ? skill : { ...skill, description: listed, instructions: `${skill.description}\n\n${skill.instructions}` });
 	}

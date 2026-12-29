@@ -50,12 +50,19 @@ type ContextEvent = {
 	response?: { responseId?: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number } };
 };
 
+/** The skill list and the always-on skills' instructions count as skills. */
 function splitSkills(prompt: string): { skills: string; rest: string } {
-	const start = prompt.indexOf('## Available Skills');
-	if (start === -1) return { skills: '', rest: prompt };
-	const next = prompt.indexOf('\n## ', start + 1);
-	const end = next === -1 ? prompt.length : next;
-	return { skills: prompt.slice(start, end), rest: prompt.slice(0, start) + prompt.slice(end) };
+	let skills = '';
+	let rest = prompt;
+	for (const [open, close] of [['<always_on_skills>', '</always_on_skills>'], ['## Available Skills', '\n## ']] as const) {
+		const start = rest.indexOf(open);
+		if (start === -1) continue;
+		const found = rest.indexOf(close, start + 1);
+		const end = found === -1 ? rest.length : close.startsWith('</') ? found + close.length : found;
+		skills += rest.slice(start, end);
+		rest = rest.slice(0, start) + rest.slice(end);
+	}
+	return { skills, rest };
 }
 
 /** About what providers charge for a screenshot (`IMAGE_TOKENS` in context-prune.ts). */
