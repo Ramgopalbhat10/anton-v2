@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Btn, Icon } from '@/components/kit/signal';
 import { api } from '@/lib/api';
+import { alwaysOnApi } from '@/lib/api/always-on';
 import { Pin, X } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 import { FIELD } from './parts';
@@ -14,7 +15,7 @@ function useAlwaysOn() {
 	const pinned = useQuery({ queryKey: ['plugins'], queryFn: api.plugins }).data?.alwaysOn ?? [];
 	const save = useMutation({
 		scope: { id: 'always-on-skills' },
-		mutationFn: (names: string[]) => api.setAlwaysOnSkills(names),
+		mutationFn: (names: string[]) => alwaysOnApi.setAlwaysOnSkills(names),
 		onError: () => void queryClient.invalidateQueries({ queryKey: ['plugins'] }),
 	});
 	function pin(name: string, on: boolean) {

@@ -69,7 +69,6 @@ const api = vi.hoisted(() => ({
 	installPlugin: vi.fn(async () => ({ plugins: [] as Plugin[] })),
 	setPluginEnabled: vi.fn(async () => ({ plugins: [] as Plugin[] })),
 	removePlugin: vi.fn(async () => ({ plugins: [] as Plugin[] })),
-	setAlwaysOnSkills: vi.fn(async (skills: string[]) => ({ alwaysOn: skills })),
 	saveMarketplaces: vi.fn(async (marketplaces: string[]) => ({ marketplaces })),
 	searchGitHub: vi.fn(async () => ({
 		skills: [{ address: 'someone/agents/skills/lint', repo: 'someone/agents', name: 'lint', description: 'Lints before commits' }],
@@ -90,6 +89,8 @@ const api = vi.hoisted(() => ({
 	pluginFile: vi.fn(async (_repo: string, _sha: string, path: string) => text(path.endsWith('README.md') ? '# Brand kit\n\nEverything on brand.' : '---\nname: colors\n---\nUse the palette.')),
 }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
+const alwaysOnApi = vi.hoisted(() => ({ setAlwaysOnSkills: vi.fn(async (skills: string[]) => ({ alwaysOn: skills })) }));
+vi.mock('@/lib/api/always-on', () => ({ alwaysOnApi }));
 
 const { SkillsPage } = await import('@/components/settings/skills');
 const { SkillDetailPage } = await import('@/components/settings/skill-detail');
@@ -142,13 +143,13 @@ describe('Skills settings', () => {
 		const pin = await screen.findByRole('button', { name: 'Always load /slide' });
 		expect(pin.getAttribute('aria-pressed')).toBe('false');
 		await user.click(pin);
-		expect(api.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide']);
+		expect(alwaysOnApi.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide']);
 		expect(pin.getAttribute('aria-pressed')).toBe('true');
 		expect(pin.textContent).toBe('Always on');
 		await user.type(screen.getByRole('textbox', { name: 'Skill name to always load' }), '/Caveman{Enter}');
-		expect(api.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide', 'caveman']);
+		expect(alwaysOnApi.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide', 'caveman']);
 		await user.click(screen.getByRole('button', { name: 'Stop always loading /repo-rules' }));
-		await waitFor(() => expect(api.setAlwaysOnSkills).toHaveBeenLastCalledWith(['slide', 'caveman']));
+		await waitFor(() => expect(alwaysOnApi.setAlwaysOnSkills).toHaveBeenLastCalledWith(['slide', 'caveman']));
 		expect(screen.queryByText('/repo-rules')).toBeNull();
 	});
 
