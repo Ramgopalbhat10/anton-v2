@@ -29,7 +29,7 @@ const POINTING = new Set<string>(['click', 'double_click', 'right_click', 'move'
 
 const DesktopStepSchema = v.object({
 	action: v.picklist(COMPUTER_ACTIONS),
-	ref: v.optional(v.pipe(v.string(), v.description('Control ref from the accessibility outline (such as c4); faster than vision'))),
+	ref: v.optional(v.pipe(v.string(), v.description('Control ref from the accessibility outline (such as e4); faster than vision'))),
 	target: v.optional(v.pipe(v.string(), v.description('What to point at in words when no ref or x/y is given'))),
 	x: v.optional(v.number()),
 	y: v.optional(v.number()),
@@ -75,13 +75,13 @@ function computerTool(id: string) {
 		description:
 			`Use the sandbox's desktop (${SCREEN.width}×${SCREEN.height}) with the mouse and keyboard: look; open a web page in a browser window; launch a program; ` +
 			'click, double_click, right_click, move or drag on something; type text at the keyboard focus; press keys; scroll; or wait. ' +
-			'When the desktop outline lists control refs ([ref=c4]), pass ref instead of target to act instantly without vision. ' +
+			'When the desktop outline lists control refs ([e4]), pass ref instead of target to act instantly without vision. ' +
 			'Pass steps to batch up to 8 related actions (for example click a field ref, type text, press Return) in one round trip. ' +
 			'Name what to point at in target only when no ref or (x, y) is listed; pass visual: true or question to force a vision description when an accessibility outline is present. ' +
 			'Clicks that may buy, send, post or delete stop for confirmation (including inside steps batches). Pass screenshot to save a PNG to the Library, where the user sees it.',
 		input: v.object({
 			action: v.picklist(COMPUTER_ACTIONS),
-			ref: v.optional(v.pipe(v.string(), v.description('Control ref from the accessibility outline (such as c4); skips vision'))),
+			ref: v.optional(v.pipe(v.string(), v.description('Control ref from the accessibility outline (such as e4); skips vision'))),
 			target: v.optional(v.pipe(v.string(), v.description('For click, double_click, right_click, move, drag and scroll: what to point at, described as it looks on the screen'))),
 			x: v.optional(v.pipe(v.number(), v.description('The point in screen pixels from the left, when an earlier step gave it; else ref or target is used'))),
 			y: v.optional(v.pipe(v.number(), v.description('The point in screen pixels from the top'))),
@@ -249,7 +249,7 @@ function computerTool(id: string) {
 function Computer() {
 	return [
 		`You are the computer specialist. You do one job on the sandbox's own desktop (${SCREEN.width}×${SCREEN.height}) for the coding agent with the computer tool, then report back.`,
-		'Work the way a person at the screen would: look, then point, click and type. When the outline lists control refs ([ref=c4]), prefer ref over target — it clicks instantly without vision.',
+		'Work the way a person at the screen would: look, then point, click and type. When the outline lists control refs ([e4]), prefer ref over target — it clicks instantly without vision.',
 		'Batch related steps (such as clicking a field ref, typing text, and pressing Return) in a single call using steps.',
 		'Pass target in words only when no ref or (x, y) is listed. Pass visual: true or question when you need a vision description of pixels (canvases, images, layout).',
 		'Open web pages with open and programs with launch. Save screenshots with a step\'s screenshot field, not with commands.',

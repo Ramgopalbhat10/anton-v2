@@ -3,7 +3,7 @@ import type { App, Image, ModalClient, Sandbox } from 'modal';
 import type { Acquired, AcquireRequest, ExecOptions, ExecResult, Machine, MachineOrigin, Pty, SandboxProvider, SandboxResources } from '../../core/ports.ts';
 import { fileError } from '../../core/machine-fs.ts';
 import { quote } from '../../core/shell.ts';
-import { DESKTOP_PACKAGES } from '../../core/desktop.ts';
+import { DESKTOP_PACKAGES, selkiesInstallCommand } from '../../core/desktop.ts';
 
 export type ModalOptions = {
 	app: string;
@@ -19,12 +19,13 @@ const ROOT = '/workspace';
 const TAG = 'anton-task';
 /** Modal caches the image after the first build. */
 const toolchain = (browserPackage: string) => [
-	'RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep python3 python3-pip python3-venv ca-certificates procps less && rm -rf /var/lib/apt/lists/*',
+	'RUN apt-get update && apt-get install -y --no-install-recommends curl git ripgrep python3 python3-pip python3-venv ca-certificates procps less && rm -rf /var/lib/apt/lists/*',
 	'RUN command -v corepack >/dev/null && corepack enable || true',
 	// Images without Node skip the browser; the screenshot tool then says what is missing.
 	`RUN command -v npm >/dev/null && npm install -g ${browserPackage} && playwright install --with-deps chromium || true`,
 	// The desktop for the Computer panel; it starts only when the panel or the agent first needs it.
 	`RUN apt-get update && apt-get install -y --no-install-recommends ${DESKTOP_PACKAGES.join(' ')} && rm -rf /var/lib/apt/lists/*`,
+	`RUN ${selkiesInstallCommand()}`,
 	`RUN mkdir -p ${ROOT}/outputs`,
 ];
 

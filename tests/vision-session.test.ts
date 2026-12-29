@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-desktop-daemon-'));
+const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-vision-session-'));
 process.env.ANTON_DATA_DIR = dir;
 
 const { setProviders } = await import('../src/providers/index.ts');
@@ -14,7 +14,6 @@ const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts
 const { insertSession } = await import('../src/db/sessions.ts');
 const { deleteSession } = await import('../src/services/tasks/sessions.ts');
 const { desktopLayout } = await import('../src/core/desktop.ts');
-const { closeDesktopDaemon, desktopDaemonDriver } = await import('../src/services/browser/desktop-daemon.ts');
 const { buildSessionMessages, forgetVisionSession, locateTarget, describeScreen } = await import('../src/services/models/vision.ts');
 const { openRouterVision } = await import('../src/providers/openrouter/vision.ts');
 const { riskyLabelForStep } = await import('../src/agents/coder/tools/computer.ts');
@@ -41,39 +40,24 @@ after(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test('desktopLayout daemonPort never collides with socketPort or browserLivePort', () => {
+test('desktopLayout selkiesPort never collides with vncPort, socketPort, or browserLivePort', () => {
 	for (const root of ['/workspace', '/tmp/a', '/tmp/b', '/data/machines/task-123']) {
 		const layout = desktopLayout(root);
 		const browserLivePort = layout.socketPort + 1000;
-		assert.notEqual(layout.daemonPort, layout.vncPort);
-		assert.notEqual(layout.daemonPort, layout.socketPort);
-		assert.notEqual(layout.daemonPort, browserLivePort);
-		assert.ok(layout.daemonPort >= 8010 && layout.daemonPort < 8410);
+		assert.notEqual(layout.selkiesPort, layout.vncPort);
+		assert.notEqual(layout.selkiesPort, layout.socketPort);
+		assert.notEqual(layout.selkiesPort, browserLivePort);
+		assert.ok(layout.selkiesPort >= 8010 && layout.selkiesPort < 8410);
 	}
-});
-
-test('desktopDaemonDriver reports unavailable when required binaries are missing', async () => {
-	const fakeMachine = {
-		id: 'missing-bins',
-		root: path.join(dir, 'missing-bins'),
-		exec: async () => ({ stdout: new Uint8Array(), stderr: '', exitCode: 1 }),
-		openPty: async () => { throw new Error('unused'); },
-		previewUrl: async () => null,
-		socketUrl: async () => null,
-	};
-	const driver = desktopDaemonDriver();
-	assert.equal(driver.name, 'desktop-daemon');
-	assert.equal(await driver.available(fakeMachine), false);
-	await closeDesktopDaemon(fakeMachine);
 });
 
 test('riskyLabelForStep catches risky targets, refs, and Return on focused risky control', () => {
 	const controls = [
-		{ ref: 'c1', role: 'button', name: 'Delete account', x: 100, y: 100, width: 80, height: 30, states: ['focused'] },
-		{ ref: 'c2', role: 'button', name: 'Next', x: 200, y: 100, width: 80, height: 30 },
+		{ ref: 'e1', role: 'button', name: 'Delete account', x: 100, y: 100, width: 80, height: 30, states: ['focused'] },
+		{ ref: 'e2', role: 'button', name: 'Next', x: 200, y: 100, width: 80, height: 30 },
 	];
-	assert.equal(riskyLabelForStep({ action: 'click', ref: 'c1' }, controls), 'Delete account');
-	assert.equal(riskyLabelForStep({ action: 'click', ref: 'c2' }, controls), null);
+	assert.equal(riskyLabelForStep({ action: 'click', ref: 'e1' }, controls), 'Delete account');
+	assert.equal(riskyLabelForStep({ action: 'click', ref: 'e2' }, controls), null);
 	assert.equal(riskyLabelForStep({ action: 'click', target: 'Buy now' }, controls), 'Buy now');
 	assert.equal(riskyLabelForStep({ action: 'key', keys: 'Return' }, controls), 'Delete account');
 	assert.equal(riskyLabelForStep({ action: 'key', keys: 'Escape' }, controls), null);
@@ -99,7 +83,6 @@ test('vision session folds older images to text and cleans up on forget/delete',
 	assert.equal(sessionCalls[1]![1]!.role, 'assistant');
 	assert.equal(sessionCalls[1]![2]!.hasImage, true, 'current turn carries the new image');
 
-	// Verify buildSessionMessages helper strictly keeps only the latest image.
 	const built = buildSessionMessages(
 		[
 			{ userText: 'u1', assistantText: 'a1', image: img1, mimeType: 'image/png' },
@@ -112,7 +95,7 @@ test('vision session folds older images to text and cleans up on forget/delete',
 	assert.equal(built.filter((m) => Boolean(m.image)).length, 1);
 	assert.equal(built.at(-1)?.image, img3);
 
-	rememberDesktopControls(id, [{ ref: 'c1', role: 'button', name: 'OK', x: 10, y: 20, width: 40, height: 20 }]);
+	rememberDesktopControls(id, [{ ref: 'e1', role: 'button', name: 'OK', x: 10, y: 20, width: 40, height: 20 }]);
 	assert.equal(lastDesktopControls(id).length, 1);
 
 	forgetVisionSession(id);

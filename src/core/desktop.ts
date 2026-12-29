@@ -25,9 +25,16 @@ export const DESKTOP_PACKAGES = [
 	'librsvg2-common',
 	'librsvg2-bin',
 	'fonts-inter',
+	'at-spi2-core',
 ];
 
 export const DESKTOP_TOOLS = ['Xvnc', 'websockify', 'openbox', 'xdotool', 'import', 'xdpyinfo', 'xsetroot', 'tint2', 'pcmanfm', 'lxterminal', 'l3afpad', 'rsvg-convert'];
+
+export const SELKIES_VERSION = '2.3.2';
+
+/** Best-effort Selkies 2.3.2 .deb install for Linux sandboxes; machines without it fall back to openbox + xdotool. */
+export const selkiesInstallCommand = () =>
+	`arch=$(dpkg --print-architecture) && curl -fsSL "https://github.com/selkies-project/selkies/releases/download/${SELKIES_VERSION}/selkies-${SELKIES_VERSION}-\${arch}.deb" -o /tmp/selkies.deb && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/selkies.deb && rm -rf /tmp/selkies.deb /var/lib/apt/lists/* || true`;
 
 export const SCREEN = { width: 1280, height: 800 } as const;
 
@@ -37,7 +44,7 @@ export type DesktopLayout = {
 	vncPort: number;
 	socketPort: number;
 	/** 8000 + n — kept clear of browserLivePort (socketPort + 1000 = 7000 + n). */
-	daemonPort: number;
+	selkiesPort: number;
 	files: string;
 	home: string;
 	root: string;
@@ -46,7 +53,7 @@ export type DesktopLayout = {
 /** Named by the machine, as local machines share this computer's displays and ports. */
 export function desktopLayout(root: string): DesktopLayout {
 	const n = 10 + (createHash('sha256').update(root).digest().readUInt32BE(0) % 400);
-	return { display: `:${n}`, vncPort: 5900 + n, socketPort: 6000 + n, daemonPort: 8000 + n, files: `/tmp/anton-desktop-${n}`, home: `/tmp/anton-desktop-${n}.d`, root };
+	return { display: `:${n}`, vncPort: 5900 + n, socketPort: 6000 + n, selkiesPort: 8000 + n, files: `/tmp/anton-desktop-${n}`, home: `/tmp/anton-desktop-${n}.d`, root };
 }
 
 /** The desktop's processes must outlive the command that started them: Anton stops a command's processes by the tag in their environment. */
@@ -72,21 +79,22 @@ export const desktopRunning = ({ display, socketPort }: DesktopLayout) =>
 
 export function stopDesktop({ display, files }: DesktopLayout): string {
 	return `
-for name in daemon socket panel icons wm x; do [ -f ${files}-$name.pid ] && kill "$(cat ${files}-$name.pid)" 2>/dev/null; rm -f ${files}-$name.pid; done
-rm -f ${files}-daemon.sock ${files}-daemon.token
+for name in selkies socket panel icons wm x; do [ -f ${files}-$name.pid ] && kill "$(cat ${files}-$name.pid)" 2>/dev/null; rm -f ${files}-$name.pid; done
+rm -f ${files}-selkies.token
 for i in $(seq 1 50); do DISPLAY=${display} xdpyinfo >/dev/null 2>&1 || exit 0; sleep 0.1; done
 `;
 }
 
 /** The socket listens on ANTON_SCREEN_BIND when set (a local machine), else on every address, where only the provider's authenticated way in reaches it. */
 export function startDesktop(layout: DesktopLayout): string {
-	const { display, vncPort, socketPort, files, root } = layout;
+	const { display, vncPort, socketPort, selkiesPort, files, root } = layout;
 	const n = display.slice(1);
 	const { width, height } = SCREEN;
 	const env = desktopEnv(layout);
 	return `
 ${desktopRunning(layout)} && exit 0
-for name in x wm panel icons socket; do [ -f ${files}-$name.pid ] && kill "$(cat ${files}-$name.pid)" 2>/dev/null; done
+for name in selkies x wm panel icons socket; do [ -f ${files}-$name.pid ] && kill "$(cat ${files}-$name.pid)" 2>/dev/null; done
+rm -f ${files}-selkies.token
 rm -f /tmp/.X${n}-lock /tmp/.X11-unix/X${n}
 ${writeLook(layout, SCREEN)}
 cd '${root}' 2>/dev/null || cd /
@@ -95,8 +103,24 @@ echo $! > ${files}-x.pid
 for i in $(seq 1 100); do DISPLAY=${display} xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 DISPLAY=${display} xdpyinfo >/dev/null 2>&1 || { tail -n 20 ${files}-x.log >&2; exit 1; }
 DISPLAY=${display} xsetroot -solid '#0A0A0B' 2>/dev/null
-${env} ${detach('openbox', `${files}-wm.log`)}
-echo $! > ${files}-wm.pid
+if command -v selkies >/dev/null 2>&1; then
+	if [ ! -s ${files}-selkies.token ]; then
+		umask 077
+		(openssl rand -hex 24 2>/dev/null || od -An -tx1 -N24 /dev/urandom | tr -d ' \n') > ${files}-selkies.token
+		chmod 600 ${files}-selkies.token
+	fi
+	selkies_token=$(cat ${files}-selkies.token)
+	# Selkies refuses to start if both --addr and --public are passed.
+	if [ -n "\${ANTON_SCREEN_BIND:-}" ]; then selkies_bind="--addr=\${ANTON_SCREEN_BIND}"; else selkies_bind="--public"; fi
+	${env} SELKIES_COMPUTER_USE_TOKEN="$selkies_token" ${detach(`selkies --mode=websockets --port=${selkiesPort} $selkies_bind --enable-basic-auth=false --enable-https=false --use-cpu --auto-gpu=false --audio-enabled=false --manual-resolution --manual-width=${width} --manual-height=${height} --enable-resize=false --wm --pelorus`, `${files}-selkies.log`)}
+	echo $! > ${files}-selkies.pid
+	for i in $(seq 1 50); do (exec 3<>/dev/tcp/127.0.0.1/${selkiesPort}) 2>/dev/null && break; sleep 0.1; done
+fi
+if [ ! -f ${files}-selkies.pid ] || ! kill -0 "$(cat ${files}-selkies.pid)" 2>/dev/null; then
+	rm -f ${files}-selkies.pid ${files}-selkies.token
+	${env} ${detach('openbox', `${files}-wm.log`)}
+	echo $! > ${files}-wm.pid
+fi
 ${env} ${detach('pcmanfm --desktop --profile anton', `${files}-icons.log`)}
 echo $! > ${files}-icons.pid
 ${env} ${detach('tint2', `${files}-panel.log`)}

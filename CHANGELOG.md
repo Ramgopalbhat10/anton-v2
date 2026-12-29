@@ -6,19 +6,29 @@ All notable changes to Anton are recorded in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Replaced custom `desktop-daemon.ts` (918 lines) with native Selkies 2.3.2 integration.**
+  Removed `src/services/browser/desktop-daemon.ts` and `tests/desktop-daemon.test.ts`,
+  relying directly on Selkies 2.3.2 (CPU-only, MPL-2.0) installed in the Modal
+  sandbox image (`at-spi2-core` + `selkiesInstallCommand()`) and launched from
+  `src/core/desktop.ts` on `selkiesPort = 8000 + n` with automatic fallback to
+  `openbox` + `xdotool`/`import`. Updated `src/providers/selkies/desktop.ts` to
+  match Selkies 2.3.2's real Pelorus (`GET /api/pelorus/desktop`,
+  `POST /api/pelorus/tool` with `{ name, arguments }`, `[eN]` refs) and
+  pixelflux Computer Use (`POST /api/computer-use` with `left_click`,
+  `coordinate`, `key` `text`, `scroll_direction`/`scroll_amount`) APIs, with
+  per-sandbox auto-discovery via `machine.socketUrl(selkiesPort)` and redaction
+  of bearer and `_modal_connect_token` secrets.
+
+### Fixed
+
+- **Restored missing `@pierre/theme@1.1.0` optional peer entry in `package-lock.json`.**
+  Fixes `npm ci` failures on GitHub Actions (`Missing: @pierre/theme@1.1.0 from lock file`)
+  introduced in `14b9605`.
+
 ### Added
 
-- **Persistent desktop daemon, `DesktopDriver` port, and Selkies 2.3 adapter (Phase 1).**
-  Added the `DesktopDriver` port in `src/core/ports.ts`, a Selkies 2.3 adapter
-  (`src/providers/selkies/desktop.ts`) speaking Pelorus (`/api/pelorus/*`) and
-  Computer Use (`/api/computer-use`) when `ANTON_SELKIES_URL` /
-  `ANTON_DESKTOP_BACKEND=selkies` is set, and a persistent in-sandbox Node.js
-  desktop daemon (`src/services/browser/desktop-daemon.ts`, `daemonPort = 8000 + n`)
-  that replaces per-step `bash -lc` spawns with an authenticated WebSocket
-  command channel (Unix socket fallback), direct `execFile` calls, event-driven
-  frame-change settling, and AT-SPI2/EWMH control outlines with cached refs
-  (password fields redacted). Transparently falls back to `machine.exec` when
-  unavailable.
 - **Semantic refs, pre-checked action batching, and stateful vision sessions.**
   Extended the `computer` tool with optional `ref`, `visual`, and `steps`
   (up to 8 actions per round trip, pre-checking every risky action in the batch
