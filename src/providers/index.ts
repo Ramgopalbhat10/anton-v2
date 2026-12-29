@@ -8,6 +8,7 @@ import type {
 	BrowserHost,
 	CompatibleInference,
 	DecisionModel,
+	DesktopDriver,
 	GatewayAccount,
 	GitHost,
 	ImageModel,
@@ -51,6 +52,7 @@ import { kernelBrowsers } from './kernel/browsers.ts';
 import { dockerSandboxProvider } from './docker/sandbox.ts';
 import { localSandboxProvider } from './local/sandbox.ts';
 import { modalSandboxProvider } from './modal/sandbox.ts';
+import { selkiesDesktopDriver } from './selkies/desktop.ts';
 import { openRouterAccount } from './openrouter/account.ts';
 import { openRouterCatalog } from './openrouter/catalog.ts';
 import { openRouterDecisions } from './openrouter/decisions.ts';
@@ -111,6 +113,7 @@ export type Providers = {
 	runtimes?: AgentRuntime[];
 	keyPlans?: KeyPlan[];
 	browsers?: BrowserHost | null;
+	desktop?: DesktopDriver | null;
 	vision?: VisionModel | null;
 	images?: ImageModel | null;
 	text?: TextModel | null;
@@ -215,6 +218,14 @@ function production(): Providers {
 		],
 		keyPlans: [openCodeGoPlan(), cursorPlan({ dir: path.join(config.dataDir, 'cursor') })],
 		browsers: config.kernel.apiKey ? kernelBrowsers(config.kernel) : null,
+		desktop:
+			process.env.ANTON_DESKTOP_BACKEND === 'selkies' || process.env.ANTON_SELKIES_URL
+				? selkiesDesktopDriver({
+						baseUrl: process.env.ANTON_SELKIES_URL || 'http://127.0.0.1:3001',
+						token: process.env.ANTON_SELKIES_TOKEN,
+						pelorusToken: process.env.ANTON_SELKIES_PELORUS_TOKEN,
+					})
+				: null,
 		// Other gateways' and plans' models answer too, through the agents' providers (src/flue/background-models.ts).
 		get vision() {
 			return eitherVision(openRouterKey() ? vision : null);

@@ -540,6 +540,13 @@ export type DecisionModel = {
 
 export type OpenRouterEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
+export type VisionMessage = {
+	role: 'user' | 'assistant';
+	text?: string;
+	image?: Uint8Array;
+	mimeType?: string;
+};
+
 /** Reads an image and answers in text, with no tools, such as the computer tool finding what to click. */
 export type VisionModel = {
 	runs(model: string): boolean;
@@ -547,6 +554,73 @@ export type VisionModel = {
 		input: { model: string; prompt: string; image: Uint8Array; mimeType: string; reasoning?: OpenRouterEffort },
 		signal?: AbortSignal,
 	): Promise<{ text: string; inputTokens: number; outputTokens: number; cost: number }>;
+	lookSession?(
+		input: { model: string; messages: VisionMessage[]; maxTokens?: number; reasoning?: OpenRouterEffort },
+		signal?: AbortSignal,
+	): Promise<{ text: string; inputTokens: number; outputTokens: number; cost: number }>;
+};
+
+export type DesktopControl = {
+	ref: string;
+	role: string;
+	name: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	states?: string[];
+	value?: string;
+};
+
+export type DesktopWindow = {
+	id: string;
+	title: string;
+	app?: string;
+	active: boolean;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+};
+
+export type DesktopStepInput = {
+	action: 'look' | 'open' | 'click' | 'double_click' | 'right_click' | 'move' | 'drag' | 'type' | 'key' | 'scroll' | 'wait' | 'launch';
+	ref?: string;
+	x?: number;
+	y?: number;
+	toX?: number;
+	toY?: number;
+	text?: string;
+	keys?: string;
+	direction?: 'up' | 'down' | 'left' | 'right';
+	amount?: number;
+	ms?: number;
+	url?: string;
+	command?: string;
+};
+
+export type DesktopState = {
+	window: string | null;
+	windows: DesktopWindow[];
+	outline: string;
+	controls: DesktopControl[];
+	changed: boolean;
+	png?: Uint8Array;
+	jpeg?: Uint8Array;
+	frameHash?: string;
+};
+
+/** A desktop automation backend (in-sandbox daemon or Selkies 2.3 Pelorus/Computer Use). */
+export type DesktopDriver = {
+	readonly name: string;
+	available(machine: Machine, signal?: AbortSignal): Promise<boolean>;
+	act(
+		machine: Machine,
+		steps: DesktopStepInput[],
+		options?: { capture?: 'png' | 'jpeg' | 'none'; inspect?: boolean; waitForChangeMs?: number; signal?: AbortSignal },
+	): Promise<DesktopState>;
+	screenshot(machine: Machine, format: 'png' | 'jpeg', signal?: AbortSignal): Promise<Uint8Array>;
+	close?(machine: Machine): Promise<void>;
 };
 
 /** A fast model that writes a few words with no tools, such as a task's title. */

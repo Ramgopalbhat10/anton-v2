@@ -1,7 +1,7 @@
 import { type AssistantMessage, type Context, createModels, type Model, type Api, type Provider, type ThinkingLevel } from '@earendil-works/pi-ai';
 import { setProvider } from '@flue/runtime';
 import { isAgentProgram, runsInBackground } from '../core/background-gateways.ts';
-import type { OpenRouterEffort, TextModel, VisionModel } from '../core/ports.ts';
+import type { OpenRouterEffort, TextModel, VisionMessage, VisionModel } from '../core/ports.ts';
 
 /*
  * The background tasks (web results, screen reading, reply check, pull request briefs, second opinion) make one call with
@@ -58,6 +58,32 @@ async function call(spec: string, context: Context, options: { maxTokens?: numbe
 	return answerOf(spec, message);
 }
 
+function toPiMessages(messages: VisionMessage[]): Context['messages'] {
+	const now = Date.now();
+	return messages.map((message) => {
+		if (message.role === 'assistant') {
+			return {
+				role: 'assistant' as const,
+				content: [{ type: 'text' as const, text: message.text ?? '' }],
+				api: 'openai-completions' as Api,
+				provider: 'anton',
+				model: 'session',
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: 'stop' as const,
+				timestamp: now,
+			};
+		}
+		if (!message.image) {
+			return { role: 'user' as const, content: message.text ?? '', timestamp: now };
+		}
+		const content: Array<{ type: 'image'; data: string; mimeType: string } | { type: 'text'; text: string }> = [
+			{ type: 'image', data: Buffer.from(message.image).toString('base64'), mimeType: message.mimeType ?? 'image/png' },
+		];
+		if (message.text) content.push({ type: 'text', text: message.text });
+		return { role: 'user' as const, content, timestamp: now };
+	});
+}
+
 export const gatewayText: TextModel = {
 	runs: (spec) => modelOf(spec) !== undefined,
 	write: ({ model, prompt, maxTokens, reasoning, timeoutMs }, signal) =>
@@ -87,6 +113,8 @@ export const gatewayVision: VisionModel = {
 			{ reasoning, timeoutMs: VISION_TIMEOUT_MS },
 			signal,
 		),
+	lookSession: ({ model, messages, maxTokens, reasoning }, signal) =>
+		call(model, { messages: toPiMessages(messages) }, { maxTokens, reasoning, timeoutMs: VISION_TIMEOUT_MS }, signal),
 };
 
 /** OpenRouter's own port for its models, the gateways' for the rest. Either side may be missing: OpenRouter's without a key. */
@@ -101,5 +129,12 @@ export function eitherVision(openRouter: VisionModel | null): VisionModel {
 	return {
 		runs: (model) => (model.startsWith('openrouter/') ? Boolean(openRouter?.runs(model)) : gatewayVision.runs(model)),
 		look: (input, signal) => (input.model.startsWith('openrouter/') && openRouter ? openRouter : gatewayVision).look(input, signal),
+		lookSession: (input, signal) => {
+			const target = input.model.startsWith('openrouter/') && openRouter ? openRouter : gatewayVision;
+			if (target.lookSession) return target.lookSession(input, signal);
+			const last = [...input.messages].reverse().find((m) => m.role === 'user' && m.image);
+			if (!last?.image) throw new Error('No image supplied for vision call');
+			return target.look({ model: input.model, prompt: last.text ?? '', image: last.image, mimeType: last.mimeType ?? 'image/png', reasoning: input.reasoning }, signal);
+		},
 	};
 }

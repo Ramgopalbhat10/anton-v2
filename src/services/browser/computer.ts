@@ -3,11 +3,16 @@ import { browserCommand } from '../../core/desktop-look.ts';
 import { desktopEnv, desktopLayout, desktopRunning, ENSURE_DESKTOP, SCREEN, startDesktop, stopDesktop } from '../../core/desktop.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
-import type { Machine } from '../../core/ports.ts';
+import type { DesktopControl, DesktopDriver, DesktopState, DesktopStepInput, Machine } from '../../core/ports.ts';
 import { quote, run, text } from '../../core/shell.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
+import { getProviders } from '../../providers/index.ts';
+import { onSessionDeleted } from '../tasks/sessions.ts';
 import { browse, browserLiveUrl, browserRunning, BrowserStopError, closeBrowser, type BrowserInput, type BrowserState } from './browser.ts';
 import { addressToUrl, screenshotFile } from './browser-step.ts';
+import { closeDesktopDaemon, desktopDaemonDriver } from './desktop-daemon.ts';
+import { forgetPages } from './page-memory.ts';
+import { forgetVisionSession } from '../models/vision.ts';
 import { liveMachine, machineFor } from '../sandbox/workspace.ts';
 import { untilAborted } from './step-deadline.ts';
 
@@ -121,6 +126,37 @@ export async function asAgentStep<T>(id: string, work: () => Promise<T>): Promis
 
 const browsing = new Set<string>();
 
+const MAX_CONTROL_TASKS = 32;
+const desktopControls = new Map<string, DesktopControl[]>();
+
+export function rememberDesktopControls(id: string, controls: DesktopControl[]): void {
+	desktopControls.delete(id);
+	desktopControls.set(id, controls);
+	while (desktopControls.size > MAX_CONTROL_TASKS) {
+		const oldest = desktopControls.keys().next().value;
+		if (oldest === undefined) break;
+		desktopControls.delete(oldest);
+	}
+}
+
+export function lastDesktopControls(id: string): DesktopControl[] {
+	return desktopControls.get(id) ?? [];
+}
+
+onSessionDeleted((id) => {
+	userControl.delete(id);
+	takingControl.delete(id);
+	unsafeScreens.delete(id);
+	const step = agentSteps.get(id);
+	if (step?.quiet) clearTimeout(step.quiet);
+	agentSteps.delete(id);
+	queues.delete(id);
+	browsing.delete(id);
+	desktopControls.delete(id);
+	forgetPages(`${id}:desktop`);
+	forgetVisionSession(id);
+});
+
 /** Same queue as computer steps, so taking over stops both. The browser is headless and needs no desktop. */
 export function browseOnComputer(
 	id: string,
@@ -207,7 +243,12 @@ export async function stopComputer(id: string): Promise<ComputerView> {
 	userControl.delete(id);
 	// The sandbox's browser too; it opens again at the agent's next step.
 	await closeBrowser(machine);
+	await closeDesktopDaemon(machine);
+	await getProviders().desktop?.close?.(machine).catch(() => undefined);
 	browsing.delete(id);
+	desktopControls.delete(id);
+	forgetPages(`${id}:desktop`);
+	forgetVisionSession(id);
 	forgetDesktop(machine);
 	await run(machine, stopDesktop(desktopLayout(machine.root)), { timeoutMs: 30_000 });
 	unsafeScreens.delete(id);
@@ -245,7 +286,8 @@ export async function computerScreenshot(id: string): Promise<{ data: string; wi
 	await requireTask(id);
 	const machine = await liveMachine(id);
 	if (!machine || !(await isDesktopRunning(machine))) throw new ConflictError('The computer is not running');
-	return { data: Buffer.from(await captureScreen(machine)).toString('base64'), ...SCREEN };
+	const png = await captureFastScreen(machine, 'png');
+	return { data: Buffer.from(png).toString('base64'), ...SCREEN };
 }
 
 // ---- The agent's hands ----
@@ -328,6 +370,31 @@ export async function captureScreen(machine: Machine, signal?: AbortSignal): Pro
 	return result.stdout;
 }
 
+async function activeDriver(machine: Machine, signal?: AbortSignal): Promise<DesktopDriver | null> {
+	const configured = getProviders().desktop;
+	if (configured && (await configured.available(machine, signal).catch(() => false))) return configured;
+	const daemon = desktopDaemonDriver();
+	if (await daemon.available(machine, signal).catch(() => false)) return daemon;
+	return null;
+}
+
+export async function captureFastScreen(machine: Machine, format: 'png' | 'jpeg', signal?: AbortSignal): Promise<Uint8Array> {
+	signal?.throwIfAborted();
+	const driver = await activeDriver(machine, signal);
+	if (driver) {
+		try {
+			return await driver.screenshot(machine, format, signal);
+		} catch {
+			// Fall back to shell import if the driver drops transiently.
+		}
+	}
+	if (format === 'jpeg') {
+		const result = await machine.exec(`import -silent -window root -display ${displayOf(machine)} -quality 75 jpeg:-`, { timeoutMs: 30_000, signal });
+		if (result.exitCode === 0 && result.stdout.length > 0) return result.stdout;
+	}
+	return captureScreen(machine, signal);
+}
+
 export async function focusedWindow(machine: Machine): Promise<string | null> {
 	const result = await machine.exec(`DISPLAY=${displayOf(machine)} xdotool getactivewindow getwindowname 2>/dev/null`);
 	return result.exitCode === 0 ? text(result.stdout).trim() || null : null;
@@ -335,23 +402,70 @@ export async function focusedWindow(machine: Machine): Promise<string | null> {
 
 const SETTLE_MS = { open: 3000, launch: 2500, type: 300, key: 600 } as Partial<Record<ComputerAction, number>>;
 
-export async function act(machine: Machine, input: ComputerInput, signal?: AbortSignal): Promise<{ png: Uint8Array; window: string | null }> {
+function toStepInput(input: ComputerInput | DesktopStepInput): DesktopStepInput {
+	return {
+		...input,
+		...(input.action === 'open' && input.url ? { url: addressToUrl(input.url) } : {}),
+	};
+}
+
+export async function actBatch(
+	machine: Machine,
+	steps: DesktopStepInput[],
+	options: { capture?: 'png' | 'jpeg' | 'none'; inspect?: boolean; waitForChangeMs?: number; signal?: AbortSignal } = {},
+): Promise<DesktopState> {
+	const signal = options.signal;
 	await ensureDesktop(machine, signal);
 	signal?.throwIfAborted();
-	const display = displayOf(machine);
-	const command = inputCommand(input);
-	const program = programOf(machine, input);
-	if (command) await run(machine, `DISPLAY=${display} ${command}`, { timeoutMs: 60_000, signal });
-	signal?.throwIfAborted();
-	if (program) {
-		// Its own session, out of the step's reach, so a program left open stays open; with the desktop's theme.
-		await run(machine, `cd ${quote(machine.root)} && ${desktopEnv(desktopLayout(machine.root))} env -u ANTON_EXEC setsid nohup bash -lc ${quote(program)} > /tmp/anton-launch.log 2>&1 < /dev/null &`, { signal });
+	const normalized = steps.map(toStepInput);
+	const driver = await activeDriver(machine, signal);
+	if (driver) {
+		try {
+			return await driver.act(machine, normalized, options);
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			// Only fall back on transport/availability errors before executing mutations if daemon failed to start.
+			if (!(error instanceof Error) || !/daemon unavailable|daemon failed/i.test(error.message)) throw error;
+		}
 	}
-	const settle = input.action === 'wait' ? Math.min(Math.max(input.ms ?? 1000, 0), 15_000) : input.action === 'look' ? 0 : (SETTLE_MS[input.action] ?? 400);
-	if (settle) await new Promise((resolve) => setTimeout(resolve, settle));
-	signal?.throwIfAborted();
-	const [png, window] = await Promise.all([captureScreen(machine, signal), focusedWindow(machine)]);
-	return { png, window };
+	// Fallback: sequential shell xdotool + import.
+	for (const step of normalized) {
+		const display = displayOf(machine);
+		const command = inputCommand(step);
+		const program = programOf(machine, step);
+		if (command) await run(machine, `DISPLAY=${display} ${command}`, { timeoutMs: 60_000, signal });
+		signal?.throwIfAborted();
+		if (program) {
+			await run(machine, `cd ${quote(machine.root)} && ${desktopEnv(desktopLayout(machine.root))} env -u ANTON_EXEC setsid nohup bash -lc ${quote(program)} > /tmp/anton-launch.log 2>&1 < /dev/null &`, { signal });
+		}
+		const settle = step.action === 'wait' ? Math.min(Math.max(step.ms ?? 1000, 0), 15_000) : step.action === 'look' ? 0 : (SETTLE_MS[step.action] ?? 400);
+		if (settle) await new Promise((resolve) => setTimeout(resolve, settle));
+		signal?.throwIfAborted();
+	}
+	const capture = options.capture ?? 'png';
+	const [shot, window] = await Promise.all([
+		capture === 'none' ? Promise.resolve(undefined) : capture === 'jpeg' ? captureFastScreen(machine, 'jpeg', signal) : captureScreen(machine, signal),
+		focusedWindow(machine),
+	]);
+	return {
+		window,
+		windows: window ? [{ id: '', title: window, active: true, x: 0, y: 0, width: SCREEN.width, height: SCREEN.height }] : [],
+		outline: `Window: ${window ?? 'none'}`,
+		controls: [],
+		changed: normalized.some((s) => s.action !== 'look' && s.action !== 'wait'),
+		...(capture === 'png' && shot ? { png: shot } : {}),
+		...(capture === 'jpeg' && shot ? { jpeg: shot } : {}),
+	};
+}
+
+export async function act(
+	machine: Machine,
+	input: ComputerInput,
+	signal?: AbortSignal,
+): Promise<{ png: Uint8Array; window: string | null; outline?: string; controls?: DesktopControl[]; changed?: boolean; jpeg?: Uint8Array }> {
+	const state = await actBatch(machine, [input], { capture: 'png', inspect: true, signal });
+	const png = state.png ?? (await captureScreen(machine, signal));
+	return { png, window: state.window, outline: state.outline, controls: state.controls, changed: state.changed, jpeg: state.jpeg };
 }
 
 export async function saveScreen(machine: Machine, name: string, png: Uint8Array): Promise<string> {

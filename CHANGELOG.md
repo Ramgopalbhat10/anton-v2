@@ -8,6 +8,25 @@ All notable changes to Anton are recorded in this file. The format follows
 
 ### Added
 
+- **Persistent desktop daemon, `DesktopDriver` port, and Selkies 2.3 adapter (Phase 1).**
+  Added the `DesktopDriver` port in `src/core/ports.ts`, a Selkies 2.3 adapter
+  (`src/providers/selkies/desktop.ts`) speaking Pelorus (`/api/pelorus/*`) and
+  Computer Use (`/api/computer-use`) when `ANTON_SELKIES_URL` /
+  `ANTON_DESKTOP_BACKEND=selkies` is set, and a persistent in-sandbox Node.js
+  desktop daemon (`src/services/browser/desktop-daemon.ts`, `daemonPort = 8000 + n`)
+  that replaces per-step `bash -lc` spawns with an authenticated WebSocket
+  command channel (Unix socket fallback), direct `execFile` calls, event-driven
+  frame-change settling, and AT-SPI2/EWMH control outlines with cached refs
+  (password fields redacted). Transparently falls back to `machine.exec` when
+  unavailable.
+- **Semantic refs, pre-checked action batching, and stateful vision sessions.**
+  Extended the `computer` tool with optional `ref`, `visual`, and `steps`
+  (up to 8 actions per round trip, pre-checking every risky action in the batch
+  before executing step 1), skipping vision calls when AT-SPI2 controls are
+  listed and no pixel check is requested. Added optional
+  `VisionModel.lookSession` across OpenRouter and gateway providers with
+  LRU-bounded multi-turn sessions in `src/services/models/vision.ts` that fold
+  older images to text and clean up on `onSessionDeleted` / `stopComputer`.
 - **First-class `/apps` showcase and distraction-free `/apps/$slug` runner.**
   Added a top-level **Apps** section in the sidebar with a product-style
   featured hero, artwork cards, search, and pinning backed by persistent slugs

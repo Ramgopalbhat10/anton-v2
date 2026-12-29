@@ -36,6 +36,8 @@ export type DesktopLayout = {
 	/** Reached only from inside the machine. */
 	vncPort: number;
 	socketPort: number;
+	/** 8000 + n — kept clear of browserLivePort (socketPort + 1000 = 7000 + n). */
+	daemonPort: number;
 	files: string;
 	home: string;
 	root: string;
@@ -44,7 +46,7 @@ export type DesktopLayout = {
 /** Named by the machine, as local machines share this computer's displays and ports. */
 export function desktopLayout(root: string): DesktopLayout {
 	const n = 10 + (createHash('sha256').update(root).digest().readUInt32BE(0) % 400);
-	return { display: `:${n}`, vncPort: 5900 + n, socketPort: 6000 + n, files: `/tmp/anton-desktop-${n}`, home: `/tmp/anton-desktop-${n}.d`, root };
+	return { display: `:${n}`, vncPort: 5900 + n, socketPort: 6000 + n, daemonPort: 8000 + n, files: `/tmp/anton-desktop-${n}`, home: `/tmp/anton-desktop-${n}.d`, root };
 }
 
 /** The desktop's processes must outlive the command that started them: Anton stops a command's processes by the tag in their environment. */
@@ -70,7 +72,8 @@ export const desktopRunning = ({ display, socketPort }: DesktopLayout) =>
 
 export function stopDesktop({ display, files }: DesktopLayout): string {
 	return `
-for name in socket panel icons wm x; do [ -f ${files}-$name.pid ] && kill "$(cat ${files}-$name.pid)" 2>/dev/null; rm -f ${files}-$name.pid; done
+for name in daemon socket panel icons wm x; do [ -f ${files}-$name.pid ] && kill "$(cat ${files}-$name.pid)" 2>/dev/null; rm -f ${files}-$name.pid; done
+rm -f ${files}-daemon.sock ${files}-daemon.token
 for i in $(seq 1 50); do DISPLAY=${display} xdpyinfo >/dev/null 2>&1 || exit 0; sleep 0.1; done
 `;
 }
