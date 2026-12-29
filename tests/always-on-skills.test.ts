@@ -3,6 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
+import { type AgentProps, init, useModel } from '@flue/runtime';
+import { start } from '@flue/runtime/node';
 import type { GitHost } from '../src/core/ports.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-always-on-'));
@@ -32,6 +35,7 @@ const {
 	skillsFor,
 } = await import('../src/services/settings/plugins.ts');
 const { alwaysOnSkillsPrompt } = await import('../src/agents/coder/prompts.ts');
+const { packagedAlwaysOnSkill, useSkills } = await import('../src/agents/coder/tools/files.ts');
 const { pluginRoutes } = await import('../src/routes/plugins.ts');
 
 const repoSkillFiles: Record<string, string> = {
@@ -104,14 +108,15 @@ test('always-on persistence, validation, deduplication, pluginsView, and removeP
 		['ponytail', true, Math.ceil('Keep code neat.'.length / 4)],
 	]);
 
-	// Removing p1 prunes `ponytail` (no longer installed anywhere) but keeps `caveman` (still in p2) and `repo-only`.
+	// Removing installed plugins leaves name-based pins intact so matching repository skills stay pinned.
 	await removePlugin('p1');
-	assert.deepEqual(await alwaysOnSkills(), ['caveman', 'repo-only']);
+	assert.deepEqual(await alwaysOnSkills(), ['caveman', 'ponytail', 'repo-only']);
 
-	// Removing p2 leaves `repo-only` untouched because it was never owned by an installed plugin.
 	await removePlugin('p2');
-	assert.deepEqual(await alwaysOnSkills(), ['repo-only']);
+	assert.deepEqual(await alwaysOnSkills(), ['caveman', 'ponytail', 'repo-only']);
 
+	assert.deepEqual(await setAlwaysOnSkill('ponytail', false), ['caveman', 'repo-only']);
+	assert.deepEqual(await setAlwaysOnSkill('caveman', false), ['repo-only']);
 	assert.deepEqual(await setAlwaysOnSkill('repo-only', false), []);
 });
 
@@ -170,28 +175,138 @@ test('priming, shadowing, disabled plugins, eval withholding, offeredSkills excl
 	// Withheld eval arm omits `helper` even though it is always-on.
 	assert.deepEqual(alwaysOnSkillsFor('eval-without').map((skill) => skill.name), ['caveman']);
 
-	// Prompt formatting: repo skill shows folder regardless of hasSandbox; installed skill shows ../skills/ only with sandbox.
+	// Prompt formatting: repo skill shows folder regardless of hasSandbox; installed skill shows read_skill_resource (plus ../skills/ with sandbox); incognito omits both.
+	const helperSkill = alwaysOnSkillsFor('repo-task').find((skill) => skill.name === 'helper')!;
+	const { basePath: helperBase } = packagedAlwaysOnSkill(helperSkill);
 	const noSandboxPrompt = alwaysOnSkillsPrompt('repo-task', false);
 	assert.match(noSandboxPrompt, /^\n\n<always_on_skills>\n/);
 	assert.match(noSandboxPrompt, /<skill name="caveman">\nSupporting files in \.agents\/skills\/caveman\/: references\/ guide\.md\n<skill_instructions>\nRepo caveman instructions\.\n<\/skill_instructions>\n<\/skill>/);
-	assert.match(noSandboxPrompt, /<skill name="helper">\n<skill_instructions>\nBe helpful\.\n<\/skill_instructions>\n<\/skill>/);
+	assert.ok(noSandboxPrompt.includes(`Supporting files (read with read_skill_resource ${helperBase}/<path>): ref/ a.md, b.md; root.txt\n<skill_instructions>\nBe helpful.\n</skill_instructions>`));
 	assert.doesNotMatch(noSandboxPrompt, /\.\.\/skills\/helper/);
 
 	const sandboxPrompt = alwaysOnSkillsPrompt('repo-task', true);
-	assert.match(sandboxPrompt, /Supporting files in \.\.\/skills\/helper\/: ref\/ a\.md, b\.md; root\.txt/);
+	assert.ok(sandboxPrompt.includes(`Supporting files (read with read_skill_resource ${helperBase}/<path>, or in the sandbox at ../skills/helper/): ref/ a.md, b.md; root.txt`));
 	assert.match(sandboxPrompt, /<\/always_on_skills>$/);
 
-	// Incognito gets installed always-on skills (no repo context).
+	const incognitoPrompt = alwaysOnSkillsPrompt('inco_test', false, false);
+	assert.match(incognitoPrompt, /<skill name="helper">\n<skill_instructions>\nBe helpful\.\n<\/skill_instructions>\n<\/skill>/);
+	assert.doesNotMatch(incognitoPrompt, /read_skill_resource|\.\.\/skills\/helper/);
+
+	// Removing the installed plugin keeps the `caveman` pin so the matching repository skill stays always-on.
+	await removePlugin('installed-pack');
+	assert.deepEqual(await alwaysOnSkills(), ['caveman', 'helper']);
+	await primeSkills('repo-task');
+	assert.deepEqual(alwaysOnSkillsFor('repo-task').map((skill) => skill.name), ['caveman']);
+	assert.equal(alwaysOnSkillsFor('repo-task')[0]!.instructions, 'Repo caveman instructions.');
+
+	// Re-add installed pack (toggling enabled invalidates the plugin cache) and test incognito and disabling.
+	await savePlugin({
+		id: 'installed-pack',
+		name: 'installed-pack',
+		description: 'Installed skills',
+		source: { repo: 'acme/installed', path: '', ref: null },
+		sha: 'a'.repeat(40),
+		marketplace: null,
+		pick: null,
+		skills: [
+			{ name: 'caveman', description: 'Installed caveman.', instructions: 'Installed instructions.', files: {}, folder: 'caveman', omitted: [] },
+			{ name: 'helper', description: 'Helper skill.', instructions: 'Be helpful.', files: { 'ref/a.md': { text: 'a' }, 'ref/b.md': { text: 'b' }, 'root.txt': { text: 'r' } }, folder: 'helper', omitted: [] },
+			{ name: 'ondemand', description: 'On demand.', instructions: 'Run later.', files: {}, folder: 'ondemand', omitted: [] },
+		],
+		mcpServers: [],
+		skipped: [],
+	});
+	await setEnabled('installed-pack', true);
+	await primeIncognitoSkills('inco_test');
 	assert.deepEqual(alwaysOnSkillsFor('inco_test').map((skill) => skill.name), ['caveman', 'helper']);
 	assert.equal(alwaysOnSkillsFor('inco_test')[0]!.instructions, 'Installed instructions.');
 	forgetPrimedSkills('inco_test');
 	assert.deepEqual(alwaysOnSkillsFor('inco_test'), []);
 	assert.equal(alwaysOnSkillsPrompt('inco_test', false), '');
 
-	// Disabling the plugin removes installed always-on skills while keeping the repo's own.
 	await setEnabled('installed-pack', false);
 	await primeSkills('repo-task');
 	assert.deepEqual(alwaysOnSkillsFor('repo-task').map((skill) => skill.name), ['caveman']);
+});
+
+test('chat without a sandbox can read supporting files of a pinned installed skill via read_skill_resource', async () => {
+	await savePlugin({
+		id: 'runtime-pack',
+		name: 'runtime-pack',
+		description: 'Runtime test pack',
+		source: { repo: 'acme/runtime', path: '', ref: null },
+		sha: 'b'.repeat(40),
+		marketplace: null,
+		pick: null,
+		skills: [
+			{
+				name: 'with-files',
+				description: 'Skill with references.',
+				instructions: 'Read references/guide.md before replying.',
+				files: { 'references/guide.md': { text: 'Guide content for always-on skill.' } },
+				folder: 'with-files',
+				omitted: [],
+			},
+			{
+				name: 'text-only',
+				description: 'Instruction-only skill.',
+				instructions: 'Be concise.',
+				files: {},
+				folder: 'text-only',
+				omitted: [],
+			},
+		],
+		mcpServers: [],
+		skipped: [],
+	});
+	await setAlwaysOnSkill('with-files', true);
+	await setAlwaysOnSkill('text-only', true);
+	await insertSession({ id: 'chat-no-sandbox', projectId: null as never, title: 'Chat', model: 'x', reasoning: null, branch: '', baseBranch: '', baseSha: '', planMode: false });
+	await primeSkills('chat-no-sandbox');
+
+	const faux = fauxProvider({ provider: 'always-on-fixture' });
+	const modelId = `${faux.provider.id}/${faux.getModel().id}`;
+	function AlwaysOnTestAgent({ id }: AgentProps) {
+		useModel(modelId);
+		useSkills(id, false, true);
+		return `You are a test agent.${alwaysOnSkillsPrompt(id, false)}`;
+	}
+
+	const withFiles = alwaysOnSkillsFor('chat-no-sandbox').find((skill) => skill.name === 'with-files')!;
+	const resourcePath = `${packagedAlwaysOnSkill(withFiles).basePath}/references/guide.md`;
+	const runtime = await start({ agents: [AlwaysOnTestAgent], providers: [faux.provider] });
+	try {
+		const agent = init(AlwaysOnTestAgent, { id: 'chat-no-sandbox' });
+		let seenSystemPrompt = '';
+		let seenResourceText = '';
+		faux.setResponses([
+			(context) => {
+				seenSystemPrompt = getCurrentSystemPrompt(context.messages) ?? '';
+				return fauxAssistantMessage([fauxToolCall('read_skill_resource', { path: resourcePath }, { id: 'read-1' })], { stopReason: 'toolUse' });
+			},
+			(context) => {
+				const toolResult = context.messages.find((message) => message.role === 'toolResult');
+				if (toolResult && toolResult.role === 'toolResult') {
+					seenResourceText = toolResult.content
+						.filter((part) => part.type === 'text')
+						.map((part) => part.text)
+						.join('\n');
+				}
+				return fauxAssistantMessage([fauxText('Done.')]);
+			},
+		]);
+		const receipt = await agent.dispatch('Use your pinned skill.');
+		await agent.read(receipt, { signal: AbortSignal.timeout(5000) });
+
+		assert.ok(seenSystemPrompt.includes('references/guide.md') || seenSystemPrompt.includes('references/ guide.md'), `prompt should name supporting file: ${seenSystemPrompt}`);
+		assert.ok(seenSystemPrompt.includes(packagedAlwaysOnSkill(withFiles).basePath), 'prompt should include packaged base path');
+		const availableSection = seenSystemPrompt.split('## Available Skills')[1]?.split('## ')[0] ?? '';
+		assert.ok(!availableSection.includes('**text-only**'), `instruction-only pinned skill should not be listed under Available Skills: ${availableSection}`);
+		assert.ok(seenResourceText.includes('Guide content for always-on skill.'), `expected resource content, got: ${seenResourceText}`);
+	} finally {
+		await runtime.stop();
+		await setEnabled('runtime-pack', false);
+	}
 });
 
 test('pluginRoutes serves GET /api/plugins and PUT /api/plugins/always-on with validation', async () => {

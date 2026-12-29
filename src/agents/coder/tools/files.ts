@@ -1,6 +1,7 @@
-import { defineTool, useSkill, useTool } from '@flue/runtime';
+import { defineTool, type PackagedSkillDirectory, type SkillReference, useSkill, useTool } from '@flue/runtime';
+import { buildPackagedSkill, createSkillReference } from '@flue/runtime/internal';
 import * as v from 'valibot';
-import { onDemandSkillsFor } from '../../../services/settings/plugins.ts';
+import { alwaysOnSkillsFor, type MountedSkill, onDemandSkillsFor, skillFolder } from '../../../services/settings/plugins.ts';
 import { readProjectFileForAgent } from '../../../services/projects/space-files.ts';
 import { readAttachment } from '../../../services/artifacts/attachments.ts';
 
@@ -44,6 +45,26 @@ export function listedDescription(description: string): string {
 	return `${space > LISTED_CHARS / 2 ? cut.slice(0, space) : cut}…`;
 }
 
+const ALWAYS_ON_CATALOG_DESC = 'Already active in <always_on_skills> above; supporting files are readable via read_skill_resource.';
+const packagedAlwaysOn = new WeakMap<MountedSkill, { directory: PackagedSkillDirectory; ref: SkillReference; basePath: string }>();
+const utf8 = new TextEncoder();
+
+/** Packages a pinned installed skill once so Flue registers read_skill_resource for its supporting files before a sandbox starts. */
+export function packagedAlwaysOnSkill(skill: MountedSkill): { ref: SkillReference; basePath: string } {
+	const cached = packagedAlwaysOn.get(skill);
+	if (cached) return { ref: cached.ref, basePath: cached.basePath };
+	const front = [`name: ${JSON.stringify(skill.name)}`, `description: ${JSON.stringify(ALWAYS_ON_CATALOG_DESC)}`, ...(skill.license ? [`license: ${JSON.stringify(skill.license)}`] : [])];
+	const files = [
+		{ path: 'SKILL.md', content: utf8.encode(`---\n${front.join('\n')}\n---\n\n${skill.instructions}\n`) },
+		...Object.entries(skill.files).map(([path, value]) => ({ path, content: typeof value === 'string' ? utf8.encode(value) : value })),
+	];
+	const directory = buildPackagedSkill({ name: skill.name, description: ALWAYS_ON_CATALOG_DESC, files });
+	const ref = createSkillReference(directory);
+	const basePath = `/.flue/packaged-skills/${encodeURIComponent(directory.id)}`;
+	packagedAlwaysOn.set(skill, { directory, ref, basePath });
+	return { ref, basePath };
+}
+
 /**
  * Every call lists each skill's description, and installed skills run to dozens. The lean harness lists a line each; the
  * whole description comes with the skill's instructions once it is activated.
@@ -52,5 +73,10 @@ export function useSkills(id: string, workspace: boolean, lean = false) {
 	for (const skill of onDemandSkillsFor(id, workspace)) {
 		const listed = lean ? listedDescription(skill.description) : skill.description;
 		useSkill(listed === skill.description ? skill : { ...skill, description: listed, instructions: `${skill.description}\n\n${skill.instructions}` });
+	}
+	for (const skill of alwaysOnSkillsFor(id)) {
+		if (Object.keys(skill.files).length > 0 && skillFolder(id, skill.name)?.startsWith('../skills/')) {
+			useSkill(packagedAlwaysOnSkill(skill).ref);
+		}
 	}
 }

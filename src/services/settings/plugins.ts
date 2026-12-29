@@ -485,15 +485,7 @@ export async function setEnabled(id: string, enabled: boolean): Promise<void> {
 }
 
 export async function removePlugin(id: string): Promise<void> {
-	const existing = await getPlugin(id);
 	await deletePlugin(id);
-	if (existing?.skills.length) {
-		const [remaining, current] = await Promise.all([listPlugins(), alwaysOnSkills()]);
-		const stillInstalled = new Set(remaining.flatMap((plugin) => plugin.skills.map((skill) => skill.name)));
-		const removed = new Set(existing.skills.map((skill) => skill.name).filter((name) => !stillInstalled.has(name)));
-		const next = current.filter((name) => !removed.has(name));
-		if (next.length !== current.length) await setSetting(ALWAYS_ON_KEY, next);
-	}
 	pluginsChanged();
 }
 

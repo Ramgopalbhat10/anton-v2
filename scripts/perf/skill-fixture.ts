@@ -54,12 +54,7 @@ export function skillFixture() {
 		return view();
 	}
 	function remove(id: string) {
-		const existing = plugins.get(id);
 		plugins.delete(id);
-		if (existing) {
-			const remaining = new Set([...plugins.values()].flatMap((p) => p.skills.map((s) => s.name)));
-			for (const skill of existing.skills) if (!remaining.has(skill.name)) alwaysOn.delete(skill.name);
-		}
 		return view();
 	}
 	function saveSources(sources: unknown) {
