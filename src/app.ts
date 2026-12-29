@@ -42,6 +42,7 @@ import { stopIfOverBudget } from './services/models/budget.ts';
 import { scheduleCleanup } from './services/settings/storage.ts';
 import { recordPlanLimit, loadGatewayKey } from './services/models/subscriptions.ts';
 import { handleTerminalUpgrade } from './services/tasks/terminal.ts';
+import { handleScreenUpgrade } from './services/browser/screen-proxy.ts';
 import { logProblem, logRuntimeEvent } from './core/log.ts';
 import { observeRuntime } from './services/tasks/runtime-observer.ts';
 import { recordWebCall } from './services/context/web-digest.ts';
@@ -64,7 +65,7 @@ import { appRoutes } from './routes/apps.ts';
 
 const app = new Hono();
 
-publishUpgradeHandler(handleTerminalUpgrade);
+publishUpgradeHandler((request, socket, head) => handleScreenUpgrade(request, socket, head) || handleTerminalUpgrade(request, socket, head));
 publishPreviewPorts(previewPortsServed);
 installSubagentStop();
 installToolResultCut();

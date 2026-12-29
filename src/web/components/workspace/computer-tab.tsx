@@ -62,6 +62,33 @@ function useScreenAwake(on: boolean, agentBusy: boolean): [boolean, () => void] 
 
 type Link = { state: 'connecting' | 'connected' | 'closed'; error?: string };
 
+const DRAW_WAIT_MS = 20_000;
+
+/** Selkies shows a playing video, or paints a canvas that is shown blank before its first frame. */
+function screenDrawn(frame: HTMLIFrameElement): boolean {
+	const page = frame.contentDocument;
+	if (!page) return false;
+	if ([...page.querySelectorAll('video')].some((video) => video.videoWidth > 0 && video.readyState >= 2)) return true;
+	return [...page.querySelectorAll('canvas')].some((canvas) => canvas.offsetWidth > 0 && canvas.offsetHeight > 0 && painted(canvas));
+}
+
+/** A blank canvas reads back as one colour (transparent before anything is drawn); a desktop does not. */
+function painted(canvas: HTMLCanvasElement): boolean {
+	const probe = document.createElement('canvas');
+	[probe.width, probe.height] = [16, 10];
+	const context = probe.getContext('2d', { willReadFrequently: true });
+	if (!context) return false;
+	try {
+		context.drawImage(canvas, 0, 0, probe.width, probe.height);
+		const data = context.getImageData(0, 0, probe.width, probe.height).data;
+		const first = data.slice(0, 4).join();
+		for (let index = 4; index < data.length; index += 4) if (data.slice(index, index + 4).join() !== first) return true;
+		return false;
+	} catch {
+		return false;
+	}
+}
+
 /** A connection that drops uncleanly is tried again twice, each with a fresh address. */
 function Screen({ sessionId, viewOnly, onLink, onTakeOver }: { sessionId: string; viewOnly: boolean; onLink: (link: Link) => void; onTakeOver?: () => void }) {
 	const target = useRef<HTMLDivElement>(null);
@@ -116,6 +143,25 @@ function Screen({ sessionId, viewOnly, onLink, onTakeOver }: { sessionId: string
 			client.current = null;
 		};
 	}, [sessionId, attempt, onLink]);
+	const drawing = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+	useEffect(() => () => clearInterval(drawing.current), [selkiesUrl]);
+	/** The page loads before Selkies has a picture, or loads and never gets one; the screen is connected once it draws. */
+	const watchDrawing = useCallback(
+		(frame: HTMLIFrameElement) => {
+			clearInterval(drawing.current);
+			const started = Date.now();
+			drawing.current = setInterval(() => {
+				if (screenDrawn(frame)) {
+					clearInterval(drawing.current);
+					onLink({ state: 'connected' });
+				} else if (Date.now() - started > DRAW_WAIT_MS) {
+					clearInterval(drawing.current);
+					onLink({ state: 'closed', error: 'The screen did not start. Reconnect to try again.' });
+				}
+			}, 200);
+		},
+		[onLink],
+	);
 	useEffect(() => {
 		if (!client.current) return;
 		client.current.viewOnly = viewOnly;
@@ -130,7 +176,7 @@ function Screen({ sessionId, viewOnly, onLink, onTakeOver }: { sessionId: string
 					src={selkiesUrl}
 					className="absolute inset-0 h-full w-full border-0"
 					allow="clipboard-read; clipboard-write"
-					onLoad={() => onLink({ state: 'connected' })}
+					onLoad={(event) => watchDrawing(event.currentTarget)}
 				/>
 				{viewOnly ? <div data-testid="selkies-shield" className="absolute inset-0 z-[5] cursor-default" onDoubleClick={onTakeOver} /> : null}
 			</div>

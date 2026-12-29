@@ -612,6 +612,9 @@ export type DesktopState = {
 	frameHash?: string;
 };
 
+/** `auto`: a picture only when the outline lists no controls to act on, since a step with them needs none. */
+export type DesktopCapture = 'png' | 'jpeg' | 'none' | 'auto';
+
 /** A desktop automation backend (in-sandbox daemon or Selkies 2.3 Pelorus/Computer Use). */
 export type DesktopDriver = {
 	readonly name: string;
@@ -619,7 +622,7 @@ export type DesktopDriver = {
 	act(
 		machine: Machine,
 		steps: DesktopStepInput[],
-		options?: { capture?: 'png' | 'jpeg' | 'none'; inspect?: boolean; waitForChangeMs?: number; signal?: AbortSignal },
+		options?: { capture?: DesktopCapture; inspect?: boolean; waitForChangeMs?: number; signal?: AbortSignal },
 	): Promise<DesktopState>;
 	screenshot(machine: Machine, format: 'png' | 'jpeg', signal?: AbortSignal): Promise<Uint8Array>;
 	close?(machine: Machine): Promise<void>;

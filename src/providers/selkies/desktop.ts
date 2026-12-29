@@ -49,6 +49,28 @@ const MAX_CACHED_TARGETS = 32;
 const MAX_CONTROLS = 120;
 const OUTLINE_REF_RE = /^\s*\[(e\d+)\]\s+(\S+)(?:\s+"([^"]*)")?(.*)$/;
 const KNOWN_STATES = ['focused', 'checked', 'disabled', 'selected'] as const;
+const OPEN_POLL_MS = 150;
+const OPEN_STEADY_MS = 400;
+const OPEN_WAIT_MS = 3_000;
+/** No window had focus: the browser is starting, which takes seconds more. */
+const OPEN_COLD_WAIT_MS = 5_000;
+/** Chrome's name for a tab whose page has no title yet. */
+const PAGE_LOADING = /^untitled\b/i;
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) return reject(signal.reason);
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', stop);
+			resolve();
+		}, ms);
+		const stop = () => {
+			clearTimeout(timer);
+			reject(signal?.reason);
+		};
+		signal?.addEventListener('abort', stop, { once: true });
+	});
+}
 
 function authHeader(token?: string): Record<string, string> {
 	return token ? { Authorization: `Bearer ${token}` } : {};
@@ -232,6 +254,32 @@ export function selkiesDesktopDriver(options: SelkiesOptions = {}): DesktopDrive
 		};
 	}
 
+	async function focusedTitle(target: ResolvedTarget, signal?: AbortSignal): Promise<string | null> {
+		const desktop = await requestJson<PelorusDesktop>(target, '/api/pelorus/desktop', { method: 'GET' }, authHeader(target.pelorusToken), signal);
+		return mapWindows(desktop).find((w) => w.active)?.title || null;
+	}
+
+	/**
+	 * Until the browser's window names a page other than the one before and the name has held a moment: a fixed wait
+	 * either outlasts a page that is already there or ends before a browser starting cold has drawn one.
+	 */
+	async function pageShown(target: ResolvedTarget, before: string | null, signal?: AbortSignal): Promise<void> {
+		const started = Date.now();
+		const limit = before ? OPEN_WAIT_MS : OPEN_COLD_WAIT_MS;
+		let seen = before;
+		let since = started;
+		while (Date.now() - started < limit) {
+			await pause(OPEN_POLL_MS, signal);
+			const now = await focusedTitle(target, signal).catch(() => undefined);
+			if (now === undefined) continue;
+			if (now !== seen) {
+				[seen, since] = [now, Date.now()];
+				continue;
+			}
+			if (now && now !== before && !PAGE_LOADING.test(now) && Date.now() - since >= OPEN_STEADY_MS) return;
+		}
+	}
+
 	async function runStep(machine: Machine, target: ResolvedTarget, step: DesktopStepInput, signal?: AbortSignal): Promise<void> {
 		if (step.action === 'look') return;
 		if (step.action === 'wait') {
@@ -246,12 +294,12 @@ export function selkiesDesktopDriver(options: SelkiesOptions = {}): DesktopDrive
 					? `${quote(browserCommand(layout))} ${quote(addressToUrl(step.url ?? ''))}`
 					: step.command ?? '';
 			if (!program.trim()) throw new Error(`${step.action} needs a ${step.action === 'open' ? 'url' : 'command'}`);
-			await run(
-				machine,
-				`cd ${quote(machine.root)} && ${desktopEnv(layout)} env -u ANTON_EXEC setsid nohup bash -lc ${quote(program)} > /tmp/anton-launch.log 2>&1 < /dev/null &`,
-				{ signal },
-			);
-			await new Promise((resolve) => setTimeout(resolve, step.action === 'open' ? 2500 : 2000));
+			const [before] = await Promise.all([
+				step.action === 'open' ? focusedTitle(target, signal).catch(() => undefined) : undefined,
+				run(machine, `cd ${quote(machine.root)} && ${desktopEnv(layout)} env -u ANTON_EXEC setsid nohup bash -lc ${quote(program)} > /tmp/anton-launch.log 2>&1 < /dev/null &`, { signal }),
+			]);
+			if (step.action === 'open' && before !== undefined) await pageShown(target, before, signal);
+			else await pause(step.action === 'open' ? 2500 : 2000, signal);
 			return;
 		}
 		// Semantic ref actions go through Pelorus; raw coordinate/HID actions go through Computer Use.
@@ -343,12 +391,14 @@ export function selkiesDesktopDriver(options: SelkiesOptions = {}): DesktopDrive
 				await runStep(machine, target, step, opts.signal);
 			}
 			const capture = opts.capture ?? 'png';
-			const [info, shot] = await Promise.all([
+			// Started beside the outline, so a step that needs the picture waits for neither in turn.
+			const shooting = capture === 'none' ? Promise.resolve(undefined) : screenshotRaw(target, opts.signal);
+			shooting.catch(() => undefined);
+			const info =
 				opts.inspect === false
-					? Promise.resolve({ window: null, windows: [] as DesktopWindow[], outline: '', controls: [] as DesktopControl[] })
-					: inspect(target, opts.signal),
-				capture === 'none' ? Promise.resolve(undefined) : screenshotRaw(target, opts.signal),
-			]);
+					? { window: null, windows: [] as DesktopWindow[], outline: '', controls: [] as DesktopControl[] }
+					: await inspect(target, opts.signal);
+			const shot = capture === 'auto' && info.controls.length > 0 ? undefined : await shooting;
 			return {
 				...info,
 				changed: steps.some((s) => s.action !== 'look' && s.action !== 'wait'),

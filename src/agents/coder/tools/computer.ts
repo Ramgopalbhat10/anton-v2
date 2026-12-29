@@ -204,7 +204,7 @@ function computerTool(id: string) {
 				const needsPng = Boolean(screenshot);
 				const needsVision = Boolean(question?.trim() || visual);
 				const state = await actBatch(machine, resolved, {
-					capture: needsPng ? 'png' : 'jpeg',
+					capture: needsPng ? 'png' : needsVision ? 'jpeg' : 'auto',
 					inspect: true,
 					signal: stepSignal,
 				});
