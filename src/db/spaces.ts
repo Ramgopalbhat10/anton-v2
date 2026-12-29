@@ -28,6 +28,8 @@ export type Space = {
 	autonomy: Autonomy;
 	state: SpaceState;
 	repoIds: string[];
+	/** Skill names whose instructions go in every thread's system prompt (`alwaysOnSkillsPrompt`). */
+	alwaysOnSkills: string[];
 	createdAt: string;
 	updatedAt: string;
 };
@@ -77,6 +79,7 @@ function toSpace(row: Row, repoIds: string[]): Space {
 		autonomy: row.autonomy === 'propose' ? 'propose' : 'start',
 		state: (['paused', 'archived'].includes(String(row.state)) ? String(row.state) : 'active') as SpaceState,
 		repoIds,
+		alwaysOnSkills: ((list) => (Array.isArray(list) ? list.filter((name) => typeof name === 'string') : []))(parsed(row.always_on_skills)),
 		createdAt: String(row.created_at),
 		updatedAt: String(row.updated_at),
 	};
@@ -139,6 +142,7 @@ const columns = {
 	maxParallel: 'max_parallel',
 	autonomy: 'autonomy',
 	state: 'state',
+	alwaysOnSkills: 'always_on_skills',
 } as const;
 
 export type SpaceUpdate = Partial<Pick<Space, keyof typeof columns>>;

@@ -10,7 +10,6 @@ import { api } from '@/lib/api';
 import type { CatalogItem, GitHubSearch, Plugin, PluginPick } from '@/lib/api/plugins';
 import { cn } from '@/lib/utils';
 import { skillArt, SkillIllustration, SkillTile } from './skill-art';
-import { AlwaysOnButton, AlwaysOnSkills } from './always-on-skills';
 import { SkillCommand } from './skill-command';
 import { SkillUsageTab } from './skill-usage';
 import { FIELD, Note } from './parts';
@@ -23,7 +22,7 @@ const SEARCH_DELAY_MS = 400;
 export type SkillsTab = 'installed' | 'discover' | 'usage';
 export type ViewSearch = { marketplace?: string; name?: string; address?: string; plugin?: string; command?: string };
 
-type PluginsView = Awaited<ReturnType<typeof api.plugins>>;
+type PluginsView = { plugins: Plugin[]; marketplaces: string[] };
 
 export function usePlugins() {
 	return useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
@@ -146,8 +145,8 @@ function InstalledRow({ plugin, needle }: { plugin: Plugin; needle: string }) {
 				{!single && skill ? <span className="block truncate font-mono text-micro text-(--accent-text)">/{skill.name}</span> : <Source plugin={plugin} />}
 			</div>
 			<p className="m-0 hidden min-w-0 flex-[1.35] text-small leading-relaxed text-(--text-2) @3xl/settings:line-clamp-2">{plugin.description}</p>
-			<div className="hidden w-56 items-center justify-end gap-1.5 @lg/settings:flex">
-				{single && skill ? <><SkillCommand name={skill.name} inactive={inactive} /><AlwaysOnButton name={skill.name} /></> : (
+			<div className="hidden w-44 justify-end @lg/settings:flex">
+				{single && skill ? <SkillCommand name={skill.name} inactive={inactive} /> : (
 					<Link className="relative text-small text-(--text-2) hover:underline" to="/settings/skills/view" search={{ ...open, command: skill?.name ?? '' }}>{plugin.skills.length} skills</Link>
 				)}
 			</div>
@@ -190,12 +189,9 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 	});
 	if (!plugins.length) {
 		return (
-			<div className="flex min-w-0 flex-col gap-5">
-				<EmptyState icon={Blocks} title="No skills installed yet" body="Browse your marketplaces or preview a GitHub repository before installing.">
-					<Btn size="sm" variant="primary" icon={Store} onClick={onDiscover}>Discover skills</Btn>
-				</EmptyState>
-				<AlwaysOnSkills />
-			</div>
+			<EmptyState icon={Blocks} title="No skills installed yet" body="Browse your marketplaces or preview a GitHub repository before installing.">
+				<Btn size="sm" variant="primary" icon={Store} onClick={onDiscover}>Discover skills</Btn>
+			</EmptyState>
 		);
 	}
 	const packs = needle ? [] : shown.filter((plugin) => plugin.skills.length > 1);
@@ -203,7 +199,6 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 	const heading = needle || !shown.length ? 'Search results' : packs.length ? 'Skill packs' : 'Individual skills';
 	return (
 		<div className="flex min-w-0 flex-col gap-5">
-			<AlwaysOnSkills />
 			<section aria-label={heading}>
 				<div className="mb-3 flex items-center justify-between gap-1">
 					<h2 className="flex items-center gap-2 text-body-lg font-semibold @sm/settings:text-h3">{heading}<Count>{packs.length || rows.length}</Count></h2>

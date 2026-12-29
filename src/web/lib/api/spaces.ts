@@ -36,6 +36,8 @@ export type Space = {
 	autonomy: Autonomy;
 	state: SpaceState;
 	repoIds: string[];
+	/** Absent from an older server. */
+	alwaysOnSkills?: string[];
 	repos: Array<{ id: string; repoFullName: string; defaultBranch: string }>;
 	counts: Record<ThreadState, number>;
 	threads: number;
@@ -46,7 +48,7 @@ export type Space = {
 
 export type SpaceInput = { name: string; icon?: string | null; goal?: string; repoIds?: string[]; instructions?: string; autonomy?: Autonomy; maxParallel?: number };
 export type SpaceChange = Partial<
-	Pick<Space, 'name' | 'icon' | 'goal' | 'instructions' | 'memory' | 'coordinatorModel' | 'coordinatorReasoning' | 'threadModel' | 'threadReasoning' | 'agentModels' | 'autoModels' | 'maxParallel' | 'autonomy' | 'state' | 'repoIds'>
+	Pick<Space, 'name' | 'icon' | 'goal' | 'instructions' | 'memory' | 'coordinatorModel' | 'coordinatorReasoning' | 'threadModel' | 'threadReasoning' | 'agentModels' | 'autoModels' | 'maxParallel' | 'autonomy' | 'state' | 'repoIds' | 'alwaysOnSkills'>
 >;
 /** `projectId` null starts a thread with no repository, a chat. */
 export type ThreadInput = { id?: string; title?: string; brief: string; projectId?: string | null; repo?: string; model?: string; reasoning?: Reasoning; planMode?: boolean; channelId?: string | null };

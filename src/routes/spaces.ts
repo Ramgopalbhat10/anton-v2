@@ -3,6 +3,9 @@ import * as v from 'valibot';
 import { isSingleByteRange } from '../core/byte-range.ts';
 import { InvalidInputError, NotFoundError } from '../core/errors.ts';
 import { getSpace } from '../db/spaces.ts';
+import { listProjects } from '../db/projects.ts';
+import { SKILL_NAME } from '../core/plugins.ts';
+import { projectSkills } from '../services/settings/plugins.ts';
 import { listThreadReplies } from '../db/sessions.ts';
 import { MAX_UPLOAD_BYTES } from '../services/artifacts/files.ts';
 import { listThreads } from '../services/tasks/sessions.ts';
@@ -55,9 +58,15 @@ app.patch('/api/spaces/:id', async (c) => {
 			autoModels: v.optional(AUTO_MODELS),
 			state: v.optional(v.picklist(['active', 'paused', 'archived'])),
 			repoIds: v.optional(v.pipe(v.array(v.string()), v.maxLength(20))),
+			alwaysOnSkills: v.optional(v.pipe(v.array(v.pipe(v.string(), v.maxLength(64), v.regex(SKILL_NAME, 'A skill name uses lowercase letters, digits and single dashes'))), v.maxLength(50))),
 		}),
 	);
 	return c.json(await editSpace(c.req.param('id'), change));
+});
+app.get('/api/spaces/:id/skills', async (c) => {
+	const [space, projects] = await Promise.all([getSpace(c.req.param('id')), listProjects()]);
+	if (!space) throw new NotFoundError('Project not found');
+	return c.json({ skills: await projectSkills(projects.filter((project) => space.repoIds.includes(project.id))) });
 });
 app.delete('/api/spaces/:id', async (c) => {
 	await removeSpace(c.req.param('id'));
