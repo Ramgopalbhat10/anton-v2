@@ -1,15 +1,20 @@
 import { Hono } from 'hono';
 import * as v from 'valibot';
-import { catalog, installPlugin, marketplaces, pluginFile, pluginsView, previewPlugin, removePlugin, searchGitHub, setEnabled, setMarketplaces } from '../services/settings/plugins.ts';
+import { alwaysOnSkills, catalog, installPlugin, marketplaces, pluginFile, pluginsView, previewPlugin, removePlugin, searchGitHub, setAlwaysOnSkills, setEnabled, setMarketplaces } from '../services/settings/plugins.ts';
 import { valid, body, bytes, sameOriginSettings } from './shared.ts';
 
 const app = new Hono();
 app.use('/api/plugins/*', sameOriginSettings);
 app.use('/api/settings/marketplaces', sameOriginSettings);
+app.use('/api/settings/always-on-skills', sameOriginSettings);
 
 app.get('/api/plugins', async (c) => {
-	const [plugins, list] = await Promise.all([pluginsView(), marketplaces()]);
-	return c.json({ plugins, marketplaces: list });
+	const [plugins, list, alwaysOn] = await Promise.all([pluginsView(), marketplaces(), alwaysOnSkills()]);
+	return c.json({ plugins, marketplaces: list, alwaysOn });
+});
+app.put('/api/settings/always-on-skills', async (c) => {
+	const input = await body(c, v.object({ skills: v.pipe(v.array(v.pipe(v.string(), v.maxLength(65))), v.maxLength(50)) }));
+	return c.json({ alwaysOn: await setAlwaysOnSkills(input.skills) });
 });
 app.put('/api/settings/marketplaces', async (c) => {
 	const input = await body(c, v.object({ marketplaces: v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1))), v.maxLength(20)) }));

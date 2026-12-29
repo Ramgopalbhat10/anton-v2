@@ -69,6 +69,7 @@ const api = vi.hoisted(() => ({
 	installPlugin: vi.fn(async () => ({ plugins: [] as Plugin[] })),
 	setPluginEnabled: vi.fn(async () => ({ plugins: [] as Plugin[] })),
 	removePlugin: vi.fn(async () => ({ plugins: [] as Plugin[] })),
+	setAlwaysOnSkills: vi.fn(async (skills: string[]) => ({ alwaysOn: skills })),
 	saveMarketplaces: vi.fn(async (marketplaces: string[]) => ({ marketplaces })),
 	searchGitHub: vi.fn(async () => ({
 		skills: [{ address: 'someone/agents/skills/lint', repo: 'someone/agents', name: 'lint', description: 'Lints before commits' }],
@@ -132,6 +133,23 @@ describe('Skills settings', () => {
 		expect(screen.getByRole('region', { name: 'Skill packs' }).querySelector('.skill-print')).toBeTruthy();
 		await userEvent.click(screen.getByRole('switch', { name: 'Use document-skills' }));
 		expect(api.setPluginEnabled).toHaveBeenCalledWith('plugin_1', false);
+	});
+
+	it('pins a skill, a repository skill by name, and unpins from the list', async () => {
+		const user = userEvent.setup();
+		api.plugins.mockResolvedValue({ plugins: [{ ...installed, id: 'slide', name: 'slide', skills: [{ name: 'slide', description: '', active: true }] }], marketplaces: [], alwaysOn: ['repo-rules'] });
+		open();
+		const pin = await screen.findByRole('button', { name: 'Always load /slide' });
+		expect(pin.getAttribute('aria-pressed')).toBe('false');
+		await user.click(pin);
+		expect(api.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide']);
+		expect(pin.getAttribute('aria-pressed')).toBe('true');
+		expect(pin.textContent).toBe('Always on');
+		await user.type(screen.getByRole('textbox', { name: 'Skill name to always load' }), '/Caveman{Enter}');
+		expect(api.setAlwaysOnSkills).toHaveBeenLastCalledWith(['repo-rules', 'slide', 'caveman']);
+		await user.click(screen.getByRole('button', { name: 'Stop always loading /repo-rules' }));
+		await waitFor(() => expect(api.setAlwaysOnSkills).toHaveBeenLastCalledWith(['slide', 'caveman']));
+		expect(screen.queryByText('/repo-rules')).toBeNull();
 	});
 
 	it('derives repeatable geometry from the plugin identity, including unknown subjects', () => {

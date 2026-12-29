@@ -67,6 +67,8 @@ test('a request is measured in parts: the skills list apart from the rest of the
 	assert.ok(parts.mcpTools > parts.tools, 'two MCP tools against one of its own');
 	assert.ok(parts.messages > 0);
 	assert.deepEqual(measureRequest({ systemPrompt: 'Plain', messages: [] }).skills, 0);
+	const pinned = measureRequest({ systemPrompt: `You are Anton.${'x'.repeat(400)}\n\n<always_on_skills>\n<skill name="caveman">\n${'Talk briefly. '.repeat(100)}\n</skill>\n</always_on_skills>`, messages: [] });
+	assert.ok(pinned.skills > pinned.systemPrompt, 'always-on instructions count as skills');
 
 	const withImage = measureRequest({
 		systemPrompt: 'Plain',

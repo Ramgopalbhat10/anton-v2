@@ -2,7 +2,7 @@ import { config } from '../../config.ts';
 import type { ToolProfile } from '../../core/tool-profile.ts';
 import type { ReviewTask, ThreadProject } from '../../services/tasks/agent-runner.ts';
 import { REVIEW_GUIDE } from '../../services/git/code-review.ts';
-import { skillsFor } from '../../services/settings/plugins.ts';
+import { alwaysOnSkillsFor, skillFolder, skillsFor } from '../../services/settings/plugins.ts';
 import { toolsOnHost } from '../../services/tasks/runners.ts';
 import type { SealedSecretBrief } from '../../services/secrets/sealed-secrets.ts';
 import { hoursText } from '../../services/replies/reply-clock.ts';
@@ -95,6 +95,18 @@ const SKILL_FILES_HINT =
 export function skillHint(id: string, workspace: boolean): string {
 	const withFiles = workspace && skillsFor(id, false).some((skill) => Object.keys(skill.files).length > 0);
 	return withFiles ? `${SKILL_HINT} ${SKILL_FILES_HINT}` : SKILL_HINT;
+}
+
+/** Pinned skills' instructions, so the agent follows them from its first turn and keeps them through compaction. */
+export function alwaysOnSkillsPrompt(id: string): string {
+	const skills = alwaysOnSkillsFor(id);
+	if (!skills.length) return '';
+	const blocks = skills.map((skill) => {
+		const folder = Object.keys(skill.files).length ? skillFolder(id, skill.name) : null;
+		const files = folder ? `Its supporting files are in ${folder}/ in the sandbox; without one, call activate_skill for it to read them.\n` : '';
+		return `<skill name="${skill.name}">\n${files}${skill.instructions}\n</skill>`;
+	});
+	return `\n\n<always_on_skills>\nThese skills are always on: follow their instructions from the start, without calling activate_skill for them.\n\n${blocks.join('\n\n')}\n</always_on_skills>`;
 }
 
 export function hostHint(): string {

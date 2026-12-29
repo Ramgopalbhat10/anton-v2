@@ -81,6 +81,7 @@ import {
 	APP_HINT,
 	REMEMBER_HINT,
 	skillHint,
+	alwaysOnSkillsPrompt,
 	hostHint,
 	MENTION_HINT,
 	visualHint,
@@ -502,19 +503,19 @@ export function Coder({ id }: AgentProps) {
 		const leanVisual = leanVisualHint(visual);
 		const common = `${scriptHint}${LEAN_TODO_HINT} ${WHILE_WORKING_HINT} ${LEAN_ASK_HINT} ${leanVisual ? `${leanVisual} ` : ''}${skillHint(id, sandboxed || workspace)} `;
 		const facts = `${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(chat ? workspace : sandboxed, Boolean(project))}`;
-		if (chat) return `${workspace ? leanPrompt.chatWorkspace : CHAT_PROMPT} ${common}${workspace && runsOnHost(id) ? hostHint() : ''}${facts}${projectPrompt(project, workspace, true)}`;
+		if (chat) return `${workspace ? leanPrompt.chatWorkspace : CHAT_PROMPT} ${common}${workspace && runsOnHost(id) ? hostHint() : ''}${facts}${projectPrompt(project, workspace, true)}${alwaysOnSkillsPrompt(id)}`;
 		const prompt = repoTask ? leanPrompt.task : workspace ? leanPrompt.workspace : READ_ONLY_PROMPT;
 		const instructions = workspace && !repoTask ? '' : repoInstructionsPrompt(repoInstructionsFor(id));
-		return `${prompt} ${review ? `${reviewPrompt(review)} ` : ''}${MENTION_HINT} ${common}${sandboxed && runsOnHost(id) ? hostHint() : ''}${facts}${instructions}${memoryPrompt(memoryFor(id))}${projectPrompt(project, sandboxed)}`;
+		return `${prompt} ${review ? `${reviewPrompt(review)} ` : ''}${MENTION_HINT} ${common}${sandboxed && runsOnHost(id) ? hostHint() : ''}${facts}${instructions}${memoryPrompt(memoryFor(id))}${projectPrompt(project, sandboxed)}${alwaysOnSkillsPrompt(id)}`;
 	}
 	if (chat) {
 		const prompt = workspace ? prompts.chatWorkspace : CHAT_PROMPT;
-		return `${prompt} ${browsing ? `${BROWSER_HINT} ` : ''}${workspace ? `${COMPUTER_HINT} ` : ''}${scriptHint}${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${visual !== 'off' ? `${APP_HINT} ` : ''}${skillHint(id, workspace)} ${workspace && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(workspace, Boolean(project))}${projectPrompt(project, workspace, true)}`;
+		return `${prompt} ${browsing ? `${BROWSER_HINT} ` : ''}${workspace ? `${COMPUTER_HINT} ` : ''}${scriptHint}${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${visual !== 'off' ? `${APP_HINT} ` : ''}${skillHint(id, workspace)} ${workspace && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(workspace, Boolean(project))}${projectPrompt(project, workspace, true)}${alwaysOnSkillsPrompt(id)}`;
 	}
 	const prompt = repoTask ? prompts.task : workspace ? prompts.workspace : READ_ONLY_PROMPT;
 	// At the task's base commit; a plan's or review's sandbox has the runtime read them from its files.
 	const instructions = workspace && !repoTask ? '' : repoInstructionsPrompt(repoInstructionsFor(id));
-	return `${prompt} ${review ? `${reviewPrompt(review)} ` : ''}${browsing ? `${BROWSER_HINT} ` : ''}${sandboxed ? `${COMPUTER_HINT} ` : ''}${scriptHint}${MENTION_HINT} ${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${REMEMBER_HINT} ${skillHint(id, sandboxed)} ${sandboxed && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(sandboxed, Boolean(project))}${instructions}${memoryPrompt(memoryFor(id))}${projectPrompt(project, sandboxed)}`;
+	return `${prompt} ${review ? `${reviewPrompt(review)} ` : ''}${browsing ? `${BROWSER_HINT} ` : ''}${sandboxed ? `${COMPUTER_HINT} ` : ''}${scriptHint}${MENTION_HINT} ${TODO_HINT} ${REQUIREMENTS_HINT} ${WHILE_WORKING_HINT} ${visualHint(visual)} ${drawing ? `${IMAGE_HINT} ` : ''}${REMEMBER_HINT} ${skillHint(id, sandboxed)} ${sandboxed && runsOnHost(id) ? hostHint() : ''}${connectorHint(connectors)}${sealedHint(sealed)}${attachmentHint(sandboxed, Boolean(project))}${instructions}${memoryPrompt(memoryFor(id))}${projectPrompt(project, sandboxed)}${alwaysOnSkillsPrompt(id)}`;
 }
 
 Coder.durability = { timeoutMs: config.replyTimeoutMs };

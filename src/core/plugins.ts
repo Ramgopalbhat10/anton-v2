@@ -42,7 +42,7 @@ export type ParsedPlugin = {
 	skipped: string[];
 };
 
-const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_DESCRIPTION = 1024;
 /** Supporting files beyond these are left out, the least needed first. */
 const MAX_FILE_BYTES = 256 * 1024;

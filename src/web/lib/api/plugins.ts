@@ -157,7 +157,8 @@ export type SkillEvalView = {
 };
 
 export const pluginsApi = {
-	plugins: () => json<{ plugins: Plugin[]; marketplaces: string[] }>('/api/plugins'),
+	plugins: () => json<{ plugins: Plugin[]; marketplaces: string[]; alwaysOn: string[] }>('/api/plugins'),
+	setAlwaysOnSkills: (skills: string[]) => json<{ alwaysOn: string[] }>('/api/settings/always-on-skills', { method: 'PUT', body: JSON.stringify({ skills }) }),
 	saveMarketplaces: (marketplaces: string[]) =>
 		json<{ marketplaces: string[] }>('/api/settings/marketplaces', { method: 'PUT', body: JSON.stringify({ marketplaces }) }),
 	catalog: (repo: string, bundle?: string) => json<{ entries: CatalogItem[] }>(`/api/marketplaces/catalog?repo=${encodeURIComponent(repo)}${bundle ? `&bundle=${encodeURIComponent(bundle)}` : ''}`),
