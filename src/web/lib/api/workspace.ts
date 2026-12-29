@@ -225,6 +225,9 @@ export type BrowserView = {
 		needsYou: string | null;
 	} | null;
 };
+export type AgentScreenAction = { action: string; x?: number; y?: number; label?: string; at: number };
+export type ComputerTransport = 'novnc' | 'selkies';
+
 export type ComputerView = {
 	/** The task's sandbox runs. */
 	live: boolean;
@@ -234,9 +237,10 @@ export type ComputerView = {
 	agentBusy: boolean;
 	/** You took over: the agent's steps wait until you hand it back. */
 	userControl: boolean;
+	lastAction?: AgentScreenAction;
 };
 
-export type ComputerConnection = ComputerView & { url: string };
+export type ComputerConnection = ComputerView & { url: string; transport?: ComputerTransport };
 
 export type PickedElement = {
 	tag: string;

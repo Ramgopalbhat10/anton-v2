@@ -1,6 +1,6 @@
 import { announce } from '../../core/changes.ts';
 import { browserCommand } from '../../core/desktop-look.ts';
-import { desktopEnv, desktopLayout, desktopRunning, ENSURE_DESKTOP, SCREEN, startDesktop, stopDesktop } from '../../core/desktop.ts';
+import { desktopEnv, desktopLayout, desktopRunning, ENSURE_DESKTOP, SCREEN, selkiesRunning, startDesktop, stopDesktop } from '../../core/desktop.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
 import type { DesktopControl, DesktopDriver, DesktopState, DesktopStepInput, Machine } from '../../core/ports.ts';
@@ -17,6 +17,9 @@ import { untilAborted } from './step-deadline.ts';
 
 /** Viewing never starts the sandbox; Start computer, the agent, or Resume does. */
 
+export type AgentScreenAction = { action: string; x?: number; y?: number; label?: string; at: number };
+export type ComputerTransport = 'novnc' | 'selkies';
+
 export type ComputerView = {
 	live: boolean;
 	running: boolean;
@@ -24,10 +27,11 @@ export type ComputerView = {
 	screen: { width: number; height: number };
 	agentBusy: boolean;
 	userControl: boolean;
+	lastAction?: AgentScreenAction;
 };
 
 /** The address is a credential, so only Anton's own UI gets it. */
-export type ComputerConnection = ComputerView & { url: string };
+export type ComputerConnection = ComputerView & { url: string; transport?: ComputerTransport };
 
 const changed = (id: string) => announce({ kind: 'task', id, what: 'computer' });
 
@@ -142,6 +146,20 @@ export function lastDesktopControls(id: string): DesktopControl[] {
 	return desktopControls.get(id) ?? [];
 }
 
+const MAX_AGENT_ACTIONS = 64;
+const lastAgentActions = new Map<string, AgentScreenAction>();
+
+export function noteAgentAction(id: string, info: Omit<AgentScreenAction, 'at'>): void {
+	lastAgentActions.delete(id);
+	lastAgentActions.set(id, { ...info, at: Date.now() });
+	while (lastAgentActions.size > MAX_AGENT_ACTIONS) {
+		const oldest = lastAgentActions.keys().next().value;
+		if (oldest === undefined) break;
+		lastAgentActions.delete(oldest);
+	}
+	changed(id);
+}
+
 onSessionDeleted((id) => {
 	userControl.delete(id);
 	takingControl.delete(id);
@@ -152,6 +170,7 @@ onSessionDeleted((id) => {
 	queues.delete(id);
 	browsing.delete(id);
 	desktopControls.delete(id);
+	lastAgentActions.delete(id);
 	forgetPages(`${id}:desktop`);
 	forgetVisionSession(id);
 });
@@ -194,7 +213,11 @@ async function screens(machine: Machine): Promise<{ running: boolean; browser: b
 
 async function viewOf(id: string, machine: Machine | null): Promise<ComputerView> {
 	const { running, browser } = machine ? await screens(machine).catch(() => ({ running: false, browser: false })) : { running: false, browser: false };
-	return { live: Boolean(machine), running, browser, screen: { ...SCREEN }, agentBusy: agentBusy(id), userControl: userControl.has(id) };
+	const busy = agentBusy(id);
+	const userHas = userControl.has(id);
+	const recent = lastAgentActions.get(id);
+	const lastAction = busy && !userHas && recent && Date.now() - recent.at < BUSY_MS ? recent : undefined;
+	return { live: Boolean(machine), running, browser, screen: { ...SCREEN }, agentBusy: busy, userControl: userHas, ...(lastAction ? { lastAction } : {}) };
 }
 
 /** Never starts the sandbox or the desktop. */
@@ -205,10 +228,23 @@ export async function computerView(id: string): Promise<ComputerView> {
 
 async function connection(id: string, machine: Machine): Promise<ComputerConnection> {
 	await ensureDesktop(machine);
-	const url = await machine.socketUrl(desktopLayout(machine.root).socketPort);
+	const layout = desktopLayout(machine.root);
+	const backend = process.env.ANTON_DESKTOP_BACKEND;
+	if (backend !== 'legacy' && backend !== 'off') {
+		const running = await machine.exec(selkiesRunning(layout), { plain: true, timeoutMs: 5_000 }).catch(() => null);
+		if (running?.exitCode === 0) {
+			const wsUrl = await machine.socketUrl(layout.selkiesPort).catch(() => null);
+			if (wsUrl) {
+				const url = wsUrl.replace(/^ws(s?):/, 'http$1:');
+				changed(id);
+				return { ...(await viewOf(id, machine)), url, transport: 'selkies' };
+			}
+		}
+	}
+	const url = await machine.socketUrl(layout.socketPort);
 	if (!url) throw new ConflictError('This sandbox provider has no way to show its screen');
 	changed(id);
-	return { ...(await viewOf(id, machine)), url };
+	return { ...(await viewOf(id, machine)), url, transport: 'novnc' };
 }
 
 export async function startComputer(id: string): Promise<ComputerConnection> {
@@ -245,6 +281,7 @@ export async function stopComputer(id: string): Promise<ComputerView> {
 	await getProviders().desktop?.close?.(machine).catch(() => undefined);
 	browsing.delete(id);
 	desktopControls.delete(id);
+	lastAgentActions.delete(id);
 	forgetPages(`${id}:desktop`);
 	forgetVisionSession(id);
 	forgetDesktop(machine);
@@ -267,7 +304,10 @@ export async function setComputerControl(id: string, driver: 'user' | 'agent', m
 				new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ConflictError('The agent is still stopping its computer step. Try Take over again shortly.')), maxWaitMs); }),
 			]);
 			if (unsafeScreens.has(id)) throw new ConflictError('The browser could not be stopped. Turn off the computer before taking over.');
-			if (takingControl.delete(id)) userControl.add(id);
+			if (takingControl.delete(id)) {
+				userControl.add(id);
+				lastAgentActions.delete(id);
+			}
 		} catch (error) {
 			takingControl.delete(id);
 			throw error;
