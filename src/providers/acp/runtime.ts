@@ -92,6 +92,13 @@ export type AcpAgent = {
 	 * another, though one model step queued six edits), so its notes ask it to gather what a call can take into one call.
 	 */
 	callsOneAtATime?: boolean;
+	/**
+	 * The agent never hands its own file and shell tools to the client (`fs/*`, `terminal/*`), so they run in its jail,
+	 * whose working directory is empty. agy does: in prod (29 Dec 2026) all 42 of its own file reads failed and its shell
+	 * listed an empty /work, and neither its 1.5.13 nor its 1.6.5 binary holds those method names. Told its reads reached
+	 * the repository, it tried them first in every reply; its notes now send all repository work to Anton's tools.
+	 */
+	ownToolsJailed?: boolean;
 	/** configOptions id carrying the model list in session/new. */
 	modelConfigId: string;
 	/** _meta key on model options that marks image support; absent means assume every model has it. */
@@ -910,18 +917,43 @@ function steerPrompt(said: RuntimeContent[], when: 'working' | 'cancelled' | 'fa
 }
 
 /** What differs for an agent Anton drives over ACP from Anton's own instructions, which follow and were written for its own loop. */
-export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir' | 'callsOneAtATime'>, tools: RuntimeTool[] = []): string {
+export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir' | 'callsOneAtATime' | 'ownToolsJailed'>, tools: RuntimeTool[] = []): string {
 	return [
 		"You are working for Anton. Where Anton's instructions below differ from these notes, follow these:",
-		// Anton's instructions name the repository by its path in the task's sandbox; the agent's session says its jail's.
-		`- Your working directory, ${agent.workdir}, is the task's repository: Anton's instructions below name the same folder by its path in Anton's sandbox, and either path reaches it. Prefer paths relative to the repository root.`,
-		"- Your own file reads, writes and shell commands run in the task's sandbox, in the repository. Your own file search and listing tools cannot see the repository: search with shell commands such as rg, find and ls, or with Anton's grep and glob tools.",
+		...(agent.ownToolsJailed ? jailedNotes(agent, tools) : servedNotes(agent)),
 		callNote(agent, tools),
 		...(agent.callsOneAtATime ? [batchNote(tools)] : []),
 		"- Run a test suite, build or other long command with Anton's run_in_background and read its end with check_job (wait waits for it), rather than polling with sleep. Start a server that should keep running with nohup and & and never in the foreground; a command still running after 30 seconds keeps running while you get its output so far.",
 		'- A check that passed (tests, the type check, a lint, a build) stands until you change code it covers: do not run it again, or add a new one, only to confirm what it already showed.',
 		'- A message the user writes while you work reaches you inside <user_message> with your next tool result or command output, or Anton stops your turn to give it to you. Answer it in a sentence, then carry on.',
 	].join('\n');
+}
+
+/** For an agent whose own file and shell requests Anton runs on the task's sandbox. */
+function servedNotes(agent: Pick<AcpAgent, 'workdir'>): string[] {
+	return [
+		// Anton's instructions name the repository by its path in the task's sandbox; the agent's session says its jail's.
+		`- Your working directory, ${agent.workdir}, is the task's repository: Anton's instructions below name the same folder by its path in Anton's sandbox, and either path reaches it. Prefer paths relative to the repository root.`,
+		"- Your own file reads, writes and shell commands run in the task's sandbox, in the repository. Your own file search and listing tools cannot see the repository: search with shell commands such as rg, find and ls, or with Anton's grep and glob tools.",
+	];
+}
+
+/** For an agent whose own tools never leave its jail: the repository is reachable only through Anton's. */
+function jailedNotes(agent: Pick<AcpAgent, 'workdir'>, tools: RuntimeTool[]): string[] {
+	const has = (name: string) => tools.some((tool) => tool.name === name);
+	const ways = [
+		[['read', 'grep', 'glob'], 'to look'],
+		[['edit', 'write'], 'to change files'],
+		[['bash'], 'to run commands'],
+	]
+		.map(([names, why]) => [(names as string[]).filter(has), why] as const)
+		.filter(([names]) => names.length)
+		.map(([names, why]) => `${names.join(', ')} ${why}`);
+	const which = ways.length ? `: ${ways.join(', ')}` : '';
+	return [
+		`- Your own file, search and shell tools run in a container of your own whose working directory, ${agent.workdir}, is empty: the repository is not there, so they fail or find nothing. Do not use them on the repository, not even to check where you are.`,
+		`- Reach the task's repository only through Anton's tools listed below${which}. They take paths relative to the repository root (a path under ${agent.workdir} means the same file in the repository), and Anton's instructions below name that folder by its path in Anton's sandbox.`,
+	];
 }
 
 /** For an agent that runs Anton's calls one after another: what one call can take, so it asks for it in one. */
