@@ -1620,7 +1620,7 @@ test('follow-ups tell the agent about failed checks and new comments on its pull
 	await updateSession(session.id, { stoppedAt: null });
 	assert.equal(await followUp(await record()), true, 'a new commit that fails is reported');
 	// The thread shows what failed; how to handle it is for the agent alone.
-	assert.match(delivered[2].text, /<anton-guidance>\nFind the cause[\s\S]*<\/anton-guidance>$/);
+	assert.match(delivered[2].text, /<anton-guidance>\nStart from the failure shown[\s\S]*<\/anton-guidance>$/);
 	assert.equal(withoutGuidance(delivered[2].text), delivered[2].text.slice(0, delivered[2].text.indexOf('\n<anton-guidance>')));
 	assert.doesNotMatch(withoutGuidance(delivered[1].text), /For each one|open_pull_request/);
 	assert.match(withoutGuidance(delivered[1].text), /@reviewer on src\/a\.ts line 4: Rename this$/);

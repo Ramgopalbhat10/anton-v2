@@ -677,3 +677,21 @@ test('pushCommits checks commit existence concurrently, prefetches blobs via sou
 	assert.equal(routes.some((r) => r.includes('/git/ref/heads/')), false, 'remoteHead: SHA skips GET ref and patches directly');
 	assert.ok(routes.includes('PATCH /repos/acme/demo/git/refs/heads/anton/fast'));
 });
+
+test("a check's log is read with the token, and the signed log URL it redirects to without it", async () => {
+	const seen: { url: string; auth: string | null }[] = [];
+	globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+		const url = String(input);
+		seen.push({ url, auth: new Headers(init?.headers).get('authorization') });
+		if (url === `${API}/repos/acme/demo/actions/jobs/42/logs`) return new Response(null, { status: 302, headers: { location: 'https://logs.example.test/signed?sig=1' } });
+		if (url === 'https://logs.example.test/signed?sig=1') return new Response('2026-12-29T07:12:01.0000000Z ##[error]Process completed with exit code 1.');
+		return new Response('missing', { status: 404 });
+	}) as typeof fetch;
+	const host = githubHost({ token: 't', apiUrl: API });
+	assert.match((await host.checkLog!('https://github.com/acme/demo/actions/runs/7/job/42?pr=9'))!, /exit code 1/);
+	assert.deepEqual(seen, [
+		{ url: `${API}/repos/acme/demo/actions/jobs/42/logs`, auth: 'Bearer t' },
+		{ url: 'https://logs.example.test/signed?sig=1', auth: null },
+	]);
+	assert.equal(await host.checkLog!('https://ci.example.test/build/1'), null, 'not an Actions job');
+});

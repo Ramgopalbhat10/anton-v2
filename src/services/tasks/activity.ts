@@ -51,6 +51,7 @@ const READ_ONLY_TOOLS = new Set([
 	'read_project_file',
 	'read_attachment',
 	'read_review_comments',
+	'read_ci_log',
 	'read_tool_output',
 	'connector_tools',
 	'agent_runs',

@@ -25,7 +25,7 @@ import { noteToolResult } from '../../services/replies/passed-checks.ts';
 import { checkJob, jobNotice, MAX_WAIT_S, startJob } from '../../services/sandbox/background-jobs.ts';
 import { checkNotice } from '../../services/sandbox/repo-check.ts';
 import { explorer, tester, withSettingsModel, useTaskSubagents } from './subagents.ts';
-import { useAnswerReviewComment, useOpenPullRequest, useMergeBaseBranch, useReadReviewComments } from './tools/git.ts';
+import { useAnswerReviewComment, useOpenPullRequest, useMergeBaseBranch, useReadCiLog, useReadReviewComments } from './tools/git.ts';
 import { mountTool } from './tools/deferred.ts';
 
 export function useStartWorkspace(id: string, chat: boolean, startWorkspace: () => void) {
@@ -132,6 +132,7 @@ export function useTaskWorkspace(id: string, profile: ToolProfile) {
 	useOpenPullRequest(id);
 	useAnswerReviewComment(id);
 	useReadReviewComments(id);
+	useReadCiLog(id);
 	useMergeBaseBranch(id);
 	useSandboxChecks(id);
 }

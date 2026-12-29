@@ -21,6 +21,7 @@ import type {
 	PlanWindow,
 } from '../../core/ports.ts';
 import { AcpClient, INITIALIZE, type AcpTransport } from './client.ts';
+import { RepeatReads } from './repeat-reads.ts';
 import { mcpServer } from './mcp.ts';
 import { SERVED_CAPABILITIES, WorkspaceBridge } from './workspace-bridge.ts';
 import { channel } from '../../core/channel.ts';
@@ -293,6 +294,8 @@ class AcpConversation implements RuntimeConversation {
 	/** Response ids name a step to the context meter (`noteCallContext`), so they differ between conversations. */
 	private readonly messagePrefix = `acp-${randomUUID().slice(0, 8)}`;
 	private toolSeq = 0;
+	/** The agent's context outlives Anton's view of it; a read it already holds is answered with a note. */
+	private reads = new RepeatReads();
 	private seg = { open: false, block: null as 'text' | 'thinking' | null, index: 0 };
 	private toolFlush: ReturnType<typeof setTimeout> | null = null;
 	private toolBatchReady: Promise<void> | null = null;
@@ -598,7 +601,9 @@ class AcpConversation implements RuntimeConversation {
 				: 'Pass them as the call\'s arguments.';
 			return { content: [{ type: 'text', text: `Anton's ${tool.name} tool got no arguments, and it needs ${required.join(', ')}. ${how}` }], isError: true };
 		}
-		return this.handleToolCall(tool.name, this.workspace.paths(args));
+		const given = this.workspace.paths(args);
+		const output = await this.handleToolCall(tool.name, given);
+		return tool.name === 'read' ? this.reads.answer(given, output) : output;
 	}
 
 	/**
@@ -696,6 +701,7 @@ class AcpConversation implements RuntimeConversation {
 			throw new Error('The conversation was closed.');
 		}
 		this.proc = proc;
+		this.reads = new RepeatReads();
 		this.mcp = mcpServer(proc.mcp, () => this.tools, (name, args) => this.fromAgent(name, args), this.agent.mcpDescriptionChars);
 		this.acp = new AcpClient(proc.acp, {
 			onNotification: (method, params) => {
@@ -958,7 +964,7 @@ function jailedNotes(agent: Pick<AcpAgent, 'workdir'>, tools: RuntimeTool[]): st
 		// its first 3.5 minutes, and 82 calls averaging 348K made 28.6M tokens.
 		...(has('read')
 			? [
-					`- Everything Anton's tools return stays in your context for the rest of the task and is sent again with every later step, so take only what you need: ${has('grep') ? 'find the place with grep (its context argument shows the lines around a match), then ' : ''}read just those lines with offset and limit. Read a whole file only when you need all of it, and do not read again what is still in your context.`,
+					`- Everything Anton's tools return stays in your context for the rest of the task and is sent again with every later step, so take only what you need: ${has('grep') ? 'find the place with grep (its context argument shows the lines around a match), then ' : ''}read just those lines with offset and limit; read's outline lists a long file's declarations with their line numbers. Read a whole file only when you need all of it, and do not read again what is still in your context.`,
 				]
 			: []),
 	];

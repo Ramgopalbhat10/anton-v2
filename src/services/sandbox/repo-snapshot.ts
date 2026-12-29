@@ -5,6 +5,7 @@ import { config } from '../../config.ts';
 import { InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { safeRelativePath } from '../../core/shell.ts';
 import { LINE_MARK } from '../../core/tool-profile.ts';
+import { outlineOf } from './outline.ts';
 import type { RepoFiles } from '../../core/plugins.ts';
 import { readTar } from '../../core/tar.ts';
 import { getProject } from '../../db/projects.ts';
@@ -312,10 +313,10 @@ export function numberedLines(text: string, offset = 1, limit = READ_LINES): str
 	return end < lines.length ? `${numbered}\n(lines ${start}-${end} of ${lines.length}; read on with offset ${end + 1})` : numbered;
 }
 
-export async function readRepoFile(id: string, file: string, offset = 1, limit = READ_LINES, repo?: string): Promise<string> {
+export async function readRepoFile(id: string, file: string, offset = 1, limit = READ_LINES, repo?: string, outline = false): Promise<string> {
 	const read = await fileText(id, file, repo);
 	if ('problem' in read) return read.problem;
-	return numberedLines(read.text, offset, limit);
+	return outline ? outlineOf(read.text, file) : numberedLines(read.text, offset, limit);
 }
 
 /** Runs in a worker thread, so a pattern that backtracks without end can be stopped without stalling Anton. Output as rg and grep print it. */

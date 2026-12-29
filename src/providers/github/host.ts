@@ -537,6 +537,24 @@ export function githubHost({ token, apiUrl }: GitHubOptions): GitHost {
 				discussion,
 			};
 		},
+		async checkLog(url) {
+			const job = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/\d+\/job\/(\d+)/.exec(url);
+			if (!job) return null;
+			// GitHub answers with a redirect to signed storage; the token stays with GitHub and the signed URL needs none.
+			const response = await fetch(urlOf(`/repos/${job[1]}/actions/jobs/${job[2]}/logs`), {
+				redirect: 'manual',
+				signal: AbortSignal.timeout(TIMEOUT_MS),
+				headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+			});
+			const location = response.headers.get('location');
+			if (response.status >= 300 && response.status < 400 && location) {
+				const log = await fetch(location, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+				if (!log.ok) throw new GitHubError(log.status, `GitHub job ${job[2]} log: ${log.status}`);
+				return log.text();
+			}
+			if (!response.ok) throw new GitHubError(response.status, `GitHub job ${job[2]} log: ${response.status} ${(await response.text()).slice(0, 300)}`);
+			return response.text();
+		},
 		async pullRequestDiff(url) {
 			const { repo, number } = pullOf(url);
 			return (await call(`/repos/${repo}/pulls/${number}`, { accept: 'application/vnd.github.diff' })).text();

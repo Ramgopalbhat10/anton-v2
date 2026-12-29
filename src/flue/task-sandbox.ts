@@ -1,5 +1,6 @@
 import { Type } from 'typebox';
 import { type Sandbox, type SandboxDriver, type SandboxToolFactory, sandboxFromDriver } from '@flue/runtime';
+import { outlineOf } from '../services/sandbox/outline.ts';
 import { MAX_READ_LINES, numberedLines, READ_LINES } from '../services/sandbox/repo-snapshot.ts';
 import type { ToolProfile } from '../core/tool-profile.ts';
 import type { GlobInput, GrepInput, ReadInput } from '../services/sandbox/task-files.ts';
@@ -81,6 +82,7 @@ const ReadParams = Type.Object({
 	path: Type.String({ description: 'Path from the repository root, or absolute' }),
 	offset: Type.Optional(Type.Number({ description: 'First line to show' })),
 	limit: Type.Optional(Type.Number({ description: `Lines to show (default ${READ_LINES}, at most ${MAX_READ_LINES})` })),
+	outline: Type.Optional(Type.Boolean({ description: "Instead of the lines, list the file's declarations (or headings, or keys) with their line numbers: for a long file you need only part of" })),
 	repo: REPO,
 	more: Type.Optional(
 		Type.Array(
@@ -88,13 +90,14 @@ const ReadParams = Type.Object({
 				path: Type.String(),
 				offset: Type.Optional(Type.Number()),
 				limit: Type.Optional(Type.Number()),
+				outline: Type.Optional(Type.Boolean()),
 			}),
 			{ description: `Other files to read in the same call, each with its own offset and limit (up to ${MAX_READ_FILES - 1})` },
 		),
 	),
 });
 
-type ReadEntry = { path: string; offset?: number; limit?: number };
+type ReadEntry = { path: string; offset?: number; limit?: number; outline?: boolean };
 
 const GrepParams = Type.Object({
 	pattern: Type.String({ description: 'Regular expression' }),
@@ -157,10 +160,14 @@ export function taskTools(files: TaskFiles, sight: ImageSight, profile: ToolProf
 				const one = async (entry: ReadEntry): Promise<Awaited<ReturnType<Tool['execute']>>> => {
 					const offset = whole(entry.offset, 1, Number.MAX_SAFE_INTEGER);
 					const limit = whole(entry.limit, 1, MAX_READ_LINES);
-					if (!input.repo && entry.path.startsWith(PACKAGED)) return { content: [text(numberedLines(await sandbox.readFile(entry.path), offset, limit))], details: { path: entry.path } };
+					if (!input.repo && entry.path.startsWith(PACKAGED)) {
+						const content = await sandbox.readFile(entry.path);
+						return { content: [text(entry.outline ? outlineOf(content, entry.path) : numberedLines(content, offset, limit))], details: { path: entry.path } };
+					}
 					const mimeType = imageType(entry.path);
 					if (mimeType) return imageResult(entry.path, await files.bytes(at(entry.path, input.repo) as string, input.repo), mimeType, sight);
-					return { content: [text(await files.read({ path: at(entry.path, input.repo) as string, offset, limit, repo: input.repo }))], details: { path: entry.path } };
+					const outline = entry.outline === true ? { outline: true } : {};
+					return { content: [text(await files.read({ path: at(entry.path, input.repo) as string, offset, limit, repo: input.repo, ...outline }))], details: { path: entry.path } };
 				};
 				const more = (Array.isArray(input.more) ? input.more : []).filter((entry) => typeof entry?.path === 'string' && entry.path);
 				// One file reads exactly as it did before `more`, so its result and the conversation's bytes stay the same.

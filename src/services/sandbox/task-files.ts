@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { outlineOf } from './outline.ts';
 import { NotFoundError } from '../../core/errors.ts';
 import { readMachineFile } from '../../core/machine-fs.ts';
 import type { Machine } from '../../core/ports.ts';
@@ -120,20 +121,22 @@ function shown(root: string, absolute: string): string {
 	return absolute === root ? '.' : absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : absolute;
 }
 
-export type ReadInput = { path: string; offset?: number; limit?: number; repo?: string };
+/** `outline` lists the file's declarations, headings or keys with their line numbers instead of its lines. */
+export type ReadInput = { path: string; offset?: number; limit?: number; repo?: string; outline?: boolean };
 
 export async function readTaskFile(id: string, input: ReadInput, deps: Partial<Deps> = {}): Promise<string> {
 	const d = { ...defaults, ...deps };
-	const { offset = 1, limit = READ_LINES } = input;
-	if (input.repo) return readRepoFile(id, input.path, offset, limit, input.repo);
+	const { offset = 1, limit = READ_LINES, outline = false } = input;
+	const lines = (content: string, path: string) => (outline ? outlineOf(content, path) : numberedLines(content, offset, limit));
+	if (input.repo) return readRepoFile(id, input.path, offset, limit, input.repo, outline);
 	const place = await placeOf(id, input.path, d);
-	if ('snapshot' in place) return readRepoFile(id, place.snapshot, offset, limit);
+	if ('snapshot' in place) return readRepoFile(id, place.snapshot, offset, limit, undefined, outline);
 	if ('nowhere' in place) return noWorkspace(place.nowhere);
 	if ('library' in place) {
 		const bytes = await libraryBytes(id, place, d);
 		if (typeof bytes === 'string') return bytes;
 		const content = text(bytes);
-		return content.includes('\0') ? `${place.shown} is a binary file.` : numberedLines(content, offset, limit);
+		return content.includes('\0') ? `${place.shown} is a binary file.` : lines(content, place.shown);
 	}
 	const machine = await d.machine(id);
 	const where = shown(place.root, place.machine);
@@ -146,7 +149,7 @@ export async function readTaskFile(id: string, input: ReadInput, deps: Partial<D
 		return kind ? `${where} could not be read.` : `${where} does not exist. List files to find the right path.`;
 	}
 	const content = text(bytes);
-	return content.includes('\0') ? `${where} is a binary file.` : numberedLines(content, offset, limit);
+	return content.includes('\0') ? `${where} is a binary file.` : lines(content, where);
 }
 
 export async function taskFileBytes(id: string, file: string, repo?: string, deps: Partial<Deps> = {}): Promise<Uint8Array> {

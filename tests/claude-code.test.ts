@@ -901,7 +901,7 @@ test('after a restart the Claude plan’s saved models are offered before Claude
 });
 
 test('Anton marks read-only MCP tools with readOnlyHint and leaves side-effecting tools unmarked', () => {
-	const readOnly = ['read', 'web_search', 'web_fetch', 'read_full_result', 'read_review_comments', 'check_preview', 'read_project_file', 'agent_runs', 'connector_tools', 'read_attachment', 'read_skill_resource'];
+	const readOnly = ['read', 'web_search', 'web_fetch', 'read_full_result', 'read_review_comments', 'read_ci_log', 'check_preview', 'read_project_file', 'agent_runs', 'connector_tools', 'read_attachment', 'read_skill_resource'];
 	const sideEffect = ['bash', 'edit', 'write', 'apply_patch', 'check_job', 'update_todos', 'remember', 'ask', 'propose_plan', 'activate_skill'];
 	const defs = mcpToolDefinitions(
 		[...readOnly, ...sideEffect].map((name) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } })),
