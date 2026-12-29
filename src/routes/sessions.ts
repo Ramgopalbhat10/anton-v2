@@ -14,6 +14,7 @@ import { createSession, getSession, listSessionRows, listSessions, editSession, 
 import { listCheckpoints, readCheckpointPatchAt } from '../services/git/checkpoints.ts';
 import { previewsView } from '../services/browser/previews.ts';
 import { computerScreenshot, computerView, connectBrowser, connectComputer, setComputerControl, startComputer, stopComputer } from '../services/browser/computer.ts';
+import { serveScreen } from '../services/browser/screen-proxy.ts';
 import { browserScreenshot, browserView, clearHighlight, closeBrowser, inspectAt, navigate, openBrowser, watchBrowser } from '../services/browser/live-browser.ts';
 import { restoreCheckpoint, revertFile } from '../services/git/restore.ts';
 import { getSettledTrace, getTrace } from '../db/traces.ts';
@@ -196,6 +197,12 @@ app.post('/api/sessions/:id/computer/control', async (c) => {
 	return c.json(await setComputerControl(c.req.param('id'), driver));
 });
 app.post('/api/sessions/:id/computer/screenshot', async (c) => c.json(await computerScreenshot(c.req.param('id'))));
+// The Selkies screen, through Anton's own address (screen-proxy.ts); its page names its files relative to the trailing slash.
+app.get('/api/sessions/:id/computer/screen', (c) => c.redirect(`${new URL(c.req.url).pathname}/`, 308));
+app.all('/api/sessions/:id/computer/screen/*', (c) => {
+	const path = new URL(c.req.url).pathname.replace(/^\/api\/sessions\/[^/]+\/computer\/screen\//, '');
+	return serveScreen(c.req.param('id'), path, c.req.raw);
+});
 // What a failed or stopped reply's finish hook would have put on its message.
 app.get('/api/sessions/:id/settled/:submission', async (c) => {
 	const id = await requireSession(c.req.param('id'));

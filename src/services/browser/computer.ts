@@ -3,7 +3,7 @@ import { browserCommand } from '../../core/desktop-look.ts';
 import { desktopEnv, desktopLayout, desktopRunning, ENSURE_DESKTOP, SCREEN, selkiesRunning, startDesktop, stopDesktop } from '../../core/desktop.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
-import type { DesktopControl, DesktopDriver, DesktopState, DesktopStepInput, Machine } from '../../core/ports.ts';
+import type { DesktopCapture, DesktopControl, DesktopDriver, DesktopState, DesktopStepInput, Machine } from '../../core/ports.ts';
 import { quote, run, text } from '../../core/shell.ts';
 import { getSessionRecord } from '../../db/sessions.ts';
 import { getProviders } from '../../providers/index.ts';
@@ -14,6 +14,7 @@ import { forgetPages } from './page-memory.ts';
 import { forgetVisionSession } from '../models/vision.ts';
 import { liveMachine, machineFor } from '../sandbox/workspace.ts';
 import { untilAborted } from './step-deadline.ts';
+import { forgetScreen, selkiesScreen } from './screen-proxy.ts';
 
 /** Viewing never starts the sandbox; Start computer, the agent, or Resume does. */
 
@@ -52,7 +53,10 @@ const desktopSeen = new Map<string, number>();
 const DESKTOP_SEEN_MS = 30_000;
 const desktopKey = (machine: Machine) => `${machine.id}:${machine.root}`;
 
-export const forgetDesktop = (machine: Machine) => void desktopSeen.delete(desktopKey(machine));
+export const forgetDesktop = (machine: Machine) => {
+	desktopSeen.delete(desktopKey(machine));
+	driverSeen.delete(desktopKey(machine));
+};
 
 export async function ensureDesktop(machine: Machine, signal?: AbortSignal): Promise<boolean> {
 	signal?.throwIfAborted();
@@ -161,6 +165,7 @@ export function noteAgentAction(id: string, info: Omit<AgentScreenAction, 'at'>)
 }
 
 onSessionDeleted((id) => {
+	forgetScreen(id);
 	userControl.delete(id);
 	takingControl.delete(id);
 	unsafeScreens.delete(id);
@@ -232,13 +237,10 @@ async function connection(id: string, machine: Machine): Promise<ComputerConnect
 	const backend = process.env.ANTON_DESKTOP_BACKEND;
 	if (backend !== 'legacy' && backend !== 'off') {
 		const running = await machine.exec(selkiesRunning(layout), { plain: true, timeoutMs: 5_000 }).catch(() => null);
-		if (running?.exitCode === 0) {
-			const wsUrl = await machine.socketUrl(layout.selkiesPort).catch(() => null);
-			if (wsUrl) {
-				const url = wsUrl.replace(/^ws(s?):/, 'http$1:');
-				changed(id);
-				return { ...(await viewOf(id, machine)), url, transport: 'selkies' };
-			}
+		const url = running?.exitCode === 0 ? await selkiesScreen(id, machine).catch(() => null) : null;
+		if (url) {
+			changed(id);
+			return { ...(await viewOf(id, machine)), url, transport: 'selkies' };
 		}
 	}
 	const url = await machine.socketUrl(layout.socketPort);
@@ -285,6 +287,7 @@ export async function stopComputer(id: string): Promise<ComputerView> {
 	forgetPages(`${id}:desktop`);
 	forgetVisionSession(id);
 	forgetDesktop(machine);
+	forgetScreen(id);
 	await run(machine, stopDesktop(desktopLayout(machine.root)), { timeoutMs: 30_000 });
 	unsafeScreens.delete(id);
 	changed(id);
@@ -408,10 +411,18 @@ export async function captureScreen(machine: Machine, signal?: AbortSignal): Pro
 	return result.stdout;
 }
 
+/** Asking the driver is a request to the sandbox; its answer holds as long as a desktop seen running does. */
+const driverSeen = new Map<string, { at: number; ok: boolean }>();
+
 async function activeDriver(machine: Machine, signal?: AbortSignal): Promise<DesktopDriver | null> {
 	const configured = getProviders().desktop;
-	if (configured && (await configured.available(machine, signal).catch(() => false))) return configured;
-	return null;
+	if (!configured) return null;
+	const key = desktopKey(machine);
+	const seen = driverSeen.get(key);
+	if (seen && Date.now() - seen.at < DESKTOP_SEEN_MS) return seen.ok ? configured : null;
+	const ok = await configured.available(machine, signal).catch(() => false);
+	driverSeen.set(key, { at: Date.now(), ok });
+	return ok ? configured : null;
 }
 
 export async function captureFastScreen(machine: Machine, format: 'png' | 'jpeg', signal?: AbortSignal): Promise<Uint8Array> {
@@ -422,6 +433,7 @@ export async function captureFastScreen(machine: Machine, format: 'png' | 'jpeg'
 			return await driver.screenshot(machine, format, signal);
 		} catch {
 			// Fall back to shell import if the driver drops transiently.
+			driverSeen.delete(desktopKey(machine));
 		}
 	}
 	if (format === 'jpeg') {
@@ -448,7 +460,7 @@ function toStepInput(input: ComputerInput | DesktopStepInput): DesktopStepInput 
 export async function actBatch(
 	machine: Machine,
 	steps: DesktopStepInput[],
-	options: { capture?: 'png' | 'jpeg' | 'none'; inspect?: boolean; waitForChangeMs?: number; signal?: AbortSignal } = {},
+	options: { capture?: DesktopCapture; inspect?: boolean; waitForChangeMs?: number; signal?: AbortSignal } = {},
 ): Promise<DesktopState> {
 	const signal = options.signal;
 	await ensureDesktop(machine, signal);
@@ -462,6 +474,7 @@ export async function actBatch(
 			if (signal?.aborted) throw error;
 			// Only fall back on transport/availability errors before assuming a tool call failed.
 			if (!(error instanceof Error) || !/fetch failed|ECONNREFUSED|unavailable/i.test(error.message)) throw error;
+			driverSeen.delete(desktopKey(machine));
 		}
 	}
 	// Fallback: sequential shell xdotool + import.
@@ -478,7 +491,7 @@ export async function actBatch(
 		if (settle) await new Promise((resolve) => setTimeout(resolve, settle));
 		signal?.throwIfAborted();
 	}
-	const capture = options.capture ?? 'png';
+	const capture = options.capture === 'auto' ? 'jpeg' : (options.capture ?? 'png');
 	const [shot, window] = await Promise.all([
 		capture === 'none' ? Promise.resolve(undefined) : capture === 'jpeg' ? captureFastScreen(machine, 'jpeg', signal) : captureScreen(machine, signal),
 		focusedWindow(machine),

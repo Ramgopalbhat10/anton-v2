@@ -234,20 +234,45 @@ describe('The Computer panel', () => {
 
 	it('renders chromeless Selkies iframe with watching shield and removes shield after Take over', async () => {
 		api.computer.mockResolvedValue(view());
-		api.connectComputer.mockResolvedValue({ ...view(), url: 'https://selkies.example/?_modal_connect_token=s1', transport: 'selkies' });
+		api.connectComputer.mockResolvedValue({ ...view(), url: '/api/sessions/s1/computer/screen/', transport: 'selkies' });
 		api.setComputerControl.mockImplementation(async (_id: string, driver: 'user' | 'agent') => view({ userControl: driver === 'user' }));
 		renderWithQueries(<ComputerTab sessionId="s1" />);
 		const iframe = (await screen.findByTestId('selkies-screen')) as HTMLIFrameElement;
-		expect(iframe.src).toBe('https://selkies.example/?_modal_connect_token=s1');
+		expect(iframe.getAttribute('src')).toBe('/api/sessions/s1/computer/screen/');
 		expect(clients).toHaveLength(0);
 		expect(screen.getByTestId('selkies-shield')).toBeTruthy();
 
 		fireEvent.load(iframe);
-		expect(screen.queryByText('Connecting to the computer')).toBeNull();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(screen.getByText('Connecting to the computer')).toBeTruthy();
+		// Selkies' page, on Anton's own origin, starts playing its stream.
+		const page = document.implementation.createHTMLDocument('Selkies');
+		Object.defineProperty(iframe, 'contentDocument', { value: page });
+		const video = page.createElement('video');
+		Object.defineProperties(video, { videoWidth: { value: 1280 }, readyState: { value: 4 } });
+		page.body.append(video);
+		await waitFor(() => expect(screen.queryByText('Connecting to the computer')).toBeNull());
 
 		await userEvent.click(screen.getByRole('button', { name: 'Take over' }));
 		await screen.findByText(/You have the computer/);
 		expect(screen.queryByTestId('selkies-shield')).toBeNull();
+	});
+
+	it('says the Selkies screen did not start when its page loads but never draws', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			api.computer.mockResolvedValue(view());
+			api.connectComputer.mockResolvedValue({ ...view(), url: '/api/sessions/s1/computer/screen/', transport: 'selkies' });
+			renderWithQueries(<ComputerTab sessionId="s1" />);
+			fireEvent.load(await screen.findByTestId('selkies-screen'));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(21_000);
+			});
+			expect(screen.getByText(/The screen did not start/)).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('takes over when Escape is pressed twice quickly, but not on a single Escape', async () => {

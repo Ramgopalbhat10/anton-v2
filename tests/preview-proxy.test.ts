@@ -60,7 +60,7 @@ test('requests and sockets for a preview hostname reach that port on this machin
 	servers.push(dev, anton);
 	const antonPort = await listening(anton);
 	servePreviews(anton, antonPort, TEMPLATE);
-	routeUpgrades(anton, '/');
+	routeUpgrades(anton, ['/']);
 	const { publishUpgradeHandler } = await import('../src/core/upgrades.ts');
 	publishUpgradeHandler((req, socket) => {
 		socketsToAnton.push(req.headers.host ?? '');

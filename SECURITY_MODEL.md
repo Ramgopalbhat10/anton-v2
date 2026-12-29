@@ -49,7 +49,7 @@ Source: code exploration plus the owner's answers. There is no infrastructure re
 ## Existing controls
 - Access proxy (owner only); `HOST=127.0.0.1` recommended when the tunnel is local.
 - Webhook HMAC (`signedByGitHub`), and a delivery only names which PR to re-read.
-- Pty WebSocket same-origin check (`isSameOrigin` in `src/services/tasks/terminal.ts`); short-lived credentialed socket URLs for desktop/browser (`Machine.socketUrl`, Modal connect tokens).
+- Pty and Computer screen WebSocket same-origin check (`isSameOrigin` in `src/services/tasks/terminal.ts`); short-lived credentialed socket URLs for desktop/browser (`Machine.socketUrl`, Modal connect tokens). The Computer panel's Selkies screen is served on Anton's origin through `src/services/browser/screen-proxy.ts`: only Selkies client files whose bytes match the pinned hashes in `selkies-web.ts` pass, the sandbox's `api/` answers get `sandbox; default-src 'none'` and `nosniff`, and the connect token stays on the server.
 - Token kept out of agent-used sandboxes; pushes rebuilt via the API.
 - Local sandbox `shellEnv` passes only PATH/HOME/LANG.
 - Outputs download as `application/octet-stream` except images/PDF; SVG sandboxed with CSP (`SVG_CSP` in `src/routes/shared.ts`); `nosniff`.

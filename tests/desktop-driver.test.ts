@@ -188,3 +188,56 @@ test('selkiesDesktopDriver redacts bearer and modal connect tokens in errors and
 	controller.abort(new Error('cancelled'));
 	await assert.rejects(driver.act(dummyMachine, [{ action: 'look' }], { signal: controller.signal }));
 });
+
+/** A Selkies whose focused window is named by `titles`, one name per desktop read after the first. */
+async function selkiesWith(options: { controls: boolean; titles?: string[] }) {
+	const calls: string[] = [];
+	let reads = 0;
+	const server = createServer((req, res) => {
+		let body = '';
+		req.on('data', (chunk) => (body += chunk));
+		req.on('end', () => {
+			const parsed = body ? (JSON.parse(body) as { name?: string; action?: string }) : {};
+			calls.push(`${req.url} ${parsed.name ?? parsed.action ?? ''}`.trim());
+			res.setHeader('content-type', 'application/json');
+			if (req.url === '/api/pelorus/desktop') {
+				const titles = options.titles ?? ['Editor'];
+				const title = titles[Math.min(reads++, titles.length - 1)]!;
+				return res.end(JSON.stringify({ wm: true, focus: 1, windows: [{ id: 1, title, rect: [0, 0, 1280, 800], focused: true }] }));
+			}
+			if (req.url === '/api/pelorus/tool') return res.end(JSON.stringify({ text: options.controls ? 'window 1\n  [e1] button "Save"' : 'window 1', failed: false }));
+			if (req.url === '/api/computer-use') return res.end(JSON.stringify({ data: Buffer.from([1, 2, 3]).toString('base64') }));
+			res.statusCode = 404;
+			res.end();
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	const { port } = server.address() as { port: number };
+	return { calls, server, driver: selkiesDesktopDriver({ baseUrl: `http://127.0.0.1:${port}`, token: 'cu' }) };
+}
+
+test('capture auto leaves the picture out when the outline lists controls, and keeps it when it lists none', async (t) => {
+	const withControls = await selkiesWith({ controls: true });
+	const without = await selkiesWith({ controls: false });
+	t.after(() => {
+		withControls.server.close();
+		without.server.close();
+	});
+	const listed = await withControls.driver.act(dummyMachine, [{ action: 'look' }], { capture: 'auto', inspect: true });
+	assert.equal(listed.controls.length, 1);
+	assert.equal(listed.png, undefined);
+	const bare = await without.driver.act(dummyMachine, [{ action: 'look' }], { capture: 'auto', inspect: true });
+	assert.deepEqual(bare.png, new Uint8Array([1, 2, 3]));
+});
+
+test('open waits until the browser names the new page and the name holds, not a fixed time', async (t) => {
+	const titles = ['Old page', 'Old page', 'Untitled - Chrome', 'Verifying... - Chrome', 'Flights - Chrome'];
+	const selkies = await selkiesWith({ controls: true, titles });
+	t.after(() => selkies.server.close());
+	const machine = { id: 'm2', root: '/workspace', exec: async () => ({ exitCode: 0, stdout: new Uint8Array(), stderr: '' }) } as unknown as Machine;
+	const started = Date.now();
+	const state = await selkies.driver.act(machine, [{ action: 'open', url: 'https://flights.example' }], { capture: 'none', inspect: true });
+	const took = Date.now() - started;
+	assert.equal(state.window, 'Flights - Chrome');
+	assert.ok(took >= 400 && took < 2_500, `took ${took} ms`);
+});
