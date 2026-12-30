@@ -1,5 +1,6 @@
 import { callContext } from '../../core/call-context.ts';
 import { unrouted } from '../../core/model-route.ts';
+import { isSideCall, type Trace } from '../../core/trace.ts';
 import type { Usage } from '../../core/types.ts';
 import { loadedModels } from './models.ts';
 import { onPlan, planOf } from './subscriptions.ts';
@@ -137,4 +138,44 @@ export function replyFacts(reply: ReplyUsage, models = loadedModels()): ReplyFac
 		estimated: reply.estimated,
 		tools: reply.tools,
 	};
+}
+
+/**
+ * The reply's usage read back from its trace, for a reply whose counts were lost with the server that ran it. The trace
+ * holds every call's usage, so this adds up what `countReplyCall` would have; Auto's calls beside it count their dollars only.
+ */
+export function replyFromTrace(trace: Trace): ReplyUsage | null {
+	const reply: ReplyUsage = { main: empty(), subagents: empty(), billing: 'plan', peak: 0, last: 0, model: null, compactions: [], compacting: null, estimated: false, tools: {} };
+	const start = Date.parse(trace.startedAt) || 0;
+	for (const span of [...trace.spans].sort((a, b) => a.start - b.start)) {
+		const main = span.lane === 'main';
+		if (span.kind === 'compaction') {
+			if (main && !span.error) reply.compactions.push({ at: new Date(start + span.start).toISOString(), before: span.tokensBefore || reply.last, after: null });
+			continue;
+		}
+		if (span.kind !== 'model' || !span.usage) continue;
+		if (isSideCall(span)) {
+			if (span.usage.cost > 0) {
+				reply.main.cost += span.usage.cost;
+				reply.billing = 'api';
+			}
+			continue;
+		}
+		const usage = { input: span.usage.input, output: span.usage.output, cacheRead: span.usage.cacheRead, cacheWrite: span.usage.cacheWrite, cost: { total: span.usage.cost } };
+		const part = main ? reply.main : reply.subagents;
+		Object.assign(part, addUsage(part, toUsage(usage)), { calls: part.calls + 1 });
+		const tools = span.output.toolCalls.length ? (reply.tools[span.model] ??= {}) : null;
+		for (const call of span.output.toolCalls) tools![call.name] = (tools![call.name] ?? 0) + 1;
+		if (main && span.purpose === 'agent') {
+			const context = contextOf(usage);
+			reply.peak = Math.max(reply.peak, context);
+			reply.last = context;
+			const compacted = reply.compactions.at(-1);
+			if (compacted && compacted.after === null) compacted.after = context;
+			reply.model = span.model;
+		}
+		if (ESTIMATED.has(span.model.split('/')[0])) reply.estimated = true;
+		if (!onPlan(span.model)) reply.billing = 'api';
+	}
+	return reply.main.calls + reply.subagents.calls > 0 ? reply : null;
 }

@@ -22,6 +22,7 @@ type TraceEvent = {
 	type: string;
 	instanceId?: string;
 	agentName?: string;
+	submissionId?: string;
 	taskId?: string;
 	turnId?: string;
 	timestamp?: string;
@@ -226,6 +227,7 @@ export function recordTraceEvent(event: TraceEvent): void {
 		startTrace(event.instanceId, true);
 	const state = open.get(event.instanceId);
 	if (!state) return;
+	if (event.submissionId && !state.trace.submissions?.includes(event.submissionId)) (state.trace.submissions ??= []).push(event.submissionId);
 	const now = event.timestamp ? Date.parse(event.timestamp) || Date.now() : Date.now();
 	const at = Math.max(0, now - state.started);
 	const lane = laneOf(event);
@@ -385,19 +387,42 @@ function splitParts(state: Open, id: string, lane: string, event: TraceEvent, mo
 	return parts;
 }
 
+/** Calls the runtime never closed (a stopped reply) end with it. */
+function closed(state: Open, trace: Trace, end: number, why: string): Trace {
+	const unfinished = new Set([...state.tools.keys(), ...state.agents.keys(), ...[...state.compactions.values()].map((span) => span.id)]);
+	for (const span of trace.spans) {
+		if (!unfinished.has(span.id) || span.kind === 'model') continue;
+		span.durationMs = Math.max(0, end - span.start);
+		span.error ??= why;
+	}
+	trace.durationMs = Math.max(end, ...trace.spans.map((span) => span.start + span.durationMs));
+	const auto = autoOf(trace.sessionId);
+	if (auto) trace.auto = auto;
+	return trace;
+}
+
 /** Null when its start was not seen (a reply resumed after a restart) or it did nothing. */
 export function finishTrace(id: string): Trace | null {
 	const state = open.get(id);
 	open.delete(id);
 	if (!state || state.trace.spans.length === 0) return null;
-	const end = Date.now() - state.started;
-	// Calls the runtime never closed (a stopped reply) end with it.
-	for (const span of [...state.tools.values(), ...state.agents.values(), ...state.compactions.values()]) {
-		span.durationMs = Math.max(0, end - span.start);
-		span.error ??= 'Unfinished: the reply ended first';
-	}
-	state.trace.durationMs = Math.max(end, ...state.trace.spans.map((span) => span.start + span.durationMs));
-	const auto = autoOf(id);
-	if (auto) state.trace.auto = auto;
-	return state.trace;
+	return closed(state, state.trace, Date.now() - state.started, 'Unfinished: the reply ended first');
+}
+
+/**
+ * A copy of the reply's trace as it stands, closed as if the reply ended now, for saving while it runs: a server that
+ * stops mid-reply loses what is in memory, and the copy is what the reply's settlement finds after the restart.
+ */
+export function snapshotTrace(id: string): Trace | null {
+	const state = open.get(id);
+	if (!state || state.trace.spans.length === 0) return null;
+	// A copy: later events still fill in the open spans.
+	const copy = structuredClone(state.trace);
+	// Its length runs to this copy, the last moment the reply is known to have run, not to when it is found cut off.
+	return { ...closed(state, copy, Date.now() - state.started, 'Unfinished: the reply was cut off'), live: true };
+}
+
+/** The tasks whose reply is running now. */
+export function openTraceIds(): string[] {
+	return [...open.keys()];
 }
