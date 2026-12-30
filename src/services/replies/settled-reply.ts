@@ -1,9 +1,9 @@
 import { announce } from '../../core/changes.ts';
 import { logProblem } from '../../core/log.ts';
 import type { Trace } from '../../core/trace.ts';
-import { saveTrace } from '../../db/traces.ts';
+import { getLiveTrace, saveTrace } from '../../db/traces.ts';
 import { finishTrace } from '../context/response-trace.ts';
-import { finishReply, replyFacts, replyTotal } from '../models/response-usage.ts';
+import { finishReply, replyFacts, replyFromTrace, replyTotal, type ReplyUsage } from '../models/response-usage.ts';
 
 type SettledEvent = { type: string; instanceId?: string; agentName?: string; submissionId?: string; outcome?: string };
 
@@ -26,24 +26,42 @@ export function keepSettledReply(event: SettledEvent): void {
 	const submissionId = event.submissionId;
 	const reply = finishReply(id);
 	const trace = finishTrace(id);
+	const outcome = event.outcome;
 	if (!trace) {
 		const kept = lastSettled.get(id);
-		if (!kept?.trace.settled || Date.now() - kept.at > JOINED_MS || kept.trace.settled.submissions.includes(submissionId)) return;
-		kept.trace.settled.submissions.push(submissionId);
-		keep(kept.trace);
+		if (kept?.trace.settled && Date.now() - kept.at <= JOINED_MS) {
+			if (kept.trace.settled.submissions.includes(submissionId)) return;
+			kept.trace.settled.submissions.push(submissionId);
+			keep(kept.trace);
+			return;
+		}
+		// Nothing in memory: the server that ran the reply stopped, and the runtime settles it after the restart.
+		void recoverSettled(id, submissionId, outcome).catch((error: unknown) => logProblem('warn', 'Trace not recovered', error, id));
 		return;
 	}
+	settle(trace, [submissionId], outcome, reply);
+}
+
+/** The copy saved while the reply ran (`trace-checkpoint.ts`), with its usage added up from its calls. */
+async function recoverSettled(id: string, submissionId: string, outcome: 'failed' | 'aborted'): Promise<void> {
+	const trace = await getLiveTrace(id, submissionId);
+	if (!trace) return;
+	delete trace.live;
+	settle(trace, [...new Set([submissionId, ...(trace.submissions ?? [])])], outcome, replyFromTrace(trace));
+}
+
+function settle(trace: Trace, submissions: string[], outcome: 'failed' | 'aborted', reply: ReplyUsage | null): void {
 	const { tools: _tools, ...facts } = reply ? replyFacts(reply) : { tools: null };
 	trace.settled = {
-		submissions: [submissionId],
-		outcome: event.outcome,
+		submissions,
+		outcome,
 		metadata: {
 			traceId: trace.id,
 			...(reply ? { usage: replyTotal(reply), usageParts: { main: reply.main, subagents: reply.subagents }, billing: reply.billing, ...facts } : {}),
 			durationMs: trace.durationMs,
 		},
 	};
-	lastSettled.set(id, { trace, at: Date.now() });
+	lastSettled.set(trace.sessionId, { trace, at: Date.now() });
 	for (const [key, value] of lastSettled) if (Date.now() - value.at > JOINED_MS) lastSettled.delete(key);
 	keep(trace);
 }

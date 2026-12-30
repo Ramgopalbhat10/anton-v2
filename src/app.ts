@@ -49,6 +49,7 @@ import { recordWebCall } from './services/context/web-digest.ts';
 import { notifyFailedReply } from './services/notify/notifications.ts';
 import { recordFailedReply } from './services/notify/push.ts';
 import { keepSettledReply } from './services/replies/settled-reply.ts';
+import { checkpointTrace } from './services/replies/trace-checkpoint.ts';
 import { agentRoutes } from './routes/agents.ts';
 import { miscRoutes } from './routes/misc.ts';
 import { settingsRoutes } from './routes/settings.ts';
@@ -79,6 +80,7 @@ observeRuntime((event) => {
 	noteCompaction(event as Parameters<typeof noteCompaction>[0]);
 	noteRepoCheckEvent(event as Parameters<typeof noteRepoCheckEvent>[0]);
 	recordTraceEvent(event as Parameters<typeof recordTraceEvent>[0]);
+	checkpointTrace(event as Parameters<typeof checkpointTrace>[0]);
 	recordSkillEvent(event as Parameters<typeof recordSkillEvent>[0]);
 	keepSettledReply(event as Parameters<typeof keepSettledReply>[0]);
 	recordSubagentEvent(event as Parameters<typeof recordSubagentEvent>[0]);
