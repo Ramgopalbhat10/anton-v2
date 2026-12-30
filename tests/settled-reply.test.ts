@@ -92,7 +92,7 @@ test('a reply cut off by a restart is settled with the copy saved while it ran, 
 		recordTraceEvent({ ...base, type: 'turn_request', turnId, request, timestamp: new Date().toISOString() });
 		const turn = { ...base, type: 'turn', turnId, durationMs: 500, timestamp: new Date().toISOString(), request, response: { usage, output: { content: [{ type: 'toolCall', id: `${turnId}-c`, name: 'run_script' }] } }, ...extra };
 		recordTraceEvent(turn);
-		checkpointTrace(turn);
+		checkpointTrace(turn as Parameters<typeof checkpointTrace>[0]);
 	};
 	call('t1');
 	recordTraceEvent({ ...base, type: 'tool_start', toolCallId: 't1-c', toolName: 'run_script', args: { code: 'ls' }, timestamp: new Date().toISOString() });
