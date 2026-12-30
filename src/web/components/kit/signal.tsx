@@ -514,10 +514,10 @@ export function FilterChip({
 			aria-label={count === undefined ? undefined : `${label}, ${count}`}
 			onClick={onToggle}
 			className={cn(
-				'sg-press sg-hit inline-flex shrink-0 items-center gap-[5px] rounded-control whitespace-nowrap outline-none focus-visible:outline-hidden focus-visible:shadow-(--focus)',
+				'sg-press sg-hit inline-flex shrink-0 items-center gap-[5px] rounded-control whitespace-nowrap outline-none focus-visible:shadow-(--focus)',
 				size === 'sm' ? 'h-[22px] px-2 text-micro' : 'h-6 px-2 text-small',
 				on
-					? 'bg-(--accent-soft) text-(--accent-text) shadow-[inset_0_0_0_1px_var(--accent-line)] forced-colors:underline underline-offset-4'
+					? 'bg-(--accent-soft) text-(--accent-text) shadow-[inset_0_0_0_1px_var(--accent-line)]'
 					: 'text-(--text-2) shadow-[inset_0_0_0_1px_var(--line-strong)] hover:bg-(--bg-hover) hover:text-(--text)',
 			)}
 		>
