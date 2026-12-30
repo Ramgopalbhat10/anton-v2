@@ -5,7 +5,9 @@ import { getProviders } from '../../providers/index.ts';
 import { changeGate, gate, loadGate } from '../replies/gate-state.ts';
 import { FINDING_MARK, FINDING_REF, severityOfComment } from '../../core/findings.ts';
 import { generalSettings } from '../models/general.ts';
-import { answeredComment, answerFinding } from './findings.ts';
+import { answeredComment, answerFinding, findingComment } from './findings.ts';
+import { listFindingRecords } from '../../db/review-findings.ts';
+import { findingRef, isFlag } from '../../core/findings.ts';
 
 /*
  * Prod, Nov 2026 (thread 880a8d8d): the agent could only answer review comments in the thread, so the reviewer never heard
@@ -24,10 +26,25 @@ export async function readReviewThreads(id: string, { all = false }: { all?: boo
 	if (!session?.prUrl) throw new InvalidInputError('This task has no pull request.');
 	const { git } = getProviders();
 	if (!git.reviewThreads) return 'Review threads cannot be read on this host.';
-	const threads = await git.reviewThreads(session.prUrl);
-	const shown = all ? threads : threads.filter((thread) => !thread.resolved);
-	if (shown.length === 0) return threads.length ? `All ${threads.length} review threads are resolved.` : 'The pull request has no review threads.';
+	const [threads, records] = await Promise.all([git.reviewThreads(session.prUrl), listFindingRecords(id)]);
 	const fix = (await generalSettings()).fixSeverities;
+	// Anton's findings that never became a line comment (posted in a review's body, or kept in the Bugs list): without
+	// them here the agent searched GitHub for two medium bugs it had been told about (PR 546, 29 Dec 2026).
+	const unposted = records.filter((record) => !record.commentId && (all || record.status === 'open') && (record.source === 'pr' ? record.prUrl === session.prUrl : true));
+	const findings = unposted.map((record) => {
+		const held = record.status === 'open' && (isFlag(record.kind) || !fix.includes(record.severity));
+		const state = [
+			record.status === 'open' ? 'open' : record.status,
+			'in the Bugs list, not a line comment',
+			held ? "the user's to fix (Settings › Fix on its own): leave it unless the user asked you to fix it" : null,
+		]
+			.filter(Boolean)
+			.join(', ');
+		const body = clip(findingComment(record).body.trim(), MAX_COMMENT).replace(/\n/g, '\n  ');
+		return [`[${findingRef(record.number)}] ${record.path ?? ''}${record.line ? `:${record.line}` : ''} (${state}): ${record.title}`, `  ${body}`].join('\n');
+	});
+	const shown = all ? threads : threads.filter((thread) => !thread.resolved);
+	if (shown.length === 0 && findings.length === 0) return threads.length ? `All ${threads.length} review threads are resolved.` : 'The pull request has no review threads.';
 	// Follow-ups never send these (`heldBack`), but listed as open they read as work: the agent fixed a low one it was never sent.
 	const theirs = (body: string) => {
 		const severity = severityOfComment(body);
@@ -46,7 +63,7 @@ export async function readReviewThreads(id: string, { all = false }: { all?: boo
 		return [`[${thread.id}] ${thread.path}${thread.line ? `:${thread.line}` : ''} (${state})`, ...comments].join('\n');
 	});
 	const hidden = threads.length - shown.length;
-	return [...blocks, ...(hidden ? [`${hidden} resolved thread${hidden === 1 ? '' : 's'} not shown; pass all to see them.`] : [])].join('\n\n');
+	return [...blocks, ...findings, ...(hidden ? [`${hidden} resolved thread${hidden === 1 ? '' : 's'} not shown; pass all to see them.`] : [])].join('\n\n');
 }
 
 export type Answer = { comment: string; verdict: Verdict; note: string };
@@ -55,7 +72,13 @@ export async function answerReviewComment(id: string, { comment, verdict, note }
 	if (FINDING_REF.test(comment)) {
 		const text = note.trim().slice(0, MAX_NOTE);
 		if (!text) throw new InvalidInputError('Say what you changed, why you did not, or what the user needs to decide.');
-		return (await answerFinding(id, comment, verdict, text))!;
+		const answer = (await answerFinding(id, comment, verdict, text))!;
+		// A follow-up can send findings that never reached the pull request by their bug-N ids; the answers gate counts them.
+		await loadGate(id);
+		changeGate(id, (state) => {
+			state.answered = [...new Set([...(state.answered ?? []), comment])];
+		});
+		return answer;
 	}
 	const session = await getSessionRecord(id);
 	if (!session?.prUrl) throw new InvalidInputError('This task has no pull request to answer comments on.');

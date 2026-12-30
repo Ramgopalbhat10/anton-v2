@@ -65,7 +65,7 @@ export function useReadReviewComments(id: string) {
 	mountTool(
 		defineTool({
 			name: 'read_review_comments',
-			description: 'Read PR review threads with replies and resolved/outdated state (open by default) using answer_review_comment ids.',
+			description: "Read PR review threads with replies and resolved/outdated state, plus Anton's review findings that are not line comments (bug-N), open by default, using answer_review_comment ids.",
 			input: v.object({
 				all: v.optional(v.pipe(v.boolean(), v.description('Include resolved threads'))),
 			}),

@@ -193,8 +193,13 @@ async function startRun(session: SessionRecord & { prUrl: string }, head: string
 	if (rule.gate) void updateGate(session.id, { running: true, head }).catch((error: unknown) => logProblem('warn', 'Could not set the Anton Review status', error, session.id));
 }
 
-/** Automatic requests follow the review rules, review only a Risky change (`notRisky`) and stop after the rules' number of reviews or spend; asking by hand always reviews. */
-export async function requestReview(id: string, { automatic }: { automatic: boolean }): Promise<boolean> {
+/**
+ * Automatic requests follow the review rules, review only a Risky change (`notRisky`) and stop after the rules' number of reviews or spend; asking by hand always reviews.
+ * `pushed` is the head Anton's own push just made. The host can still report the head before it for a few seconds: on
+ * 29 Dec 2026 (PR 546) a re-review read the old head, its line comments were pinned to that commit and refused, and its
+ * findings landed only in the review body, where no follow-up sends them.
+ */
+export async function requestReview(id: string, { automatic, pushed }: { automatic: boolean; pushed?: string }): Promise<boolean> {
 	const session = await getSessionRecord(id);
 	if (!session) throw new NotFoundError('Session not found');
 	if (!session.prUrl) throw new InvalidInputError('This task has no pull request to review.');
@@ -208,7 +213,8 @@ export async function requestReview(id: string, { automatic }: { automatic: bool
 		if (automatic) return false;
 		throw new InvalidInputError(preparing.has(id) ? 'A review is already starting.' : 'The agent is still replying; ask for the review once it is done.');
 	}
-	const activity = await getProviders().git.pullRequestActivity(session.prUrl);
+	const read = await getProviders().git.pullRequestActivity(session.prUrl);
+	const activity = pushed && !session.review && read.headSha !== pushed ? { ...read, headSha: pushed } : read;
 	if (activity.state === 'merged' || activity.state === 'closed') {
 		if (automatic) return false;
 		throw new InvalidInputError(`The pull request is ${activity.state}.`);
@@ -304,8 +310,8 @@ function theirReviewMessage(info: PullRequestInfo, base: string, passes: string 
 	].join('\n');
 }
 
-export function reviewAfterPush(id: string): void {
-	requestReview(id, { automatic: true }).catch((error: unknown) => logProblem('warn', 'Could not start the pull request review', error, id));
+export function reviewAfterPush(id: string, pushed?: string): void {
+	requestReview(id, { automatic: true, pushed }).catch((error: unknown) => logProblem('warn', 'Could not start the pull request review', error, id));
 }
 
 /** A line comment `commentBody` wrote for a low-severity finding. */

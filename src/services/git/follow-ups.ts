@@ -7,7 +7,7 @@ import { sendToAgent } from '../tasks/agent-runner.ts';
 import { budget } from '../models/budget.ts';
 import { CLEAN_MARK, REVIEW_MARK } from './code-review.ts';
 import { FINDING_MARK, isFlagComment, REPRO_RULE, type Severity, severityOfComment } from '../../core/findings.ts';
-import { claimCommentFindings, linkFindingComments } from './findings.ts';
+import { claimCommentFindings, claimFindings, findingComment, linkFindingComments, unpostedFindings } from './findings.ts';
 import { generalSettings } from '../models/general.ts';
 import { decide, yesOf } from '../models/decisions.ts';
 import { logProblem } from '../../core/log.ts';
@@ -210,22 +210,32 @@ async function followUpNow(session: SessionRecord, read?: PullRequestActivity): 
 		await save({ ...state, done: true });
 		return false;
 	}
-	const unseen = unseenComments(activity, state);
 	const linked = await linkFindingComments(session.id, session.prUrl, activity.comments).catch((error: unknown) => {
 		logProblem('warn', 'Could not match review findings to their comments', error, session.id);
 		return [];
 	});
+	const fix = (await generalSettings()).fixSeverities;
+	// Matched after linking, so a finding whose line comment is on the pull request is never sent twice.
+	const unposted = await unpostedFindings(session.id, session.prUrl, fix).catch((error: unknown) => {
+		logProblem('warn', 'Could not read the review findings', error, session.id);
+		return [];
+	});
+	const withFindings = { ...activity, comments: [...activity.comments, ...unposted.map(findingComment)] };
+	const unseen = unseenComments(withFindings, state);
 	const settled = linked.filter((finding) => finding.status !== 'open' && finding.commentId).map((finding) => finding.commentId!);
-	const held = heldBack(unseen, (await generalSettings()).fixSeverities, settled);
-	const quiet = [...held, ...(await askingNothing(session.id, unseen.filter((comment) => !held.includes(comment.id))))];
-	let next = nextFollowUp(session.prUrl, activity, state, quiet, session.baseBranch);
+	const held = heldBack(unseen, fix, settled);
+	const findingIds = new Set(unposted.map((record) => findingComment(record).id));
+	const quiet = [...held, ...(await askingNothing(session.id, unseen.filter((comment) => !held.includes(comment.id) && !findingIds.has(comment.id))))];
+	let next = nextFollowUp(session.prUrl, withFindings, state, quiet, session.baseBranch);
 	// Logs are read only for a message that reports checks, which comes once for each head.
-	if (next.state.sha !== state.sha) next = nextFollowUp(session.prUrl, { ...activity, checks: await withFailureExcerpts(activity.checks) }, state, quiet, session.baseBranch);
+	if (next.state.sha !== state.sha) next = nextFollowUp(session.prUrl, { ...withFindings, checks: await withFailureExcerpts(activity.checks) }, state, quiet, session.baseBranch);
 	if (next.message) {
 		await sendToAgent(session.id, next.message);
 		// What the message carried is the reply's to fix now, so Bugs offers no Fix for it until the reply ends.
 		const sent = unseen.filter((comment) => !quiet.includes(comment.id)).map((comment) => comment.id);
 		await claimCommentFindings(session.id, sent).catch((error: unknown) => logProblem('warn', 'Could not mark the findings sent', error, session.id));
+		const numbers = unposted.filter((record) => sent.includes(findingComment(record).id)).map((record) => record.number);
+		await claimFindings(session.id, numbers).catch((error: unknown) => logProblem('warn', 'Could not mark the findings sent', error, session.id));
 	}
 	if (next.state !== state) await save(next.state);
 	return next.message !== null;
