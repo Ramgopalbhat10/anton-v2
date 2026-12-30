@@ -22,6 +22,7 @@ import type {
 } from '../../core/ports.ts';
 import { AcpClient, INITIALIZE, type AcpTransport } from './client.ts';
 import { RepeatReads } from './repeat-reads.ts';
+import { fitResult } from './result-budget.ts';
 import { mcpServer } from './mcp.ts';
 import { SERVED_CAPABILITIES, WorkspaceBridge } from './workspace-bridge.ts';
 import { channel } from '../../core/channel.ts';
@@ -100,6 +101,11 @@ export type AcpAgent = {
 	 * the repository, it tried them first in every reply; its notes now send all repository work to Anton's tools.
 	 */
 	ownToolsJailed?: boolean;
+	/**
+	 * Bytes of a tool result the agent's model gets in its context; a larger one the agent saves to a file the model must
+	 * read back in a step of its own. Results are cut to it, ending on what to ask for next (`fitResult`).
+	 */
+	resultBytes?: number;
 	/** configOptions id carrying the model list in session/new. */
 	modelConfigId: string;
 	/** _meta key on model options that marks image support; absent means assume every model has it. */
@@ -602,7 +608,9 @@ class AcpConversation implements RuntimeConversation {
 			return { content: [{ type: 'text', text: `Anton's ${tool.name} tool got no arguments, and it needs ${required.join(', ')}. ${how}` }], isError: true };
 		}
 		const given = this.workspace.paths(args);
-		const output = await this.handleToolCall(tool.name, given);
+		const whole = await this.handleToolCall(tool.name, given);
+		// Cut before the repeat-read ledger sees it, so the ledger holds only lines the agent got.
+		const output = this.agent.resultBytes ? fitResult(whole, this.agent.resultBytes, given, tool.name) : whole;
 		return tool.name === 'read' ? this.reads.answer(given, output) : output;
 	}
 
@@ -733,9 +741,9 @@ class AcpConversation implements RuntimeConversation {
 		// Switching the model can change the other options (agy offers no thought_level values for its
 		// orchestrators), so the rest are checked against what the agent reports after the switch.
 		const configOptions = await this.applyModel(session.configOptions);
-		await this.applySessionConfig(configOptions);
+		const config = await this.applySessionConfig(configOptions);
 		this.setupMs = Date.now() - t0 - this.spawnMs;
-		this.chunk('thinking', `\n[${this.agent.name}] session ready in ${((this.spawnMs + this.setupMs) / 1000).toFixed(1)}s\n`);
+		this.chunk('thinking', `\n[${this.agent.name}] session ready in ${((this.spawnMs + this.setupMs) / 1000).toFixed(1)}s${config ? ` (${config})` : ''}\n`);
 	}
 
 	/** The session's config options after the model is set: the agent's updated list when it returns one. */
@@ -745,15 +753,33 @@ class AcpConversation implements RuntimeConversation {
 		return (await this.setOption(configOptions, this.agent.modelConfigId, model)) ?? configOptions;
 	}
 
-	/** effort (mapped through the descriptor's effortMap) and sessionConfig entries, each only when the option exists, accepts the value and differs. */
-	private async applySessionConfig(configOptions: ConfigOption[] | undefined): Promise<void> {
-		if (!Array.isArray(configOptions)) return;
+	/**
+	 * effort (mapped through the descriptor's effortMap) and sessionConfig entries, each only when the option exists,
+	 * accepts the value and differs. Returns what each wanted option ended at, and why one was not set, for the trace:
+	 * a mode the agent does not offer (agy has no auto mode where its sandbox is missing) was otherwise silent.
+	 */
+	private async applySessionConfig(configOptions: ConfigOption[] | undefined): Promise<string> {
+		if (!Array.isArray(configOptions)) return '';
 		let current = configOptions;
 		const wanted: [string, string | undefined][] = [];
 		const effort = this.options.effort;
 		if (effort && this.agent.effortConfigId) wanted.push([this.agent.effortConfigId, this.agent.effortMap?.[effort] ?? effort]);
 		for (const [id, value] of Object.entries(this.agent.sessionConfig ?? {})) wanted.push([id, value]);
-		for (const [id, value] of wanted) if (value) current = (await this.setOption(current, id, value)) ?? current;
+		const notes: string[] = [];
+		for (const [id, value] of wanted) {
+			if (!value) continue;
+			const option = current.find((o) => (o.id ?? o.configId) === id);
+			const offered = (option?.options ?? []).map((v) => v.value);
+			if (!option) notes.push(`${id} ${value}: not offered`);
+			else if (offered.length && !offered.includes(value)) notes.push(`${id} ${value}: not offered, stays ${option.currentValue ?? 'unset'} (offers ${offered.join(', ')})`);
+			else {
+				current = (await this.setOption(current, id, value)) ?? current;
+				notes.push(`${id} ${value}`);
+			}
+		}
+		const text = notes.join(', ');
+		if (notes.some((note) => note.includes('not offered'))) console.warn(`[acp] ${this.agent.name} session config: ${text}`);
+		return text;
 	}
 
 	/** Sets one option when it exists, accepts the value and differs; returns the agent's updated options when it sends them. */
@@ -923,12 +949,12 @@ function steerPrompt(said: RuntimeContent[], when: 'working' | 'cancelled' | 'fa
 }
 
 /** What differs for an agent Anton drives over ACP from Anton's own instructions, which follow and were written for its own loop. */
-export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir' | 'callsOneAtATime' | 'ownToolsJailed'>, tools: RuntimeTool[] = []): string {
+export function acpNotes(agent: Pick<AcpAgent, 'mcpServerName' | 'mcpCall' | 'workdir' | 'callsOneAtATime' | 'ownToolsJailed' | 'resultBytes'>, tools: RuntimeTool[] = []): string {
 	return [
 		"You are working for Anton. Where Anton's instructions below differ from these notes, follow these:",
 		...(agent.ownToolsJailed ? jailedNotes(agent, tools) : servedNotes(agent)),
 		callNote(agent, tools),
-		...(agent.callsOneAtATime ? [batchNote(tools)] : []),
+		...(agent.callsOneAtATime ? [batchNote(tools, agent.resultBytes)] : []),
 		"- Run a test suite, build or other long command with Anton's run_in_background and read its end with check_job (wait waits for it), rather than polling with sleep. Start a server that should keep running with nohup and & and never in the foreground; a command still running after 30 seconds keeps running while you get its output so far.",
 		'- A check that passed (tests, the type check, a lint, a build) stands until you change code it covers: do not run it again, or add a new one, only to confirm what it already showed.',
 		'- A message the user writes while you work reaches you inside <user_message> with your next tool result or command output, or Anton stops your turn to give it to you. Answer it in a sentence, then carry on.',
@@ -971,7 +997,7 @@ function jailedNotes(agent: Pick<AcpAgent, 'workdir'>, tools: RuntimeTool[]): st
 }
 
 /** For an agent that runs Anton's calls one after another: what one call can take, so it asks for it in one. */
-function batchNote(tools: RuntimeTool[]): string {
+function batchNote(tools: RuntimeTool[], resultBytes?: number): string {
 	const has = (name: string, arg?: string) =>
 		tools.some((tool) => tool.name === name && (!arg || arg in ((tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {})));
 	const ways = [
@@ -979,7 +1005,10 @@ function batchNote(tools: RuntimeTool[]): string {
 		has('grep') ? 'look for several things in one grep with a pattern such as a|b|c' : '',
 	].filter(Boolean);
 	const how = ways.length ? `: ${ways.join(', and ')}` : '';
-	return `- Your calls to Anton's tools run one at a time, each only after the one before has returned, even when you ask for several together. So gather what one call can take into that call${how}.`;
+	const cap = resultBytes
+		? ` Keep each call's result under about ${Math.round(resultBytes / 1024)} KB (about ${Math.round(resultBytes / 40 / 10) * 10} lines of code): Anton cuts a larger one and ends it with what to read next, so ask for the ranges you need rather than whole large files.`
+		: '';
+	return `- Your calls to Anton's tools run one at a time, each only after the one before has returned, even when you ask for several together. So gather what one call can take into that call${how}.${cap}`;
 }
 
 /** How the agent calls Anton's tools, in its own terms. */

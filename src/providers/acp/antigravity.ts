@@ -109,6 +109,8 @@ export function antigravityAgent(opts: { credentialFile: string; client?: OAuthC
 		mcpToolName: (tool) => `mcp_anton_${tool}`,
 		callsOneAtATime: true,
 		ownToolsJailed: true,
+		// agy saves an on-demand MCP tool's result over 10 KB to a file its model must read back (changelog 1.4.7).
+		resultBytes: 9_500,
 		modelConfigId: 'model',
 		// thought_level is agy's effort dial (low/medium/high/xhigh); Anton's 'minimal'/'max' clamp onto its ends.
 		// 'off' maps to nothing: no agy level is 'off', so it only arrives for a model with no levels (the
