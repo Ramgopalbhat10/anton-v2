@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, test as nodeTest } from 'node:test';
+import { after, mock, test as nodeTest } from 'node:test';
 import { createClient } from '@libsql/client';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -1773,15 +1773,16 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	await openPullRequest(session.id, { title: 'Review me', body: '' });
 	await waitFor(() => reviewRequests.length === 1);
 	assert.equal(reviewRequests[0].id, session.id);
-	const base = (await getSessionRecord(session.id))!.baseSha;
-	assert.match(reviewRequests[0].text, new RegExp(`git diff ${base}\\.\\.\\.head-1`), 'the reviewer gets the change to read');
+	const { baseSha: base, pushedSha: pushed } = (await getSessionRecord(session.id))!;
+	assert.match(reviewRequests[0].text, new RegExp(`git diff ${base}\\.\\.\\.${pushed}`), 'the reviewer gets the change Anton pushed, though the host still reports the head before it');
+	activity = { ...activity, headSha: pushed! };
 
 	reviews.length = 0;
 	assert.match(
 		await postReview(session.id, { summary: 'Changes the readme.', findings: [{ path: './README.md', line: 1, body: 'Says reviewed twice.' }] }),
 		/Posted 1 finding on/,
 	);
-	assert.equal(reviews[0].commit, 'head-1', 'comments land on the commit the reviewer read');
+	assert.equal(reviews[0].commit, pushed, 'comments land on the commit the reviewer read');
 	assert.deepEqual(reviews[0].comments, [{ path: 'README.md', line: 1, body: 'Says reviewed twice.' }]);
 	assert.match(reviews[0].body, /1 problem to fix[\s\S]*Changes the readme/);
 	const { findingsView, setFindingStatus } = await import('../src/services/git/findings.ts');
@@ -1911,10 +1912,10 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.doesNotMatch(reviewRequests[1].text, /You last reviewed/, 'the same head is read whole');
 	activity = { ...activity, headSha: 'head-2', comments: [{ id: 'line-2', author: 'ada', body: '**Bug · medium**\n\nSays reviewed twice.', path: 'README.md', line: 1, at: '1' }, answer] };
 	assert.equal(await requestReview(session.id, { automatic: false }), true);
-	assert.match(reviewRequests[2].text, /You last reviewed it at head-1: what changed since is `git diff head-1\.\.head-2`/, 'a re-review reads what came after the last one');
+	assert.match(reviewRequests[2].text, new RegExp(`You last reviewed it at ${pushed!.slice(0, 7)}: what changed since is \`git diff ${pushed}\\.\\.head-2\``), 'a re-review reads what came after the last one');
 	assert.match(reviewRequests[2].text, /- README\.md:1 "Says reviewed twice\.": declined\. The readme says it once\./, "and the author's answer to each earlier finding");
 	assert.match(reviewRequests[2].text, /Report a finding the author declined again only if/);
-	activity = { ...activity, headSha: 'head-1', comments: [] };
+	activity = { ...activity, headSha: pushed!, comments: [] };
 	// A reply the user stopped is not reviewed on its own; asking by hand reviews it and the task works again.
 	await updateSession(session.id, { stoppedAt: new Date().toISOString() });
 	assert.equal(await requestReview(session.id, { automatic: true }), false);
@@ -1927,6 +1928,65 @@ test('each pull request the agent opens or updates is reviewed, and the review i
 	assert.equal(await requestReview(session.id, { automatic: true }), false);
 	await assert.rejects(() => requestReview(session.id, { automatic: false }), /merged/);
 	assert.equal(reviewRequests.length, 4);
+	activity = { state: 'open', headSha: 'sha-1', checks: [], comments: [] };
+});
+
+test('findings the host kept off the diff still reach the agent, and read_review_comments lists them by their bug ids', async () => {
+	const { postReview } = await import('../src/services/git/code-review.ts');
+	const { findingsView, UNPOSTED_GRACE_MS } = await import('../src/services/git/findings.ts');
+	const { answerReviewComment, readReviewThreads } = await import('../src/services/git/review-answers.ts');
+	const { generalSettings, setGeneralSettings } = await import('../src/services/models/general.ts');
+	await setGeneralSettings({ ...(await generalSettings()), fixSeverities: ['critical', 'high', 'medium'] });
+	const project = await addProject('acme/folded');
+	const session = await sessions.createSession({ projectId: project.id, title: 'Folded' });
+	const machine = await machineFor(session.id);
+	writeFileSync(path.join(machine.root, 'repo', 'README.md'), '# demo, folded\n');
+	reviewRequests.length = 0;
+	reviews.length = 0;
+	activity = { state: 'open', headSha: 'stale-head', checks: [], comments: [] };
+	await openPullRequest(session.id, { title: 'Fold me', body: '' });
+	await waitFor(() => reviewRequests.length === 1);
+	const pushed = (await getSessionRecord(session.id))!.pushedSha!;
+	await postReview(session.id, {
+		summary: 'Two left.',
+		findings: [
+			{ path: 'README.md', line: 40, kind: 'bug', severity: 'medium', title: 'Drops the heading', body: 'The heading goes missing on reload.' },
+			{ path: 'README.md', line: 41, kind: 'bug', severity: 'low', title: 'Odd spacing', body: 'Two spaces after the title.' },
+		],
+	});
+	assert.equal(reviews[0].commit, pushed);
+	// The host refused a line outside the diff and folded every comment into the review body.
+	activity = { ...activity, headSha: pushed, comments: [{ id: 'review-1', author: 'ada', body: reviews[0].body, path: null, line: null, at: '' }] };
+	delivered.length = 0;
+	const record = async () => (await getSessionRecord(session.id))!;
+	assert.equal(await followUp(await record()), false, 'line comments get a moment to show up first');
+	mock.timers.enable({ apis: ['Date'], now: Date.now() + UNPOSTED_GRACE_MS + 1_000 });
+	try {
+		assert.equal(await followUp(await record()), true);
+		assert.equal(await followUp(await record()), false, 'sent once');
+	} finally {
+		mock.timers.reset();
+	}
+	assert.equal(delivered.length, 1);
+	assert.match(delivered[0].text, /1\. \[bug-1\] @Anton on README\.md line 40: \*\*Bug · medium\*\*/);
+	assert.match(delivered[0].text, /The heading goes missing on reload\./);
+	assert.doesNotMatch(delivered[0].text, /Two spaces after the title/, 'a severity the user keeps is not sent');
+	const sent = (await findingsView(session.id)).find((finding) => finding.number === 1)!;
+	assert.ok(sent.claimedAt, 'the reply owns what it was sent');
+
+	const listed = await readReviewThreads(session.id);
+	assert.match(listed, /^\[bug-1\] README\.md:40 \(open, in the Bugs list, not a line comment\): Drops the heading\n  \*\*Bug · medium\*\*/m);
+	assert.match(listed, /^\[bug-2\] README\.md:41 \(open, in the Bugs list, not a line comment, the user's to fix/m);
+
+	const { reviewAnswersGate, startReviewAnswers } = await import('../src/services/git/review-answers.ts');
+	const { changeGate } = await import('../src/services/replies/gate-state.ts');
+	startReviewAnswers(session.id);
+	changeGate(session.id, (state) => {
+		state.request = delivered[0].text;
+	});
+	assert.match(await answerReviewComment(session.id, { comment: 'bug-1', verdict: 'fixed', note: 'Kept the heading.' }), /Marked bug-1 fixed/);
+	assert.equal(await reviewAnswersGate(session.id), null, 'a bug id it was sent counts as answered');
+	assert.doesNotMatch(await readReviewThreads(session.id), /\[bug-1\]/, 'a settled finding leaves the open list');
 	activity = { state: 'open', headSha: 'sha-1', checks: [], comments: [] };
 });
 

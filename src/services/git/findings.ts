@@ -170,6 +170,48 @@ export async function linkFindingComments(id: string, prUrl: string, comments: P
 	return linked;
 }
 
+/** How long a review's line comments get to show up on the host before its findings without one count as unposted. */
+export const UNPOSTED_GRACE_MS = 2 * 60_000;
+
+/**
+ * Open findings of a pull request review that never became a line comment and are the agent's to fix (`fix` severities,
+ * no flags), unclaimed and older than the grace. The host folds every line comment into the review body when it refuses
+ * one (a line outside the diff, or a stale head), and a body is never sent as a follow-up: PR 546's second review
+ * (29 Dec 2026) put two medium findings there, and neither the agent nor read_review_comments ever saw them.
+ */
+export async function unpostedFindings(id: string, prUrl: string, fix: readonly Severity[], now = Date.now()): Promise<FindingRecord[]> {
+	return (await listFindingRecords(id)).filter(
+		(record) =>
+			record.source === 'pr' &&
+			record.prUrl === prUrl &&
+			record.status === 'open' &&
+			!record.commentId &&
+			!record.claimedAt &&
+			!isFlag(record.kind) &&
+			fix.includes(record.severity) &&
+			now - Date.parse(record.createdAt) >= UNPOSTED_GRACE_MS,
+	);
+}
+
+/** An unposted finding as a comment a follow-up can send, under the id answer_review_comment takes for it. */
+export const findingComment = (record: FindingRecord): PullRequestComment => ({
+	id: findingRef(record.number),
+	author: 'Anton',
+	path: record.path,
+	line: record.line,
+	at: record.createdAt,
+	body: commentBody({
+		path: record.path ?? '',
+		line: record.line ?? 0,
+		body: record.body,
+		kind: record.kind,
+		severity: record.severity,
+		exploit: record.exploit ?? undefined,
+		evidence: record.evidence ?? undefined,
+		repro: record.repro ?? undefined,
+	}),
+});
+
 /**
  * Posts a finding the pull request does not have yet as a line comment, marked so follow-ups never wake the agent for
  * it: the user asks for a fix with Fix in the list.

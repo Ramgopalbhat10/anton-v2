@@ -90,7 +90,7 @@ export async function openPullRequest(id: string, input: { title: string; body: 
 	// Its checks start now; the card follows them closely rather than on the next slow round.
 	watchPullRequest(id);
 	if (options.checkpoint !== false) await saveCheckpoint(id, machine);
-	reviewAfterPush(id);
+	reviewAfterPush(id, pushed);
 	return url;
 }
 
