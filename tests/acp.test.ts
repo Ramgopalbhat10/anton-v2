@@ -1141,6 +1141,60 @@ test('an agent that runs tool calls one at a time is asked to gather reads and s
 	assert.doesNotMatch(acpNotes({ ...agent, callsOneAtATime: true }, [{ ...tools[0], inputSchema: { type: 'object', properties: { path: {} } } }]), /more list/);
 });
 
+test('an agent with a result budget is told to keep each call under it, and its results are cut to it', async () => {
+	const tools: RuntimeTool[] = [{ name: 'read', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' }, more: { type: 'array' } }, required: ['path'] } }];
+	const agent = { mcpServerName: 'anton', workdir: '/work', callsOneAtATime: true };
+	assert.doesNotMatch(acpNotes(agent, tools), /under about/);
+	assert.match(acpNotes({ ...agent, resultBytes: 9_500 }, tools), /one read call[^\n]*Keep each call's result under about 9 KB \(about 240 lines of code\)/);
+
+	const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}→${'z'.repeat(60)}`).join('\n');
+	let from = 1;
+	const { acp, mcp, conv } = rig(async () => ({ content: [{ type: 'text', text: lines(from, 600) }], isError: false }), 'swe-2-high', { ...devinAgent, resultBytes: 9_500 }, null, tools);
+	conv.send([{ type: 'text', text: 'read' }]);
+	await answer(acp, 'initialize', { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+	await answer(acp, 'authenticate', {});
+	await answer(acp, 'session/new', { sessionId: 's', configOptions: [] });
+	const first = JSON.stringify(await mcpCall(mcp, 'read', { path: 'src/a.ts' }));
+	const cut = Number(/Read next: src\/a\.ts from offset (\d+)/.exec(first)?.[1]);
+	assert.ok(cut > 100 && cut < 600, first.slice(-300));
+	from = cut;
+	mcp.incoming.push(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read', arguments: { path: 'src/a.ts', offset: cut } } }));
+	await until(() => parse(mcp.sent).some((m) => m.id === 2), 'second read');
+	const second = JSON.stringify(parse(mcp.sent).find((m) => m.id === 2));
+	assert.match(second, new RegExp(`${cut}→z`), 'lines past the cut were never seen, so the ledger sends them');
+	assert.doesNotMatch(second, /unchanged since you read them/);
+	conv.close();
+});
+
+test('the session-ready line says what config the agent took, and which value it does not offer', async () => {
+	const agent = { ...devinAgent, effortConfigId: 'thought_level', sessionConfig: { mode: 'auto' } };
+	const { acp, conv, seen } = rig(async () => ({ content: [], isError: false }), 'swe-2-high', agent, 'high');
+	const warn = console.warn;
+	const warned: string[] = [];
+	console.warn = (...args: unknown[]) => void warned.push(args.join(' '));
+	try {
+		conv.send([{ type: 'text', text: 'hi' }]);
+		await answer(acp, 'initialize', { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+		await answer(acp, 'authenticate', {});
+		await answer(acp, 'session/new', {
+			sessionId: 's',
+			configOptions: [
+				{ id: 'model', currentValue: 'swe-2-high', options: [{ value: 'swe-2-high' }] },
+				{ id: 'thought_level', currentValue: 'medium', options: [{ value: 'medium' }, { value: 'high' }] },
+				{ id: 'mode', currentValue: 'default', options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'plan' }] },
+			],
+		});
+		await answer(acp, 'session/set_config_option', {});
+		await until(() => parse(acp.sent).some((m) => m.method === 'session/prompt'), 'session/prompt');
+	} finally {
+		console.warn = warn;
+	}
+	const thinking = seen.map((e) => (e.type === 'block_delta' ? (e.thinking ?? '') : '')).join('');
+	assert.match(thinking, /session ready in [\d.]+s \(thought_level high, mode auto: not offered, stays default \(offers default, accept-edits, plan\)\)/);
+	assert.match(warned.join('\n'), /\[acp\] Devin session config: .*mode auto: not offered/);
+	conv.close();
+});
+
 test('an agent whose own tools stay in its jail is sent to Anton\'s tools for the repository', () => {
 	const tool = (name: string): RuntimeTool => ({ name, description: name, inputSchema: { type: 'object', properties: {} } });
 	const agent = { mcpServerName: 'anton', workdir: '/work' };
