@@ -59,3 +59,20 @@ export function outputLinksIn(text: string): string[] {
 	}
 	return paths;
 }
+
+export function truncateUtf8Prefix(data: Uint8Array, maxBytes: number): Uint8Array {
+	if (maxBytes <= 0) return data.subarray(0, 0);
+	if (data.byteLength <= maxBytes) return data;
+	let end = maxBytes;
+	if ((data[end - 1]! & 0xc0) === 0xc0) {
+		end -= 1;
+	} else if ((data[end - 1]! & 0xc0) === 0x80) {
+		let start = end - 1;
+		while (start > Math.max(0, end - 4) && (data[start]! & 0xc0) === 0x80) start -= 1;
+		const lead = data[start]!;
+		const need = (lead & 0xf8) === 0xf0 ? 4 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xe0) === 0xc0 ? 2 : 0;
+		if (need > 0 && end - start < need) end = start;
+	}
+	return data.subarray(0, end);
+}
+

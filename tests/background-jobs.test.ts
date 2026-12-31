@@ -25,7 +25,7 @@ const deps = {
 };
 
 /** A run that fails the way a test runner does: a failure early, many lines after it, then its summary. */
-const FAILING = 'echo "not ok 1 - parses dates"; for i in $(seq 40); do echo "ok $((i+1)) - case $i"; done; sleep 1.5; echo "using supersecretvalue in $(pwd)"; echo "# fail 1"; exit 3';
+const FAILING = 'echo "not ok 1 - parses dates"; for i in $(seq 40); do echo "ok $((i+1)) - case $i"; done; sleep 0.4; echo "using supersecretvalue in $(pwd)"; echo "# fail 1"; exit 3';
 
 test('a job starts at once, runs in the working folder, and its result has its exit code and a digest of its log with secrets hidden', async () => {
 	startJobsGate('t1');
@@ -123,9 +123,9 @@ test('after a restart, a job is read back from its files', async () => {
 
 test('the gate sends a reply back once for a job still running, and once with an unread result inline', async () => {
 	startJobsGate('g1');
-	const job = await startJob('g1', 'sleep 2; echo "FAIL src/a.test.ts"; exit 1', undefined, deps);
+	const job = await startJob('g1', 'sleep 0.5; echo "FAIL src/a.test.ts"; exit 1', undefined, deps);
 	const running = await jobsGate('g1', [{ tool: 'run_in_background' }], {}, deps);
-	assert.match(running ?? '', new RegExp(`^Job ${job.job} \\(sleep 2; .*\\) is still running, \\d+s so far\\. Wait for it with check_job ${job.job} \\(wait\\)`));
+	assert.match(running ?? '', new RegExp(`^Job ${job.job} \\(sleep 0\\.5; .*\\) is still running, \\d+s so far\\. Wait for it with check_job ${job.job} \\(wait\\)`));
 	assert.equal(await jobsGate('g1', [{ tool: 'bash' }], {}, deps), null, 'once while it runs');
 	await settledJobs('g1');
 	const unread = await jobsGate('g1', [{ tool: 'bash' }], {}, deps);
@@ -136,7 +136,7 @@ test('the gate sends a reply back once for a job still running, and once with an
 
 test('the gate leaves alone a reply that asks, proposes a plan or was aborted, and jobs of earlier replies', async () => {
 	startJobsGate('g2');
-	await startJob('g2', 'sleep 1', undefined, deps);
+	await startJob('g2', 'sleep 0.3', undefined, deps);
 	for (const [calls, context] of [
 		[[{ tool: 'ask' }], {}],
 		[[{ tool: 'propose_plan' }], {}],

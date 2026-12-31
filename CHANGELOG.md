@@ -35,6 +35,17 @@ All notable changes to Anton are recorded in this file. The format follows
 
 ### Changed
 
+- **Reduced server test runtime and cached the Docker test image in CI.**
+  Added an `actions/cache@v4` step for `/tmp/docker-images`
+  (`debian:bookworm-slim`) in the CI `server` job so
+  `tests/docker-sandbox.test.ts` avoids cold pulling on every run.
+  Parameterized `graceSeconds` on `shellScript` / `ShellToolOptions`
+  (preserving the 5s production default) to tighten the kill-grace test,
+  replaced blind sleeps with marker/readiness polling in `shell-tool.test.ts`
+  and `local-sandbox.test.ts`, trimmed sleeps in `background-jobs.test.ts` and
+  `repo-check.test.ts`, and moved `truncateUtf8Prefix` from
+  `src/routes/sessions.ts` to `src/core/outputs.ts` so `tests/outputs.test.ts`
+  no longer imports the full sessions route graph.
 - **Sped up UI test runs with Vitest `ui-shared`/`ui-isolated` projects and split `project-todos.test.tsx`.**
   `vitest.config.ts` now runs pure UI test files in a shared worker
   (`isolate: false`) while automatically keeping files that use `vi.mock` or

@@ -101,11 +101,13 @@ test('a command cut by its timeout keeps what it wrote, as start and end with th
 });
 
 test('a command that ignores the stop is killed after the grace, not left running', async () => {
+	const shortGrace = createShellTool(sandbox, { dir: outputs, id: () => `run${++runs}`, graceSeconds: 1 });
 	const started = Date.now();
-	const result = await run(`bash -c 'trap "" TERM; echo started; exec sleep 31'`, 1);
+	const raw = await shortGrace.execute('call', { command: `bash -c 'trap "" TERM; echo started; exec sleep 31'`, timeout: 1 });
+	const result = { text: (raw.content[0] as { text: string }).text, details: raw.details as { exitCode: number; output?: string } };
 	assert.match(result.text, /^started\n\[anton\] Command timed out after 1 seconds\./);
 	assert.equal(result.details.exitCode, 124);
-	assert.ok(Date.now() - started < 15_000, 'it waits out the grace and no longer');
+	assert.ok(Date.now() - started < 10_000, 'it waits out the grace and no longer');
 	const left = await machine.exec('pgrep -f "^sleep 31$" || true');
 	assert.equal(new TextDecoder().decode(left.stdout).trim(), '', 'what outlived the TERM got KILL');
 });
@@ -165,13 +167,21 @@ test('a command returns when it leaves a server running in the background', asyn
 });
 
 test('stopping the reply stops the command', async () => {
+	const marker = path.join(dir, 'abort.started');
+	rmSync(marker, { force: true });
 	const controller = new AbortController();
-	const pending = run('echo go; sleep 22 | cat', 60, controller.signal);
-	await new Promise((resolve) => setTimeout(resolve, 700));
+	const pending = run(`: > ${marker}; echo go; sleep 22 | cat`, 60, controller.signal);
+	for (let i = 0; i < 80 && !existsSync(marker); i++) await new Promise((resolve) => setTimeout(resolve, 25));
+	assert.ok(existsSync(marker), 'command started before abort');
 	controller.abort();
 	await assert.rejects(pending);
-	await new Promise((resolve) => setTimeout(resolve, 700));
-	assert.equal(new TextDecoder().decode((await machine.exec('pgrep -f "^sleep 22$" || true')).stdout).trim(), '');
+	let left = 'pending';
+	for (let i = 0; i < 80; i++) {
+		left = new TextDecoder().decode((await machine.exec('pgrep -f "^sleep 22$" || true')).stdout).trim();
+		if (!left) break;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	assert.equal(left, '');
 });
 
 test('only so many outputs are kept, the oldest dropped first', async () => {

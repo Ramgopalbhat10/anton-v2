@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { isSingleByteRange } from '../core/byte-range.ts';
 import { ConflictError, InvalidInputError, NotFoundError } from '../core/errors.ts';
 import { isIncognitoId } from '../core/incognito.ts';
+import { truncateUtf8Prefix } from '../core/outputs.ts';
 import { pageFetch } from '../services/browser/page-fetch.ts';
 import { PAGE_CSP, pageFrame, pageState, renderPage, savePageState } from '../services/artifacts/renders.ts';
 import { changesSummaryView, changesView, checkpointDiffFilesView, diffFilesView, fileTree, MAX_UPLOAD_BYTES, outputsView, readFile, readOutputFile, readOutputFileRange, removeOutput, storedOutputsOf, uploadOutput } from '../services/artifacts/files.ts';
@@ -377,22 +378,6 @@ app.get('/api/outputs', async (c) => {
 	const ids = (c.req.query('ids') ?? '').split(',').filter((id) => /^[\w-]{1,80}$/.test(id));
 	return c.json({ outputs: await storedOutputsOf(ids) });
 });
-
-export function truncateUtf8Prefix(data: Uint8Array, maxBytes: number): Uint8Array {
-	if (maxBytes <= 0) return data.subarray(0, 0);
-	if (data.byteLength <= maxBytes) return data;
-	let end = maxBytes;
-	if ((data[end - 1]! & 0xc0) === 0xc0) {
-		end -= 1;
-	} else if ((data[end - 1]! & 0xc0) === 0x80) {
-		let start = end - 1;
-		while (start > Math.max(0, end - 4) && (data[start]! & 0xc0) === 0x80) start -= 1;
-		const lead = data[start]!;
-		const need = (lead & 0xf8) === 0xf0 ? 4 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xe0) === 0xc0 ? 2 : 0;
-		if (need > 0 && end - start < need) end = start;
-	}
-	return data.subarray(0, end);
-}
 
 app.get('/api/sessions/:id/output', async (c) => {
 	const id = c.req.param('id');
