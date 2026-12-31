@@ -33,6 +33,20 @@ All notable changes to Anton are recorded in this file. The format follows
     (horizontal overflow, broken images, clipped controls) to the `run` facade
     for both QuickJS and sandbox Node execution.
 
+### Added
+
+- **Deterministic adaptive test selection (`scripts/plan-tests.ts`), local `test:changed`/`check:changed`, and CI oracle runs.**
+  Added a zero-dependency planner (`scripts/plan-tests.ts` with unit tests in
+  `tests/plan-tests.test.ts`) that traces imports, `new URL(..., import.meta.url)`
+  reads, and `tests/fixtures/**` owners, fans out `task-lifecycle.suite.ts`,
+  and falls back safely to full suites on shared/config/schema changes or
+  missing git history. `.github/workflows/ci.yml` now runs a fast `plan` job
+  (no `npm ci`) to skip unaffected jobs/Docker cache on PRs, supports
+  `ANTON_CI_SELECTION=full` and the `ci:full` label as escape hatches, and
+  always runs the full suite plus `npm run test:oracles` on `main`. Added
+  `npm run test:changed` and `npm run check:changed` for local workflows and
+  updated `AGENTS.md` and `docs/architecture/development.md`.
+
 ### Changed
 
 - **Reduced server test runtime and cached the Docker test image in CI.**
