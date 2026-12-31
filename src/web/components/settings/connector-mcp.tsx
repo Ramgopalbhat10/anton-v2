@@ -465,7 +465,7 @@ export function ServerDetail({ server, search }: { server: McpServer; search: Op
 				}
 			>
 				{editing ? <ServerForm editing={server} onDone={() => setEditing(false)} /> : null}
-				<div className="in-card flex flex-col px-3.5 py-1">
+				<div className="in-card flex flex-col px-4 py-3.5">
 					<SettingRow
 						title="Scripts can call it"
 						help="The agent's run_script programs can chain its tools, so many calls cost one step."

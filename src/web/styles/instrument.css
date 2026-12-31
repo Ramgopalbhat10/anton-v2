@@ -253,6 +253,7 @@
 	height: 1px;
 	background: var(--line);
 	pointer-events: none;
+	transition: opacity var(--t-fast);
 }
 @media (hover: hover) and (pointer: fine) {
 	.in-list > :hover::before,
@@ -265,7 +266,13 @@
 	background: transparent;
 	box-shadow: none;
 	padding: 0;
-	margin: 0 -10px;
+	margin: 0 -12px;
+}
+.in-card .in-list:first-child {
+	margin-top: -10px;
+}
+.in-card .in-list:last-child {
+	margin-bottom: -10px;
 }
 
 /* Popovers, menus and the palette float: the overlay fill and a shadow whose

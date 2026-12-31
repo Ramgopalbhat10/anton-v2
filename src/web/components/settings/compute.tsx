@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 import type { ComputeView } from '@/lib/api/settings';
 import { age } from '@/lib/format';
 import { optimisticStopSandboxes } from '@/components/shell/task-actions';
-import { PageHeading } from './parts';
+import { LIST_ROW, PageHeading } from './parts';
 
 function Running({ view }: { view: ComputeView }) {
 	const queryClient = useQueryClient();
@@ -81,9 +81,9 @@ function Running({ view }: { view: ComputeView }) {
 					</Well>
 				</CardSection>
 			) : (
-				<CardSection className="gap-0 px-2 py-1.5">
+				<CardSection className="gap-0.5 p-1">
 					{view.running.map((task) => (
-						<div key={task.id} className="flex min-h-12 items-center gap-3 rounded-control px-2 py-1.5 hover:bg-(--bg-hover)">
+						<div key={task.id} className={LIST_ROW}>
 							<StatusDot tone="accent" pulse />
 							<Link
 								to="/agents/$sessionId"
