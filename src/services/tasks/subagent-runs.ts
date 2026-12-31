@@ -241,8 +241,8 @@ function apply(id: string, list: SubagentRun[], event: Event) {
 		}
 		case 'tool': {
 			const step = run.steps.find((entry) => entry.id === event.toolCallId);
-			// The abort's own error, after the run was stopped, is not the step's failure.
-			if (!step || (event.isError && run.status === 'stopped')) return;
+			// The error of a stop's abort is not the step's failure.
+			if (!step || (event.isError && stopping.has(run.id))) return;
 			step.state = event.isError ? 'failed' : 'done';
 			step.durationMs = event.durationMs ?? null;
 			if (event.result != null) void keepStepOutput(id, run, step, event.result).catch((error: unknown) => logProblem('warn', 'Could not record a subagent step output', error, id));

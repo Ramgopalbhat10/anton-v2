@@ -172,6 +172,20 @@ test('stopping the whole reply ends its running subagents as stopped, not failed
 	assert.deepEqual([run.steps[0].state, run.steps[0].durationMs], ['done', null], "the abort's own error is not the step's failure");
 });
 
+test('a run ended by a restart that then resumes still records a step that fails', async () => {
+	resetSubagentRunsForTests();
+	const at = { instanceId: 'task-resumed', taskId: 'sub-resumed' };
+	recordSubagentEvent({ type: 'task_start', ...at, agent: 'tester', prompt: 'Run the tests' });
+	recordSubagentEvent({ type: 'tool_start', ...at, toolName: 'read', toolCallId: 'r1', args: { path: 'missing.ts' } });
+	await settle();
+	let [run] = await subagentRuns('task-resumed');
+	assert.equal(run.status, 'stopped', 'no reply is working, so the run reads as cut off');
+	recordSubagentEvent({ type: 'tool', ...at, toolName: 'read', toolCallId: 'r1', isError: true, result: 'No such file', durationMs: 40 });
+	await settle();
+	[run] = await subagentRuns('task-resumed');
+	assert.deepEqual([run.steps[0].state, run.steps[0].durationMs], ['failed', 40]);
+});
+
 test("the agent reads its subagents' runs as a short report", async () => {
 	const { runReport } = await import('../src/services/tasks/subagent-runs.ts');
 	const run = {
