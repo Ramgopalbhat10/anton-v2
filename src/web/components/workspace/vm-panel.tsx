@@ -20,6 +20,7 @@ import { type PanelName, panels } from '@/components/workspace/panels';
  * file tree. Most panels load their code on first open, so xterm and noVNC download only when used.
  */
 const PANEL_LOADERS: Partial<Record<PanelName, () => Promise<unknown>>> = {
+	Progress: () => import('@/components/workspace/progress-tab'),
 	PR: () => import('@/components/workspace/pr-tab'),
 	Agents: () => import('@/components/workspace/agents-tab'),
 	Terminal: () => import('@/components/workspace/terminal-tab'),
@@ -40,6 +41,7 @@ function preloadPanel(name: PanelName) {
 }
 
 const PrTab = lazy(() => import('@/components/workspace/pr-tab').then((module) => ({ default: module.PrTab })));
+const ProgressTab = lazy(() => import('@/components/workspace/progress-tab').then((module) => ({ default: module.ProgressTab })));
 const AgentsTab = lazy(() => import('@/components/workspace/agents-tab').then((module) => ({ default: module.AgentsTab })));
 const TerminalTab = lazy(() => import('@/components/workspace/terminal-tab').then((module) => ({ default: module.TerminalTab })));
 const FilesTab = lazy(() => import('@/components/workspace/files-tab').then((module) => ({ default: module.FilesTab })));
@@ -49,6 +51,7 @@ const ComputerTab = lazy(() => import('@/components/workspace/computer-tab').the
 const HistoryTab = lazy(() => import('@/components/workspace/history-tab').then((module) => ({ default: module.HistoryTab })));
 
 const VIEWS: Record<PanelName, ComponentType<{ sessionId: string }>> = {
+	Progress: memo(ProgressTab),
 	Changes: memo(GitTab),
 	PR: memo(PrTab),
 	Agents: memo(AgentsTab),
@@ -127,9 +130,9 @@ function VmPanelContent({ sessionId, tabs, active, onTabsChange, onActiveChange,
 	const pinnedSet = new Set(pinned);
 	const tabSet = new Set(tabs);
 	const current = active && tabSet.has(active) ? active : null;
-	const fixedPanel = current === 'Terminal' || current === 'Preview' || current === 'Browser' || current === 'Files' || current === 'Changes' || current === 'Agents';
+	const fixedPanel = current === 'Terminal' || current === 'Preview' || current === 'Browser' || current === 'Files' || current === 'Changes' || current === 'Agents' || current === 'Progress';
 	const scrollingFlexPanel = current === 'PR' || current === 'History';
-	const suspendHidden = !contentOpen && (current === 'Computer' || current === 'Browser');
+	const suspendHidden = !contentOpen && (current === 'Computer' || current === 'Browser' || current === 'Progress');
 	const View = current ? VIEWS[current] : null;
 
 	return (

@@ -96,9 +96,9 @@ export type ContextView = {
 	task?: { calls: number; tokens: number };
 };
 
-export type ScriptCall = { tool: string; input: string; state: 'running' | 'done' | 'failed'; durationMs: number | null };
+export type ScriptCall = { tool: string; input: string; inputDetail?: string; output?: string; state: 'running' | 'done' | 'failed'; durationMs: number | null };
 export type StepDetail = { outcome: string | null; actions: Array<{ what: string; p: number | null; failed?: boolean }>; decisions: number; cost: number; script?: boolean };
-export type SubagentStep = { id: string; tool: string; input: unknown; state: 'running' | 'done' | 'failed'; at: string; durationMs: number | null; detail?: StepDetail };
+export type SubagentStep = { id: string; tool: string; input: unknown; output?: string; state: 'running' | 'done' | 'failed'; at: string; durationMs: number | null; detail?: StepDetail };
 /** Each list the agent writes replaces the last. */
 export type TodoStatus = 'pending' | 'in_progress' | 'completed';
 export type Todo = { content: string; status: TodoStatus; evidence?: string };
@@ -159,14 +159,14 @@ export const sessionsApi = {
 	restoreCheckpoint: (id: string, at: string) =>
 		post<{ at: string; skipped: string[] }>(`/api/sessions/${id}/checkpoints/${encodeURIComponent(at)}/restore`),
 	context: (id: string) => json<ContextView>(`/api/sessions/${id}/context`),
-	subagents: (id: string) => json<{ runs: SubagentRun[] }>(`/api/sessions/${id}/subagents`),
+	subagents: (id: string, view?: 'progress') => json<{ runs: SubagentRun[] }>(`/api/sessions/${id}/subagents${view ? `?view=${view}` : ''}`),
 	subagentSummaries: (id: string) => json<{ runs: SubagentRun[] }>(`/api/sessions/${id}/subagents?view=summary`),
 	trace: (id: string, traceId: string) => json<Trace>(`/api/sessions/${id}/traces/${encodeURIComponent(traceId)}`),
 	/** What a failed or stopped reply's message would have carried: its trace and usage. */
 	settledReply: (id: string, submissionId: string) => json<{ metadata: Record<string, unknown> | null }>(`/api/sessions/${id}/settled/${encodeURIComponent(submissionId)}`),
 	/** Stops one running subagent; the agent is told what it had done and carries on. */
 	stopSubagent: async (id: string, runId: string) => void (await post(`/api/sessions/${id}/subagents/${encodeURIComponent(runId)}/stop`)),
-	scripts: (id: string) => json<{ scripts: Record<string, ScriptCall[]> }>(`/api/sessions/${id}/scripts`),
+	scripts: (id: string, view?: 'progress') => json<{ scripts: Record<string, ScriptCall[]> }>(`/api/sessions/${id}/scripts${view ? `?view=${view}` : ''}`),
 	todos: (id: string) => json<{ list: TodoList | null }>(`/api/sessions/${id}/todos`),
 	joins: (id: string) => json<{ joins: Join[] }>(`/api/sessions/${id}/joins`),
 	waiting: (id: string) => json<{ messages: WaitingMessage[] }>(`/api/sessions/${id}/waiting`),

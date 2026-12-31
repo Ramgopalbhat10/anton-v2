@@ -27,7 +27,10 @@ test('a subagent run is kept from the runtime events: its brief, model, tokens, 
 	recordSubagentEvent({ type: 'turn_request', ...inTask, request: { requestedModel: 'gpt-6-luna' } });
 	recordSubagentEvent({ type: 'tool_start', ...inTask, toolName: 'browser', toolCallId: 't1', args: { action: 'open', url: 'mrgb.in', note: 'x'.repeat(5000) } });
 	recordSubagentEvent({ type: 'turn', ...inTask, response: { usage: usage(954, 29) } });
-	recordSubagentEvent({ type: 'tool', ...inTask, toolName: 'browser', toolCallId: 't1', isError: false, durationMs: 2100 });
+	recordSubagentEvent({ type: 'tool', ...inTask, toolName: 'browser', toolCallId: 't1', isError: false, durationMs: 2100, result: { content: [
+		{ type: 'text', text: '{"screenshot":"../outputs/screenshots/blog.png"}' },
+		{ type: 'image', data: 'large-image-data', mimeType: 'image/png' },
+	] } });
 	recordSubagentEvent({ type: 'tool_start', ...inTask, toolName: 'browser', toolCallId: 't2', args: { action: 'click', target: 'text=Blog' } });
 	recordSubagentEvent({ type: 'message_end', ...inTask, message: { role: 'assistant', content: [{ type: 'text', text: 'Looking at the blog list…' }] } });
 	// Events of the main conversation and of other tasks are not this run's.
@@ -64,6 +67,8 @@ test('a subagent run is kept from the runtime events: its brief, model, tokens, 
 	// After a restart the record comes back from storage.
 	resetSubagentRunsForTests();
 	assert.equal((await subagentRuns('task-1'))[0].result, 'There are 4 posts.');
+	assert.equal((await subagentRuns('task-1', true))[0].steps[0].output, '{"screenshot":"../outputs/screenshots/blog.png"}');
+	assert.equal((await subagentRuns('task-1'))[0].steps[0].output, undefined, 'only Progress receives the output');
 });
 
 test('runs are listed newest first, and a failed run keeps why', async () => {

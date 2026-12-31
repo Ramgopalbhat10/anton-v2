@@ -51,6 +51,8 @@ Linked from [AGENTS.md](../../AGENTS.md). Paths below are under `src/web/` unles
 
 ## Other panels
 
+- Progress is a workspace tab for a task's retained conversation, grouped by turn. It reads the full history and follows new actions only while open; the existing thread and its per-reply steps still use the windowed conversation. It also shows retained subagent and script steps. Browser and computer captures open in the artifact viewer when the tool saved them. Search matches visible action data; filters narrow by turn, category and status.
+
 Settings → Skills groups installs with multiple commands into packs. Search includes slash commands and links a matching pack to its Skills tab; the `command` search parameter only affects presentation, never the plugin pick. Discover features the first three uninstalled marketplace entries declaring multiple skill folders, in catalog order. `skill-art.tsx` uses the name and description to choose a theme and the plugin ID to vary SVG geometry locally. Covers need no image request, stored asset or per-plugin configuration.
 
 - The Agents panel groups runs by Needs you / Running / Finished (`components/workspace/agents-tab.tsx`). Thread links focus a run directly. Response renders its original Markdown, Findings appears only for findings linked to that run, and Activity holds the brief, timing, steps and model. Live runs open on Activity; a completed run opens on Response.

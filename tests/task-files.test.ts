@@ -302,8 +302,12 @@ test('code mode reads the task through read, grep and glob, from wherever its to
 	const description = scriptToolDescription(id, { repo: 'task', mcp: false });
 	assert.match(description, /glob[\s\S]*read[\s\S]*grep/);
 	assert.doesNotMatch(description, /list_files|read_file|search_code/);
-	const result = await runScript(id, "const paths = await tools.glob({ pattern: '*.tsx' }); return { paths, text: await tools.read({ path: paths[0] }), hits: await tools.grep({ pattern: 'Button', filesOnly: true }) };", { repo: 'task', mcp: false });
+	let calls: import('../src/services/tasks/script-runs.ts').ScriptCall[] = [];
+	const result = await runScript(id, "const paths = await tools.glob({ pattern: '*.tsx' }); return { paths, text: await tools.read({ path: paths[0] }), hits: await tools.grep({ pattern: 'Button', filesOnly: true }) };", { repo: 'task', mcp: false, onCalls: (next) => { calls = next; } });
 	assert.deepEqual(JSON.parse(result), { paths: ['src/components/button.tsx'], text: 'export const Button = () => "answer";\n', hits: 'src/components/button.tsx' });
+	assert.deepEqual(JSON.parse(calls[1].inputDetail!), { path: 'src/components/button.tsx' });
+	assert.equal(calls[1].input, '{"path":"src/components/button.tsx"}', 'the chat keeps its compact step summary');
+	assert.equal(calls[1].output, 'export const Button = () => "answer";\n');
 	// A chat or plan before its sandbox keeps the snapshot tools by their old names.
 	assert.match(scriptToolDescription(id, { repo: true, mcp: false }), /list_files[\s\S]*read_file[\s\S]*search_code/);
 	assert.ok(!started.includes(id), 'no machine was started');

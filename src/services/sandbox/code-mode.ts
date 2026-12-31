@@ -1,7 +1,7 @@
 import { CodemodeSandbox, type CodemodeJsonSchema, type CodemodeResult, type CodemodeTool, renderDeclarations, renderToolSample } from '@earendil-works/pi-codemode';
 import type { Question } from '../../core/ports.ts';
 import { readMachineFile } from '../../core/machine-fs.ts';
-import { redactor } from '../../core/redact.ts';
+import { redactToolText } from '../../core/redact.ts';
 import type { McpServer } from '../../core/types.ts';
 import { connectorsFor, isWebServer, mcpServersFor, sealedSecretsFor } from '../tasks/agent-runner.ts';
 import { mcpToolName } from '../connectors/connector-tools.ts';
@@ -12,7 +12,7 @@ import { repoDir } from '../git/git.ts';
 import { enabledMcpServers } from '../connectors/mcp-servers.ts';
 import { callServerTool, type McpCallResult, type McpTool, serverTools } from '../connectors/mcp-tools.ts';
 import { repoPaths, repoText, searchRepo } from './repo-snapshot.ts';
-import type { ScriptCall } from '../tasks/script-runs.ts';
+import { shortInput, type ScriptCall } from '../tasks/script-runs.ts';
 import { secretsToHide } from '../secrets/secrets.ts';
 import { grepTask, taskPaths, taskText } from './task-files.ts';
 import { liveMachine } from './workspace.ts';
@@ -266,20 +266,32 @@ function resultText(result: CodemodeResult): string {
 	return `${text.slice(0, half)}\n… ${text.length - MAX_RESULT_CHARS} characters left out; return less …\n${text.slice(-half)}`;
 }
 
-function watched(tool: CodemodeTool, calls: ScriptCall[], told: () => void): CodemodeTool {
+function stepText(value: unknown, mask: (text: string) => string, spaces = 2): string {
+	try {
+		const text = mask(typeof value === 'string' ? value : (JSON.stringify(value, null, spaces) ?? ''));
+		return text.length > 2400 ? `${text.slice(0, 2400)}\n[Value shortened]` : text;
+	} catch {
+		return '';
+	}
+}
+
+function watched(tool: CodemodeTool, calls: ScriptCall[], told: () => void, mask: (text: string) => string): CodemodeTool {
 	return {
 		...tool,
 		async execute(args, context) {
-			const call: ScriptCall = { tool: tool.name, input: args as never, state: 'running', durationMs: null };
+			const inputDetail = stepText(args, mask);
+			const call: ScriptCall = { tool: tool.name, input: shortInput(stepText(args, mask, 0)), inputDetail, state: 'running', durationMs: null };
 			calls.push(call);
 			told();
 			const started = Date.now();
 			try {
 				const value = await tool.execute(args, context);
 				call.state = 'done';
+				call.output = stepText(value, mask);
 				return value;
 			} catch (error) {
 				call.state = 'failed';
+				call.output = stepText(error instanceof Error ? error.message : error, mask);
 				throw error;
 			} finally {
 				call.durationMs = Date.now() - started;
@@ -316,18 +328,19 @@ type RunOptions = ScriptScope & { signal?: AbortSignal; onCalls?: (calls: Script
 export async function runScript(id: string, code: string, { repo, mcp, signal, onCalls }: RunOptions): Promise<string> {
 	const calls: ScriptCall[] = [];
 	const told = () => onCalls?.(calls.map((call) => ({ ...call })));
+	const mask = onCalls ? redactToolText(await secretsToHide(id)) : (text: string) => text;
 	// Listing MCP tools may mean connecting, so only for programs that name one or search for one.
 	const reachesMcp = mcp && /mcp__|search_tools/.test(code);
 	const tools = [...repoToolsIn(id, repo), ...httpTools(id), ...(reachesMcp ? await mcpTools(id) : [])];
 	const sandbox = new CodemodeSandbox({
-		tools: tools.map((tool) => watched(tool, calls, told)),
-		globals: [...(hasDecisionModel() ? [watched(decideGlobal(id), calls, told)] : []), ...(mcp ? [searchGlobal(() => tools)] : [])],
+		tools: onCalls ? tools.map((tool) => watched(tool, calls, told, mask)) : tools,
+		globals: [...(hasDecisionModel() ? [onCalls ? watched(decideGlobal(id), calls, told, mask) : decideGlobal(id)] : []), ...(mcp ? [searchGlobal(() => tools)] : [])],
 		timeoutMs: TIMEOUT_MS,
 		memoryLimitBytes: MEMORY_BYTES,
 	});
 	try {
 		const result = await sandbox.execute(code, { signal });
-		return redactor(await secretsToHide(id))(resultText(result));
+		return redactToolText(await secretsToHide(id))(resultText(result));
 	} finally {
 		await sandbox.close();
 	}

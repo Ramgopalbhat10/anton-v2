@@ -803,6 +803,7 @@ export function mockApi({ working = true }: { working?: boolean } = {}): Plugin 
 			}
 			return json(res, { runs: all });
 		}
+		if (path === `${task}/scripts`) return json(res, { scripts: {} });
 		if (path === `${task}/findings`) return json(res, { findings: bugsOn ? findings : [] });
 		if (path === `${task}/todos`)
 			return json(res, {

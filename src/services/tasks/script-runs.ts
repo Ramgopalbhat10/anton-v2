@@ -5,11 +5,12 @@ import { isWorking } from './activity.ts';
 
 /** The runtime shows only a run_script program and its result, so Anton keeps each call it made, keyed by the run_script call's id. */
 
-export type ScriptCall = { tool: string; input: string; state: 'running' | 'done' | 'failed'; durationMs: number | null };
+export type ScriptCall = { tool: string; input: string; inputDetail?: string; output?: string; state: 'running' | 'done' | 'failed'; durationMs: number | null };
 
 const MAX_SCRIPTS = 40;
 const MAX_CALLS = 100;
 const MAX_INPUT = 160;
+const DETAIL_BUDGET = 12_000;
 const MAX_CACHED_TASKS = 24;
 
 const key = (id: string) => `scripts.${id}`;
@@ -102,7 +103,13 @@ export async function noteScriptCalls(id: string, toolCallId: string, calls: Scr
 		const ids = Object.keys(kept);
 		for (const stale of ids.slice(0, Math.max(0, ids.length - MAX_SCRIPTS + 1))) delete kept[stale];
 	}
-	kept[toolCallId] = calls.slice(0, MAX_CALLS).map((call) => ({ ...call, input: shortInput(call.input) }));
+	let room = DETAIL_BUDGET;
+	kept[toolCallId] = calls.slice(0, MAX_CALLS).map(({ inputDetail, output, ...call }) => {
+		const size = (inputDetail?.length ?? 0) + (output?.length ?? 0);
+		const details = size <= room ? { inputDetail, output } : {};
+		if (size <= room) room -= size;
+		return { ...call, input: shortInput(call.input), ...details };
+	});
 	touchScripts(id, kept);
 	changed(id);
 }

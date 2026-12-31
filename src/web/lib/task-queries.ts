@@ -20,8 +20,10 @@ export const taskQueries = {
 	now: (id: string) => queryOptions({ queryKey: ['now', id], queryFn: () => api.now(id) }),
 	fallback: (id: string) => queryOptions({ queryKey: ['fallback', id], queryFn: () => api.fallbackModel(id) }),
 	scripts: (id: string) => queryOptions(heavy({ queryKey: ['scripts', id], queryFn: () => api.scripts(id) })),
+	progressScripts: (id: string) => queryOptions(heavy({ queryKey: ['scripts', id, 'progress'], queryFn: () => api.scripts(id, 'progress') })),
 	todos: (id: string) => queryOptions({ queryKey: ['todos', id], queryFn: () => api.todos(id) }),
 	subagents: (id: string) => queryOptions(heavy({ queryKey: ['subagents', id], queryFn: () => api.subagents(id) })),
+	progressSubagents: (id: string) => queryOptions(heavy({ queryKey: ['subagents', id, 'progress'], queryFn: () => api.subagents(id, 'progress') })),
 	subagentSummaries: (id: string) =>
 		queryOptions({
 			queryKey: ['subagents', id, 'summary'],
