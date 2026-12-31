@@ -35,6 +35,15 @@ All notable changes to Anton are recorded in this file. The format follows
 
 ### Changed
 
+- **Sped up UI test runs with Vitest `ui-shared`/`ui-isolated` projects and split `project-todos.test.tsx`.**
+  `vitest.config.ts` now runs pure UI test files in a shared worker
+  (`isolate: false`) while automatically keeping files that use `vi.mock` or
+  global stubs in an isolated project (`isolate: true`), with DOM/storage/spy
+  resets in `tests/ui/setup.ts`. Split `tests/ui/project-todos.test.tsx`
+  (previously the 19s tail of the UI suite) into `project-todos.test.tsx`,
+  `project-workspace-views.test.tsx`, and `project-channels.test.tsx` sharing
+  `tests/ui/project-todos-helpers.tsx`, and filled in missing API mocks in
+  `tests/ui/thread.test.tsx` to silence unmocked React Query warnings.
 - **Parallelized CI into `server` and `web` jobs with `node_modules` caching and fail-fast ordering.**
   `.github/workflows/ci.yml` now cancels superseded pull request runs via
   `concurrency`, skips pure documentation changes (`docs/**`, `README.md`,
