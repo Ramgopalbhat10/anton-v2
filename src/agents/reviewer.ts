@@ -2,6 +2,7 @@
 
 import { type AgentProps, useModel, useSandbox, useTool } from '@flue/runtime';
 import { machineSandbox } from '../flue/machine-sandbox.ts';
+import { useListingPin, useToday } from '../flue/stable-prompt.ts';
 import { helperModelFor } from '../services/tasks/agent-runner.ts';
 import { REVIEW_GUIDE, REVIEW_TESTS, reviewEffortFor } from '../services/git/code-review.ts';
 import { agentCompaction } from '../services/context/context-usage.ts';
@@ -26,11 +27,14 @@ export function Reviewer({ id }: AgentProps) {
 	const { model, reasoning } = helperModelFor(id, 'reviewer') ?? modelFor(id);
 	// The repository's review rules can set how hard it reads a pull request.
 	useModel(model, { thinkingLevel: reviewEffortFor(id) ?? reasoning, compaction: agentCompaction(model) });
+	useToday();
+	const listing = useListingPin();
 	useSandbox({
 		async createSandbox() {
 			const [machine, secrets] = await Promise.all([machineFor(id), secretsToHide(id)]);
 			return machineSandbox(machine, repoDir(machine), () => false, secrets, 'You are reviewing: files cannot be changed. Describe the fix in your review instead.', undefined, {
 				discovery: true,
+				listing,
 				lateSecrets: () => chatSecretsToHide(id),
 			});
 		},

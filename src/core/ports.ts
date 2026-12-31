@@ -470,6 +470,8 @@ export type RuntimeConversationOptions = {
 	/** Null for the program's default; `off` turns thinking off. */
 	effort: string | null;
 	callTool(toolUseId: string, name: string): Promise<RuntimeToolOutput>;
+	/** Carry on the runtime's own saved conversation by the `resumeId` an earlier one gave, instead of starting empty. */
+	resume?: string;
 };
 
 export type RuntimeConversation = {
@@ -478,6 +480,21 @@ export type RuntimeConversation = {
 	close(): void;
 	/** Swap the served tool list under a live conversation. Runtimes that cannot do it omit this and the bridge opens a fresh session instead. */
 	setTools?(tools: RuntimeTool[]): void;
+	/** What the runtime saves this conversation under, for a later `resume`; a runtime that cannot carry a closed one on omits it. */
+	readonly resumeId?: string;
+};
+
+/**
+ * A conversation the runtime saved at the end of a turn: what Flue had sent it (`seen`) and the settings it ran under.
+ * A conversation closed while idle (evicted, idle, or a server restart) is resumed from it when the next step only adds
+ * the user's messages: the runtime reads its own copy, which matches what the plan cached, instead of a text replay
+ * that nothing cached matches (src/flue/claude-code-models.ts).
+ */
+export type SavedConversation = { resumeId: string; seen: string[]; settings: string };
+export type RuntimeSessionStore = {
+	load(gateway: string, key: string): Promise<SavedConversation | null>;
+	save(gateway: string, key: string, saved: SavedConversation): Promise<void>;
+	drop(gateway: string, key: string): Promise<void>;
 };
 
 /** Anton relays only the code the vendor's page shows; the program trades it for its token and keeps that. */
@@ -504,6 +521,8 @@ export type AgentRuntime = {
 	/** The OAuth client Anton's sign-in for this program uses, when Settings may change it (Antigravity). */
 	oauthClient?: OAuthClientSlot;
 	open(options: RuntimeConversationOptions): RuntimeConversation;
+	/** Whether a conversation saved under this `resumeId` can still be resumed. */
+	canResume?(resumeId: string): boolean;
 };
 
 /** An OAuth client kept in Settings; null until one is saved, and `set(null)` removes it. */

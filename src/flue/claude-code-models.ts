@@ -18,7 +18,7 @@ import {
 	type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import { noteCallContext } from '../core/call-context.ts';
-import { type AgentRuntime, type ModelInfo, REASONING_LEVELS, type RuntimeContent, type RuntimeConversation, type RuntimeEvent, type RuntimeTool, type RuntimeToolOutput } from '../core/ports.ts';
+import { type AgentRuntime, type ModelInfo, REASONING_LEVELS, type RuntimeContent, type RuntimeConversation, type RuntimeEvent, type RuntimeTool, type RuntimeToolOutput, type RuntimeSessionStore, type SavedConversation } from '../core/ports.ts';
 
 /** Flue's tool shape to the runtime's; schemas are deep-copied so a later mutation cannot leak in. */
 const runtimeTools = (tools: Context['tools']): RuntimeTool[] =>
@@ -40,7 +40,9 @@ export type ClaudeCodeHooks = {
 	onLimit?(): void;
 	onExtraUsage?(): void;
 	maxOpen?: number;
+	sessions?: RuntimeSessionStore;
 };
+
 
 export type RuntimePlan = {
 	/** The `<gateway>` its models are named under, and pi's provider and API id. */
@@ -61,7 +63,7 @@ export type RuntimePlan = {
 	idleMs?: number;
 };
 
-export type RuntimeOpener = Pick<AgentRuntime, 'open'>;
+export type RuntimeOpener = Pick<AgentRuntime, 'open' | 'canResume'>;
 
 /**
  * Claude Code caches a plan's conversation for an hour, and a closed one is replayed as text that nothing cached
@@ -279,9 +281,10 @@ class Bridged {
 
 	readonly settings: Settings;
 
-	constructor(runtime: RuntimeOpener, settings: Settings, tools: Context['tools']) {
+	constructor(runtime: RuntimeOpener, settings: Settings, tools: Context['tools'], resume?: string) {
 		this.settings = settings;
 		this.conversation = runtime.open({
+			...(resume ? { resume } : {}),
 			model: settings.model,
 			instructions: settings.instructions,
 			effort: settings.effort,
@@ -314,6 +317,23 @@ class Bridged {
 		this.parked.clear();
 		this.conversation.close();
 	}
+}
+
+/** A tool list can change under a resumed conversation; the rest cannot. */
+const resumeDigest = (settings: Settings) => createHash('sha1').update(JSON.stringify([settings.model, settings.instructions, settings.effort])).digest('base64url');
+
+/** The saved conversation, when it can carry this one on: what was sent then is where this starts, and only user messages follow. */
+export function resumable(
+	saved: SavedConversation | null | undefined,
+	settings: Settings,
+	conversation: Message[],
+	prints: string[],
+): { resumeId: string; user: RuntimeContent[] } | null {
+	if (!saved || saved.settings !== resumeDigest(settings)) return null;
+	if (saved.seen.length >= prints.length || !saved.seen.every((print, index) => prints[index] === print)) return null;
+	const next = continuation(conversation.slice(saved.seen.length), new Set());
+	if (!next || next.results.length || !next.user.length) return null;
+	return { resumeId: saved.resumeId, user: next.user };
 }
 
 const sameSettings = (a: Settings, b: Settings) => a.model === b.model && a.instructions === b.instructions && a.tools === b.tools && a.effort === b.effort;
@@ -391,6 +411,28 @@ export function runtimeProvider(
 ): Provider {
 	const maxOpen = Math.max(1, hooks.maxOpen ?? MAX_OPEN);
 	const open = openFor(plan.gateway);
+	/** Resumable conversations by key; null once a turn has started on one, until it ends. */
+	const saved = new Map<string, SavedConversation | null>();
+	let writes: Promise<unknown> = Promise.resolve();
+	const store = (write: (sessions: RuntimeSessionStore) => Promise<void>) => {
+		const sessions = hooks.sessions;
+		if (sessions) writes = writes.then(() => write(sessions)).catch((error: unknown) => console.error(`[flue:${plan.gateway}] could not note a resumable conversation`, error));
+	};
+	const remember = (key: string, conversation: SavedConversation) => {
+		saved.set(key, conversation);
+		store((sessions) => sessions.save(plan.gateway, key, conversation));
+	};
+	/** A turn under way: the runtime's copy is moving past what Flue will have if this server stops now. */
+	const forget = (key: string) => {
+		if (saved.get(key) === null) return;
+		saved.set(key, null);
+		store((sessions) => sessions.drop(plan.gateway, key));
+	};
+	async function savedFor(key: string): Promise<SavedConversation | null> {
+		if (saved.has(key)) return saved.get(key) ?? null;
+		await writes;
+		return (await hooks.sessions?.load(plan.gateway, key).catch(() => null)) ?? null;
+	}
 	if (plan.idleMs) idleLimits.set(plan.gateway, plan.idleMs);
 	if (!sweeping) {
 		sweeping = setInterval(sweepIdle, 60_000);
@@ -452,9 +494,21 @@ export function runtimeProvider(
 			} else fits = false;
 		}
 		const next = fits ? continuation(conversation.slice(bridged!.seen.length), bridged!.awaiting) : null;
+		const keyed = Boolean(options?.sessionId);
+		const carried = !next && keyed && agent.canResume ? resumable(await savedFor(key), settings, conversation, prints) : null;
+		const resume = carried && agent.canResume?.(carried.resumeId) ? carried : null;
+		if (keyed) forget(key);
 		if (bridged && next) {
 			for (const result of next.results) bridged.deliver(result.toolCallId, { content: asContent(result.content), isError: result.isError });
 			if (next.user.length) bridged.conversation.send(next.user);
+		} else if (resume) {
+			if (bridged && !bridged.busy) bridged.close();
+			open.delete(key);
+			makeRoom(open, maxOpen);
+			bridged = new Bridged(agent, settings, tools, resume.resumeId);
+			open.set(key, bridged);
+			bridged.conversation.send(resume.user);
+			console.error(`[flue:${plan.gateway}] conversation resumed from the runtime's own copy`);
 		} else {
 			if (bridged) {
 				// Why the last conversation could not take this one; a respawn costs a fresh agent session.
@@ -588,6 +642,8 @@ export function runtimeProvider(
 							output.stopReason = output.rawStopReason === 'max_tokens' ? 'length' : 'stop';
 						}
 						current.seen = [...prints, fingerprint(output)];
+						const resumeId = current.conversation.resumeId;
+						if (!calls.length && keyed && resumeId) remember(key, { resumeId, seen: current.seen, settings: resumeDigest(current.settings) });
 						stream.push({ type: 'done', reason: output.stopReason, message: output });
 						stream.end();
 						return;

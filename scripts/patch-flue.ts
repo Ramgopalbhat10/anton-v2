@@ -60,6 +60,12 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
  * delta-only batches at 0.1 toward the 64-batch fold checkpoint keeps full
  * conversation checkpoint writes at the same ~64-second cadence instead of
  * triggering them 10x as often.
+ *
+ * A prompt that keeps its date. Flue ends every composed system prompt with
+ * today's date, so the first message after midnight changed the prompt and
+ * every provider read the whole conversation again uncached (and a plan
+ * runtime started a new session). The line is left out; Anton gives the date
+ * in the conversation instead (src/flue/stable-prompt.ts).
  */
 
 type Patch = { name: string; dir: string; marker: string; fixes: Array<[string, string]> };
@@ -139,6 +145,12 @@ const PATCHES: Patch[] = [
 				'this.batchesSinceFoldCheckpoint += records.every((r) => r.type === "assistant_text_delta" || r.type === "assistant_reasoning_delta") ? 0.1 : 1;',
 			],
 		],
+	},
+	{
+		name: 'a prompt that keeps its date',
+		dir: '',
+		marker: 'function composeSystemPrompt(',
+		fixes: [['pushSection(`Date: ${', 'if (env) parts.push(""); void (`Date: ${']],
 	},
 ];
 

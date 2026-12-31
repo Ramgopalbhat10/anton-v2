@@ -2,6 +2,7 @@
 
 import { type AgentProps, defineTool, useAgentFinish, useAgentStart, useDelivery, useModel, usePersistentState, useResponseFinish, useResponseStart, useTool } from '@flue/runtime';
 import * as v from 'valibot';
+import { useToday } from '../flue/stable-prompt.ts';
 import { STATE_SIGNAL } from '../services/context/context-prune.ts';
 import { agentCompaction } from '../services/context/context-usage.ts';
 import { fullResultTool } from '../services/context/tool-results.ts';
@@ -321,6 +322,7 @@ export function Coordinator({ id }: AgentProps) {
 	const answering = delivery.kind === 'user' ? delivery.body : '';
 	const handoffs = useProjectState(id, scope, delivery);
 	useModel(brief.model, { thinkingLevel: brief.reasoning, compaction: agentCompaction(brief.model) });
+	useToday();
 	useCoordinatorTools(scope, answering, handoffs);
 	useTool(fullResultTool(id));
 	useResponseStart(() => ({ startedAt: Date.now() }));
