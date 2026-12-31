@@ -2,11 +2,25 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  server:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -14,11 +28,35 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: actions/cache@v4
+        id: nm-cache
+        with:
+          path: node_modules
+          # Exact key with no restore-keys so misses run a clean npm ci (and patch-flue.ts postinstall).
+          key: ${{ runner.os }}-nm-${{ hashFiles('.nvmrc', 'package-lock.json', 'scripts/patch-flue.ts') }}
+      - if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
       - run: npm run check:types
-      - run: npm run lint:hooks
       - run: npm test
-      - run: npm run test:ui
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/cache@v4
+        id: nm-cache
+        with:
+          path: node_modules
+          # Exact key with no restore-keys so misses run a clean npm ci (and patch-flue.ts postinstall).
+          key: ${{ runner.os }}-nm-${{ hashFiles('.nvmrc', 'package-lock.json', 'scripts/patch-flue.ts') }}
+      - if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+      - run: npm run lint:hooks
       - run: npm run build
       - run: npm run check:bundle
+      - run: npm run test:ui
+
