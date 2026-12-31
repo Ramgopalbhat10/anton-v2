@@ -186,8 +186,13 @@ describe('PR', () => {
 		renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Change 13" />, [[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'open', checks: 'passed', runs: [] } })]]);
 		expect(api.pull).not.toHaveBeenCalled();
 		expect(api.pulls).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole('button', { name: 'Squash and merge' }));
+		const merge = screen.getByRole('button', { name: 'Squash and merge' });
+		expect(merge.textContent).toBe('');
+		expect(merge.title).toBe('Squash and merge');
+		fireEvent.click(merge);
 		const confirm = await screen.findByRole('button', { name: 'Click again to merge' });
+		expect(confirm.textContent).toBe('');
+		expect(confirm.title).toBe('Click again to merge');
 		expect(api.mergePull).not.toHaveBeenCalled();
 		expect(document.activeElement).toBe(confirm);
 		fireEvent.click(confirm);
@@ -202,8 +207,28 @@ describe('PR', () => {
 		renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Change 13" />, [[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'open', checks: null, runs: [] } })]]);
 		fireEvent.click(screen.getByRole('button', { name: 'Squash and merge' }));
 		expect(await screen.findByText('A draft cannot be merged; mark it ready on GitHub first.')).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Click again to merge' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.queryByRole('button', { name: /merge/i })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
 		expect(api.mergePull).not.toHaveBeenCalled();
+	});
+
+	it('refreshes conflicts without arming a merge, even when the next read is clear', async () => {
+		const url = item(13, 'open', true).url;
+		api.pulls.mockReset().mockResolvedValue({ pulls: [item(13, 'open', true)] });
+		api.pull.mockReset().mockResolvedValue(detail(13));
+		api.mergePull.mockReset();
+		renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Change 13" />, [[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'open', checks: 'passed', runs: [], conflicts: true } })]]);
+		const refresh = screen.getByRole('button', { name: 'Refresh' });
+		expect(refresh.textContent).toBe('');
+		expect(refresh.title).toBe('Refresh');
+		expect(screen.getByRole('alert').textContent).toContain('Conflicts with main');
+		fireEvent.click(refresh);
+		fireEvent.click(await screen.findByRole('button', { name: 'Squash and merge' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(api.mergePull).not.toHaveBeenCalled();
+		const confirm = screen.getByRole('button', { name: 'Click again to merge' });
+		fireEvent.keyDown(confirm, { key: 'Escape' });
+		expect(screen.getByRole('button', { name: 'Squash and merge' })).toBeTruthy();
 	});
 
 	it('does not merge a PR absent from the task history', async () => {

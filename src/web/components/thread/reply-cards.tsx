@@ -4,12 +4,12 @@ import {
   Blocks,
   Check,
   ExternalLink,
-  GitMerge,
+  GitPullRequest,
   MessageCircleQuestion,
 } from "@/lib/icons";
 import { createContext, memo, useContext, useState } from "react";
-import { Badge, Btn, Icon } from "@/components/kit/signal";
-import { MergeBox, MergeMethodMenu, mergeLabel, type MergeMethod } from '@/components/workspace/pr-merge';
+import { Badge, Icon, IconBtn } from "@/components/kit/signal";
+import { InlineMerge, MergeBox, type MergeMethod } from '@/components/workspace/pr-merge';
 import { field } from "@/components/thread/tool-describe";
 import { api } from "@/lib/api";
 import type { TaskSkillUsage } from "@/lib/api/plugins";
@@ -189,12 +189,12 @@ function AnsweredCard({
 }
 
 /** Only fetch the full PR when the user asks to merge, not on every reply or agent step. */
-function ChatMerge({ sessionId, url }: { sessionId: string; url: string }) {
+function ChatMerge({ sessionId, url, conflictBase }: { sessionId: string; url: string; conflictBase?: string }) {
   const queryClient = useQueryClient();
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof api.pull>> | null>(null);
   const [method, setMethod] = useState<MergeMethod>('squash');
   const load = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (_intent: 'merge' | 'refresh') => {
       const number = Number(prNumber(url));
       if (!number) throw new Error('This pull request cannot be merged here.');
       const list = await queryClient.fetchQuery({ queryKey: ['pulls', sessionId], queryFn: () => api.pulls(sessionId), staleTime: 0 });
@@ -205,11 +205,18 @@ function ChatMerge({ sessionId, url }: { sessionId: string; url: string }) {
     },
     onSuccess: setDetail,
   });
-  if (detail) return <div className="px-3.5 pb-2.5 @min-[540px]/pr:py-2.5"><MergeBox sessionId={sessionId} pull={detail} ownWork compact initialConfirming initialMethod={method} onMerged={setDetail} /></div>;
-  return <div className="flex min-w-0 flex-wrap items-center gap-2 px-3.5 pb-2.5 @min-[540px]/pr:py-2.5">
-    <div className="flex shrink-0 items-center"><Btn size="sm" variant="secondary" icon={GitMerge} disabled={load.isPending} className="rounded-r-none" onClick={() => load.mutate()}>{load.isPending ? 'Checking pull request…' : mergeLabel[method]}</Btn><MergeMethodMenu method={method} onChange={setMethod} disabled={load.isPending} /></div>
-    {load.isError ? <span role="alert" className="text-small text-(--bad)">{load.error.message}</span> : null}
-  </div>;
+  const refresh = (selected: MergeMethod) => {
+    setMethod(selected);
+    setDetail(null);
+    load.mutate('refresh');
+  };
+  if (detail) return (
+    <MergeBox sessionId={sessionId} pull={detail} ownWork compact initialConfirming={load.variables === 'merge'}
+      initialMethod={method} onMerged={setDetail} onRefresh={refresh} />
+  );
+  const conflict = conflictBase && load.isIdle ? `Conflicts with ${conflictBase}. Ask Anton to fix them.` : null;
+  return <InlineMerge method={method} onChange={setMethod} onClick={() => load.mutate('merge')} onRefresh={() => refresh(method)}
+    pending={load.isPending ? 'Checking pull request…' : undefined} problem={load.error?.message ?? conflict} conflict={Boolean(conflict)} />;
 }
 
 /** What a skill did in this task, in a tooltip's words. */
@@ -255,9 +262,9 @@ function ReviewSkipped({ sessionId, reason }: { sessionId: string; reason: strin
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-(--line) px-3.5 py-2 text-small text-(--text-3)">
       <span className="min-w-0 flex-1">Review skipped: {reason}</span>
       {review.isError ? <span role="alert" className="text-(--bad)">{review.error.message}</span> : null}
-      <Btn size="sm" variant="ghost" disabled={review.isPending || review.isSuccess} onClick={() => review.mutate()}>
-        {review.isSuccess ? 'Review started' : review.isPending ? 'Starting…' : 'Review now'}
-      </Btn>
+      <IconBtn size="sm" icon={review.isSuccess ? Check : GitPullRequest}
+        label={review.isSuccess ? 'Review started' : review.isPending ? 'Starting…' : 'Review now'}
+        disabled={review.isPending || review.isSuccess} onClick={() => review.mutate()} />
     </div>
   );
 }
@@ -273,31 +280,30 @@ export const PullRequestCard = memo(function PullRequestCard({
 }) {
   const session = useQuery(taskQueries.session(sessionId));
   const pull = session.data?.prUrl === url ? session.data.pullRequest : null;
+  const canMerge = session.data && !session.data.review && pull?.state === 'open';
   // .in-card lays itself out as a column, so the row is a link inside it.
   return (
     <div className="in-card @container/pr overflow-hidden">
-      <div className="flex min-w-0 flex-col @min-[540px]/pr:flex-row @min-[540px]/pr:items-center">
-      <a
-        href={url}
-        target="_blank"
-        rel="noreferrer"
-        className="group/pr flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 no-underline outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset)"
-      >
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="truncate text-body leading-[18px] text-(--text)">{title || "Pull request"}</span>
-          <span className="flex flex-wrap items-center gap-2 text-small leading-[16px] text-(--text-3)">
-            <PrStatus thread={{ prUrl: url, pullRequest: pull }} showFailing={false} />
-            <PrMetadata sessionId={sessionId} url={url} />
-            <PrChecks pull={pull ?? null} />
+      <div className="relative flex min-w-0 flex-col px-3.5 py-2.5 text-small leading-[16px] text-(--text-3)">
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="group/pr flex min-w-0 flex-col gap-1.5 rounded-inner no-underline outline-none focus-visible:shadow-(--focus)"
+        >
+          <span className={cn('flex items-center gap-2 text-body leading-[18px] text-(--text)', canMerge && 'min-h-6 pr-15')}>
+            <span className="wrap-anywhere group-hover/pr:underline">{title || "Pull request"}</span>
+            <Icon icon={ExternalLink} size={12} className="text-(--text-3)" />
           </span>
-        </span>
-        <Icon
-          icon={ExternalLink}
-          size={12}
-          className="shrink-0 text-(--text-3) opacity-0 transition-opacity group-hover/pr:opacity-100"
-        />
-      </a>
-      {session.data && !session.data.review && pull?.state === 'open' ? <ChatMerge key={url} sessionId={sessionId} url={url} /> : null}
+          <span className="flex min-w-0 items-center gap-2">
+            <PrStatus thread={{ prUrl: url, pullRequest: pull }} showFailing={false} showConflicts={!canMerge} />
+            <PrMetadata sessionId={sessionId} url={url} />
+          </span>
+        </a>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 has-[>span]:mt-1.5 @min-[540px]/pr:flex-nowrap @min-[540px]/pr:[&>span~span]:border-l @min-[540px]/pr:[&>span~span]:border-(--line-strong) @min-[540px]/pr:[&>span~span]:pl-3">
+          <PrChecks pull={pull ?? null} />
+          {canMerge ? <ChatMerge key={url} sessionId={sessionId} url={url} conflictBase={pull.conflicts ? session.data.baseBranch || 'the base branch' : undefined} /> : null}
+        </div>
       </div>
       {session.data?.reviewSkip && pull?.state === 'open' ? <ReviewSkipped sessionId={sessionId} reason={session.data.reviewSkip.reason} /> : null}
       <PrSkills sessionId={sessionId} />
