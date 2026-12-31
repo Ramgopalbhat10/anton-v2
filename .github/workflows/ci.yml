@@ -37,6 +37,20 @@ jobs:
       - if: steps.nm-cache.outputs.cache-hit != 'true'
         run: npm ci --no-audit --no-fund
       - run: npm run check:types
+      - uses: actions/cache@v4
+        id: docker-cache
+        with:
+          path: /tmp/docker-images
+          key: docker-debian-bookworm-slim-v1
+      - name: Load or pull debian:bookworm-slim
+        run: |
+          if [ "${{ steps.docker-cache.outputs.cache-hit }}" = "true" ] && [ -f /tmp/docker-images/debian-bookworm-slim.tar ]; then
+            docker load -i /tmp/docker-images/debian-bookworm-slim.tar
+          else
+            mkdir -p /tmp/docker-images
+            docker pull debian:bookworm-slim
+            docker save debian:bookworm-slim -o /tmp/docker-images/debian-bookworm-slim.tar
+          fi
       - run: npm test
 
   web:
