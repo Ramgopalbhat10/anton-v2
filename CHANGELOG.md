@@ -35,6 +35,14 @@ All notable changes to Anton are recorded in this file. The format follows
 
 ### Changed
 
+- **Parallelized CI into `server` and `web` jobs with `node_modules` caching and fail-fast ordering.**
+  `.github/workflows/ci.yml` now cancels superseded pull request runs via
+  `concurrency`, skips pure documentation changes (`docs/**`, `README.md`,
+  `CHANGELOG.md`, `AGENTS.md`), caches `node_modules` with an exact key
+  including `scripts/patch-flue.ts` (skipping `npm ci` on cache hits), runs
+  `check:types` + `npm test` in parallel with `lint:hooks` + `build` +
+  `check:bundle` + `test:ui`, and catches build/bundle failures before running
+  UI tests.
 - **Replaced custom `desktop-daemon.ts` (918 lines) with native Selkies 2.3.2 integration.**
   Removed `src/services/browser/desktop-daemon.ts` and `tests/desktop-daemon.test.ts`,
   relying directly on Selkies 2.3.2 (CPU-only, MPL-2.0) installed in the Modal
