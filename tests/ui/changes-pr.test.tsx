@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, isInaccessible, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { focusPullSection, setChangesScope } from '@/lib/workspace';
@@ -288,14 +288,22 @@ describe('PR', () => {
 		expect(screen.getByRole('alert').textContent).toContain('Conflicts with main');
 	});
 
-	it('shows the selected method in a touch confirmation prompt only while armed', async () => {
+	it('shows the confirmation prompt for a tap but not a mouse click on the same device', async () => {
 		const { refresh } = conflictedCard();
 		fireEvent.click(refresh);
-		fireEvent.click(await screen.findByRole('button', { name: 'Squash and merge' }));
+		const merge = await screen.findByRole('button', { name: 'Squash and merge' });
+		fireEvent.pointerDown(merge, { pointerType: 'touch' });
+		fireEvent.click(merge);
 		const confirm = await screen.findByRole('button', { name: 'Click again to merge' });
-		expect(screen.getByText('Confirm squash and merge')).toBeTruthy();
+		const prompt = screen.getByText('Confirm squash and merge');
+		expect(isInaccessible(prompt)).toBe(false);
+		expect(getComputedStyle(prompt).display).not.toBe('none');
 		fireEvent.keyDown(confirm, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByText('Confirm squash and merge')).toBeNull());
+		fireEvent.pointerDown(merge, { pointerType: 'mouse' });
+		fireEvent.click(merge);
+		await screen.findByRole('button', { name: 'Click again to merge' });
+		expect(screen.queryByText('Confirm squash and merge')).toBeNull();
 	});
 
 	it('does not merge a PR absent from the task history', async () => {
