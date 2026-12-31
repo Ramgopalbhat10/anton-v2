@@ -33,8 +33,50 @@ All notable changes to Anton are recorded in this file. The format follows
     (horizontal overflow, broken images, clipped controls) to the `run` facade
     for both QuickJS and sandbox Node execution.
 
+### Added
+
+- **Deterministic adaptive test selection (`scripts/plan-tests.ts`), local `test:changed`/`check:changed`, and CI oracle runs.**
+  Added a zero-dependency planner (`scripts/plan-tests.ts` with unit tests in
+  `tests/plan-tests.test.ts`) that traces imports, `new URL(..., import.meta.url)`
+  reads, and `tests/fixtures/**` owners, fans out `task-lifecycle.suite.ts`,
+  and falls back safely to full suites on shared/config/schema changes or
+  missing git history. `.github/workflows/ci.yml` now runs a fast `plan` job
+  (no `npm ci`) to skip unaffected jobs/Docker cache on PRs, supports
+  `ANTON_CI_SELECTION=full` and the `ci:full` label as escape hatches, and
+  always runs the full suite plus `npm run test:oracles` on `main`. Added
+  `npm run test:changed` and `npm run check:changed` for local workflows and
+  updated `AGENTS.md` and `docs/architecture/development.md`.
+
 ### Changed
 
+- **Reduced server test runtime and cached the Docker test image in CI.**
+  Added an `actions/cache@v4` step for `/tmp/docker-images`
+  (`debian:bookworm-slim`) in the CI `server` job so
+  `tests/docker-sandbox.test.ts` avoids cold pulling on every run.
+  Parameterized `graceSeconds` on `shellScript` / `ShellToolOptions`
+  (preserving the 5s production default) to tighten the kill-grace test,
+  replaced blind sleeps with marker/readiness polling in `shell-tool.test.ts`
+  and `local-sandbox.test.ts`, trimmed sleeps in `background-jobs.test.ts` and
+  `repo-check.test.ts`, and moved `truncateUtf8Prefix` from
+  `src/routes/sessions.ts` to `src/core/outputs.ts` so `tests/outputs.test.ts`
+  no longer imports the full sessions route graph.
+- **Sped up UI test runs with Vitest `ui-shared`/`ui-isolated` projects and split `project-todos.test.tsx`.**
+  `vitest.config.ts` now runs pure UI test files in a shared worker
+  (`isolate: false`) while automatically keeping files that use `vi.mock` or
+  global stubs in an isolated project (`isolate: true`), with DOM/storage/spy
+  resets in `tests/ui/setup.ts`. Split `tests/ui/project-todos.test.tsx`
+  (previously the 19s tail of the UI suite) into `project-todos.test.tsx`,
+  `project-workspace-views.test.tsx`, and `project-channels.test.tsx` sharing
+  `tests/ui/project-todos-helpers.tsx`, and filled in missing API mocks in
+  `tests/ui/thread.test.tsx` to silence unmocked React Query warnings.
+- **Parallelized CI into `server` and `web` jobs with `node_modules` caching and fail-fast ordering.**
+  `.github/workflows/ci.yml` now cancels superseded pull request runs via
+  `concurrency`, skips pure documentation changes (`docs/**`, `README.md`,
+  `CHANGELOG.md`, `AGENTS.md`), caches `node_modules` with an exact key
+  including `scripts/patch-flue.ts` (skipping `npm ci` on cache hits), runs
+  `check:types` + `npm test` in parallel with `lint:hooks` + `build` +
+  `check:bundle` + `test:ui`, and catches build/bundle failures before running
+  UI tests.
 - **Replaced custom `desktop-daemon.ts` (918 lines) with native Selkies 2.3.2 integration.**
   Removed `src/services/browser/desktop-daemon.ts` and `tests/desktop-daemon.test.ts`,
   relying directly on Selkies 2.3.2 (CPU-only, MPL-2.0) installed in the Modal

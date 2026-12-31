@@ -37,6 +37,15 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api }));
+const projectSkillsApi = vi.hoisted(() => ({
+	skills: vi.fn(async () => ({
+		skills: [
+			{ name: 'house-style', description: 'How we write code here.', from: 'acme/demo', tokens: 1_200 },
+			{ name: 'caveman', description: 'Talk briefly.', from: 'Installed', tokens: 300 },
+		],
+	})),
+}));
+vi.mock('@/lib/api/project-skills', () => ({ projectSkillsApi }));
 
 const { ProjectSettingsModal } = await import('@/components/projects/project-settings-modal');
 // The card loads its sections on first open; loaded here, so a test waits for a render, not a module.
@@ -106,6 +115,23 @@ function page(current: Space) {
 }
 
 describe('Project settings', () => {
+	it('pins a skill for every thread in the project, and unpins it', async () => {
+		const user = userEvent.setup();
+		page(space({ alwaysOnSkills: ['gone'] }));
+		await user.click(await screen.findByRole('button', { name: 'Skills' }));
+		const block = within(await screen.findByRole('region', { name: 'Always-on skills' }));
+		expect(await block.findByText(/Not in these repositories/)).toBeTruthy();
+		await user.click(block.getByRole('button', { name: 'Add' }));
+		await user.type(await screen.findByRole('textbox', { name: 'Find a skill' }), 'house');
+		expect(screen.queryByRole('option', { name: /caveman/ })).toBeNull();
+		await user.click(screen.getByRole('option', { name: /house-style/ }));
+		expect(api.editSpace).toHaveBeenLastCalledWith('space_1', { alwaysOnSkills: ['gone', 'house-style'] });
+		expect(await block.findByText('How we write code here.')).toBeTruthy();
+		expect(block.getByText(/1.2K tokens in every thread/)).toBeTruthy();
+		await user.click(block.getByRole('button', { name: 'Stop always loading /gone' }));
+		expect(api.editSpace).toHaveBeenLastCalledWith('space_1', { alwaysOnSkills: ['house-style'] });
+	});
+
 	it('plots the first UTC day and counts it in the 14-day total', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		try {

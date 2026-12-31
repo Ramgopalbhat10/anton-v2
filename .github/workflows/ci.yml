@@ -2,11 +2,61 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_server: ${{ steps.plan.outputs.run_server }}
+      server_mode: ${{ steps.plan.outputs.server_mode }}
+      server_tests_json: ${{ steps.plan.outputs.server_tests_json }}
+      run_web: ${{ steps.plan.outputs.run_web }}
+      web_mode: ${{ steps.plan.outputs.web_mode }}
+      ui_tests_json: ${{ steps.plan.outputs.ui_tests_json }}
+      run_build: ${{ steps.plan.outputs.run_build }}
+      run_oracles: ${{ steps.plan.outputs.run_oracles }}
+      run_docker: ${{ steps.plan.outputs.run_docker }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Plan affected checks
+        id: plan
+        env:
+          FORCE_FULL: ${{ github.event_name == 'push' || vars.ANTON_CI_SELECTION == 'full' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$FORCE_FULL" = "true" ]; then
+            node --experimental-strip-types scripts/plan-tests.ts --force-full --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          else
+            node --experimental-strip-types scripts/plan-tests.ts --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          fi
+
+  server:
+    needs: plan
+    if: needs.plan.outputs.run_server == 'true' || needs.plan.outputs.run_oracles == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -14,11 +64,89 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - run: npm run check:types
+      - uses: actions/cache@v4
+        id: nm-cache
+        with:
+          path: node_modules
+          # Exact key with no restore-keys so misses run a clean npm ci (and patch-flue.ts postinstall).
+          key: ${{ runner.os }}-nm-${{ hashFiles('.nvmrc', 'package-lock.json', 'scripts/patch-flue.ts') }}
+      - if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+      - if: needs.plan.outputs.run_server == 'true'
+        run: npm run check:types
+      - uses: actions/cache@v4
+        id: docker-cache
+        if: needs.plan.outputs.run_docker == 'true'
+        with:
+          path: /tmp/docker-images
+          key: docker-debian-bookworm-slim-v1
+      - name: Load or pull debian:bookworm-slim
+        if: needs.plan.outputs.run_docker == 'true'
+        run: |
+          if [ "${{ steps.docker-cache.outputs.cache-hit }}" = "true" ] && [ -f /tmp/docker-images/debian-bookworm-slim.tar ]; then
+            docker load -i /tmp/docker-images/debian-bookworm-slim.tar
+          else
+            mkdir -p /tmp/docker-images
+            docker pull debian:bookworm-slim
+            docker save debian:bookworm-slim -o /tmp/docker-images/debian-bookworm-slim.tar
+          fi
+      - name: Run server tests
+        if: needs.plan.outputs.run_server == 'true'
+        env:
+          SERVER_MODE: ${{ needs.plan.outputs.server_mode }}
+          SERVER_TESTS_JSON: ${{ needs.plan.outputs.server_tests_json }}
+        run: |
+          node --input-type=module -e "
+            import { spawnSync } from 'node:child_process';
+            const mode = process.env.SERVER_MODE;
+            const tests = JSON.parse(process.env.SERVER_TESTS_JSON || '[]');
+            if (mode !== 'full' && tests.length === 0) process.exit(0);
+            const cmd = mode === 'full' ? 'npm' : 'node';
+            const args = mode === 'full' ? ['run', 'test'] : ['--experimental-strip-types', '--test', '--test-concurrency=8', ...tests];
+            process.exit(spawnSync(cmd, args, { stdio: 'inherit' }).status ?? 1);
+          "
+      - name: Run oracle tests
+        if: needs.plan.outputs.run_oracles == 'true'
+        run: npm run test:oracles
+
+  web:
+    needs: plan
+    if: needs.plan.outputs.run_web == 'true' || needs.plan.outputs.run_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/cache@v4
+        id: nm-cache
+        with:
+          path: node_modules
+          # Exact key with no restore-keys so misses run a clean npm ci (and patch-flue.ts postinstall).
+          key: ${{ runner.os }}-nm-${{ hashFiles('.nvmrc', 'package-lock.json', 'scripts/patch-flue.ts') }}
+      - if: steps.nm-cache.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+      - if: needs.plan.outputs.run_server != 'true'
+        run: npm run check:types
       - run: npm run lint:hooks
-      - run: npm test
-      - run: npm run test:ui
-      - run: npm run build
-      - run: npm run check:bundle
+      - if: needs.plan.outputs.run_build == 'true'
+        run: npm run build
+      - if: needs.plan.outputs.run_build == 'true'
+        run: npm run check:bundle
+      - name: Run UI tests
+        if: needs.plan.outputs.run_web == 'true'
+        env:
+          WEB_MODE: ${{ needs.plan.outputs.web_mode }}
+          UI_TESTS_JSON: ${{ needs.plan.outputs.ui_tests_json }}
+        run: |
+          node --input-type=module -e "
+            import { spawnSync } from 'node:child_process';
+            const mode = process.env.WEB_MODE;
+            const tests = JSON.parse(process.env.UI_TESTS_JSON || '[]');
+            if (mode !== 'full' && tests.length === 0) process.exit(0);
+            const cmd = mode === 'full' ? 'npm' : 'npx';
+            const args = mode === 'full' ? ['run', 'test:ui'] : ['vitest', 'run', ...tests];
+            process.exit(spawnSync(cmd, args, { stdio: 'inherit' }).status ?? 1);
+          "
+

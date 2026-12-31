@@ -122,6 +122,7 @@ export type SpaceChange = Partial<{
 	autonomy: Autonomy;
 	state: SpaceState;
 	repoIds: string[];
+	alwaysOnSkills: string[];
 }>;
 
 async function checkModel(model: string | null | undefined): Promise<void> {
@@ -143,6 +144,7 @@ export async function editSpace(id: string, change: SpaceChange): Promise<SpaceV
 	if ((fields.memory?.length ?? 0) > MAX_SPACE_MEMORY) throw new InvalidInputError(`Keep the memory under ${MAX_SPACE_MEMORY.toLocaleString()} characters`);
 	// Removing the last repository is allowed: the project's new threads then start as chats; its threads stay.
 	if (repoIds) await setSpaceRepos(id, await knownRepos(repoIds));
+	if (fields.alwaysOnSkills) fields.alwaysOnSkills = [...new Set(fields.alwaysOnSkills)];
 	await updateSpace(id, {
 		...fields,
 		...(fields.name !== undefined ? { name: fields.name.trim() } : {}),

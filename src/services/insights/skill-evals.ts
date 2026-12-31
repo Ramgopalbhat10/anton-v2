@@ -29,7 +29,7 @@ import { labelledDiff } from '../git/review-brief.ts';
 import { secondOpinionModel } from '../git/second-opinion.ts';
 import { backgroundReasoning, textEffort } from '../models/general.ts';
 import { recordUsage } from '../models/usage.ts';
-import { alwaysOnSkills, sessionSkill } from '../settings/plugins.ts';
+import { sessionSkill } from '../settings/plugins.ts';
 import { isWorking, stopAgent } from '../tasks/activity.ts';
 import { sendToAgent } from '../tasks/agent-runner.ts';
 import { firstInput } from '../tasks/latest-input.ts';
@@ -382,7 +382,7 @@ async function settleRun(item: SkillEval, run: SkillEvalRun, now: number): Promi
 		const [record, patch] = await Promise.all([getSessionRecord(id), changesView(id).then((view) => view.patch, () => '')]);
 		return { cost: record?.usage.cost ?? 0, patch: patch.length > PATCH_CHARS ? `${patch.slice(0, PATCH_CHARS)}\n… (cut)` : patch };
 	};
-	const [withArm, withoutArm, events, pinned] = await Promise.all([read(run.withSession), read(run.withoutSession), listSkillEvents(run.withSession), alwaysOnSkills()]);
+	const [withArm, withoutArm, events] = await Promise.all([read(run.withSession), read(run.withoutSession), listSkillEvents(run.withSession)]);
 	const next = run.grader === 'you' ? 'waiting_you' : 'judging';
 	await updateEvalRun(run.id, {
 		status: next,
@@ -390,8 +390,7 @@ async function settleRun(item: SkillEval, run: SkillEvalRun, now: number): Promi
 		withoutPatch: withoutArm.patch,
 		withCost: withArm.cost,
 		withoutCost: withoutArm.cost,
-		// A pinned skill is in the with arm's system prompt from the start, so it is never activated by a call.
-		withActivated: pinned.includes(item.skill) || events.some((event) => event.kind === 'activated' && event.skill === item.skill),
+		withActivated: events.some((event) => event.kind === 'activated' && event.skill === item.skill),
 		...(timedOut ? { error: 'An arm ran past an hour and was stopped.' } : {}),
 	});
 	// The changes are kept above; the sandboxes are not needed to judge them.

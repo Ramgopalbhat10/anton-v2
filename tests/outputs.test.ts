@@ -29,7 +29,7 @@ test('a reply\'s links and images into the outputs folder, in order and each onc
 });
 
 test('truncateUtf8Prefix trims cleanly without splitting multi-byte UTF-8 characters', async () => {
-	const { truncateUtf8Prefix } = await import('../src/routes/sessions.ts');
+	const { truncateUtf8Prefix } = await import('../src/core/outputs.ts');
 	const enc = new TextEncoder();
 	const dec = new TextDecoder('utf-8', { fatal: true });
 

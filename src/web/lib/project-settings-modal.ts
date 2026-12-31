@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 /* Which project's settings card is open over the page, and at which section. */
 
-export const PROJECT_SECTIONS = ['general', 'instructions', 'memory', 'repositories', 'usage', 'lifecycle'] as const;
+export const PROJECT_SECTIONS = ['general', 'instructions', 'memory', 'repositories', 'skills', 'usage', 'lifecycle'] as const;
 export type ProjectSection = (typeof PROJECT_SECTIONS)[number];
 
 export type ProjectSettingsAt = { spaceId: string; section: ProjectSection };

@@ -41,7 +41,7 @@ type Run = { file: string; nonce: string };
  * Output goes to a file and the script stops the command at its limit, so what it wrote is still there to show. The
  * subshell has its own process group (`set -m`; job control is off inside it), which a stop takes down whole.
  */
-export function shellScript(command: string, seconds: number, run: Run, dir = OUTPUT_DIR): string {
+export function shellScript(command: string, seconds: number, run: Run, dir = OUTPUT_DIR, graceSeconds = KILL_GRACE_S): string {
 	const out = quote(run.file);
 	const stop = quote(`${run.file}.stop`);
 	return [
@@ -53,7 +53,7 @@ export function shellScript(command: string, seconds: number, run: Run, dir = OU
 		`( set +m; eval "$__anton_cmd" ) > ${out} 2>&1 &`,
 		'__anton_pid=$!',
 		// Past the grace, whatever in the group outlived the TERM (npm and test runners can) gets KILL: it would otherwise run on unseen.
-		`( sleep ${seconds}; : > ${stop}; kill -TERM -- -$__anton_pid; __i=0; while [ $__i -lt ${KILL_GRACE_S} ] && kill -0 -- -$__anton_pid; do sleep 1; __i=$((__i + 1)); done; kill -KILL -- -$__anton_pid ) > /dev/null 2>&1 &`,
+		`( sleep ${seconds}; : > ${stop}; kill -TERM -- -$__anton_pid; __i=0; while [ $__i -lt ${graceSeconds} ] && kill -0 -- -$__anton_pid; do sleep 1; __i=$((__i + 1)); done; kill -KILL -- -$__anton_pid ) > /dev/null 2>&1 &`,
 		'__anton_watch=$!',
 		"trap 'kill -TERM -- -$__anton_pid 2>/dev/null' TERM INT HUP",
 		'wait $__anton_pid; __anton_code=$?',
@@ -203,6 +203,7 @@ export function shellResult(command: string, result: ExecResult, run: Run, secon
 export type ShellToolOptions = {
 	dir?: string;
 	id?: () => string;
+	graceSeconds?: number;
 };
 
 const freshId = () => randomBytes(6).toString('hex');
@@ -214,6 +215,7 @@ const freshId = () => randomBytes(6).toString('hex');
 export function createShellTool(sandbox: Sandbox, options: ShellToolOptions = {}): Tool {
 	const dir = options.dir ?? OUTPUT_DIR;
 	const id = options.id ?? freshId;
+	const graceSeconds = options.graceSeconds ?? KILL_GRACE_S;
 	return {
 		name: 'bash',
 		label: 'Run Command',
@@ -226,7 +228,7 @@ export function createShellTool(sandbox: Sandbox, options: ShellToolOptions = {}
 			const seconds = named ? Math.max(1, Math.ceil(input.timeout!)) : COMMAND_TIMEOUT_MS / 1000;
 			const name = id();
 			const run = { file: `${dir}/${name}.log`, nonce: `__anton_${name}_${freshId()}__` };
-			const result = await sandbox.exec(shellScript(input.command, seconds, run, dir), { timeoutMs: (seconds + KILL_GRACE_S) * 1000 + BACKSTOP_MS, signal });
+			const result = await sandbox.exec(shellScript(input.command, seconds, run, dir, graceSeconds), { timeoutMs: (seconds + graceSeconds) * 1000 + BACKSTOP_MS, signal });
 			return shellResult(input.command, result, run, seconds, named);
 		},
 	};

@@ -164,7 +164,7 @@ test('a burst of changes causes one run, and a change during a run causes exactl
 	repo('burst');
 	const counter = path.join(dir, 'burst.count');
 	const started = path.join(dir, 'burst.started');
-	commands.set('b1', { command: `echo run >> ${counter}; : > ${started}; sleep 0.6` });
+	commands.set('b1', { command: `echo run >> ${counter}; : > ${started}; sleep 0.25` });
 	watchRepoCheck('b1', true);
 	for (let n = 0; n < 5; n++) {
 		write(`f${n}.txt`, `${n}\n`);
@@ -257,7 +257,7 @@ test('a check that runs past its time is stopped with every process it started, 
 
 test('the gate waits for the check of the last change and sends the reply back with its digest, once a failure and twice a reply at most', async () => {
 	repo('gate');
-	commands.set('g1', { command: 'sleep 0.4; cat file.txt; grep -q good file.txt || exit 1' });
+	commands.set('g1', { command: 'sleep 0.15; cat file.txt; grep -q good file.txt || exit 1' });
 	watchRepoCheck('g1', true);
 	await loadGate('g1');
 	startCheckGate('g1');
@@ -266,7 +266,7 @@ test('the gate waits for the check of the last change and sends the reply back w
 	// Called at once: it does not wait for the quiet, and waits for the run.
 	const back = await checkGate('g1', [{ tool: 'edit' }]);
 	assert.ok(back);
-	assert.match(back, /^This repository's check \(sleep 0\.4; .*\) fails after your change:\nLog: /);
+	assert.match(back, /^This repository's check \(sleep 0\.15; .*\) fails after your change:\nLog: /);
 	assert.match(back, /error: first failure/);
 	assert.match(back, /Fix what your change broke before you end\. If this failure was there before your change, say so and end\.$/);
 	assert.equal(checkNotice('g1'), '', 'the send-back told it');

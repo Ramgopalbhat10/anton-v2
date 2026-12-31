@@ -37,4 +37,4 @@ export function answerOf(body: string): { verdict: Verdict; note: string } | nul
 }
 
 /** The ids `commentsMessage` lists, as `[line-123]`, in the order given. */
-export const commentIdsIn = (text: string | undefined): string[] => [...new Set([...(text ?? '').matchAll(/^\d+\. \[((?:line|comment|review)-\d+)\]/gm)].map((match) => match[1]))];
+export const commentIdsIn = (text: string | undefined): string[] => [...new Set([...(text ?? '').matchAll(/^\d+\. \[((?:line|comment|review|bug)-\d+)\]/gm)].map((match) => match[1]))];

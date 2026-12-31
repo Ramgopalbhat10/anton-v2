@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useCanGoBack, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, Plus } from '@/lib/icons';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Segmented, SegmentedItem } from '@/components/kit/instrument';
+import { Count, Segmented, SegmentedItem } from '@/components/kit/instrument';
 import { Btn, EmptyState, Icon, InfoTip, SearchField, Spinner } from '@/components/kit/signal';
 import { GMAIL, imageMark, MCP, serverMark, useBrands } from '@/components/marks/brand-marks';
 import { api } from '@/lib/api';
@@ -128,15 +128,15 @@ export function ConnectorsPage() {
 					Connectors
 					<InfoTip label="About Connectors">Turn connectors on or off for every task here or from the + menu in any composer. Tools load on demand. Sign-ins and tokens stay on Anton’s server, never in a sandbox or the model.</InfoTip>
 				</h1>
-				<Segmented role="radiogroup" label="Connector view" className="rounded-full p-1">
-					<SegmentedItem role="radio" className="rounded-full @sm/settings:px-4" on={!yours} onClick={() => update(false, '')}>Discover</SegmentedItem>
-					<SegmentedItem role="radio" className="rounded-full @sm/settings:px-4" on={yours} onClick={() => update(true, '')}>
-						Yours <span className="in-num hidden rounded-full bg-(--bg-hover) px-1.5 text-micro @sm/settings:inline">{saved.length}</span>
+				<Segmented role="radiogroup" label="Connector view" className="shrink-0">
+					<SegmentedItem role="radio" on={!yours} onClick={() => update(false, '')}>Discover</SegmentedItem>
+					<SegmentedItem role="radio" on={yours} onClick={() => update(true, '')}>
+						Yours {view && <Count>{saved.length}</Count>}
 					</SegmentedItem>
 				</Segmented>
 				<div className="flex w-full min-w-0 items-center gap-2 @2xl/settings:w-auto">
-					<SearchField value={query} onChange={(q) => update(yours, q)} placeholder="Search connectors" className="h-8 flex-1 rounded-full px-3 @2xl/settings:w-48 @2xl/settings:flex-none" />
-					<Btn className="h-8 rounded-full" icon={Plus} onClick={() => void navigate({ to: '/settings/connectors/view', search: custom.open })}>Add custom</Btn>
+					<SearchField value={query} onChange={(q) => update(yours, q)} placeholder="Search connectors" className="flex-1 @2xl/settings:w-48 @2xl/settings:flex-none" />
+					<Btn icon={Plus} onClick={() => void navigate({ to: '/settings/connectors/view', search: custom.open })}>Add custom</Btn>
 				</div>
 			</header>
 			<Returned search={search} />

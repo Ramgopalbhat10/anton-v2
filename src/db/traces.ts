@@ -37,6 +37,44 @@ export async function saveTrace(trace: Trace): Promise<void> {
 	);
 }
 
+/**
+ * A copy of a running reply's trace (`src/services/replies/trace-checkpoint.ts`), linked to the submissions it serves.
+ * It never replaces a finished trace, which a copy taken just before the finish could otherwise land after.
+ */
+export async function saveLiveTrace(trace: Trace): Promise<void> {
+	const db = await appDb();
+	await db.batch(
+		[
+			{
+				sql: `INSERT INTO response_traces (id, session_id, created_at, trace_json) VALUES (?, ?, ?, ?)
+					ON CONFLICT (id) DO UPDATE SET trace_json = excluded.trace_json WHERE json_extract(response_traces.trace_json, '$.live') = 1`,
+				args: [trace.id, trace.sessionId, trace.startedAt, JSON.stringify({ ...trace, live: true })],
+			},
+			...[...new Set(trace.submissions ?? [])].map((submissionId) => ({
+				sql: 'INSERT OR IGNORE INTO settled_trace_submissions (session_id, submission_id, trace_id, created_at) VALUES (?, ?, ?, ?)',
+				args: [trace.sessionId, submissionId, trace.id, trace.startedAt],
+			})),
+		],
+		'write',
+	);
+}
+
+/** The last copy saved of a reply that was still running for this submission, if it never finished. */
+export async function getLiveTrace(sessionId: string, submissionId: string): Promise<Trace | null> {
+	const db = await appDb();
+	const result = await db.execute({
+		sql: `SELECT rt.trace_json
+			FROM settled_trace_submissions s
+			JOIN response_traces rt ON rt.id = s.trace_id AND rt.session_id = s.session_id
+			WHERE s.session_id = ? AND s.submission_id = ? AND json_extract(rt.trace_json, '$.live') = 1
+			ORDER BY s.created_at DESC
+			LIMIT 1`,
+		args: [sessionId, submissionId],
+	});
+	const row = result.rows[0];
+	return row ? (JSON.parse(String(row.trace_json)) as Trace) : null;
+}
+
 export async function getTrace(sessionId: string, id: string): Promise<Trace | null> {
 	const kept = recent.get(`${sessionId}/${id}`);
 	if (kept) return kept;

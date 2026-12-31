@@ -4,13 +4,12 @@ import { Blocks, ChevronDown, ChevronRight, FileText, Github, type IconComponent
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Caption, Count, Segmented, SegmentedItem, Status } from '@/components/kit/instrument';
-import { Btn, EmptyLine, EmptyState, Icon, IconBtn, InfoTip, Menu, MenuContent, MenuItem, MenuTrigger, SearchField, Spinner, Switch } from '@/components/kit/signal';
+import { Btn, EmptyLine, EmptyState, FilterChip, Icon, IconBtn, InfoTip, Menu, MenuContent, MenuItem, MenuTrigger, SearchField, Spinner, Switch } from '@/components/kit/signal';
 import { ADDED_FILES } from '@/lib/api/outputs';
 import { api } from '@/lib/api';
 import type { CatalogItem, GitHubSearch, Plugin, PluginPick } from '@/lib/api/plugins';
 import { cn } from '@/lib/utils';
 import { skillArt, SkillIllustration, SkillTile } from './skill-art';
-import { AlwaysOnButton, AlwaysOnSkills } from './always-on-skills';
 import { SkillCommand } from './skill-command';
 import { SkillUsageTab } from './skill-usage';
 import { FIELD, Note } from './parts';
@@ -23,7 +22,7 @@ const SEARCH_DELAY_MS = 400;
 export type SkillsTab = 'installed' | 'discover' | 'usage';
 export type ViewSearch = { marketplace?: string; name?: string; address?: string; plugin?: string; command?: string };
 
-type PluginsView = Awaited<ReturnType<typeof api.plugins>>;
+type PluginsView = { plugins: Plugin[]; marketplaces: string[] };
 
 export function usePlugins() {
 	return useQuery({ queryKey: ['plugins'], queryFn: api.plugins });
@@ -118,7 +117,7 @@ function Pack({ plugin }: { plugin: Plugin }) {
 			<div className="mt-auto flex w-full items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
 					<Link to="/settings/skills/view" search={{ plugin: plugin.id, command: '' }} aria-label={`Skills in ${plugin.name}`}
-						className="relative inline-flex h-7 items-center gap-1.5 rounded-full bg-(--bg-active) px-2.5 text-small font-medium focus-visible:outline-hidden hover:bg-(--bg-overlay) focus-visible:shadow-(--focus)">
+						className="sg-btn sg-btn--secondary sg-btn--sm relative focus-visible:outline-hidden">
 						<Icon icon={Layers} size={13} />{plugin.skills.length} skills<Icon icon={ChevronRight} size={13} />
 					</Link>
 					{inactive.length > 0 && (
@@ -146,8 +145,8 @@ function InstalledRow({ plugin, needle }: { plugin: Plugin; needle: string }) {
 				{!single && skill ? <span className="block truncate font-mono text-micro text-(--accent-text)">/{skill.name}</span> : <Source plugin={plugin} />}
 			</div>
 			<p className="m-0 hidden min-w-0 flex-[1.35] text-small leading-relaxed text-(--text-2) @3xl/settings:line-clamp-2">{plugin.description}</p>
-			<div className="hidden w-56 items-center justify-end gap-1.5 @lg/settings:flex">
-				{single && skill ? <><SkillCommand name={skill.name} inactive={inactive} /><AlwaysOnButton name={skill.name} /></> : (
+			<div className="hidden w-44 justify-end @lg/settings:flex">
+				{single && skill ? <SkillCommand name={skill.name} inactive={inactive} /> : (
 					<Link className="relative text-small text-(--text-2) hover:underline" to="/settings/skills/view" search={{ ...open, command: skill?.name ?? '' }}>{plugin.skills.length} skills</Link>
 				)}
 			</div>
@@ -190,12 +189,9 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 	});
 	if (!plugins.length) {
 		return (
-			<div className="flex min-w-0 flex-col gap-5">
-				<EmptyState icon={Blocks} title="No skills installed yet" body="Browse your marketplaces or preview a GitHub repository before installing.">
-					<Btn size="sm" variant="primary" icon={Store} onClick={onDiscover}>Discover skills</Btn>
-				</EmptyState>
-				<AlwaysOnSkills />
-			</div>
+			<EmptyState icon={Blocks} title="No skills installed yet" body="Browse your marketplaces or preview a GitHub repository before installing.">
+				<Btn size="sm" variant="primary" icon={Store} onClick={onDiscover}>Discover skills</Btn>
+			</EmptyState>
 		);
 	}
 	const packs = needle ? [] : shown.filter((plugin) => plugin.skills.length > 1);
@@ -203,7 +199,6 @@ function Installed({ plugins, query, onDiscover }: { plugins: Plugin[]; query: s
 	const heading = needle || !shown.length ? 'Search results' : packs.length ? 'Skill packs' : 'Individual skills';
 	return (
 		<div className="flex min-w-0 flex-col gap-5">
-			<AlwaysOnSkills />
 			<section aria-label={heading}>
 				<div className="mb-3 flex items-center justify-between gap-1">
 					<h2 className="flex items-center gap-2 text-body-lg font-semibold @sm/settings:text-h3">{heading}<Count>{packs.length || rows.length}</Count></h2>
@@ -237,7 +232,7 @@ export function InstallButton({ pick, name }: { pick: PluginPick; name: string }
 	const install = usePluginMutation(() => api.installPlugin(pick));
 	if (install.isPending) return <Spinner size={14} />;
 	return (
-		<Btn variant="secondary" size="sm" className="relative rounded-full px-3" aria-label={`Install ${name}`}
+		<Btn variant="secondary" size="sm" className="relative" aria-label={`Install ${name}`}
 			title={install.error?.message} onClick={() => install.mutate(undefined)}>
 			{install.isError ? <span role="alert" className="text-(--bad)">Retry<span className="sr-only">: {install.error.message}</span></span> : 'Install'}
 		</Btn>
@@ -455,12 +450,15 @@ function Discover({ marketplaces, query }: { marketplaces: string[]; query: stri
 			) : null}
 			<section className="flex flex-col gap-2.5" aria-label="From your marketplaces">
 				<div className="flex items-center gap-2 border-b border-(--line) pb-3">
-					<div data-noscrollbar className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label="Filter by marketplace">
+					<div data-noscrollbar className="-mx-1 -my-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1" role="group" aria-label="Filter by marketplace">
 						{[null, ...marketplaces].map((marketplace) => (
-							<button key={marketplace ?? 'all'} type="button" aria-pressed={source === marketplace} onClick={() => setSource(marketplace)}
-								className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-small font-medium whitespace-nowrap text-(--text-2) hover:bg-(--bg-hover) focus-visible:outline-hidden focus-visible:-outline-offset-2 focus-visible:shadow-(--focus-inset) aria-pressed:bg-(--bg-inverse) aria-pressed:text-(--text-inverse) aria-pressed:underline underline-offset-4">
-								{marketplace && <Icon icon={Store} size={13} />}{marketplace ?? 'All'}
-							</button>
+							<FilterChip
+								key={marketplace ?? 'all'}
+								label={marketplace ?? 'All'}
+								icon={marketplace ? Store : undefined}
+								on={source === marketplace}
+								onToggle={() => setSource(marketplace)}
+							/>
 						))}
 					</div>
 					<ManageMarketplaces saved={marketplaces} />
@@ -518,7 +516,7 @@ function AddSkill({ onDiscover }: { onDiscover: () => void }) {
 	const navigate = useNavigate();
 	return (
 		<PopoverPrimitive.Root onOpenChange={(open) => { if (!open) setAddress(''); }}>
-			<PopoverPrimitive.Trigger asChild><Btn icon={Plus} className="h-8 rounded-full">Add skill</Btn></PopoverPrimitive.Trigger>
+			<PopoverPrimitive.Trigger asChild><Btn icon={Plus}>Add skill</Btn></PopoverPrimitive.Trigger>
 			<PopoverPrimitive.Portal>
 				<PopoverPrimitive.Content align="end" sideOffset={8} collisionPadding={12} className="in-pop z-50 flex w-90 max-w-[calc(100vw-24px)] flex-col gap-3 p-4 outline-none">
 					<h2 className="text-body-lg font-semibold">Add a skill</h2>
@@ -558,18 +556,18 @@ export function SkillsPage() {
 					Skills
 					<InfoTip label="About Skills">Anton loads these instructions when a task needs them. Install Agent Skills or plugins for Claude Code, Devin, Codex or Cursor. One switch controls every skill in a pack.</InfoTip>
 				</h1>
-				<Segmented label="Skills" className="shrink-0 rounded-full p-1">
-					<SegmentedItem className="h-7 rounded-full @sm/settings:px-4" on={tab === 'installed'} onClick={() => go('installed')}>
+				<Segmented label="Skills" className="shrink-0">
+					<SegmentedItem on={tab === 'installed'} onClick={() => go('installed')}>
 						Installed
-						{plugins.data && <Count tone={tab === 'installed' ? 'accent' : 'neutral'}>{plugins.data.plugins.length}</Count>}
+						{plugins.data && <Count>{plugins.data.plugins.length}</Count>}
 					</SegmentedItem>
-					<SegmentedItem className="h-7 rounded-full @sm/settings:px-4" on={tab === 'discover'} onClick={() => go('discover')}>Discover</SegmentedItem>
-					<SegmentedItem className="h-7 rounded-full @sm/settings:px-4" on={tab === 'usage'} onClick={() => go('usage', '')}>Usage</SegmentedItem>
+					<SegmentedItem on={tab === 'discover'} onClick={() => go('discover')}>Discover</SegmentedItem>
+					<SegmentedItem on={tab === 'usage'} onClick={() => go('usage', '')}>Usage</SegmentedItem>
 				</Segmented>
 				{tab !== 'usage' ? <div className="flex w-full min-w-0 items-center gap-2 @2xl/settings:w-auto">
 					<SearchField label="Search skills" value={query} onChange={(value) => go(tab, value)}
 						placeholder={tab === 'installed' ? 'Search installed skills' : 'Search skills or paste a repo'}
-						className="h-8 flex-1 rounded-full px-3 @2xl/settings:w-56 @2xl/settings:flex-none" />
+						className="flex-1 @2xl/settings:w-56 @2xl/settings:flex-none" />
 					<AddSkill onDiscover={() => go('discover')} />
 				</div> : null}
 			</header>

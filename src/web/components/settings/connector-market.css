@@ -31,7 +31,7 @@
 }
 @container settings (max-width: 33rem) {
 	.connector-ribbon:nth-child(3) { display: none; }
-	.connector-track button { height: 36px; font-size: var(--fs-12); }
+	.connector-track button { font-size: var(--fs-12); }
 }
 
 .connector-art {

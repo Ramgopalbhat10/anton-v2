@@ -96,6 +96,10 @@ export type Trace = {
 	auto?: TraceAuto;
 	/** A reply that failed or was stopped: its finish hook never ran, so what it would have put on the reply's message is kept here, found by the submissions it settled. */
 	settled?: SettledReply;
+	/** The submissions the reply served, noted as its calls come in, so a copy saved mid-reply is found by them. */
+	submissions?: string[];
+	/** A copy saved while the reply ran (`src/services/replies/trace-checkpoint.ts`), so a server that stops mid-reply leaves its trace behind. */
+	live?: boolean;
 };
 
 export type SettledReply = { submissions: string[]; outcome: 'failed' | 'aborted'; metadata: Record<string, unknown> };
