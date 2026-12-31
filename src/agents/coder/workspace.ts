@@ -3,6 +3,8 @@ import * as v from 'valibot';
 import type { Machine } from '../../core/ports.ts';
 import type { ToolProfile } from '../../core/tool-profile.ts';
 import { machineSandbox } from '../../flue/machine-sandbox.ts';
+import { useListingPin } from '../../flue/stable-prompt.ts';
+import type { ListingPin } from '../../flue/workspace-discovery.ts';
 import { type ImageSight, sandboxTools } from '../../flue/sandbox-tools.ts';
 import { PLAN_SANDBOX_REFUSAL, PLAN_WRITE_REFUSAL, taskSandbox, taskTools } from '../../flue/task-sandbox.ts';
 import { repoDir } from '../../services/git/git.ts';
@@ -67,22 +69,24 @@ function noting(id: string, factory: SandboxToolFactory): SandboxToolFactory {
 		}));
 }
 
-async function sandboxOf(id: string, machine: Machine, hidden?: Promise<Record<string, string>>): Promise<Sandbox> {
+async function sandboxOf(id: string, machine: Machine, hidden?: Promise<Record<string, string>>, listing?: ListingPin): Promise<Sandbox> {
 	const secrets = await (hidden ?? secretsToHide(id));
 	copySkillFilesSoon(id, machine, pluginSkillsFor(id), (error) => logProblem('warn', "Could not copy the skills' files into the sandbox", error, id));
 	return machineSandbox(machine, repoDir(machine), () => !isPlanning(id), secrets, undefined, () => elapsedNote(id) + jobNotice(id) + checkNotice(id), {
 		discovery: true,
+		...(listing ? { listing } : {}),
 		lateSecrets: () => chatSecretsToHide(id),
 	});
 }
 
 /** A chat's, plan's or review's sandbox, once it has one. A repository task outside plan mode and review uses `useTaskWorkspace`. */
 export function useWorkspace(id: string, chat: boolean, review: ReviewTask | null, profile: ToolProfile) {
+	const listing = useListingPin();
 	useSandbox({
 		async createSandbox() {
 			const hidden = secretsToHide(id);
 			hidden.catch(() => undefined);
-			return sandboxOf(id, await machineFor(id), hidden);
+			return sandboxOf(id, await machineFor(id), hidden, listing);
 		},
 		tools: noting(id, sandboxTools(sightOf(id), profile)),
 	});

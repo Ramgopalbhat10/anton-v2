@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { ModelInfo as ClaudeModel, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -480,6 +481,50 @@ const userMessage = (content: RuntimeContent[]): SDKUserMessage => ({
 	},
 });
 
+/**
+ * Claude Code saves each conversation under `projects/<folder>/<id>.jsonl` in its config folder, so a closed one can be
+ * resumed (`resume`). Kept a day: a resume after that would find the plan's cache long gone anyway.
+ */
+const SAVED_FOR_MS = 24 * 60 * 60_000;
+const SWEEP_EVERY_MS = 60 * 60_000;
+
+/** The saved conversations' files, by id. */
+function savedFiles(configDir: string): Map<string, string> {
+	const files = new Map<string, string>();
+	const projects = path.join(configDir, 'projects');
+	let folders: string[] = [];
+	try {
+		folders = readdirSync(projects);
+	} catch {
+		return files;
+	}
+	for (const folder of folders) {
+		let names: string[] = [];
+		try {
+			names = readdirSync(path.join(projects, folder));
+		} catch {
+			continue;
+		}
+		for (const name of names) if (name.endsWith('.jsonl')) files.set(name.slice(0, -'.jsonl'.length), path.join(projects, folder, name));
+	}
+	return files;
+}
+
+export function sweepSavedConversations(configDir: string, now = Date.now()): number {
+	let removed = 0;
+	for (const file of savedFiles(configDir).values()) {
+		try {
+			if (now - statSync(file).mtimeMs > SAVED_FOR_MS) {
+				rmSync(file, { force: true });
+				removed++;
+			}
+		} catch {
+			// Removed meanwhile.
+		}
+	}
+	return removed;
+}
+
 export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 	// An empty folder outside any repository: Claude Code has no tools to touch it, and no project to read.
 	const workDir = path.join(options.configDir, 'work');
@@ -493,11 +538,19 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 			tools: [],
 			settingSources: [],
 			strictMcpConfig: true,
-			persistSession: false,
+			// Saved, so a conversation closed while idle is resumed rather than replayed (src/flue/claude-code-models.ts).
+			persistSession: true,
 			settings: { includeGitInstructions: false, autoMemoryEnabled: false },
 			...(options.executable ? { pathToClaudeCodeExecutable: options.executable } : {}),
 		};
 	}
+
+	let swept = 0;
+	const sweepSoon = () => {
+		if (Date.now() - swept < SWEEP_EVERY_MS) return;
+		swept = Date.now();
+		setImmediate(() => sweepSavedConversations(options.configDir));
+	};
 
 	/** `windows` comes after the rest: the usage call can take seconds, and nothing that needs the sign-in waits for it. */
 	type Probe = { status: AgentRuntimeStatus; models: SubscriptionModel[]; windows: Promise<PlanWindow[] | null> };
@@ -597,8 +650,14 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 		// The status read just before already listed them: reused when it is under a minute old.
 		listModels: async () => (await probeCached(probed !== null && Date.now() - probed.at > LIST_REUSE_MS)).models,
 		windows: async () => (await (await probeCached().catch(() => null))?.windows) ?? null,
+		canResume: (resumeId) => {
+			const file = savedFiles(options.configDir).get(resumeId);
+			return Boolean(file && existsSync(file));
+		},
 		open(conversation: RuntimeConversationOptions): RuntimeConversation {
+			sweepSoon();
 			const input = channel<SDKUserMessage>();
+			const resumeId = conversation.resume ?? randomUUID();
 			const effort = conversation.effort && conversation.effort !== 'off' ? (conversation.effort as Options['effort']) : undefined;
 			// Claude Code takes a 1M model by its `[1m]` name; fast mode is a setting of its own.
 			const { base, context, fast } = parseVariant(conversation.model);
@@ -612,6 +671,7 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 					prompt: input,
 					options: {
 						...defaults,
+						...(conversation.resume ? { resume: conversation.resume } : { sessionId: resumeId }),
 						model: variantId(base, { context }),
 						...(fast ? { settings: { ...(defaults.settings as object), fastMode: true } } : {}),
 						// Claude Code's own prompt stays; Anton's instructions follow it.
@@ -650,6 +710,7 @@ export function claudeCodeRuntime(options: ClaudeCodeOptions): AgentRuntime {
 					else void sessionReady.then((active) => active?.close());
 				},
 				setTools: tools.setTools,
+				resumeId,
 			};
 		},
 	};

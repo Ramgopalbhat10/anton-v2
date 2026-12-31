@@ -71,8 +71,16 @@ export function parseDiscovery(out: string): Snapshot | null {
 	return snapshot;
 }
 
+/**
+ * The working folder's listing as the conversation's first reply saw it. Flue puts the listing in the system prompt, so
+ * a file the agent added at the top level changed the prompt at the next reply and every provider read the whole
+ * conversation again uncached (12 of December's 50 prompt changes in prod). Only the runtime's discovery read is
+ * answered from it; the agent's own reads of the folder are always live.
+ */
+export type ListingPin = { pinned(): readonly string[] | null; keep(listing: string[]): void };
+
 /** The driver, with the reply start's workspace reads answered from one command. */
-export function withDiscoverySnapshot(driver: SandboxDriver, machine: Machine, cwd: string, now: () => number = Date.now): SandboxDriver {
+export function withDiscoverySnapshot(driver: SandboxDriver, machine: Machine, cwd: string, now: () => number = Date.now, listing?: ListingPin): SandboxDriver {
 	const root = posix.normalize(cwd);
 	const trigger = posix.join(root, 'AGENTS.md');
 	let snapshot: Promise<Snapshot | null> | null = null;
@@ -127,10 +135,16 @@ export function withDiscoverySnapshot(driver: SandboxDriver, machine: Machine, c
 		},
 		async readdir(path) {
 			const key = posix.normalize(path);
+			const discovering = key === root && open && snapshot !== null;
 			const listed = await answer(key, (found) => found.listings.get(key));
 			// The working folder's listing is the runtime's last read.
 			if (key === root) close();
-			return listed ?? driver.readdir(path);
+			if (!discovering || !listing) return listed ?? driver.readdir(path);
+			const pinned = listing.pinned();
+			if (pinned) return [...pinned];
+			const live = listed ?? (await driver.readdir(path));
+			listing.keep(live);
+			return live;
 		},
 	};
 }

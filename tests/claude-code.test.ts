@@ -915,3 +915,123 @@ test('Anton marks read-only MCP tools with readOnlyHint and leaves side-effectin
 		assert.equal(defs.find((def) => def.name === name)?.annotations, undefined, name);
 	}
 });
+
+/** A runtime that saves its conversations, as Claude Code does, and can carry one on by its id. */
+function resumingRuntime() {
+	const fake = fakeRuntime();
+	const saved = new Set<string>();
+	let next = 0;
+	const open = fake.runtime.open.bind(fake.runtime);
+	fake.runtime.open = (options) => {
+		const resumeId = options.resume ?? `saved-${++next}`;
+		saved.add(resumeId);
+		return { ...open(options), resumeId };
+	};
+	fake.runtime.canResume = (id) => saved.has(id);
+	return { ...fake, saved };
+}
+
+function memoryStore() {
+	const rows = new Map<string, import('../src/core/ports.ts').SavedConversation>();
+	const store: import('../src/core/ports.ts').RuntimeSessionStore = {
+		load: async (gateway, key) => rows.get(`${gateway}/${key}`) ?? null,
+		save: async (gateway, key, saved) => void rows.set(`${gateway}/${key}`, saved),
+		drop: async (gateway, key) => void rows.delete(`${gateway}/${key}`),
+	};
+	return { rows, store };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a conversation closed while idle is resumed by its saved id and handed only the new message, not a replay', async () => {
+	const fake = resumingRuntime();
+	const { models, model } = bridge(fake.runtime, { maxOpen: 1 });
+	const first = models.completeSimple(model, { messages: [user('One.')] }, { sessionId: 'r1' });
+	await tick();
+	fake.opened[0].events.push(...say('First.'));
+	const step1 = await first;
+
+	// Another conversation takes the only place.
+	const other = models.completeSimple(model, { messages: [user('Elsewhere.')] }, { sessionId: 'r2' });
+	await tick();
+	fake.opened[1].events.push(...say('ok'));
+	await other;
+	assert.ok(fake.opened[0].closed);
+
+	const second = models.completeSimple(model, { messages: [user('One.'), step1, user('Two.')] }, { sessionId: 'r1' });
+	await tick();
+	await tick();
+	assert.equal(fake.opened.length, 3);
+	assert.equal(fake.opened[2].options.resume, 'saved-1');
+	assert.deepEqual(fake.opened[2].sent, [[{ type: 'text', text: 'Two.' }]]);
+	fake.opened[2].events.push(...say('Second.'));
+	assert.equal((await second).stopReason, 'stop');
+});
+
+test('a conversation closed mid-turn, or under other instructions, is replayed instead of resumed', async () => {
+	const fake = resumingRuntime();
+	const { models, model } = bridge(fake.runtime, { maxOpen: 1 });
+	const first = models.completeSimple(model, { messages: [user('One.')] }, { sessionId: 'r3' });
+	await tick();
+	fake.opened[0].events.push(...say('First.'));
+	const step1 = await first;
+	const changed = models.completeSimple(model, { systemPrompt: 'New rules.', messages: [user('One.'), step1, user('Two.')] }, { sessionId: 'r3' });
+	await tick();
+	await tick();
+	assert.equal(fake.opened[1].options.resume, undefined, 'other instructions start afresh');
+	assert.ok(fake.opened[1].sent[0].some((part) => part.type === 'text' && part.text.includes('<conversation_so_far>')));
+	fake.opened[1].events.push(...callTools(['t1', 'read', { path: 'a' }]));
+	const step2 = await changed;
+	closeClaudeCodeConversations();
+	const after = models.completeSimple(model, { systemPrompt: 'New rules.', messages: [user('One.'), step1, user('Two.'), step2, toolResult('t1', 'read', 'A'), user('Three.')] }, { sessionId: 'r3' });
+	await tick();
+	await tick();
+	assert.equal(fake.opened[2].options.resume, undefined, 'a turn that never ended is not resumed');
+	fake.opened[2].events.push(...say('ok'));
+	await after;
+});
+
+test('after a restart a conversation is resumed from the saved note', async () => {
+	const { rows, store } = memoryStore();
+	const fake = resumingRuntime();
+	const before = bridge(fake.runtime, { sessions: store });
+	const first = before.models.completeSimple(before.model, { messages: [user('One.')] }, { sessionId: 'r4' });
+	await tick();
+	fake.opened[0].events.push(...say('First.'));
+	const step1 = await first;
+	await tick();
+	assert.equal(rows.get('claude-code/r4')?.resumeId, 'saved-1');
+
+	closeClaudeCodeConversations();
+	const restarted = bridge(fake.runtime, { sessions: store });
+	const second = restarted.models.completeSimple(restarted.model, { messages: [user('One.'), step1, user('Two.')] }, { sessionId: 'r4' });
+	await tick();
+	await tick();
+	assert.equal(fake.opened[1].options.resume, 'saved-1');
+	assert.deepEqual(fake.opened[1].sent, [[{ type: 'text', text: 'Two.' }]]);
+	await tick();
+	assert.equal(rows.has('claude-code/r4'), false, 'a turn under way takes the note back until it ends');
+	fake.opened[1].events.push(...say('Second.'));
+	await second;
+	await tick();
+	assert.equal(rows.get('claude-code/r4')?.seen.length, 4);
+});
+
+test('Claude Code’s saved conversations can be resumed by id for a day, then are swept away', async () => {
+	const { claudeCodeRuntime, sweepSavedConversations } = await import('../src/providers/claude-code/runtime.ts');
+	const { mkdirSync, utimesSync, writeFileSync, existsSync } = await import('node:fs');
+	const configDir = mkdtempSync(path.join(os.tmpdir(), 'anton-claude-saved-'));
+	const folder = path.join(configDir, 'projects', '-data-claude-code-work');
+	mkdirSync(folder, { recursive: true });
+	writeFileSync(path.join(folder, 'fresh.jsonl'), '{}\n');
+	writeFileSync(path.join(folder, 'old.jsonl'), '{}\n');
+	const twoDaysAgo = (Date.now() - 2 * 24 * 60 * 60_000) / 1000;
+	utimesSync(path.join(folder, 'old.jsonl'), twoDaysAgo, twoDaysAgo);
+	const runtime = claudeCodeRuntime({ configDir, executable: '/bin/false' });
+	assert.equal(runtime.canResume?.('fresh'), true);
+	assert.equal(runtime.canResume?.('missing'), false);
+	assert.equal(sweepSavedConversations(configDir), 1);
+	assert.equal(existsSync(path.join(folder, 'old.jsonl')), false);
+	assert.equal(runtime.canResume?.('fresh'), true);
+	rmSync(configDir, { recursive: true, force: true });
+});

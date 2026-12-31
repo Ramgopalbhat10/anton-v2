@@ -1,4 +1,5 @@
 import { defineSubagent, useSubagent } from '@flue/runtime';
+import { dateLine } from '../../flue/stable-prompt.ts';
 import type { HelperAgent } from '../../core/types.ts';
 import { agentSettingsNow, helperModelFor } from '../../services/tasks/agent-runner.ts';
 import { repoInstructionsFor } from '../../services/settings/plugins.ts';
@@ -107,11 +108,18 @@ export const tester = defineSubagent({
 	agent: Tester,
 });
 
+/** The runtime's prompt carries no date (src/flue/stable-prompt.ts): a subagent runs for one brief, so its instructions do. */
+function withDate(subagent: typeof explorer): typeof explorer {
+	const { agent } = subagent;
+	return { ...subagent, agent: () => `${agent() ?? ''}${dateLine()}` };
+}
+
 /**
  * Without its own model a subagent uses the task's, and its compaction. One on a Claude Code model compacts where
  * Settings › General says Claude Code compacts (scripts/patch-flue.ts reads `compaction`), not near the end of a 1M window.
  */
-export function withSettingsModel(id: string, subagent: typeof explorer, name: HelperAgent): typeof explorer {
+export function withSettingsModel(id: string, given: typeof explorer, name: HelperAgent): typeof explorer {
+	const subagent = withDate(given);
 	const choice = helperModelFor(id, name);
 	if (!choice) return subagent;
 	const compaction = agentKeepsContext(choice.model) ? false : choice.model.startsWith('claude-code/') ? compactionFor(choice.model) : { reasoning: COMPACTION_SUMMARY_EFFORT };

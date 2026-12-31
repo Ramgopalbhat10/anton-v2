@@ -357,6 +357,11 @@ export const migrations: string[][] = [
 	],
 	// 76: a project's always-on skills, names as JSON.
 	[`ALTER TABLE spaces ADD COLUMN always_on_skills TEXT`],
+	// 77: a plan runtime's conversations that can be resumed after a restart instead of replayed (src/flue/claude-code-models.ts).
+	[
+		`CREATE TABLE IF NOT EXISTS runtime_sessions (gateway TEXT NOT NULL, session_key TEXT NOT NULL, resume_id TEXT NOT NULL, seen_json TEXT NOT NULL, settings TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (gateway, session_key))`,
+		`CREATE INDEX IF NOT EXISTS runtime_sessions_updated ON runtime_sessions (updated_at)`,
+	],
 ];
 
 export async function migrate(db: Client, upTo = migrations.length): Promise<void> {

@@ -13,6 +13,7 @@ import {
 	useTool,
 } from '@flue/runtime';
 import { config } from '../../config.ts';
+import { useToday } from '../../flue/stable-prompt.ts';
 import { toolProfileFor } from '../../core/tool-profile.ts';
 import { saveCheckpoint } from '../../services/git/checkpoints.ts';
 import { agentModelFor } from '../../services/tasks/sessions.ts';
@@ -222,6 +223,7 @@ function harnessFacts(id: string) {
 export function Coder({ id }: AgentProps) {
 	const { model, reasoning } = agentModelFor(id);
 	useModel(model, { thinkingLevel: reasoning, compaction: agentCompaction(model) });
+	useToday();
 	const profile = toolProfileFor(model, config.toolProfile);
 	const prompts = PROMPTS[profile];
 	const [started, setStarted] = usePersistentState('workspace', false);

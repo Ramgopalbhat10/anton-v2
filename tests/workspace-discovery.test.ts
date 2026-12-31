@@ -131,3 +131,20 @@ test('a cut-off answer is not used', async () => {
 	assert.deepEqual(await discover(sandbox), await discover(machineSandbox(bashMachine([]), cwd)));
 	assert.ok(commands.length > 1);
 });
+
+test("a pinned listing answers the reply start's discovery, while the agent's own reads of the folder stay live", async () => {
+	const cwd = workspace('pinned', { 'AGENTS.md': 'rules\n', 'README.md': 'hi\n' });
+	let kept: string[] | null = null;
+	const listing = { pinned: () => kept, keep: (entries: string[]) => (kept = entries) };
+	const open = () => machineSandbox(bashMachine([]), cwd, () => true, {}, undefined, () => '', { discovery: true, listing });
+
+	const first = await discover(open());
+	assert.deepEqual(first.listing.sort(), ['AGENTS.md', 'README.md']);
+	assert.deepEqual(kept, first.listing);
+
+	writeFileSync(path.join(cwd, 'play.html'), '<p>new</p>\n');
+	const sandbox = open();
+	const next = await discover(sandbox);
+	assert.deepEqual(next.listing, first.listing, 'the next reply composes the same prompt');
+	assert.ok((await sandbox.readdir(cwd)).includes('play.html'), 'a read after discovery sees the folder as it is');
+});

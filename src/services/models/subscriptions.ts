@@ -18,6 +18,8 @@ import type {
 } from '../../core/ports.ts';
 import { spendBy, tokensByMinute } from '../../db/sessions.ts';
 import { getSetting, setSetting } from '../../db/settings.ts';
+import { runtimeSessionStore } from '../../db/runtime-sessions.ts';
+import type { RuntimeSessionStore } from '../../core/ports.ts';
 import { type Gateway, getProviders } from '../../providers/index.ts';
 import { geminiKeySlot } from '../../providers/gemini/key.ts';
 import { openRouterKey, openRouterKeySlot } from '../../providers/openrouter/key.ts';
@@ -711,13 +713,13 @@ export async function noteExtraUsage(id: string): Promise<void> {
 	await save(id, { extraUsageAt: new Date().toISOString() });
 }
 
-export function runtimeHooks(gateway: string): { onLimit(): void; onExtraUsage(): void; maxOpen: number } {
+export function runtimeHooks(gateway: string): { onLimit(): void; onExtraUsage(): void; maxOpen: number; sessions: RuntimeSessionStore } {
 	const id = () => runtimeFor(gateway)?.id ?? keyPlans().find((plan) => plan.gateway === gateway)?.id;
 	const report = (note: (id: string) => Promise<void>) => () => {
 		const plan = id();
 		if (plan) note(plan).catch((error: unknown) => logProblem('warn', 'Could not note the plan usage', error));
 	};
-	return { onLimit: report(notePlanLimit), onExtraUsage: report(noteExtraUsage), maxOpen: config.claudeCode.maxOpen };
+	return { onLimit: report(notePlanLimit), onExtraUsage: report(noteExtraUsage), maxOpen: config.claudeCode.maxOpen, sessions: runtimeSessionStore };
 }
 
 function startOfMonth(now = new Date()): Date {

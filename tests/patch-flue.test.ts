@@ -75,6 +75,26 @@ var ConversationRecordWriter = class ConversationRecordWriter {
 	}
 };`;
 
+const COMPOSE = `function composeSystemPrompt(agentsMd, catalog, agentCatalog, env, instructions) {
+	const parts = [];
+	const pushSection = (...lines) => {
+		if (parts.length > 0) parts.push("");
+		parts.push(...lines);
+	};
+	if (instructions) pushSection(instructions);
+	pushSection(\`Date: \${(/* @__PURE__ */ new Date()).toLocaleDateString("en-US", {
+		weekday: "short",
+		year: "numeric",
+		month: "short",
+		day: "numeric"
+	})}\`);
+	if (env) {
+		parts.push(\`Working directory: \${env.cwd}\`);
+	}
+	return parts.join("\\n");
+}
+export { composeSystemPrompt };`;
+
 /** A runtime laid out as Flue's is: the providers at the top, the Node adapter under node/. */
 function runtime(name: string, providers: string, open = OPEN): URL {
 	const dist = path.join(dir, name);
@@ -84,6 +104,7 @@ function runtime(name: string, providers: string, open = OPEN): URL {
 	writeFileSync(path.join(dist, 'conversation-store-x.mjs'), COMPACTION);
 	writeFileSync(path.join(dist, 'dispatch-x.mjs'), SUMMARY);
 	writeFileSync(path.join(dist, 'sql-agent-execution-store-x.mjs'), FLUSH);
+	writeFileSync(path.join(dist, 'conversation-stream-store-x.mjs'), COMPOSE);
 	writeFileSync(path.join(dist, 'node', 'index.mjs'), open);
 	return pathToFileURL(`${dist}/`);
 }
@@ -312,6 +333,17 @@ test('streamed deltas flush at 100ms while keeping fold checkpoint cadence indep
 	assert.equal(nonDeltaCheckpoints, 1, '64 non-delta batches keep the original checkpoint threshold');
 });
 
+test('the composed prompt carries no date, so it reads the same tomorrow', async () => {
+	const dist = runtime('date', `${BROKEN}\n${TASK}`);
+	assert.equal(await patchFlue(dist), 'patched');
+	const { composeSystemPrompt } = (await import(new URL('conversation-stream-store-x.mjs', dist).href)) as {
+		composeSystemPrompt: (agentsMd: string, catalog: unknown[], agents: unknown[], env: { cwd: string } | undefined, instructions: string) => string;
+	};
+	assert.equal(composeSystemPrompt('', [], [], { cwd: '/w' }, 'Be Anton.'), 'Be Anton.\n\nWorking directory: /w');
+	assert.equal(composeSystemPrompt('', [], [], undefined, 'Be Anton.'), 'Be Anton.');
+	assert.equal(await patchFlue(dist), 'already');
+});
+
 test('the installed runtime is patched', () => {
 	const dist = new URL('../node_modules/@flue/runtime/dist/', import.meta.url);
 	const sources = readdirSync(dist).filter((name) => name.endsWith('.mjs')).map((name) => readFileSync(new URL(name, dist), 'utf8'));
@@ -322,6 +354,7 @@ test('the installed runtime is patched', () => {
 	assert.ok(sources.some((source) => source.includes('compactionConfig?.reasoning ? { ...sessionModel, summaryReasoning: compactionConfig.reasoning }')));
 	assert.ok(sources.some((source) => source.includes('completionOptions.reasoning = model.summaryReasoning ?? "high"')));
 	assert.ok(sources.some((source) => source.includes('const CANONICAL_FLUSH_DELAY_MS = 100;')));
+	assert.ok(sources.some((source) => source.includes('if (env) parts.push(""); void (`Date: ${')));
 	assert.ok(sources.some((source) => source.includes('records.every((r) => r.type === "assistant_text_delta" || r.type === "assistant_reasoning_delta") ? 0.1 : 1')));
 	const node = readFileSync(new URL('node/index.mjs', dist), 'utf8');
 	assert.match(node, /PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;/);
