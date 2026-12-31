@@ -113,6 +113,15 @@ test('docs-only changes skip all checks', () => {
 	assert.equal(plan.runOracles, false);
 });
 
+test('untested server file still triggers runServer for check:types without running unrelated tests', () => {
+	const plan = planTests({ changedFiles: ['src/server.ts'], graph });
+	assert.equal(plan.runServer, true);
+	assert.equal(plan.serverMode, 'skip');
+	assert.deepEqual(plan.serverTests, []);
+	assert.equal(plan.runWeb, false);
+	assert.equal(plan.runDocker, false);
+});
+
 test('parseNameStatus preserves renames and deletions', () => {
 	const parsed = parseNameStatus('M\tsrc/a.ts\nD\tsrc/old.ts\nR100\tsrc/from.ts\tsrc/to.ts\n');
 	assert.deepEqual(parsed.changedFiles, ['src/a.ts', 'src/to.ts']);

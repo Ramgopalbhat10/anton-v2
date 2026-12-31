@@ -244,6 +244,7 @@ export function planTests(input: PlanInput): TestPlan {
 	let serverFull = false;
 	let webFull = false;
 	let runBuild = false;
+	let hasServerCodeChange = false;
 	const selectedServer = new Set<string>();
 	const selectedUi = new Set<string>();
 	const selectedOracles = new Set<string>();
@@ -325,6 +326,14 @@ export function planTests(input: PlanInput): TestPlan {
 			addReason(reasons, 'tests/docker-sandbox.test.ts', `explicit-owner:${file}`);
 		}
 
+		if (
+			(file.startsWith('src/') && !file.startsWith('src/web/')) ||
+			(file.startsWith('tests/') && !file.startsWith('tests/ui/')) ||
+			file.startsWith('scripts/')
+		) {
+			hasServerCodeChange = true;
+		}
+
 		if (!deletedSet.has(file)) {
 			if (serverTestSet.has(file) || uiTestSet.has(file) || oracleTestSet.has(file)) {
 				recordTarget(file, `changed-test:${file}`);
@@ -364,7 +373,7 @@ export function planTests(input: PlanInput): TestPlan {
 
 	const serverMode: SuiteMode = serverFull ? 'full' : serverTests.length > 0 ? 'selected' : 'skip';
 	const webMode: SuiteMode = webFull ? 'full' : uiTests.length > 0 ? 'selected' : 'skip';
-	const runServer = serverMode !== 'skip';
+	const runServer = serverMode !== 'skip' || hasServerCodeChange;
 	const runWeb = webMode !== 'skip';
 	const runOracles = oracleTests.length > 0;
 	const runDocker = serverMode === 'full' || serverTests.includes('tests/docker-sandbox.test.ts');
