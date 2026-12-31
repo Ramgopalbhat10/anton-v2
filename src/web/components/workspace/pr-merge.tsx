@@ -37,7 +37,6 @@ function blocker(pull: PullRequestDetail) {
 export function ChatMerge({ sessionId, url, conflictBase }: { sessionId: string; url: string; conflictBase?: string }) {
 	const queryClient = useQueryClient();
 	const [method, setMethod] = useState<MergeMethod>('squash');
-	const [touch, setTouch] = useState(false);
 	const merge = useMergePull(sessionId, method);
 	const load = useMutation({
 		mutationFn: async (intent: 'merge' | 'refresh') => {
@@ -75,9 +74,6 @@ export function ChatMerge({ sessionId, url, conflictBase }: { sessionId: string;
 			<IconBtn size="sm" variant={confirming ? 'primary' : 'secondary'} label={label}
 				icon={pending ? Loader : problem ? RefreshCw : confirming ? Check : GitMerge}
 				aria-disabled={Boolean(pending)} className={problem ? undefined : 'rounded-r-none motion-safe:aria-disabled:[&_svg]:animate-spin'}
-				onPointerDown={(event) => {
-					if (!confirming && !pending) setTouch(event.pointerType === 'touch');
-				}}
 				onClick={(event) => {
 					if (pending) return;
 					if (confirming) return merge.mutate(pull);
@@ -87,7 +83,6 @@ export function ChatMerge({ sessionId, url, conflictBase }: { sessionId: string;
 				}}
 				onBlur={cancel}
 				onKeyDown={(event) => {
-					if (!confirming && (event.key === 'Enter' || event.key === ' ')) setTouch(false);
 					if (confirming && event.key === 'Escape') {
 						event.stopPropagation();
 						cancel();
@@ -95,7 +90,7 @@ export function ChatMerge({ sessionId, url, conflictBase }: { sessionId: string;
 				}} />
 			{!problem && <MergeMethodMenu method={method} onChange={(next) => { cancel(); setMethod(next); }} disabled={Boolean(pending)} />}
 		</div>
-		{confirming && touch && <span className="text-(--text)">Confirm {method === 'merge' ? 'merge commit' : mergeLabel[method].toLowerCase()}</span>}
+		{confirming && <span className="text-(--text)">Confirm {method === 'merge' ? 'merge commit' : mergeLabel[method].toLowerCase()}</span>}
 		{problem && <span role="alert" className="inline-flex min-w-0 items-start gap-1.5 wrap-anywhere" style={{ color: prTone(conflict ? 'conflicts' : 'failing') }}><Icon icon={CircleAlert} size={13} className="mt-0.5" />{problem}</span>}
 	</>;
 }

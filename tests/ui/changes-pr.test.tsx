@@ -288,11 +288,12 @@ describe('PR', () => {
 		expect(screen.getByRole('alert').textContent).toContain('Conflicts with main');
 	});
 
-	it('shows the confirmation prompt for a tap but not a mouse click on the same device', async () => {
+	it.each(['touch', 'mouse'])('shows the confirmation prompt only while armed with %s', async (pointerType) => {
 		const { refresh } = conflictedCard();
 		fireEvent.click(refresh);
 		const merge = await screen.findByRole('button', { name: 'Squash and merge' });
-		fireEvent.pointerDown(merge, { pointerType: 'touch' });
+		expect(screen.queryByText('Confirm squash and merge')).toBeNull();
+		fireEvent.pointerDown(merge, { pointerType });
 		fireEvent.click(merge);
 		const confirm = await screen.findByRole('button', { name: 'Click again to merge' });
 		const prompt = screen.getByText('Confirm squash and merge');
@@ -300,10 +301,6 @@ describe('PR', () => {
 		expect(getComputedStyle(prompt).display).not.toBe('none');
 		fireEvent.keyDown(confirm, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByText('Confirm squash and merge')).toBeNull());
-		fireEvent.pointerDown(merge, { pointerType: 'mouse' });
-		fireEvent.click(merge);
-		await screen.findByRole('button', { name: 'Click again to merge' });
-		expect(screen.queryByText('Confirm squash and merge')).toBeNull();
 	});
 
 	it('does not merge a PR absent from the task history', async () => {
