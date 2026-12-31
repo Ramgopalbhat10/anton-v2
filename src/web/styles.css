@@ -365,3 +365,14 @@ textarea::placeholder {
 		animation: settings-fade-out 90ms var(--ease) forwards;
 	}
 }
+@media (forced-colors: active) {
+	/* Unlayered so it beats FilterChip's outline-none utility when box-shadow focus rings are stripped. */
+	.sg-hit[aria-pressed]:focus-visible {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+	.sg-hit[aria-pressed='true'] {
+		text-decoration: underline;
+		text-underline-offset: 4px;
+	}
+}

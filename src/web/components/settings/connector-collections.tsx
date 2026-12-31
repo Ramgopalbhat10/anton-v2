@@ -94,8 +94,8 @@ export function ConnectorCollections({ apps }: { apps: Map<string, MarketApp> })
 			<div className="mb-3 flex items-center justify-between">
 				<h2 className="text-body-lg font-semibold">Collections</h2>
 				<div className={available.length <= 3 ? 'flex gap-1 @2xl/settings:hidden' : 'flex gap-1'}>
-					<IconBtn className="rounded-full border border-(--line-strong)" icon={ChevronLeft} label="Previous collection" onClick={() => move(-1)} />
-					<IconBtn className="rounded-full border border-(--line-strong)" icon={ChevronRight} label="Next collection" onClick={() => move(1)} />
+					<IconBtn variant="secondary" size="sm" icon={ChevronLeft} label="Previous collection" onClick={() => move(-1)} />
+					<IconBtn variant="secondary" size="sm" icon={ChevronRight} label="Next collection" onClick={() => move(1)} />
 				</div>
 			</div>
 			<div ref={reel} data-noscrollbar className="grid snap-x snap-mandatory auto-cols-[79%] grid-flow-col gap-3 overflow-x-auto motion-safe:scroll-smooth @sm/settings:auto-cols-[46%] @2xl/settings:auto-cols-[calc((100%-1.5rem)/3)]">

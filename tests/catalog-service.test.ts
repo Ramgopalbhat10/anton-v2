@@ -71,6 +71,15 @@ setProviders({ git: host as GitHost, sandbox: {} as SandboxProvider, store: {} a
 const { catalog, installPlugin, pluginFile, pluginSkillsFor, previewPlugin, primeSkills, searchGitHub } = await import('../src/services/settings/plugins.ts');
 const { savePlugin } = await import('../src/db/plugins.ts');
 const { insertSession } = await import('../src/db/sessions.ts');
+const { getSetting } = await import('../src/db/settings.ts');
+
+async function waitUntil(ready: () => Promise<boolean> | boolean, timeoutMs = 5_000) {
+	const deadline = performance.now() + timeoutMs;
+	while (!(await ready())) {
+		if (performance.now() >= deadline) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
 
 test('concurrent external bundle browsing and cold-cache installation preserve the pinned single skill', async () => {
 	const initial = await catalog('acme/market');
@@ -189,7 +198,7 @@ test('a stale catalog shows at once, is refreshed behind it, and is kept across 
 	Date.now = () => clock() + 11 * 60_000;
 	try {
 		await catalog('acme/shelf');
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await catalog('acme/shelf', undefined, true);
 		assert.deepEqual(archived, ['acme/shelf']);
 
 		mkdirSync(path.join(shelf, 'skills/two'));
@@ -199,13 +208,15 @@ test('a stale catalog shows at once, is refreshed behind it, and is kept across 
 		Date.now = () => clock() + 22 * 60_000;
 		const stale = await catalog('acme/shelf');
 		assert.deepEqual(stale.filter((item) => item.bundle).map((item) => item.name), ['shelf/one'], 'the stale catalog, not waiting on GitHub');
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await waitUntil(async () => (await catalog('acme/shelf')).some((item) => item.name === 'shelf/two'));
 		assert.deepEqual((await catalog('acme/shelf')).filter((item) => item.bundle).map((item) => item.name), ['shelf/one', 'shelf/two']);
 	} finally {
 		Date.now = clock;
 	}
 
 	// A restarted server shows the kept catalog before asking GitHub.
+	const latestSha = git(shelf, 'rev-parse', 'HEAD');
+	await waitUntil(async () => (await getSetting<{ sha?: string }>(`marketplace-catalog:${JSON.stringify(['acme/shelf', '', null])}`, {})).sha === latestSha);
 	const restarted = (await import(`../src/services/settings/plugins.ts?restart=${Date.now()}`)) as typeof import('../src/services/settings/plugins.ts');
 	let release = () => {};
 	const held = new Promise<void>((resolve) => (release = resolve));
@@ -275,7 +286,7 @@ test('a refresh with the marketplace unchanged browses bundles from other repos 
 		git(repos['acme/listing'], '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Readme');
 		Date.now = () => clock() + 22 * 60_000;
 		await catalog('acme/listing');
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await waitUntil(() => changes.length > 0);
 		assert.deepEqual(changes, ['catalog']);
 	} finally {
 		Date.now = clock;

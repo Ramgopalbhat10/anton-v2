@@ -1,6 +1,6 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
-import { Icon, IconBtn } from '@/components/kit/signal';
+import { FilterChip, Icon, IconBtn } from '@/components/kit/signal';
 import { type Mark, MarkTile } from '@/components/marks/brand-marks';
 import type { CatalogEntry } from '@/lib/connector-catalog';
 import type { ConnectorItem } from '@/lib/connectors';
@@ -37,7 +37,7 @@ function Suggestions({ apps, paused }: { apps: MarketApp[]; paused: boolean }) {
 								{entries.map((app) => (
 									<button key={app.key} type="button" tabIndex={-1} onMouseDown={(event) => event.preventDefault()}
 										onClick={() => void navigate({ to: '/settings/connectors/view', search: app.open })}
-										className="flex h-10 shrink-0 items-center gap-2 rounded-full border border-(--line-strong) bg-(--bg-surface) px-3 text-body font-medium whitespace-nowrap transition-colors hover:bg-(--bg-raised)">
+										className="flex h-8 shrink-0 items-center gap-2 rounded-card border border-(--line-strong) bg-(--bg-surface) pr-2.5 pl-1.5 text-body font-medium whitespace-nowrap transition-colors hover:bg-(--bg-raised)">
 										<MarkTile mark={app.mark} size={20} className="rounded-inner" />
 										{app.entry?.name}
 									</button>
@@ -65,18 +65,15 @@ export function ConnectorFilters({ apps, searching, category, onCategory }: {
 		<div className="flex flex-col gap-4">
 			{!searching && <Suggestions apps={[...apps.slice(offset), ...apps.slice(0, offset)]} paused={paused || Boolean(collection)} />}
 			<div className="flex items-center gap-2 border-b border-(--line) pb-3">
-				<div {...drag} data-noscrollbar role="group" aria-label="Filter by category" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+				<div {...drag} data-noscrollbar role="group" aria-label="Filter by category" className="-mx-1 -my-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1">
 					{categories.map((name) => (
-						<button type="button" key={name} aria-pressed={name === category} onClick={() => onCategory(name)}
-							className="h-8 shrink-0 rounded-full px-2.5 text-small font-medium text-(--text-2) outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus-inset) aria-pressed:bg-(--bg-inverse) aria-pressed:text-(--text-inverse) @3xl/settings:px-3 @3xl/settings:text-body">
-							{name}
-						</button>
+						<FilterChip key={name} label={name} on={name === category} onToggle={() => onCategory(name)} />
 					))}
 				</div>
 				{!searching && (
-					<div className="flex shrink-0 items-center rounded-full bg-(--bg-hover) p-0.5">
-						<IconBtn className="rounded-full motion-reduce:hidden" icon={paused ? Play : Pause} label={paused ? 'Resume suggestions' : 'Pause suggestions'} onClick={() => setPaused(!paused)} />
-						<IconBtn className="rounded-full" icon={RefreshCw} label="Shuffle suggestions" onClick={() => setOffset((offset + 7) % apps.length)} />
+					<div className="flex shrink-0 items-center gap-0.5">
+						<IconBtn size="sm" className="motion-reduce:hidden" icon={paused ? Play : Pause} label={paused ? 'Resume suggestions' : 'Pause suggestions'} onClick={() => setPaused(!paused)} />
+						<IconBtn size="sm" icon={RefreshCw} label="Shuffle suggestions" onClick={() => setOffset((offset + 7) % apps.length)} />
 					</div>
 				)}
 			</div>
@@ -118,7 +115,7 @@ export function ConnectorRow({ app }: { app: MarketApp }) {
 				<p className="truncate text-small text-(--text-3)" title={tagline}>{tagline}</p>
 			</div>
 			{!item ? (
-				<span aria-hidden className="sg-btn sg-btn--secondary sg-btn--sm pointer-events-none rounded-full">{open.add === 'custom' ? 'Add' : 'Connect'}</span>
+				<span aria-hidden className="sg-btn sg-btn--secondary sg-btn--sm pointer-events-none">{open.add === 'custom' ? 'Add' : 'Connect'}</span>
 			) : item.state === 'needs-sign-in' ? (
 				<StateBadge state={item.state} />
 			) : (
