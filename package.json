@@ -24,6 +24,8 @@
 		"check:bundle": "node --experimental-strip-types scripts/check-bundle-budget.ts",
 		"lint:hooks": "oxlint -c .oxlintrc.json src/web",
 		"test": "node --experimental-strip-types --test --test-concurrency=8 tests/*.test.ts",
+		"test:changed": "node --experimental-strip-types scripts/plan-tests.ts --run",
+		"check:changed": "node --experimental-strip-types scripts/plan-tests.ts --check",
 		"test:ui": "vitest run",
 		"test:oracles": "vitest run --config vitest.oracle.config.ts",
 		"ui:fixture": "vite --config scripts/ui/vite.config.ts",
