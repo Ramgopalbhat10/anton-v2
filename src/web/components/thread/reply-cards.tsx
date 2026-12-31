@@ -1,4 +1,4 @@
-import { PrChecks, PrMetadata, PrStatus, prNumber } from '@/components/marks/pr-status';
+import { PrChecks, PrMetadata, PrStatus } from '@/components/marks/pr-status';
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Blocks,
@@ -7,9 +7,9 @@ import {
   GitPullRequest,
   MessageCircleQuestion,
 } from "@/lib/icons";
-import { createContext, memo, useContext, useState } from "react";
+import { createContext, memo, useContext } from "react";
 import { Badge, Icon, IconBtn } from "@/components/kit/signal";
-import { InlineMerge, MergeBox, type MergeMethod } from '@/components/workspace/pr-merge';
+import { ChatMerge } from '@/components/workspace/pr-merge';
 import { field } from "@/components/thread/tool-describe";
 import { api } from "@/lib/api";
 import type { TaskSkillUsage } from "@/lib/api/plugins";
@@ -186,37 +186,6 @@ function AnsweredCard({
       </p>
     </section>
   );
-}
-
-/** Only fetch the full PR when the user asks to merge, not on every reply or agent step. */
-function ChatMerge({ sessionId, url, conflictBase }: { sessionId: string; url: string; conflictBase?: string }) {
-  const queryClient = useQueryClient();
-  const [detail, setDetail] = useState<Awaited<ReturnType<typeof api.pull>> | null>(null);
-  const [method, setMethod] = useState<MergeMethod>('squash');
-  const load = useMutation({
-    mutationFn: async (_intent: 'merge' | 'refresh') => {
-      const number = Number(prNumber(url));
-      if (!number) throw new Error('This pull request cannot be merged here.');
-      const list = await queryClient.fetchQuery({ queryKey: ['pulls', sessionId], queryFn: () => api.pulls(sessionId), staleTime: 0 });
-      if (!list.pulls.some((item) => item.number === number && item.url === url)) throw new Error('This pull request is not recorded for this task. Open it on GitHub to merge.');
-      const pull = await queryClient.fetchQuery({ queryKey: ['pull', sessionId, number], queryFn: () => api.pull(sessionId, number), staleTime: 0 });
-      if (pull.url !== url) throw new Error('This pull request could not be verified.');
-      return pull;
-    },
-    onSuccess: setDetail,
-  });
-  const refresh = (selected: MergeMethod) => {
-    setMethod(selected);
-    setDetail(null);
-    load.mutate('refresh');
-  };
-  if (detail) return (
-    <MergeBox sessionId={sessionId} pull={detail} ownWork compact initialConfirming={load.variables === 'merge'}
-      initialMethod={method} onMerged={setDetail} onRefresh={refresh} />
-  );
-  const conflict = conflictBase && load.isIdle ? `Conflicts with ${conflictBase}. Ask Anton to fix them.` : null;
-  return <InlineMerge method={method} onChange={setMethod} onClick={() => load.mutate('merge')} onRefresh={() => refresh(method)}
-    pending={load.isPending ? 'Checking pull request…' : undefined} problem={load.error?.message ?? conflict} conflict={Boolean(conflict)} />;
 }
 
 /** What a skill did in this task, in a tooltip's words. */

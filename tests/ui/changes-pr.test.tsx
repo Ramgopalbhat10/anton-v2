@@ -212,13 +212,18 @@ describe('PR', () => {
 		expect(api.mergePull).not.toHaveBeenCalled();
 	});
 
-	it('refreshes conflicts without arming a merge, even when the next read is clear', async () => {
+	function conflictedCard() {
 		const url = item(13, 'open', true).url;
 		api.pulls.mockReset().mockResolvedValue({ pulls: [item(13, 'open', true)] });
 		api.pull.mockReset().mockResolvedValue(detail(13));
 		api.mergePull.mockReset();
-		renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Change 13" />, [[['session', 's1'], session({ prUrl: url, pullRequest: { state: 'open', checks: 'passed', runs: [], conflicts: true } })]]);
-		const refresh = screen.getByRole('button', { name: 'Refresh' });
+		const task = session({ prUrl: url, pullRequest: { state: 'open', checks: 'passed', runs: [], conflicts: true } });
+		const { client } = renderWithQueries(<PullRequestCard sessionId="s1" url={url} title="Change 13" />, [[['session', 's1'], task]]);
+		return { client, task, refresh: screen.getByRole('button', { name: 'Refresh' }) };
+	}
+
+	it('refreshes conflicts without arming a merge, even when the next read is clear', async () => {
+		const { refresh } = conflictedCard();
 		expect(refresh.textContent).toBe('');
 		expect(refresh.title).toBe('Refresh');
 		expect(screen.getByRole('alert').textContent).toContain('Conflicts with main');
@@ -226,9 +231,71 @@ describe('PR', () => {
 		fireEvent.click(await screen.findByRole('button', { name: 'Squash and merge' }));
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(api.mergePull).not.toHaveBeenCalled();
-		const confirm = screen.getByRole('button', { name: 'Click again to merge' });
+		const confirm = await screen.findByRole('button', { name: 'Click again to merge' });
+		expect(api.pulls).toHaveBeenCalledTimes(2);
+		expect(api.pull).toHaveBeenCalledTimes(2);
 		fireEvent.keyDown(confirm, { key: 'Escape' });
-		expect(screen.getByRole('button', { name: 'Squash and merge' })).toBeTruthy();
+		expect(await screen.findByRole('button', { name: 'Squash and merge' })).toBeTruthy();
+	});
+
+	it('does not arm from a clear refresh if the next read is blocked', async () => {
+		const { refresh } = conflictedCard();
+		fireEvent.click(refresh);
+		const button = await screen.findByRole('button', { name: 'Squash and merge' });
+		api.pull.mockResolvedValue(detail(13, { mergeable: false }));
+		fireEvent.click(button);
+		expect(await screen.findByRole('button', { name: 'Refresh' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /merge/i })).toBeNull();
+		expect(api.mergePull).not.toHaveBeenCalled();
+	});
+
+	it('respects a newer session conflict after Refresh cleared the same PR', async () => {
+		const { client, task, refresh } = conflictedCard();
+		fireEvent.click(refresh);
+		await screen.findByRole('button', { name: 'Squash and merge' });
+		client.setQueryData(['session', 's1'], task);
+		expect((await screen.findByRole('alert')).textContent).toContain('Conflicts with main');
+		expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /merge/i })).toBeNull();
+	});
+
+	it.each([true, false])('keeps focus on the resulting action after Refresh (mergeable: %s)', async (mergeable) => {
+		const { refresh } = conflictedCard();
+		api.pull.mockResolvedValue(detail(13, { mergeable }));
+		refresh.focus();
+		fireEvent.click(refresh);
+		await waitFor(() => expect(api.pull).toHaveBeenCalled());
+		const button = await screen.findByRole('button', { name: mergeable ? 'Squash and merge' : 'Refresh' });
+		expect(document.activeElement).toBe(button);
+	});
+
+	it('does not overwrite a live conflict or reclaim focus from elsewhere while refreshing', async () => {
+		const { client, task, refresh } = conflictedCard();
+		let finish!: (pull: PullRequestDetail) => void;
+		api.pull.mockReturnValueOnce(new Promise<PullRequestDetail>((resolve) => { finish = resolve; }));
+		refresh.focus();
+		fireEvent.click(refresh);
+		const pending = await screen.findByRole('button', { name: 'Checking pull request…' });
+		expect(document.activeElement).toBe(pending);
+		fireEvent.click(pending);
+		const link = screen.getByRole('link', { name: /Change 13/ });
+		link.focus();
+		client.setQueryData(['session', 's1'], task);
+		finish(detail(13));
+		await screen.findByRole('button', { name: 'Refresh' });
+		expect(document.activeElement).toBe(link);
+		expect(api.pull).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('alert').textContent).toContain('Conflicts with main');
+	});
+
+	it('shows the selected method in a touch confirmation prompt only while armed', async () => {
+		const { refresh } = conflictedCard();
+		fireEvent.click(refresh);
+		fireEvent.click(await screen.findByRole('button', { name: 'Squash and merge' }));
+		const confirm = await screen.findByRole('button', { name: 'Click again to merge' });
+		expect(screen.getByText('Confirm squash and merge')).toBeTruthy();
+		fireEvent.keyDown(confirm, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByText('Confirm squash and merge')).toBeNull());
 	});
 
 	it('does not merge a PR absent from the task history', async () => {
