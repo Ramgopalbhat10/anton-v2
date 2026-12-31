@@ -227,7 +227,7 @@ export function ComposioDetail({ account, search }: { account: ComposioAccount; 
 						<ComposioTools toolkit={account.toolkit} />
 					</Section>
 					<Section title="What it may do">
-						<div className="in-card flex flex-col px-3.5 py-3">
+						<div className="in-card flex flex-col px-4 py-3.5">
 							<Prose>
 								The agent reads and searches freely. A call that would change something — post, create, update, delete — waits for your <b>Run</b> in the
 								thread first, shown with its arguments.

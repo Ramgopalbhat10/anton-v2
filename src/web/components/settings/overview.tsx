@@ -109,7 +109,7 @@ function TasksCard() {
 					<SandboxArt className="w-full max-w-[160px]" />
 				</Well>
 				{running ? (
-					<div className="col-start-1 row-start-1 flex flex-col gap-1 self-start">
+					<div className="col-start-1 row-start-1 -mx-2 flex flex-col gap-0.5 self-start">
 						{all
 							.filter((session) => session.status === 'running')
 							.slice(0, 4)
@@ -119,7 +119,7 @@ function TasksCard() {
 									to="/agents/$sessionId"
 									params={{ sessionId: session.id }}
 									search={{ app: 'code' }}
-									className="flex min-h-8 items-center gap-2 rounded-card px-1 text-small outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+									className="flex min-h-8 items-center gap-2 rounded-control px-2 text-small outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
 								>
 									<StatusDot tone="accent" pulse />
 									<span className="min-w-0 flex-1 truncate">{session.title}</span>

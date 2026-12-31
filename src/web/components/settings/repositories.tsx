@@ -10,7 +10,8 @@ import type { Project } from '@/lib/api/projects';
 import type { Session } from '@/lib/api/sessions';
 import { age } from '@/lib/format';
 import { useProjects } from '@/lib/projects';
-import { List, PageHeading, RowIcon } from './parts';
+import { cn } from '@/lib/utils';
+import { List, LIST_ROW, PageHeading, RowIcon } from './parts';
 
 function RepoRow({ project, sessions }: { project: Project; sessions: Session[] }) {
 	const tasks = sessions.filter((session) => session.projectId === project.id).length;
@@ -20,7 +21,7 @@ function RepoRow({ project, sessions }: { project: Project; sessions: Session[] 
 		<Link
 			to="/settings/repos/$projectId"
 			params={{ projectId: project.id }}
-			className="flex min-h-14 items-center gap-3 rounded-control px-2.5 py-2 outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+			className={cn(LIST_ROW, 'min-h-14')}
 		>
 			<RowIcon icon={Folder} />
 			<div className="flex min-w-0 flex-1 flex-col gap-1">

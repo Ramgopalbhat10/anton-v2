@@ -185,7 +185,7 @@ export function MailboxDetail({ mailbox, account, search }: { mailbox: Connector
 						</div>
 					) : null}
 					<Section title="What it may do">
-						<div className="in-card flex flex-col px-3.5 py-1">
+						<div className="in-card flex flex-col px-4 py-3.5">
 							<SettingRow
 								title="Write drafts"
 								help={mailbox.canDraft ? 'In your Drafts folder, where you can edit them.' : 'This sign-in only allowed reading.'}

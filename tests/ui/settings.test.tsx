@@ -1,7 +1,9 @@
+/// <reference types="node" />
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { lastDays, shortDay } from '@/components/kit/charts';
 import type { UsageView } from '@/lib/api/settings';
@@ -21,6 +23,7 @@ const { api, iPhone } = vi.hoisted(() => {
 	advancedSettings: vi.fn(async () => ({ bgrep: false })),
 	saveAdvancedSettings: vi.fn(async (settings: { bgrep: boolean }) => settings),
 	secrets: vi.fn(async () => ({ shared: ['NPM_TOKEN'], repos: [{ projectId: 'p1', repo: 'acme/web', names: ['API_KEY', 'DB_URL'] }] })),
+	sealedSecrets: vi.fn(async () => ({ secrets: [{ name: 'BROKER_API_KEY', hosts: ['api.example.com'], proxy: null, readsDirect: false, source: { by: 'you' }, updatedAt: '2026-10-14T08:00:00Z' }] })),
 	push: vi.fn(async () => ({ publicKey: 'BKey', finished: false, devices: [iPhone] })),
 	savePushOptions: vi.fn(async (options: { finished: boolean }) => ({ publicKey: 'BKey', finished: options.finished, devices: [iPhone] })),
 	removePushDevice: vi.fn(async () => ({ publicKey: 'BKey', finished: false, devices: [] })),
@@ -405,4 +408,63 @@ describe('Settings', () => {
 		const api_ = screen.getByText('api').closest('a') as HTMLElement;
 		expect(within(api_).getByText('not prepared')).toBeTruthy();
 	});
+
+	it('gives device rows on Notifications the shared list row shape, with a hover fill', async () => {
+		open('/settings/notifications');
+		const row = (await screen.findByText('iPhone')).closest('div[class*="min-h-12"]') as HTMLElement;
+		expect(row.className).toContain('hover:bg-(--bg-hover)');
+		expect(row.className).toContain('rounded-control');
+	});
+
+	it('gives sealed and repository rows on Secrets the shared list row shape, with a hover fill', async () => {
+		open('/settings/secrets');
+		const sealed = (await screen.findByText('BROKER_API_KEY')).closest('div[class*="min-h-12"]') as HTMLElement;
+		expect(sealed.className).toContain('hover:bg-(--bg-hover)');
+		expect(sealed.className).toContain('rounded-control');
+		const repo = screen.getByText('acme/web').closest('a') as HTMLElement;
+		expect(repo.className).toContain('hover:bg-(--bg-hover)');
+		expect(repo.className).toContain('rounded-control');
+	});
+
+	it('nests a first SubBlock without its own top border, wrapping rows so the first is a first child', async () => {
+		const { Block, SubBlock, SettingRow } = await import('@/components/settings/parts');
+		render(
+			<Block title="Card">
+				<SubBlock label="Part" help="About it">
+					<SettingRow title="One">
+						<span />
+					</SettingRow>
+				</SubBlock>
+			</Block>,
+		);
+		const subblock = document.querySelector('.settings-subblock') as HTMLElement;
+		expect(subblock.className).toContain('first:border-t-0');
+		const row = screen.getByText('One').closest('.settings-row') as HTMLElement;
+		expect(row).toBeTruthy();
+		expect(row.parentElement?.firstElementChild === row).toBe(true);
+		expect(row.parentElement === subblock).toBe(false);
+	});
+
+	it('draws no top border on the footer of a Block that has no rows', async () => {
+		const { Block } = await import('@/components/settings/parts');
+		const { unmount } = render(<Block title="Only footer" footer={<span>foot</span>} />);
+		const footer = screen.getByText('foot').closest('footer') as HTMLElement;
+		expect(footer).toBeTruthy();
+		expect(footer.className).not.toContain('border-t');
+		unmount();
+		render(
+			<Block title="Rows and footer" footer={<span>foot2</span>}>
+				<span>row</span>
+			</Block>,
+		);
+		const withRows = screen.getByText('foot2').closest('footer') as HTMLElement;
+		expect(withRows.className).toContain('border-t');
+	});
+
+	it('keeps list row dividers visible on hover, so the hover fill stays framed', () => {
+		const css = readFileSync('src/web/styles/instrument.css', 'utf8');
+		expect(css).toContain('.in-list > * + *::before');
+		expect(css).not.toMatch(/\.in-list\s*>\s*:hover(\s*\+\s*\*)?::before/);
+	});
+
 });

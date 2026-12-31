@@ -9,7 +9,7 @@ import type { Project } from '@/lib/api/projects';
 import type { SandboxView } from '@/lib/api/settings';
 import { age } from '@/lib/format';
 import { useProjects } from '@/lib/projects';
-import { Block, FIELD, List, PageHeading, RowIcon, SaveState, Select, SubBlock } from './parts';
+import { Block, FIELD, LIST_ROW, List, PageHeading, RowIcon, SaveState, Select, SubBlock } from './parts';
 
 const MAX_AGE = [1, 3, 7, 14, 30].map((days) => ({ value: days, label: days === 1 ? '1 day' : `${days} days` }));
 
@@ -75,7 +75,7 @@ function Prepared({ project, view }: { project: Project; view: SandboxView }) {
 	});
 	const base = project.baseImage ?? view.settings.baseImage ?? view.defaultBaseImage;
 	return (
-		<div className="flex min-h-12 items-center gap-3 rounded-card px-2.5 py-1.5">
+		<div className={LIST_ROW}>
 			<RowIcon icon={Package} />
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<Link to="/settings/repos/$projectId" params={{ projectId: project.id }} className="truncate text-body font-medium outline-none hover:underline">

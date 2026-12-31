@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import type { PushView } from '@/lib/api/notify';
 import { age } from '@/lib/format';
 import { canPromptInstall, currentSubscription, deviceIdOf, isInstalled, isIos, onInstallChange, promptInstall, pushSupport, turnOffPush, turnOnPush } from '@/lib/push';
-import { Block, List, PageHeading, RowIcon, SaveState, SettingRow } from './parts';
+import { Block, List, LIST_ROW, PageHeading, RowIcon, SaveState, SettingRow } from './parts';
 
 function useThisDevice(view: PushView | undefined): string | null | undefined {
 	const [id, setId] = useState<string | null | undefined>(undefined);
@@ -136,7 +136,7 @@ function Devices({ view, thisDevice }: { view: PushView; thisDevice: string | nu
 			) : (
 				<List>
 					{view.devices.map((device) => (
-						<div key={device.id} className="flex min-h-11 items-center gap-3 rounded-card px-2.5 py-1.5">
+						<div key={device.id} className={LIST_ROW}>
 							<RowIcon icon={/iPhone|Android phone/.test(device.name) ? Smartphone : MonitorSmartphone} />
 							<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<div className="flex items-center gap-2 text-body font-medium">

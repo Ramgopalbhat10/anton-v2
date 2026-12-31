@@ -76,8 +76,10 @@ export function Block({
 			</header>
 			{rows || footer ? (
 				<div className={cn('in-card settings-group', className)}>
-					{rows ? <div className="flex flex-col gap-2.5 px-4 py-3">{children}</div> : null}
-					{footer ? <footer className="mt-auto flex min-h-[48px] flex-wrap items-center justify-end gap-3 border-t border-(--line) px-4 py-2">{footer}</footer> : null}
+					{rows ? <div className="flex flex-col gap-2.5 px-4 py-3.5 [&>.settings-row+.settings-row]:-mt-2.5 [&>.settings-row+.settings-subblock]:-mt-2.5">{children}</div> : null}
+					{footer ? (
+						<footer className={cn('mt-auto flex min-h-11 flex-wrap items-center justify-end gap-3 px-4 py-2', rows && 'border-t border-(--line)')}>{footer}</footer>
+					) : null}
 				</div>
 			) : null}
 		</section>
@@ -85,8 +87,9 @@ export function Block({
 }
 
 export function SubBlock({ label, help, info, children }: { label?: string; help?: ReactNode; info?: ReactNode; children: ReactNode }) {
+	const body = Children.toArray(children).length > 0;
 	return (
-		<div className="-mx-4 mt-2 flex flex-col gap-2 border-t border-(--line) px-4 pt-3.5">
+		<div className="settings-subblock -mx-4 mt-1 flex flex-col gap-2 border-t border-(--line) px-4 pt-3.5 first:mt-0 first:border-t-0 first:pt-0">
 			{label ? (
 				<SectionLabel className="flex items-center gap-1.5">
 					{label}
@@ -94,7 +97,7 @@ export function SubBlock({ label, help, info, children }: { label?: string; help
 				</SectionLabel>
 			) : null}
 			{help ? <p className="m-0 max-w-[76ch] text-small leading-[18px] text-pretty text-(--text-3)">{help}</p> : null}
-			{children}
+			{body ? <div className="flex flex-col">{children}</div> : null}
 		</div>
 	);
 }
@@ -124,7 +127,7 @@ export function RowIcon({ icon }: { icon: IconComponent }) {
 /** `info` is the rest, behind an icon by its title. On a phone a wide control drops below. */
 export function SettingRow({ title, help, info, children }: { title: ReactNode; help?: ReactNode; info?: ReactNode; children: ReactNode }) {
 	return (
-		<div className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 border-t border-(--line) py-3 first:border-t-0 first:pt-0.5 last:pb-0.5">
+		<div className="settings-row flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 border-t border-(--line) py-3.5 first:border-t-0 first:pt-0 last:pb-0">
 			<div className="flex min-w-0 flex-1 basis-[200px] flex-col gap-0.5">
 				<div className="text-body font-medium">
 					<Titled info={info}>{title}</Titled>
@@ -135,6 +138,9 @@ export function SettingRow({ title, help, info, children }: { title: ReactNode; 
 		</div>
 	);
 }
+
+export const LIST_ROW =
+	'flex min-h-12 items-center gap-3 rounded-control px-3 py-2 outline-none transition-colors duration-(--t-fast) hover:bg-(--bg-hover) focus-visible:shadow-(--focus)';
 
 export function List({ children }: { children: ReactNode }) {
 	return <div className="in-list in-card flex flex-col gap-0.5">{children}</div>;

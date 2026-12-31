@@ -4,7 +4,7 @@ import { Activity, ArrowUpRight, ChevronRight, Globe, ListChecks, type IconCompo
 import { Status } from '@/components/kit/instrument';
 import { Icon, Spinner, Switch } from '@/components/kit/signal';
 import { api } from '@/lib/api';
-import { Block, List, PageHeading, RowIcon, SaveState, SettingRow } from './parts';
+import { Block, LIST_ROW, List, PageHeading, RowIcon, SaveState, SettingRow } from './parts';
 
 const ELSEWHERE: Array<{ section: string; icon: IconComponent; title: string; body: string }> = [
 	{ section: 'usage', icon: Activity, title: 'Spending caps', body: 'A task or the day stops when it reaches its cap.' },
@@ -66,7 +66,7 @@ export function GuardrailsPage() {
 							key={item.section}
 							to="/settings/$section"
 							params={{ section: item.section }}
-							className="flex min-h-11 items-center gap-3 rounded-card px-2.5 py-1.5 outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+							className={LIST_ROW}
 						>
 							<RowIcon icon={item.icon} />
 							<div className="flex min-w-0 flex-1 flex-col gap-0.5">

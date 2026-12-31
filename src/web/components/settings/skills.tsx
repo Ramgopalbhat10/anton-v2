@@ -400,7 +400,7 @@ function GitHubResults({ query }: { query: string }) {
 							key={repo.address}
 							to="/settings/skills/view"
 							search={{ address: repo.address }}
-						className="flex min-h-10 items-center gap-3 rounded-card px-2.5 py-1.5 focus-visible:outline-hidden hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+						className="flex min-h-10 items-center gap-3 rounded-control px-3 py-2 focus-visible:outline-hidden hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
 						>
 							<Icon icon={Github} size={14} className="text-(--text-3)" />
 							<div className="flex min-w-0 flex-1 flex-col">

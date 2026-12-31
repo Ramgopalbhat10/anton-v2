@@ -314,7 +314,7 @@ export function RepoSettingsPage() {
 			<Block
 				title="Remove"
 				icon={Trash2}
-				className="border-(--bad-line)"
+				className="shadow-[inset_0_0_0_1px_var(--bad-line)]"
 				help="Deletes its tasks, automations and memory from Anton."
 				info="Its tasks' sandboxes and history go too. Branches and pull requests stay on GitHub."
 				footer={<RemoveRepo project={project} />}

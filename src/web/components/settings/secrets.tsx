@@ -8,7 +8,7 @@ import { Btn, EmptyLine, Icon, IconBtn, Spinner } from '@/components/kit/signal'
 import { api } from '@/lib/api';
 import type { SealedSecret, SecretsView } from '@/lib/api/settings';
 import { age } from '@/lib/format';
-import { Block, FIELD, List, PageHeading, RowIcon, SaveState } from './parts';
+import { Block, FIELD, List, LIST_ROW, PageHeading, RowIcon, SaveState } from './parts';
 
 function Shared({ view }: { view: SecretsView }) {
 	const queryClient = useQueryClient();
@@ -163,7 +163,7 @@ function SealedRow({ secret, onEdit }: { secret: SealedSecret; onEdit: () => voi
 	});
 	const from = secret.source.by === 'task' ? 'Kept by a task from an answer' : 'Set by you';
 	return (
-		<div className="flex min-h-12 items-center gap-3 rounded-card px-2.5 py-1.5">
+		<div className={LIST_ROW}>
 			<RowIcon icon={LockKeyhole} />
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<div className="truncate text-body font-medium">{secret.name}</div>
@@ -191,21 +191,19 @@ function Sealed() {
 			help="Used by the agent, never read by it."
 			info="The agent writes {{secret:NAME}} (or {{totp:NAME}} for the current code of a TOTP secret) in an http_request, and Anton fills it in on this server as it sends it: only to the hosts you list, over https, through the proxy if you give one, with the value hidden in the answer. A token an answer holds can be kept here the same way. Values are stored encrypted."
 		>
-			<div className="flex flex-col gap-2">
-				{editing ? <SealedForm key={editing === 'new' ? 'new' : editing.name} editing={editing === 'new' ? null : editing} onDone={() => setEditing(null)} /> : null}
-				{secrets.length ? (
-					<List>
-						{secrets.map((secret) => (
-							<SealedRow key={secret.name} secret={secret} onEdit={() => setEditing(secret)} />
-						))}
-					</List>
-				) : null}
-				{editing ? null : (
-					<Btn type="button" size="sm" variant="ghost" icon={Plus} className="self-start" onClick={() => setEditing('new')}>
-						Add a sealed secret
-					</Btn>
-				)}
-			</div>
+			{editing ? <SealedForm key={editing === 'new' ? 'new' : editing.name} editing={editing === 'new' ? null : editing} onDone={() => setEditing(null)} /> : null}
+			{secrets.length ? (
+				<List>
+					{secrets.map((secret) => (
+						<SealedRow key={secret.name} secret={secret} onEdit={() => setEditing(secret)} />
+					))}
+				</List>
+			) : null}
+			{editing ? null : (
+				<Btn type="button" size="sm" variant="ghost" icon={Plus} className="self-start" onClick={() => setEditing('new')}>
+					Add a sealed secret
+				</Btn>
+			)}
 		</Block>
 	);
 }
@@ -215,7 +213,7 @@ function RepoRow({ repo }: { repo: SecretsView['repos'][number] }) {
 		<Link
 			to="/settings/repos/$projectId"
 			params={{ projectId: repo.projectId }}
-			className="flex min-h-12 items-center gap-3 rounded-card px-2.5 py-1.5 outline-none hover:bg-(--bg-hover) focus-visible:shadow-(--focus)"
+			className={LIST_ROW}
 		>
 			<RowIcon icon={Folder} />
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
