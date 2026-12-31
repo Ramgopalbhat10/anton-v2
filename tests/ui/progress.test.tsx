@@ -54,4 +54,39 @@ describe('session progress', () => {
 		expect(matchesAction(turns[0].actions[2], 'file contents')).toBe(true);
 		expect(matchesAction(turns[0].actions[2], 'readme.md')).toBe(true);
 	});
+
+	it('skips a malformed screenshot reference and keeps the action', () => {
+		const output = String.raw`log copied from JavaScript: "path":"screenshots/\x61.png" then "path":"screenshots/good.png"`;
+		const [turn] = progressTurns([msg('r', 'assistant', 's', [tool('b', 'browser', { action: 'read' }, output)])], [], 'one', [], {});
+		expect(turn.actions.map(({ status, images }) => [status, images])).toEqual([['Done', [{ sessionId: 'one', path: 'screenshots/good.png' }]]]);
+	});
+
+	it("reads a failure from the tool's own result, not from notes after it or text it read", () => {
+		const exit = 'Tests failed\n\nCommand exited with code 1';
+		const note = { type: 'text', text: 'A background job is still running.' };
+		const [turn] = progressTurns([msg('r', 'assistant', 's', [
+			tool('bash', 'bash', {}, [{ type: 'text', text: exit }, note]),
+			tool('noted', 'bash', {}, [{ type: 'text', text: 'ok' }, { type: 'text', text: exit }]),
+			tool('read', 'read', {}, exit),
+			tool('script', 'run_script', {}, 'The program failed. Error: example'),
+			tool('printed', 'run_script', {}, 'printed first\nThe program ran out of time. Timed out'),
+			tool('quoted', 'run_script', {}, JSON.stringify({ log: 'x\nThe program failed. Error' })),
+			tool('delegate', 'task', {}, 'Answer'),
+		])], [], 'one', [{ agent: 'tester', toolCallId: 'delegate', status: 'done', steps: [
+			{ id: 'sub-bash', tool: 'bash', state: 'done', durationMs: 5, output: exit },
+			{ id: 'sub-script', tool: 'run_script', state: 'done', durationMs: 5, output: JSON.stringify('printed\nThe program failed. Error: example') },
+		] }] as SubagentRun[], {});
+		expect(turn.actions.map(({ id, status }) => [id, status])).toEqual([
+			['bash', 'Failed'], ['noted', 'Done'], ['read', 'Done'], ['script', 'Failed'], ['printed', 'Failed'], ['quoted', 'Done'],
+			['delegate', 'Done'], ['sub-bash', 'Failed'], ['sub-script', 'Failed'],
+		]);
+	});
+
+	it('shows only the interrupted step of a stopped subagent as stopped', () => {
+		const runs = [{ agent: 'tester', toolCallId: 'delegate', status: 'stopped', steps: [
+			{ id: 'finished', tool: 'read', state: 'done', durationMs: 0 }, { id: 'open', tool: 'bash', state: 'done', durationMs: null },
+		] }] as SubagentRun[];
+		const [turn] = progressTurns([msg('r', 'assistant', 's', [tool('delegate', 'task', {}, 'Stopped')])], [], 'one', runs, {});
+		expect(turn.actions.map(({ id, status }) => [id, status])).toEqual([['delegate', 'Done'], ['finished', 'Done'], ['open', 'Stopped']]);
+	});
 });

@@ -164,10 +164,12 @@ test('stopping the whole reply ends its running subagents as stopped, not failed
 	let [run] = await subagentRuns('task-a');
 	assert.deepEqual([run.status, run.result, run.steps[0].state], ['stopped', 'Stopped with the reply.', 'done']);
 	assert.deepEqual(told, [{ kind: 'task', id: 'task-a', what: 'subagents' }], 'open pages are told at once, not after the usual pause');
+	recordSubagentEvent({ type: 'tool', ...at, toolName: 'bash', toolCallId: 'a1', isError: true, result: 'This operation was aborted', durationMs: 2900 });
 	recordSubagentEvent({ type: 'task', ...at, isError: true, result: 'This operation was aborted', durationMs: 3000 });
 	await settle();
 	[run] = await subagentRuns('task-a');
 	assert.deepEqual([run.status, run.result, run.durationMs], ['stopped', 'Stopped with the reply.', 3000]);
+	assert.deepEqual([run.steps[0].state, run.steps[0].durationMs], ['done', null], "the abort's own error is not the step's failure");
 });
 
 test("the agent reads its subagents' runs as a short report", async () => {

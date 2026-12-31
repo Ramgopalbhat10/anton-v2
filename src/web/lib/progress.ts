@@ -63,12 +63,29 @@ function screenshots(part: ToolPart, sessionId: string, conversationUrl: string,
 	const paths = new Set(outputLinksIn(output));
 	// Both the typed result and the text block emitted by Flue can carry a saved screenshot path.
 	for (const match of output.matchAll(/"(?:screenshot|path)"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
-		const raw = JSON.parse(match[1]) as string;
+		let raw: string;
+		try {
+			raw = JSON.parse(match[1]) as string;
+		} catch {
+			// The text may be a log or source code rather than JSON.
+			continue;
+		}
 		const path = outputLinkPath(raw) ?? (/^screenshots\//.test(raw) ? outputLinkPath(`outputs/${raw}`) : null);
 		if (path) paths.add(path);
 	}
 	for (const path of paths) if (isImagePath(path)) images.push({ sessionId, path });
 	return images;
+}
+
+/** Commands and programs that fail still return a normal result; Anton's notes follow it in text blocks of their own. */
+function reportsFailure(toolName: string, raw: unknown): boolean {
+	if (toolName !== 'bash' && toolName !== 'run_script') return false;
+	const blocks = Array.isArray(raw) ? raw : (raw as { content?: unknown } | null | undefined)?.content;
+	const text: string = Array.isArray(blocks) ? (blocks.find((block) => block?.type === 'text')?.text ?? '') : outputText(raw);
+	if (toolName === 'bash') return /\nCommand exited with code [1-9]\d*\s*$/.test(text);
+	// A subagent's step keeps the program's answer as the JSON string its model read.
+	const answer = text.startsWith('"') ? text.slice(1).replace(/\\(.)/g, (_, char: string) => (char === 'n' ? '\n' : char)) : text;
+	return /(?:^|\n)The program (?:failed|ran out of time)\. /.test(answer);
 }
 
 function toolAction(part: ToolPart, sessionId: string, url: string, at?: string, outcome?: string): Action {
@@ -77,7 +94,7 @@ function toolAction(part: ToolPart, sessionId: string, url: string, at?: string,
 	const raw = part.state === 'output-error' ? part.errorText : part.output;
 	const output = progressText(raw);
 	const pending = part.state !== 'output-available' && part.state !== 'output-error';
-	const failed = part.state === 'output-error' || /\nCommand exited with code [1-9]\d*\s*$/.test(output);
+	const failed = part.state === 'output-error' || reportsFailure(part.toolName, raw);
 	return {
 		id: part.toolCallId, tool: part.toolName, category: categoryOf(part.toolName), input: part.input, output, at,
 		status: failed || (pending && outcome === 'failed') ? 'Failed' : pending ? (outcome ? 'Stopped' : 'Running') : 'Done',
@@ -117,6 +134,8 @@ export function progressTurns(
 				const part = { type: 'dynamic-tool', toolName: step.tool, toolCallId: step.id, input: step.input, state: step.state === 'running' ? 'input-available' : 'output-available', output: step.output } as ToolPart;
 				const child = toolAction(part, sessionId, url, step.at, run.status === 'running' ? undefined : run.status);
 				if (step.state === 'failed') child.status = 'Failed';
+				// A step the runtime closed has a duration; one its run's end closed has none.
+				else if (step.state === 'done' && step.durationMs === null) child.status = 'Stopped';
 				child.output ||= step.detail?.actions.map((item) => item.what).join('\n') ?? '';
 				append(turn, child, run.agent);
 			}
