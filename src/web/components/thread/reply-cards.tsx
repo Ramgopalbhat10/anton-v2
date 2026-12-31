@@ -1,4 +1,5 @@
-import { PrChecks, PrMetadata, PrStatus } from '@/components/marks/pr-status';
+import { PrChecks, PrMetadata } from '@/components/marks/pr-metadata';
+import { PrStatus } from '@/components/marks/pr-status';
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Blocks,
