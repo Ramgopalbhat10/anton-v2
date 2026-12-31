@@ -518,6 +518,12 @@ test('a thread you start is reported as it starts, with its brief, and again whe
 	await reports.flushReports();
 	assert.equal(mine().length, 2);
 	assert.doesNotMatch(mine()[1].text, /started=/);
+	// A fast reply before the start batch flushes keeps the opening brief on the start line.
+	const replied = await sessions.getSession(thread.id);
+	assert.match(
+		reports.reportLine(replied, 'idle', { by: 'you', brief: 'Add API key auth <for> third-party apps.' }),
+		/started="you" brief="Add API key auth &lt;for&gt; third-party apps\.">Which routes should the keys reach\?<\/thread>/,
+	);
 });
 
 test('a project without repositories runs routines on a schedule, starting chats', async () => {

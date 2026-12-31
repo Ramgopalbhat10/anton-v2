@@ -10,6 +10,8 @@ import { deleteInBackground, dismissFailure, isDeleting } from '@/lib/deleting';
 import { prTone } from '@/components/marks/pr-status';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { DigestItem, DigestView } from '../../src/core/project-digest';
+import { taskRows } from '../../src/core/task-rows';
+import { reportLine, reportMessage } from '../../src/core/thread-reports';
 import { PROJECT_DEFAULTS } from '../../src/core/space-channels';
 import { session } from './render';
 
@@ -34,6 +36,7 @@ const api = vi.hoisted(() => ({
 	storedOutputs: vi.fn(async (id: string) => ({ outputs: (await api.outputs(id)).outputs })),
 	pullMetadata: vi.fn(async (): Promise<any> => null),
 	spaceUsage: vi.fn(),
+	spaceChannels: vi.fn(async () => ({ groups: [], channels: [], threads: {} as Record<string, string>, todos: {} })),
 	spaceAutomations: vi.fn(),
 	subscriptions: vi.fn(async () => ({ subscriptions: [] })),
 	editSpace: vi.fn(),
@@ -905,6 +908,135 @@ describe('threads', () => {
 		expect(screen.getByRole('textbox', { name: /Tell the coordinator/ })).toBeTruthy();
 		await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(onStartingChange).toHaveBeenCalledWith(false);
+	});
+
+	type Idea = { title: string; brief: string; repo?: string };
+	const idea = (title: string, brief = `Do: ${title}`, repo?: string): Idea => ({ title, brief, ...(repo ? { repo } : {}) });
+	const suggestCall = (id: string, input: unknown, state = 'output-available') => ({ id, role: 'assistant', display: 'visible', metadata: { startedAt: Date.parse('2026-10-05T00:00:00Z') }, parts: [{ type: 'dynamic-tool', toolName: 'suggest_threads', toolCallId: `call-${id}`, state, input, ...(state === 'output-error' ? { errorText: 'Invalid input' } : { output: 'Shown' }) }] });
+	const suggest = (id: string, ideas: Array<string | Idea>) => suggestCall(id, { threads: ideas.map((item) => (typeof item === 'string' ? idea(item) : item)) });
+	const startReport = (...started: Session[]) => ({
+		id: `r-${started[0].id}`,
+		role: 'user',
+		display: 'visible',
+		parts: [{ type: 'text', text: reportMessage(started.map((item) => reportLine(item as never, item.threadState ?? 'working', item.automationId ? { by: 'routine', routine: 'Nightly' } : { by: 'you', brief: item.brief! }))) }],
+	});
+	/** A thread made after every suggestion, as the task list gives it. */
+	const made = (patch: Partial<Session>) => taskRows([thread({ id: 'deadbeef-1', createdAt: '2026-10-05T00:01:00Z', threadState: 'working', ...patch }) as never])[0] as unknown as Session;
+	const suggesting = (messages: unknown[], listed: Session[] = threads, channel?: { id: string; name: string; archived: boolean }, project: Space = space) => {
+		const agent = { messages, status: 'idle', historyReady: true, settlements: [], sendMessage: vi.fn(), refresh: () => {} };
+		withRouter(() => <ProjectFeed space={project} channel={channel} agent={agent as never} threads={listed} onStartingChange={() => {}} />);
+	};
+	const shownIdeas = () => screen.queryAllByRole('region', { name: 'Suggested threads' }).map((card) => within(card).getAllByRole('listitem').map((row) => row.textContent!.replace(/^\d+|Start$/g, '')));
+
+	it('drops suggestions the conversation says you started, but not ones suggested since', async () => {
+		suggesting([
+			suggest('a', ['Tax & totals']),
+			suggest('b', ['Tax & totals', 'Nightly']),
+			startReport(thread({ id: 'deadbeef-1', title: 'Tax & totals', brief: 'Do: Tax & totals' }), thread({ id: 'deadbee2-1', title: 'Nightly', brief: 'Do: Nightly', automationId: 'routine' })),
+			suggest('c', ['Tax & totals']),
+		]);
+		await waitFor(() => expect(shownIdeas()).toEqual([['NightlyDo: Nightly'], ['Tax & totalsDo: Tax & totals']]));
+	});
+
+	it('keeps a suggestion that only shares its title with the one you started', async () => {
+		suggesting([suggest('a', [idea('Update docs', 'The API docs'), idea('Update docs', 'The CLI docs')]), startReport(thread({ id: 'deadbeef-1', title: 'Update docs', brief: 'The API docs' }))]);
+		await waitFor(() => expect(shownIdeas()).toEqual([['Update docsThe CLI docs']]));
+	});
+
+	it('matches a brief the report clipped, and marks neither of two that fit it', async () => {
+		const long = `Rework\n\n${'the ledger '.repeat(80)}`;
+		suggesting([
+			suggest('a', [idea('Ledger', long), idea('Twins', `${long}one`), idea('Twins', `${long}two`)]),
+			startReport(thread({ id: 'deadbeef-1', title: 'Ledger', brief: long }), thread({ id: 'deadbee2-1', title: 'Twins', brief: `${long}one` })),
+		]);
+		await waitFor(() => expect(shownIdeas().map((rows) => rows.map((row) => row.slice(0, 5)))).toEqual([['Twins', 'Twins']]));
+	});
+
+	it('tells the same work in two repositories apart by the started thread’s own', async () => {
+		suggesting([suggest('a', [idea('Upgrade Node', 'Go to 24', 'demo'), idea('Upgrade Node', 'Go to 24', 'acme/web')]), startReport(thread({ id: 'deadbeef-1', title: 'Upgrade Node', brief: 'Go to 24' }))], [made({ title: 'Upgrade Node', repo: 'acme/web' })]);
+		await waitFor(() => expect(shownIdeas()).toEqual([['Upgrade NodeGo to 24demo']]));
+	});
+
+	it('keeps a suggestion for the default repository when the same work starts in another repository or as a chat', async () => {
+		const twoRepos: Space = {
+			...space,
+			repoIds: ['p1', 'p2'],
+			repos: [
+				{ id: 'p1', repoFullName: 'acme/default', defaultBranch: 'main' },
+				{ id: 'p2', repoFullName: 'acme/other', defaultBranch: 'main' },
+			],
+		};
+		suggesting(
+			[
+				suggest('a', [idea('Upgrade Node', 'Go to 24'), idea('Brainstorm', 'List ideas'), idea('Brainstorm', 'List ideas', 'chat'), idea('Default hit', 'Run lint')]),
+				startReport(
+					thread({ id: 'deadbeef-1', title: 'Upgrade Node', brief: 'Go to 24', repo: 'acme/other' }),
+					thread({ id: 'deadbee2-1', title: 'Brainstorm', brief: 'List ideas', repo: '' }),
+					thread({ id: 'deadbee3-1', title: 'Default hit', brief: 'Run lint', repo: 'acme/default' }),
+				),
+			],
+			[
+				made({ id: 'deadbeef-1', title: 'Upgrade Node', brief: 'Go to 24', repo: 'acme/other' }),
+				made({ id: 'deadbee2-1', title: 'Brainstorm', brief: 'List ideas', repo: '' }),
+				made({ id: 'deadbee3-1', title: 'Default hit', brief: 'Run lint', repo: 'acme/default' }),
+			],
+			undefined,
+			twoRepos,
+		);
+		await waitFor(() => expect(shownIdeas()).toEqual([['Upgrade NodeGo to 24', 'BrainstormList ideas']]));
+	});
+
+	it('still matches a start report when a reply or failure arrived before the report was sent and the thread is gone', async () => {
+		suggesting(
+			[
+				suggest('a', [idea('Update the CLI guide', 'Check every flag -> update docs.'), idea('Build binary', 'Compile release'), 'Keep me']),
+				startReport(
+					thread({ id: 'deadbeef-1', title: 'Update the CLI guide', brief: 'Check every flag -> update docs.', lastReply: 'The guide is up to date.', threadState: 'idle' }),
+					thread({ id: 'deadbee2-1', title: 'Build binary', brief: 'Compile release', status: 'error', errorMessage: 'No sandbox', threadState: 'waiting' }),
+				),
+			],
+			[],
+		);
+		await waitFor(() => expect(shownIdeas()).toEqual([['Keep meDo: Keep me']]));
+	});
+
+	it('drops a suggestion whose thread is listed before its start is reported', async () => {
+		const long = 'Move every invoice. '.repeat(30);
+		suggesting([suggest('a', ['Queued', 'Running', idea('Long', long), 'Other'])], [
+			made({ id: 'one-111', title: 'Queued', brief: 'Do: Queued' }), made({ id: 'two-222', title: 'Running', lastInput: 'Do: Running' }), made({ id: 'three-3', title: 'Long', handingBrief: long }),
+		]);
+		await waitFor(() => expect(shownIdeas()).toEqual([['OtherDo: Other']]));
+	});
+
+	it('keeps a suggestion when the listed thread is older, a routine’s, about other work or in another channel', async () => {
+		api.spaceChannels.mockResolvedValue({ groups: [], channels: [], threads: { 'here-11': 'ch_a', 'there-1': 'ch_b', 'old-111': 'ch_a', 'auto-11': 'ch_a', 'else-11': 'ch_a' }, todos: {} });
+		suggesting([suggest('a', ['Here', 'There', 'Old', 'Auto', 'Else'])], [
+			made({ id: 'here-11', title: 'Here', brief: 'Do: Here' }),
+			made({ id: 'there-1', title: 'There', brief: 'Do: There' }),
+			made({ id: 'old-111', title: 'Old', brief: 'Do: Old', createdAt: '2026-10-04T00:00:00Z' }),
+			made({ id: 'auto-11', title: 'Auto', brief: 'Do: Auto', automationId: 'routine' }),
+			made({ id: 'else-11', title: 'Else', brief: 'Something else' }),
+		], { id: 'ch_a', name: 'api', archived: false });
+		await waitFor(() => expect(shownIdeas()).toEqual([['ThereDo: There', 'OldDo: Old', 'AutoDo: Auto', 'ElseDo: Else']]));
+	});
+
+	it.each([{ threads: { title: 'Not an array' } }, { threads: [null, 'words', { title: 'No brief' }, { title: 7, brief: 'x' }] }, null])('still shows the conversation beside a malformed suggestion: %j', async (input) => {
+		suggesting([suggestCall('bad', input, 'output-error'), suggest('a', ['Good']), { id: 'm', role: 'assistant', display: 'visible', parts: [{ type: 'text', text: 'Pick one.' }] }]);
+		expect(await screen.findByText('Pick one.')).toBeTruthy();
+		expect(shownIdeas()).toEqual([['GoodDo: Good']]);
+	});
+
+	it('removes each suggestion as it starts, and keeps one that could not start with the reason', async () => {
+		suggesting([suggest('a', ['First', 'Second'])]);
+		const card = within(await screen.findByRole('region', { name: 'Suggested threads' }));
+		await userEvent.click(card.getAllByRole('button', { name: 'Start' })[0]);
+		await waitFor(() => expect(card.queryByText('First')).toBeNull());
+		expect(card.getByText('1 proposed')).toBeTruthy();
+		api.startThread.mockRejectedValueOnce(new Error('The project is archived'));
+		await userEvent.click(card.getByRole('button', { name: 'Start' }));
+		expect((await card.findByRole('alert')).textContent).toBe('The project is archived');
+		await userEvent.click(card.getByRole('button', { name: 'Start' }));
+		await waitFor(() => expect(screen.queryByRole('region', { name: 'Suggested threads' })).toBeNull());
 	});
 
 	it('folds a message the coordinator sent a thread into one line that opens to the message', async () => {

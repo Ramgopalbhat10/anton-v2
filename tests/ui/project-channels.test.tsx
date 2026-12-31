@@ -695,6 +695,7 @@ describe('channels', () => {
 		const suggested = within(await screen.findByRole('region', { name: 'Suggested threads' }));
 		await userEvent.click(suggested.getAllByRole('button', { name: /^Start/ })[0]!);
 		await waitFor(() => expect(api.startThread).toHaveBeenCalledWith('space_1', expect.objectContaining({ title: 'Coupon field', channelId: 'ch_b' })));
+		await waitFor(() => expect(screen.queryByRole('region', { name: 'Suggested threads' })).toBeNull());
 	});
 
 	it("hands a to-do to its channel's coordinator and opens that channel to show it land", async () => {
