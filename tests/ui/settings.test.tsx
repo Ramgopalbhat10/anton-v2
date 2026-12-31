@@ -1,7 +1,9 @@
+/// <reference types="node" />
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { lastDays, shortDay } from '@/components/kit/charts';
 import type { UsageView } from '@/lib/api/settings';
@@ -457,6 +459,12 @@ describe('Settings', () => {
 		);
 		const withRows = screen.getByText('foot2').closest('footer') as HTMLElement;
 		expect(withRows.className).toContain('border-t');
+	});
+
+	it('keeps list row dividers visible on hover, so the hover fill stays framed', () => {
+		const css = readFileSync('src/web/styles/instrument.css', 'utf8');
+		expect(css).toContain('.in-list > * + *::before');
+		expect(css).not.toMatch(/\.in-list\s*>\s*:hover(\s*\+\s*\*)?::before/);
 	});
 
 });

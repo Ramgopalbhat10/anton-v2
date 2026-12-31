@@ -253,13 +253,6 @@
 	height: 1px;
 	background: var(--line);
 	pointer-events: none;
-	transition: opacity var(--t-fast);
-}
-@media (hover: hover) and (pointer: fine) {
-	.in-list > :hover::before,
-	.in-list > :hover + *::before {
-		opacity: 0;
-	}
 }
 .in-card .in-list {
 	border: 0;
