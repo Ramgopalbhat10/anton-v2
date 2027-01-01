@@ -144,7 +144,8 @@ function Screen({ sessionId, viewOnly, onLink, onTakeOver }: { sessionId: string
 		};
 	}, [sessionId, attempt, onLink]);
 	const drawing = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
-	useEffect(() => () => clearInterval(drawing.current), [selkiesUrl]);
+	// A layout effect: a passive one's cleanup can run after the new frame has loaded, and would end its watch.
+	useLayoutEffect(() => () => clearInterval(drawing.current), [selkiesUrl]);
 	/** The page loads before Selkies has a picture, or loads and never gets one; the screen is connected once it draws. */
 	const watchDrawing = useCallback(
 		(frame: HTMLIFrameElement) => {

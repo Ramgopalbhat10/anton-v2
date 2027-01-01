@@ -1,6 +1,7 @@
-import { AppWindow, Bot, FileDiff, Files, GitPullRequest, Globe, History, Library, Monitor, SquareTerminal } from '@/lib/icons';
+import { Activity, AppWindow, Bot, FileDiff, Files, GitPullRequest, Globe, History, Library, Monitor, SquareTerminal } from '@/lib/icons';
 
 export const panels = [
+	{ name: 'Progress', icon: Activity, desc: 'Agent actions across every turn, with inputs, outputs and screenshots' },
 	{ name: 'Changes', icon: FileDiff, desc: 'What the agent changed that GitHub does not have yet, as a diff' },
 	{ name: 'PR', icon: GitPullRequest, desc: "The thread's pull requests: checks, discussion, diff, and Merge" },
 	{ name: 'Agents', icon: Bot, desc: 'The subagents the agent hands work to, live, step by step' },

@@ -275,6 +275,32 @@ describe('The Computer panel', () => {
 		}
 	});
 
+	it('still says so when the page loads as soon as its frame is in the document', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let loaded = false;
+		const observer = new MutationObserver(() => {
+			const frame = screen.queryByTestId('selkies-screen');
+			if (!frame || loaded) return;
+			loaded = true;
+			frame.dispatchEvent(new Event('load'));
+		});
+		observer.observe(document.body, { childList: true, subtree: true });
+		try {
+			api.computer.mockResolvedValue(view());
+			api.connectComputer.mockResolvedValue({ ...view(), url: '/api/sessions/s1/computer/screen/', transport: 'selkies' });
+			renderWithQueries(<ComputerTab sessionId="s1" />);
+			await screen.findByTestId('selkies-screen');
+			await waitFor(() => expect(loaded).toBe(true));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(21_000);
+			});
+			expect(screen.getByText(/The screen did not start/)).toBeTruthy();
+		} finally {
+			observer.disconnect();
+			vi.useRealTimers();
+		}
+	});
+
 	it('takes over when Escape is pressed twice quickly, but not on a single Escape', async () => {
 		api.computer.mockResolvedValue(view({ agentBusy: true }));
 		api.setComputerControl.mockImplementation(async (_id: string, driver: 'user' | 'agent') => view({ userControl: driver === 'user' }));

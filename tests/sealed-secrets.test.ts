@@ -7,6 +7,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { redactToolText } from '../src/core/redact.ts';
+
+test('tool event text hides both raw and JSON-escaped secret values', () => {
+	const token = 'synthetic\\token\nexample';
+	const mask = redactToolText({ TEST_TOKEN: token });
+	assert.equal(mask(token), '[TEST_TOKEN hidden]');
+	assert.equal(mask(JSON.stringify({ token })), '{"token":"[TEST_TOKEN hidden]"}');
+});
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-sealed-'));
 process.env.ANTON_DATA_DIR = dir;

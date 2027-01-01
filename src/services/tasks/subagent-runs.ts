@@ -5,6 +5,9 @@ import { getSetting, setSetting } from '../../db/settings.ts';
 import { logProblem } from '../../core/log.ts';
 import { toUsage } from '../models/usage.ts';
 import { isWorking } from './activity.ts';
+import { resultText } from '../context/tool-results.ts';
+import { redactToolText } from '../../core/redact.ts';
+import { secretsToHide } from '../secrets/secrets.ts';
 
 /** The runtime never shows a subagent's conversation to the client, so Anton records it from the runtime's events; saved per task. */
 
@@ -12,6 +15,7 @@ export type SubagentStep = {
 	id: string;
 	tool: string;
 	input: unknown;
+	output?: string;
 	state: 'running' | 'done' | 'failed';
 	at: string;
 	durationMs: number | null;
@@ -67,6 +71,7 @@ const MAX_RUNS = 40;
 const MAX_STEPS = 200;
 const MAX_STRING = 1000;
 const MAX_RESULT = 8000;
+const MAX_STEP_OUTPUT_CHARS = 512_000;
 const MAX_CACHED_TASKS = 24;
 
 const key = (id: string) => `subagents.${id}`;
@@ -236,9 +241,11 @@ function apply(id: string, list: SubagentRun[], event: Event) {
 		}
 		case 'tool': {
 			const step = run.steps.find((entry) => entry.id === event.toolCallId);
-			if (!step) return;
+			// The error of a stop's abort is not the step's failure.
+			if (!step || (event.isError && stopping.has(run.id))) return;
 			step.state = event.isError ? 'failed' : 'done';
 			step.durationMs = event.durationMs ?? null;
+			if (event.result != null) void keepStepOutput(id, run, step, event.result).catch((error: unknown) => logProblem('warn', 'Could not record a subagent step output', error, id));
 			break;
 		}
 		case 'message_end':
@@ -261,6 +268,26 @@ function apply(id: string, list: SubagentRun[], event: Event) {
 			return;
 	}
 	changed(id);
+}
+
+async function keepStepOutput(id: string, run: SubagentRun, step: SubagentStep, result: unknown) {
+	const redactor = redactToolText(await secretsToHide(id));
+	const list = runs.get(id);
+	if (!list?.includes(run) || !run.steps.includes(step)) return;
+	const output = redactor(resultText(result) ?? (typeof result === 'string' ? result : JSON.stringify(result) ?? ''));
+	if (!output) return;
+	step.output = output.length > MAX_RESULT ? `${output.slice(0, MAX_RESULT / 2)}\n[Output shortened]\n${output.slice(-MAX_RESULT / 2)}` : output;
+	// Bound the added payload of a task's persisted runs. Older steps still have their inputs and status.
+	let kept = 0;
+	for (let i = list.length - 1; i >= 0; i--) {
+		const steps = list[i].steps;
+		for (let j = steps.length - 1; j >= 0; j--) {
+			const previous = steps[j];
+			kept += previous.output?.length ?? 0;
+			if (kept > MAX_STEP_OUTPUT_CHARS) delete previous.output;
+		}
+	}
+	changed(id, run.status !== 'running');
 }
 
 /** Details a tool gave before the runtime's start event was recorded. */
@@ -305,10 +332,10 @@ export async function currentRunId(id: string, agent: string): Promise<string | 
 	return null;
 }
 
-export async function subagentRuns(id: string): Promise<SubagentRun[]> {
+export async function subagentRuns(id: string, outputs = false): Promise<SubagentRun[]> {
 	const list = await runsOf(id);
 	endOrphans(id, list);
-	return [...list].reverse();
+	return [...list].reverse().map((run) => outputs ? run : { ...run, steps: run.steps.map(({ output: _output, ...step }) => step) });
 }
 
 const SUMMARY_PROMPT_CHARS = 200;
@@ -339,7 +366,7 @@ export function summarizeSubagentRun(run: SubagentRun): SubagentRun {
 }
 
 export async function subagentRunSummaries(id: string): Promise<SubagentRun[]> {
-	return (await subagentRuns(id)).map(summarizeSubagentRun);
+	return (await subagentRuns(id, true)).map(summarizeSubagentRun);
 }
 
 export async function forgetSubagentRuns(id: string): Promise<void> {

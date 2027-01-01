@@ -27,7 +27,10 @@ test('a subagent run is kept from the runtime events: its brief, model, tokens, 
 	recordSubagentEvent({ type: 'turn_request', ...inTask, request: { requestedModel: 'gpt-6-luna' } });
 	recordSubagentEvent({ type: 'tool_start', ...inTask, toolName: 'browser', toolCallId: 't1', args: { action: 'open', url: 'mrgb.in', note: 'x'.repeat(5000) } });
 	recordSubagentEvent({ type: 'turn', ...inTask, response: { usage: usage(954, 29) } });
-	recordSubagentEvent({ type: 'tool', ...inTask, toolName: 'browser', toolCallId: 't1', isError: false, durationMs: 2100 });
+	recordSubagentEvent({ type: 'tool', ...inTask, toolName: 'browser', toolCallId: 't1', isError: false, durationMs: 2100, result: { content: [
+		{ type: 'text', text: '{"screenshot":"../outputs/screenshots/blog.png"}' },
+		{ type: 'image', data: 'large-image-data', mimeType: 'image/png' },
+	] } });
 	recordSubagentEvent({ type: 'tool_start', ...inTask, toolName: 'browser', toolCallId: 't2', args: { action: 'click', target: 'text=Blog' } });
 	recordSubagentEvent({ type: 'message_end', ...inTask, message: { role: 'assistant', content: [{ type: 'text', text: 'Looking at the blog list…' }] } });
 	// Events of the main conversation and of other tasks are not this run's.
@@ -64,6 +67,8 @@ test('a subagent run is kept from the runtime events: its brief, model, tokens, 
 	// After a restart the record comes back from storage.
 	resetSubagentRunsForTests();
 	assert.equal((await subagentRuns('task-1'))[0].result, 'There are 4 posts.');
+	assert.equal((await subagentRuns('task-1', true))[0].steps[0].output, '{"screenshot":"../outputs/screenshots/blog.png"}');
+	assert.equal((await subagentRuns('task-1'))[0].steps[0].output, undefined, 'only Progress receives the output');
 });
 
 test('runs are listed newest first, and a failed run keeps why', async () => {
@@ -159,10 +164,26 @@ test('stopping the whole reply ends its running subagents as stopped, not failed
 	let [run] = await subagentRuns('task-a');
 	assert.deepEqual([run.status, run.result, run.steps[0].state], ['stopped', 'Stopped with the reply.', 'done']);
 	assert.deepEqual(told, [{ kind: 'task', id: 'task-a', what: 'subagents' }], 'open pages are told at once, not after the usual pause');
+	recordSubagentEvent({ type: 'tool', ...at, toolName: 'bash', toolCallId: 'a1', isError: true, result: 'This operation was aborted', durationMs: 2900 });
 	recordSubagentEvent({ type: 'task', ...at, isError: true, result: 'This operation was aborted', durationMs: 3000 });
 	await settle();
 	[run] = await subagentRuns('task-a');
 	assert.deepEqual([run.status, run.result, run.durationMs], ['stopped', 'Stopped with the reply.', 3000]);
+	assert.deepEqual([run.steps[0].state, run.steps[0].durationMs], ['done', null], "the abort's own error is not the step's failure");
+});
+
+test('a run ended by a restart that then resumes still records a step that fails', async () => {
+	resetSubagentRunsForTests();
+	const at = { instanceId: 'task-resumed', taskId: 'sub-resumed' };
+	recordSubagentEvent({ type: 'task_start', ...at, agent: 'tester', prompt: 'Run the tests' });
+	recordSubagentEvent({ type: 'tool_start', ...at, toolName: 'read', toolCallId: 'r1', args: { path: 'missing.ts' } });
+	await settle();
+	let [run] = await subagentRuns('task-resumed');
+	assert.equal(run.status, 'stopped', 'no reply is working, so the run reads as cut off');
+	recordSubagentEvent({ type: 'tool', ...at, toolName: 'read', toolCallId: 'r1', isError: true, result: 'No such file', durationMs: 40 });
+	await settle();
+	[run] = await subagentRuns('task-resumed');
+	assert.deepEqual([run.steps[0].state, run.steps[0].durationMs], ['failed', 40]);
 });
 
 test("the agent reads its subagents' runs as a short report", async () => {

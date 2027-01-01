@@ -9,3 +9,8 @@ export function redactor(...secrets: Array<Record<string, string>>): (text: stri
 		.sort(([, a], [, b]) => b.length - a.length);
 	return (text) => entries.reduce((out, [name, value]) => out.replaceAll(value, `[${name} hidden]`), text);
 }
+
+/** Event payloads can hold raw text, or put the same value inside a JSON string. */
+export function redactToolText(secrets: Record<string, string>): (text: string) => string {
+	return redactor(secrets, Object.fromEntries(Object.entries(secrets).map(([name, value]) => [name, JSON.stringify(value).slice(1, -1)])));
+}

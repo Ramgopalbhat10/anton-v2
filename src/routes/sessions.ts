@@ -218,7 +218,8 @@ app.get('/api/sessions/:id/traces/:trace', async (c) => {
 });
 app.get('/api/sessions/:id/subagents', async (c) => {
 	const id = await requireSession(c.req.param('id'));
-	return c.json({ runs: await (c.req.query('view') === 'summary' ? subagentRunSummaries(id) : subagentRuns(id)) });
+	const view = c.req.query('view');
+	return c.json({ runs: await (view === 'summary' ? subagentRunSummaries(id) : subagentRuns(id, view === 'progress')) });
 });
 app.post('/api/sessions/:id/subagents/:run/stop', async (c) => {
 	const id = await requireSession(c.req.param('id'));
@@ -260,7 +261,10 @@ app.post('/api/sessions/:id/findings/:number/post', async (c) => {
 });
 app.get('/api/sessions/:id/scripts', async (c) => {
 	const id = await requireSession(c.req.param('id'));
-	return c.json({ scripts: await scriptCalls(id) });
+	const scripts = await scriptCalls(id);
+	return c.json({ scripts: c.req.query('view') === 'progress' ? scripts : Object.fromEntries(Object.entries(scripts).map(([callId, steps]) => [callId,
+		steps.map(({ tool, input, state, durationMs }) => ({ tool, input, state, durationMs })),
+	])) });
 });
 // Only your Send here sends one.
 app.get('/api/sessions/:id/mail', async (c) => {

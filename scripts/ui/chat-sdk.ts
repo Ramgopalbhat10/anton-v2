@@ -396,18 +396,50 @@ function videoTurn(): Pick<Conversation, 'messages' | 'settlements'> {
 	};
 }
 
+function progressFixture(): Pick<Conversation, 'messages' | 'settlements'> {
+	const tool = (id: string, toolName: string, input: unknown, output: unknown): Part => ({ type: 'dynamic-tool', toolCallId: id, toolName, input, output, state: 'output-available' });
+	const turns = [
+		['Check the lightbox and confirm where focus goes on close.', [tool('lightbox-read', 'read', { path: 'src/Lightbox.tsx' }, 'document.body.focus()'), tool('lightbox-search', 'mcp__web__web_search', { objective: 'Find dialog keyboard guidance' }, '[Dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)'), text('Focus is lost when the lightbox closes.')]],
+		['Restore focus and verify it.', [
+			{ type: 'reasoning', text: 'Check the focus target before and after the change.', state: 'done' },
+			tool('lightbox-fail', 'bash', { command: 'npm test -- lightbox.test.tsx' }, 'Focus test failed\n\nCommand exited with code 1'),
+			tool('lightbox-patch', 'apply_patch', { input: '*** Begin Patch\n*** Update File: src/Lightbox.tsx\n@@\n-  document.body.focus();\n+  opener.current?.focus();\n*** End Patch' }, 'Updated src/Lightbox.tsx'),
+			tool('lightbox-verify', 'bash', { command: 'npm test -- lightbox.test.tsx' }, 'Focus restored · 2 tests passed'),
+			tool('lightbox-shot', 'computer', { action: 'key', keys: 'Escape' }, { screenshot: '../outputs/screenshots/progress-preview.svg', window: 'Lightbox fixture' }),
+			text('Both keyboard tests pass. I saved a screenshot of the focus after closing the lightbox.'),
+		]],
+	] as const;
+	return {
+		messages: turns.flatMap(([prompt, parts], i) => [
+			{ id: `pu${i}`, role: 'user', purpose: 'user', display: 'visible', submissionId: `ps${i}`, parts: [text(prompt)] },
+			{ id: `pa${i}`, role: 'assistant', purpose: 'assistant', display: 'visible', submissionId: `ps${i}`, parts: [...parts], metadata: { ...finished, timestamp: `2026-12-31T14:0${i}:00.000Z` } },
+		]),
+		settlements: turns.map((_, i) => ({ submissionId: `ps${i}`, outcome: 'completed' })),
+	};
+}
+
 function turnsFromUrl(): number {
 	const turns = Number(new URLSearchParams(location.search).get('turns') ?? 8);
 	return Number.isFinite(turns) && turns >= 0 ? Math.min(Math.floor(turns), 200) : 8;
 }
 
+const clients = new Map<string, ReturnType<typeof fixtureClient>>();
+
 export function createFlueClient({ url }: { url: string }) {
+	const known = clients.get(url);
+	if (known) return known;
+	const made = fixtureClient(url);
+	clients.set(url, made);
+	return made;
+}
+
+function fixtureClient(url: string) {
 	const turns = turnsFromUrl();
 	const params = new URLSearchParams(location.search);
 	const coordinator = url.includes('/coordinator/');
 	const channel = url.includes('/coordinator/ch-');
 	const todos = coordinator && params.has('joined-todos') ? joinedTodos(params.get('joined-todos') === 'inferred') : { messages: [], settlements: [] };
-	const fixtureTurn = params.has('show-rich') ? showRichTurn() : params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : params.has('video') ? videoTurn() : { messages: [], settlements: [] };
+	const fixtureTurn = params.has('progress') ? progressFixture() : params.has('show-rich') ? showRichTurn() : params.has('show-diff') ? showDiffTurn() : params.has('bugs') ? bugsTurn() : params.has('page') ? pageTurn() : params.has('video') ? videoTurn() : { messages: [], settlements: [] };
 	if (params.has('bugs')) void fetch('/__fixture/bugs', { method: 'POST' });
 	let conversation: Conversation = {
 		conversationId: url,
@@ -473,17 +505,21 @@ export function createFlueClient({ url }: { url: string }) {
 	};
 
 	return {
-		observe: () => ({
-			subscribe: (listener: () => void) => {
-				listeners.add(listener);
-				// The conversation the page shows now is the one a script drives.
-				window.__chat = controls;
-				return () => listeners.delete(listener);
-			},
-			getSnapshot: () => snapshot,
-			refresh: () => undefined,
-			close: () => listeners.clear(),
-		}),
+		observe: () => {
+			const own = new Set<() => void>();
+			return {
+				subscribe: (listener: () => void) => {
+					listeners.add(listener);
+					own.add(listener);
+					// The conversation the page shows now is the one a script drives.
+					window.__chat = controls;
+					return () => { listeners.delete(listener); own.delete(listener); };
+				},
+				getSnapshot: () => snapshot,
+				refresh: () => undefined,
+				close: () => { for (const listener of own) listeners.delete(listener); own.clear(); },
+			};
+		},
 		send: async ({ message }: { message: { body?: string; attachments?: Array<{ data: string; mimeType: string; filename?: string }> } }) => {
 			// The reply starts a beat later, as the runtime's would.
 			const submissionId = `sent-${++sent}`;

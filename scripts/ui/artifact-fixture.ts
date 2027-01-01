@@ -24,6 +24,7 @@ export const viewerModulePath = 'scripts/build.mts';
 export const viewerModuleSource = 'export const run = 1;';
 
 export const viewerArtifacts = new Map([
+	['screenshots/progress-preview.svg', { type: 'image/svg+xml', body: image }],
 	[`images/${'long-filename-'.repeat(12)}preview.svg`, { type: 'image/svg+xml', body: image }],
 	[viewerPdfPath, { type: 'application/pdf', body: pdf }],
 	['reports/layout-report.md', { type: 'text/markdown', body: text }],

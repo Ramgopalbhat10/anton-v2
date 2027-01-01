@@ -196,7 +196,8 @@ export function shellResult(command: string, result: ExecResult, run: Run, secon
 	const output = (body + (note ? `\n${note}` : '') + (stderr ? `\n${stderr}` : '')).trim();
 	return {
 		content: [{ type: 'text' as const, text: exitCode === 0 ? output || '(no output)' : `${output || '(no output)'}\n\nCommand exited with code ${exitCode}` }],
-		details: { command, exitCode, ...(wasCut || !ending ? { output: run.file } : {}) },
+		// Not `output`: Flue would show that in the conversation in place of the text above.
+		details: { command, exitCode, ...(wasCut || !ending ? { file: run.file } : {}) },
 	};
 }
 

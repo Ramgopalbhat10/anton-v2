@@ -24,7 +24,7 @@ const bash = createShellTool(sandbox, { dir: outputs, id: () => `run${++runs}` }
 
 async function run(command: string, timeout?: number, signal?: AbortSignal) {
 	const result = await bash.execute('call', timeout === undefined ? { command } : { command, timeout }, signal);
-	return { text: (result.content[0] as { text: string }).text, details: result.details as { exitCode: number; output?: string } };
+	return { text: (result.content[0] as { text: string }).text, details: result.details as { exitCode: number; file?: string } };
 }
 
 const kept = () => (existsSync(outputs) ? readdirSync(outputs) : []);
@@ -45,7 +45,7 @@ test('a short output comes back whole, in the order written, and leaves no file 
 	const result = await run('echo one; echo two >&2; echo three');
 	assert.equal(result.text, 'one\ntwo\nthree');
 	assert.equal(result.details.exitCode, 0);
-	assert.equal(result.details.output, undefined);
+	assert.equal(result.details.file, undefined);
 	assert.deepEqual(kept(), []);
 	assert.equal((await run('true')).text, '(no output)');
 	assert.ok((await run('pwd')).text.endsWith('/repo'), 'runs in the working folder');
@@ -53,14 +53,15 @@ test('a short output comes back whole, in the order written, and leaves no file 
 
 test('a long output comes back as its start and end, cut at line ends, with what is left out and the file that holds it all', async () => {
 	const result = await run('for i in $(seq 1 5000); do echo "line $i"; done; echo "error: the last thing" >&2; exit 2');
-	const whole = readFileSync(result.details.output!.replace(outputs, outputs), 'utf8');
-	assert.equal(result.details.output, `${outputs}/run${runs}.log`);
+	const whole = readFileSync(result.details.file!.replace(outputs, outputs), 'utf8');
+	assert.equal(result.details.file, `${outputs}/run${runs}.log`);
 	assert.equal(whole, `${Array.from({ length: 5000 }, (_, index) => `line ${index + 1}`).join('\n')}\nerror: the last thing\n`, 'the file holds all of it');
 	assert.match(result.text, /^line 1\nline 2\n/);
 	assert.match(result.text, /line 4999\nline 5000\nerror: the last thing\n\nCommand exited with code 2$/);
 	const marker = /\n\[([\d,]+) lines \(([\d.]+) KB\) cut here\. The whole output is in (\S+); grep or read it for the rest\.\]\n/.exec(result.text)!;
 	assert.ok(marker, result.text.slice(0, 200));
-	assert.equal(marker[3], result.details.output);
+	assert.equal(marker[3], result.details.file);
+	assert.ok(!('output' in result.details), 'Flue would show details.output in place of the text, hiding the output and its exit code');
 	// Every line shown is whole, and the lines shown and left out add up to the output.
 	const [head, tail] = result.text.split(marker[0]);
 	const tailLines = tail.replace(/\n\nCommand exited with code 2$/, '').split('\n');
@@ -91,7 +92,7 @@ test('a command cut by its timeout keeps what it wrote, as start and end with th
 	assert.ok(Date.now() - started < 10_000, 'stopped at its time');
 	assert.match(result.text, /^row 1\n/);
 	assert.match(result.text, /row 3000\nhalfway\n\[anton\] Command timed out after 1 seconds\.\n\nCommand exited with code 124$/);
-	assert.match(result.text, new RegExp(`cut here\\. The whole output is in ${result.details.output}`));
+	assert.match(result.text, new RegExp(`cut here\\. The whole output is in ${result.details.file}`));
 	assert.doesNotMatch(result.text, /never/);
 	assert.equal(result.details.exitCode, 124);
 	const left = await machine.exec('pgrep -f "^sleep 30$" || true');
@@ -104,7 +105,7 @@ test('a command that ignores the stop is killed after the grace, not left runnin
 	const shortGrace = createShellTool(sandbox, { dir: outputs, id: () => `run${++runs}`, graceSeconds: 1 });
 	const started = Date.now();
 	const raw = await shortGrace.execute('call', { command: `bash -c 'trap "" TERM; echo started; exec sleep 31'`, timeout: 1 });
-	const result = { text: (raw.content[0] as { text: string }).text, details: raw.details as { exitCode: number; output?: string } };
+	const result = { text: (raw.content[0] as { text: string }).text, details: raw.details as { exitCode: number; file?: string } };
 	assert.match(result.text, /^started\n\[anton\] Command timed out after 1 seconds\./);
 	assert.equal(result.details.exitCode, 124);
 	assert.ok(Date.now() - started < 10_000, 'it waits out the grace and no longer');
@@ -145,8 +146,8 @@ test('secrets are hidden in what comes back, cut or whole, while the file holds 
 	assert.match(long.text, /^first \[API_TOKEN hidden\]/);
 	assert.match(long.text, /last \[API_TOKEN hidden\]$/);
 	assert.doesNotMatch(long.text, /supersecretvalue/);
-	assert.match(readFileSync(long.details.output!, 'utf8'), /^first supersecretvalue/);
-	assert.match((await sandbox.exec(`head -1 ${long.details.output}`)).stdout, /first \[API_TOKEN hidden\]/, 'read back through a command, it is hidden again');
+	assert.match(readFileSync(long.details.file!, 'utf8'), /^first supersecretvalue/);
+	assert.match((await sandbox.exec(`head -1 ${long.details.file}`)).stdout, /first \[API_TOKEN hidden\]/, 'read back through a command, it is hidden again');
 });
 
 test("the reply clock and a job's notice still end a command's result", async () => {
@@ -188,7 +189,7 @@ test('only so many outputs are kept, the oldest dropped first', async () => {
 	for (const name of kept()) rmSync(path.join(outputs, name));
 	const names: string[] = [];
 	for (let index = 0; index < KEEP_OUTPUTS + 3; index++) {
-		names.push(path.basename((await run('seq 1 9000')).details.output!));
+		names.push(path.basename((await run('seq 1 9000')).details.file!));
 		await new Promise((resolve) => setTimeout(resolve, 15));
 	}
 	assert.deepEqual(kept().sort(), names.slice(3).sort());
@@ -240,7 +241,7 @@ test('bash strips ANSI escapes and CR redraws in tool output while keeping raw b
 	assert.doesNotMatch(long.text, /\x1b\[/);
 	assert.doesNotMatch(long.text, /progress/);
 	assert.match(long.text, /^ERR\nfinal\n1\n/);
-	assert.match(readFileSync(long.details.output!, 'utf8'), /\x1b\[31mERR\x1b\[0m/);
+	assert.match(readFileSync(long.details.file!, 'utf8'), /\x1b\[31mERR\x1b\[0m/);
 });
 
 test('bash cleans ANSI and CR redraws BEFORE deciding whether to truncate at 16KB', async () => {
@@ -248,7 +249,7 @@ test('bash cleans ANSI and CR redraws BEFORE deciding whether to truncate at 16K
 	const progress = await run(
 		`node -e "for (let i = 1; i <= 50; i++) { for (let p = 0; p < 80; p++) process.stdout.write('\\x1b[33mstep ' + i + ' ' + p + '%\\x1b[0m\\r'); console.log('\\x1b[32mstep ' + i + ' done\\x1b[0m'); }"`,
 	);
-	assert.equal(progress.details.output, undefined, 'cleaned output <= 16KB is not treated as truncated');
+	assert.equal(progress.details.file, undefined, 'cleaned output <= 16KB is not treated as truncated');
 	assert.doesNotMatch(progress.text, /cut here/);
 	assert.doesNotMatch(progress.text, /\x1b\[/);
 	assert.match(progress.text, /^step 1 done\nstep 2 done/);
@@ -258,7 +259,7 @@ test('bash cleans ANSI and CR redraws BEFORE deciding whether to truncate at 16K
 	const mediumClean = await run(
 		`node -e "for (let i = 1; i <= 420; i++) console.log('\\x1b[38;5;196;1mline ' + String(i).padStart(4, '0') + ': ' + 'x'.repeat(40) + '\\x1b[0m');"`,
 	);
-	assert.ok(mediumClean.details.output, 'cleaned output still > 16KB keeps raw log path');
+	assert.ok(mediumClean.details.file, 'cleaned output still > 16KB keeps raw log path');
 	assert.match(mediumClean.text, /^line 0001: x{40}\nline 0002:/);
 	assert.match(mediumClean.text, /cut here\. The whole output is in /);
 	assert.match(mediumClean.text, /\nline 0419: x{40}\nline 0420: x{40}$/);
@@ -268,7 +269,7 @@ test('bash cleans ANSI and CR redraws BEFORE deciding whether to truncate at 16K
 	const hugeClean = await run(
 		`node -e "for (let i = 1; i <= 3500; i++) console.log('\\x1b[38;5;196;1m' + 'y'.repeat(65) + ' ' + String(i).padStart(4, '0') + '\\x1b[0m');"`,
 	);
-	assert.ok(hugeClean.details.output);
+	assert.ok(hugeClean.details.file);
 	assert.doesNotMatch(hugeClean.text, /\x1b\[/);
 	assert.match(hugeClean.text, /^y{65} 0001\n/);
 	assert.match(hugeClean.text, /\ny{65} 3500$/);
@@ -282,7 +283,7 @@ test('bash cleans ANSI and CR redraws BEFORE deciding whether to truncate at 16K
 		false,
 	);
 	const fallbackText = (fallback.content[0] as { text: string }).text;
-	assert.equal(fallback.details.output, '/tmp/raw.log', 'missing ending keeps run.file reference');
+	assert.equal(fallback.details.file, '/tmp/raw.log', 'missing ending keeps run.file reference');
 	assert.doesNotMatch(fallbackText, /aaa|cut here|\x1b\[/);
 	assert.match(fallbackText, /\ntail line$/);
 });
