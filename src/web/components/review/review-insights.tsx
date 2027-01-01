@@ -40,6 +40,8 @@ const modelName = (id: string) => (id === 'unknown' ? 'Unknown' : (id.split('/')
 /** How many repositories a daily chart names before the rest fold into one. */
 const CHART_SERIES = 4;
 
+const metricSurface = 'bg-(--bg-surface) aria-[expanded=false]:hover:bg-(--bg-raised)';
+
 /** A figure that opens its detail below the figures; the open one is marked. */
 function Tile({ label, value, note, title, open, controls, onToggle }: { label: string; value: string; note?: string; title?: string; open: boolean; controls: string; onToggle: () => void }) {
 	return (
@@ -51,7 +53,7 @@ function Tile({ label, value, note, title, open, controls, onToggle }: { label: 
 			onClick={onToggle}
 			className={cn(
 				'group relative flex min-w-0 flex-col justify-center gap-1.5 px-3 py-3 @4xl:gap-3 text-left outline-none focus-visible:z-10 focus-visible:shadow-(--focus)',
-				open ? 'bg-(--bg-hover)' : 'bg-(--bg-surface) hover:bg-(--bg-hover)',
+				metricSurface,
 			)}
 		>
 			<span className="flex items-center gap-1">
@@ -301,7 +303,7 @@ function Overview({ data }: { data: ReviewInsights }) {
 					onClick={tile('precision').onToggle}
 					className={cn(
 						'relative flex flex-col items-center justify-center gap-2 px-4 py-4 outline-none focus-visible:z-10 focus-visible:shadow-(--focus)',
-						detail === 'precision' ? 'bg-(--bg-hover)' : 'bg-(--bg-surface) hover:bg-(--bg-hover)',
+						metricSurface,
 					)}
 				>
 					<ArcDial label="Precision: fixed out of fixed and invalid" value={total.precision ?? 0} max={1} warnAt={2} end="plain">
@@ -415,13 +417,14 @@ function Findings({ data }: { data: ReviewInsights }) {
 	);
 }
 
-const breakdownGrid = '@xl:grid @xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_4rem_4rem] @xl:items-center @xl:gap-x-4';
+const breakdownGrid = '@xl:grid @xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_4rem_4rem] @xl:items-center @xl:gap-x-4 @xl:px-3';
+const breakdownHeader = 'bg-(--bg-hover) text-micro text-(--text-2)';
 
 function OutcomeRow({ row, name }: { row: InsightRow; name: string }) {
 	const fixed = row.findings ? (100 * row.fixed) / row.findings : 0;
 	const settled = row.findings ? (100 * (row.fixed + row.invalid)) / row.findings : 0;
 	return (
-		<div role="row" className={cn('in-num grid grid-cols-2 items-center gap-y-2 border-t border-(--line) py-3 text-small', breakdownGrid)}>
+		<div role="row" className={cn('in-num grid grid-cols-2 items-center gap-y-2 border-b border-(--line) py-3 text-small last:border-b-0', breakdownGrid)}>
 			<div role="rowheader" className="col-span-2 flex min-w-0 items-center gap-3 @xl:col-span-1">
 				<span
 					aria-hidden
@@ -465,21 +468,21 @@ function Table({ rows, first, name }: { rows: InsightRow[]; first: string; name:
 	return (
 		<div className="-mx-4 overflow-x-auto">
 			<table className="w-full min-w-[640px] border-collapse text-small">
-				<thead>
-					<tr className="in-caption text-left">
-						<th className="px-4 pb-1.5 font-medium">{first}</th>
-						<th className="px-2 pb-1.5 text-right font-medium">Reviews</th>
-						<th className="px-2 pb-1.5 text-right font-medium" title="Bugs found, flags left out">
+				<thead className={breakdownHeader}>
+					<tr className="text-right [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium [&>th:first-child]:pl-4 [&>th:last-child]:pr-4">
+						<th className="text-left">{first}</th>
+						<th>Reviews</th>
+						<th title="Bugs found, flags left out">
 							Bugs
 						</th>
-						<th className="px-2 pb-1.5 text-right font-medium">Fixed</th>
-						<th className="px-2 pb-1.5 text-right font-medium">Invalid</th>
-						<th className="px-2 pb-1.5 text-right font-medium" title="Fixed out of fixed and invalid">
+						<th>Fixed</th>
+						<th>Invalid</th>
+						<th title="Fixed out of fixed and invalid">
 							Precision
 						</th>
-						<th className="px-2 pb-1.5 text-right font-medium">Per review</th>
-						<th className="px-2 pb-1.5 text-right font-medium">Per fixed bug</th>
-						<th className="px-4 pb-1.5 text-right font-medium" title="Median from opening to merging">
+						<th>Per review</th>
+						<th>Per fixed bug</th>
+						<th title="Median from opening to merging">
 							To merge
 						</th>
 					</tr>
@@ -540,7 +543,7 @@ function Breakdown({ data }: { data: ReviewInsights }) {
 				) : (
 					<>
 						<div role="table" aria-label={label} className="flex flex-col">
-							<div role="row" className={cn('in-caption sr-only pb-2 @xl:not-sr-only', breakdownGrid)}>
+							<div role="row" className={cn('rounded-control py-2 font-medium @max-xl:sr-only', breakdownHeader, breakdownGrid)}>
 								<span role="columnheader">{by === 'repo' ? 'Repository' : 'Reviewer'}</span>
 								<span role="columnheader" className="grid grid-cols-3 gap-2">
 									{OUTCOMES.map((o) => (
