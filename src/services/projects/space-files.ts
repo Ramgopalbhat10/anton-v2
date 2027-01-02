@@ -49,14 +49,18 @@ async function liveThreadMachines(spaceId: string): Promise<Machine[]> {
 	return machines.filter((machine): machine is Machine => machine !== null);
 }
 
+const copyKey = (spaceId: string, path: string) => `${spaceId}/${path}`;
+
 export async function uploadSpaceFile(spaceId: string, name: string, bytes: Uint8Array, contentType?: string): Promise<SpaceFile> {
 	await existing(spaceId);
 	if (bytes.length > MAX_UPLOAD_BYTES) throw new InvalidInputError('Files up to 20 MB can be added to the Library.');
 	const path = fileName(name);
-	await getProviders().store.put(`${prefix(spaceId)}${path}`, bytes, contentType);
-	for (const machine of await liveThreadMachines(spaceId)) {
-		await writeInto(machine, path, bytes).catch((error: unknown) => logProblem('warn', 'Could not copy a project file into a thread', error));
-	}
+	await oneAtATime(copyKey(spaceId, path), async () => {
+		await getProviders().store.put(`${prefix(spaceId)}${path}`, bytes, contentType);
+		// Waited for, so a running thread asked for the file next finds it.
+		const machines = await liveThreadMachines(spaceId);
+		await Promise.all(machines.map((machine) => writeInto(machine, path, bytes).catch((error: unknown) => logProblem('warn', 'Could not copy a project file into a thread', error))));
+	});
 	announce({ kind: 'space', id: spaceId, what: 'files' });
 	return { path, size: bytes.length, modifiedAt: new Date().toISOString() };
 }
@@ -64,10 +68,12 @@ export async function uploadSpaceFile(spaceId: string, name: string, bytes: Uint
 export async function removeSpaceFile(spaceId: string, rawPath: string): Promise<void> {
 	await existing(spaceId);
 	const path = safeRelativePath(rawPath);
-	await getProviders().store.remove(`${prefix(spaceId)}${path}`);
-	for (const machine of await liveThreadMachines(spaceId)) {
-		await machine.exec(`rm -f ${quote(`${machine.root}/${PROJECT_FILES}/${path}`)}`, { plain: true }).catch(() => undefined);
-	}
+	// In turn with the file's copies, one of which would otherwise bring it back.
+	await oneAtATime(copyKey(spaceId, path), async () => {
+		await getProviders().store.remove(`${prefix(spaceId)}${path}`);
+		const machines = await liveThreadMachines(spaceId);
+		await Promise.all(machines.map((machine) => machine.exec(`rm -f ${quote(`${machine.root}/${PROJECT_FILES}/${path}`)}`, { plain: true }).catch(() => undefined)));
+	});
 	announce({ kind: 'space', id: spaceId, what: 'files' });
 }
 
@@ -172,14 +178,14 @@ async function readSeen(machine: Machine): Promise<Seen> {
 
 const writeSeen = (machine: Machine, seen: Seen) => writeMachineFile(machine, seenFile(machine), new TextEncoder().encode(JSON.stringify(seen)));
 
-/** So a save and a copy never read the same record at once. */
+/** By session, so a save and a copy never read the same record at once; by `copyKey`, so one file's saves, copies and removal stay in order. */
 const syncing = new Map<string, Promise<unknown>>();
 
-function oneAtATime<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
-	const next = (syncing.get(sessionId) ?? Promise.resolve()).catch(() => undefined).then(work);
-	syncing.set(sessionId, next);
+function oneAtATime<T>(key: string, work: () => Promise<T>): Promise<T> {
+	const next = (syncing.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
+	syncing.set(key, next);
 	void next.finally(() => {
-		if (syncing.get(sessionId) === next) syncing.delete(sessionId);
+		if (syncing.get(key) === next) syncing.delete(key);
 	}).catch(() => undefined);
 	return next;
 }

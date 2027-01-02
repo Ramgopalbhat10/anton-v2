@@ -2,12 +2,12 @@ import { useFlueAgent } from '@flue/react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, EyeOff, Square, X } from '@/lib/icons';
 import { type FormEvent, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { withAttachments } from '../../../core/attachments';
+import { MAX_ATTACHMENTS, withAttachments } from '../../../core/attachments';
 import { newIncognitoId } from '../../../core/incognito';
 import { parseRouted } from '../../../core/model-route';
 import { api } from '@/lib/api';
 import type { ModelChoice, ModelRoute, Reasoning } from '@/lib/api/plans';
-import { deliveredImages, MAX_IMAGES } from '@/lib/attachments';
+import { deliveredImages } from '@/lib/attachments';
 import { flyFrom } from '@/lib/flight';
 import { cn } from '@/lib/utils';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
@@ -45,7 +45,7 @@ function IncognitoComposer({
 }) {
 	const [text, setText] = useState('');
 	const [sending, setSending] = useState(false);
-	const attachments = useAttachments();
+	const attachments = useAttachments({ library: false });
 	const models = useModels();
 	const specifier = choice.model ?? models.data?.default ?? '';
 	const reasoning = choice.reasoning !== undefined ? choice.reasoning : null;
@@ -53,7 +53,7 @@ function IncognitoComposer({
 	const chosenModel = models.data?.models.find((item) => item.id === model);
 	const busy = agent.status === 'submitted' || agent.status === 'streaming';
 	const blind = attachments.images.length > 0 && chosenModel !== undefined && !chosenModel.vision;
-	const ready = !sending && !blind && (text.trim().length > 0 || attachments.count > 0);
+	const ready = !sending && !blind && !attachments.limitError && (text.trim().length > 0 || attachments.count > 0);
 	const mood = useMascotMood({ busy, waiting: false, stir: text });
 
 	async function send() {
@@ -69,7 +69,7 @@ function IncognitoComposer({
 			// Files are read as text for the message and never stored; pictures go as images.
 			const attached = await Promise.all(taken.files.map((file) => api.attachIncognito(file.file.name, file.file)));
 			const base = typed || (taken.images.length && !attached.length ? IMAGE_ONLY : '');
-			await agent.sendMessage(withAttachments(base, attached, 'task'), { images: deliveredImages(taken.images).slice(0, MAX_IMAGES) });
+			await agent.sendMessage(withAttachments(base, attached, 'task'), { images: deliveredImages(taken.images).slice(0, MAX_ATTACHMENTS) });
 		} catch (error) {
 			setText((current) => [typed, current].filter(Boolean).join('\n\n'));
 			attachments.restore(taken);
@@ -100,9 +100,9 @@ function IncognitoComposer({
 					onPaste={attachments.onPaste}
 					placeholder={busy ? 'Add to what Anton is doing' : 'Ask anything — this chat is never saved'}
 				/>
-				{attachments.notice || blind ? (
+				{attachments.limitError || attachments.notice || blind ? (
 					<div className="px-1 text-micro text-(--warn)">
-						{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.notice}
+						{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.limitError ?? attachments.notice}
 					</div>
 				) : null}
 				<div className="flex flex-nowrap items-center gap-1.5">

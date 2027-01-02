@@ -9,7 +9,7 @@ import type { SessionRecord } from '../../core/types.ts';
 import { hasCommit } from '../git/host-commits.ts';
 import { logProblem } from '../../core/log.ts';
 import { getProviders } from '../../providers/index.ts';
-import { type Checkpoint, type SavedOutput, deleteOutput, readBlob, readCheckpoint, readCheckpointAt, readCheckpointPatch, readOutput, readOutputRange, readUnpushedPatch, saveOutput, savedOutputs } from '../git/checkpoints.ts';
+import { type Checkpoint, type SavedOutput, deleteOutput, inOrder, readBlob, readCheckpoint, readCheckpointAt, readCheckpointPatch, readOutput, readOutputRange, readUnpushedPatch, saveOutput, savedOutputs } from '../git/checkpoints.ts';
 import { announce } from '../../core/changes.ts';
 import { writeMachineFile } from '../../core/machine-fs.ts';
 import { type ChangeFileSummary, type FileChange, type LogEntry, changedFiles, changesSummaryWithPushed, changesWithPushed, listFiles, repoDir } from '../git/git.ts';
@@ -464,17 +464,22 @@ export async function storedOutputsOf(ids: string[]): Promise<Record<string, Out
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_LIVE_OUTPUT_BYTES = 50 * 1024 * 1024;
 
+/** One file's uploads and removals, so its sandbox copy ends as its saved one does. */
+const fileTurn = (id: string, path: string) => `library\0${id}\0${path}`;
+
 export async function uploadOutput(id: string, name: string, bytes: Uint8Array, contentType?: string): Promise<string> {
 	if (!(await getSessionRecord(id))) throw new NotFoundError('Session not found');
 	if (bytes.length > MAX_UPLOAD_BYTES) throw new InvalidInputError('Files up to 20 MB can be added to the Library.');
 	const base = uploadName(name);
 	const path = safeRelativePath(`uploads/${base}`);
-	await saveOutput(id, path, bytes, contentType);
-	const machine = await liveMachine(id);
-	if (machine) {
+	await inOrder(fileTurn(id, path), async () => {
+		// Stored first: a checkpoint saves what the sandbox holds, so bytes storage refused must never be there.
+		await saveOutput(id, path, bytes, contentType);
+		const machine = await liveMachine(id);
+		if (!machine) return;
 		await machine.exec(`mkdir -p ${quote(`${machine.root}/outputs/uploads`)}`, { plain: true });
 		await writeMachineFile(machine, `${machine.root}/outputs/${path}`, bytes);
-	}
+	});
 	announce({ kind: 'task', id, what: 'files' });
 	return path;
 }
@@ -494,9 +499,11 @@ export async function saveToLibrary(id: string, rawPath: string, bytes: Uint8Arr
 
 export async function removeOutput(id: string, rawPath: string): Promise<void> {
 	const path = safeRelativePath(rawPath);
-	const machine = await liveMachine(id);
-	if (machine) await machine.exec(`rm -f ${quote(`${machine.root}/outputs/${path}`)}`, { plain: true });
-	await deleteOutput(id, path);
+	await inOrder(fileTurn(id, path), async () => {
+		const machine = await liveMachine(id);
+		if (machine) await machine.exec(`rm -f ${quote(`${machine.root}/outputs/${path}`)}`, { plain: true });
+		await deleteOutput(id, path);
+	});
 	await deletePage(id, path);
 	await noteDeletedOutput(id, path);
 	announce({ kind: 'task', id, what: 'files' });

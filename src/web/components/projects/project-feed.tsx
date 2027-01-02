@@ -945,8 +945,7 @@ export function NewThreadForm({ space, onDone: close, kept }: { space: Space; on
 	const shown = useContext(ShownChannel);
 	const home = shown === undefined ? channels.writeIn : shown && !shown.archived ? shown.id : null;
 	const channelId = pickedChannel === undefined ? home : pickedChannel;
-	// Images preview like the coordinator composer while retaining overflow images as ordinary Library files; original File objects upload directly.
-	const attachments = useAttachments({ overflowImagesAsFiles: true, initial: kept?.current ?? undefined, onLate: (read) => kept?.late(read) });
+	const attachments = useAttachments({ initial: kept?.current ?? undefined, onLate: (read) => kept?.late(read) });
 	const { restore } = attachments;
 	useLayoutEffect(() => {
 		if (kept) kept.current = { brief, repoId, choice, planMode, pickedChannel, images: attachments.images, files: attachments.files };

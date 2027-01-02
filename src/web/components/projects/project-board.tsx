@@ -190,7 +190,7 @@ export function TodoDialog({ spaceId, repos, todo, channelId, onSave, onClose }:
 	const runners = useQuery({ queryKey: ['runners'], queryFn: api.runners, staleTime: 5 * 60_000 });
 	const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
 	const [kept, setKept] = useState<TodoAttachment[]>(todo?.attachments ?? []);
-	const attachments = useAttachments({ overflowImagesAsFiles: true });
+	const attachments = useAttachments();
 	const over = kept.length + attachments.count - MAX_TODO_ATTACHMENTS;
 	const limit = over > 0 ? `Remove ${over} file${over === 1 ? '' : 's'} (up to ${MAX_TODO_ATTACHMENTS} per to-do).` : attachments.limitError;
 	const ready = Boolean(title.trim()) && !limit && attachments.reading === 0;

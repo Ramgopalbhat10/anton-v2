@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecapEvent } from '@/lib/api/notify';
 import type { Session } from '@/lib/api/sessions';
 import { session } from './render';
@@ -146,23 +146,19 @@ describe('home: recap', () => {
 		vi.clearAllMocks();
 		localStorage.clear();
 	});
+	afterEach(() => void vi.useRealTimers());
 
 	it('sums up today by default, lists a tile’s tasks, and widens to this week and this month', async () => {
-		const day = 86_400_000;
-		const startOfToday = Date.parse(periodStart('today'));
-		const startOfWeek = Date.parse(periodStart('week'));
-		const startOfMonth = Date.parse(periodStart('month'));
-		const at = (ms: number) => new Date(ms).toISOString();
-		// Earlier this week but not today, and earlier this month but not this week, when the calendar allows it.
-		const thisWeek = startOfWeek < startOfToday ? at(startOfToday - 1) : null;
-		const thisMonth = startOfMonth < startOfWeek ? at(startOfWeek - 1) : null;
+		// A day with earlier days in its week, and earlier weeks in its month: near a month's start the week begins in the month before.
+		vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 10, 15, 30) });
+		const at = (day: number, hour = 9) => new Date(2026, 11, day, hour).toISOString();
 		const events = [
-			note({ id: 'm1', kind: 'merged', title: 'Rename usage columns', url: '/agents/m1', createdAt: at(startOfToday + 1000) }),
-			note({ id: 'q', kind: 'question', title: 'Name the table', url: '/agents/q', createdAt: at(startOfToday + 2000) }),
-			note({ id: 'f', kind: 'failed', title: 'Fix checks', url: '/agents/f', createdAt: at(startOfToday + 3000) }),
-			...(thisWeek ? [note({ id: 'w', kind: 'done', title: 'Earlier this week', createdAt: thisWeek })] : []),
-			...(thisMonth ? [note({ id: 'mo', kind: 'done', title: 'Earlier this month', createdAt: thisMonth })] : []),
-			note({ id: 'old', kind: 'done', title: 'Last month', createdAt: at(startOfMonth - day) }),
+			note({ id: 'm1', kind: 'merged', title: 'Rename usage columns', url: '/agents/m1', createdAt: at(10, 9) }),
+			note({ id: 'q', kind: 'question', title: 'Name the table', url: '/agents/q', createdAt: at(10, 10) }),
+			note({ id: 'f', kind: 'failed', title: 'Fix checks', url: '/agents/f', createdAt: at(10, 11) }),
+			note({ id: 'w', kind: 'done', title: 'Earlier this week', createdAt: at(8) }),
+			note({ id: 'mo', kind: 'done', title: 'Earlier this month', createdAt: at(3) }),
+			note({ id: 'old', kind: 'done', title: 'Last month', createdAt: at(-5) }),
 		];
 		api.recap.mockImplementation(async (since: string) => ({ events: events.filter((event) => event.createdAt >= since) }));
 		const router = mount([asking]);
@@ -173,9 +169,9 @@ describe('home: recap', () => {
 		expect(recap.getByRole('button', { name: /Finished\s*0/ }).hasAttribute('disabled')).toBe(true);
 
 		await userEvent.click(recap.getByRole('radio', { name: 'This week' }));
-		await recap.findByRole('button', { name: new RegExp(`Finished\\s*${thisWeek ? 1 : 0}`) });
+		await recap.findByRole('button', { name: /Finished\s*1/ });
 		await userEvent.click(recap.getByRole('radio', { name: 'This month' }));
-		await recap.findByRole('button', { name: new RegExp(`Finished\\s*${(thisWeek ? 1 : 0) + (thisMonth ? 1 : 0)}`) });
+		await recap.findByRole('button', { name: /Finished\s*2/ });
 		expect(recap.queryByText('Last month')).toBeNull();
 
 		await userEvent.click(recap.getByRole('button', { name: /Failed\s*1/ }));

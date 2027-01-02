@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { type AttachedFile, withAttachments, withSecretNames } from '../../core/attachments.ts';
+import { type AttachedFile, base64Bytes, MAX_PICTURES_BYTES, PICTURES_NOTE, withAttachments, withSecretNames } from '../../core/attachments.ts';
 import { announce } from '../../core/changes.ts';
-import { ConflictError, NotFoundError } from '../../core/errors.ts';
+import { ConflictError, InvalidInputError, NotFoundError } from '../../core/errors.ts';
 import { logProblem } from '../../core/log.ts';
 import type { MessageQueue, QueueHold } from '../../core/queued-messages.ts';
 import {
@@ -112,6 +112,12 @@ async function editable(id: string, messageId: string): Promise<QueuedRow> {
 export async function editQueued(id: string, messageId: string, edit: QueueEdit): Promise<void> {
 	await inTurn(id, async () => {
 		const row = await editable(id, messageId);
+		// One that adds none is never refused for what it already had.
+		if (edit.images.length) {
+			const kept = ((await queuedImageNames(id)).get(messageId) ?? []).filter((image) => edit.keepImages.includes(image.id));
+			const sizes = [...kept.map((image) => image.size), ...edit.images.map((image) => base64Bytes(image.data.length))];
+			if (sizes.reduce((sum, size) => sum + size, 0) > MAX_PICTURES_BYTES) throw new InvalidInputError(`Remove images to save (${PICTURES_NOTE}).`);
+		}
 		const files = [...row.files.filter((file) => edit.keepFiles.includes(file.path)), ...edit.files];
 		const context = [edit.keepElement ? row.context : '', edit.context].filter(Boolean).join('\n\n');
 		await updateQueued({ id: messageId, sessionId: id, text: edit.text, message: edit.message, context, files }, edit.keepImages, withIds(edit.images));

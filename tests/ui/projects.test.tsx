@@ -1236,33 +1236,33 @@ describe('threads', () => {
 		}
 	});
 
-	it('previews the first four PNGs and retains overflow PNGs as Library attachments so all five upload', async () => {
+	it('previews and uploads ten PNGs, and says when an eleventh is left out', async () => {
 		withRouter(() => <NewThreadForm space={space} onDone={() => {}} />);
 		const box = await screen.findByRole('textbox', { name: /What should this thread do/ });
-		const pngs = Array.from({ length: 5 }, (_, index) => new File([`png-${index + 1}`], `shot-${index + 1}.png`, { type: 'image/png' }));
+		const pngs = Array.from({ length: 11 }, (_, index) => new File([`png-${index + 1}`], `shot-${index + 1}.png`, { type: 'image/png' }));
 		fireEvent.paste(box, {
 			clipboardData: {
 				files: pngs,
 				getData: () => '',
 			},
 		});
-		await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(4));
-		expect(screen.getByText('shot-5.png')).toBeTruthy();
-		expect(screen.queryByText(/Up to 4 images/)).toBeNull();
-		for (const file of pngs) {
+		await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(10));
+		expect(screen.getByText('Up to 10 files per message.')).toBeTruthy();
+		const kept = pngs.slice(0, 10);
+		for (const file of kept) {
 			api.attachToProject.mockResolvedValueOnce({ name: file.name, path: file.name, size: file.size, kind: 'PNG image', text: null, cut: null });
 		}
-		await userEvent.type(box, 'Inspect all five');
+		await userEvent.type(box, 'Inspect them all');
 		await userEvent.click(screen.getByRole('button', { name: 'Start thread' }));
 		await waitFor(() => expect(api.startThread).toHaveBeenCalled());
-		expect(api.attachToProject).toHaveBeenCalledTimes(5);
+		expect(api.attachToProject).toHaveBeenCalledTimes(10);
 		const uploaded = api.attachToProject.mock.calls.map((call) => call[1] as File);
-		expect(uploaded).toEqual(pngs);
+		expect(uploaded).toEqual(kept);
 		const brief = (api.startThread.mock.calls[0] as unknown as [string, { brief: string }])[1].brief;
-		for (const file of pngs) expect(brief).toContain(`path="${file.name}"`);
+		for (const file of kept) expect(brief).toContain(`path="${file.name}"`);
 	});
 
-	it('allocates preview and file slots atomically across overlapping PNG reads without dropping files', async () => {
+	it('shares the ten places between overlapping PNG reads', async () => {
 		const pending: Array<() => void> = [];
 		const OriginalFileReader = globalThis.FileReader;
 		class DeferredFileReader {
@@ -1280,38 +1280,30 @@ describe('threads', () => {
 		try {
 			withRouter(() => <NewThreadForm space={space} onDone={() => {}} />);
 			const box = await screen.findByRole('textbox', { name: /What should this thread do/ });
-			const batch1 = Array.from({ length: 3 }, (_, i) => new File([`a-${i}`], `batch1-${i + 1}.png`, { type: 'image/png' }));
-			const batch2 = Array.from({ length: 3 }, (_, i) => new File([`b-${i}`], `batch2-${i + 1}.png`, { type: 'image/png' }));
+			const batch1 = Array.from({ length: 6 }, (_, i) => new File([`a-${i}`], `batch1-${i + 1}.png`, { type: 'image/png' }));
+			const batch2 = Array.from({ length: 6 }, (_, i) => new File([`b-${i}`], `batch2-${i + 1}.png`, { type: 'image/png' }));
 			fireEvent.paste(box, { clipboardData: { files: batch1, getData: () => '' } });
 			fireEvent.paste(box, { clipboardData: { files: batch2, getData: () => '' } });
-			expect(pending).toHaveLength(6);
+			expect(pending).toHaveLength(12);
 			// Resolve both overlapping batches in the same tick before React commits either one.
 			while (pending.length) pending.shift()!();
-			await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(4));
-			expect(screen.getByText('batch2-2.png')).toBeTruthy();
-			expect(screen.getByText('batch2-3.png')).toBeTruthy();
-			expect(screen.queryByText(/Up to 4 images/)).toBeNull();
-			for (const file of [...batch1, ...batch2]) {
-				api.attachToProject.mockResolvedValueOnce({ name: file.name, path: file.name, size: file.size, kind: 'PNG image', text: null, cut: null });
-			}
-			await userEvent.type(box, 'Check all six');
-			await userEvent.click(screen.getByRole('button', { name: 'Start thread' }));
-			await waitFor(() => expect(api.startThread).toHaveBeenCalled());
-			expect(api.attachToProject).toHaveBeenCalledTimes(6);
+			await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(10));
+			expect(screen.getByRole('img', { name: 'batch2-4.png' })).toBeTruthy();
+			expect(screen.queryByRole('img', { name: 'batch2-5.png' })).toBeNull();
+			expect(screen.getByText('Up to 10 files per message.')).toBeTruthy();
 		} finally {
 			vi.stubGlobal('FileReader', OriginalFileReader);
 		}
 	});
 
-	it('keeps ordinary files in selection order so overflow PNGs never displace earlier text files', async () => {
+	it('keeps the first ten in the order picked, whatever their kind', async () => {
 		withRouter(() => <NewThreadForm space={space} onDone={() => {}} />);
 		const box = await screen.findByRole('textbox', { name: /What should this thread do/ });
-		const texts = Array.from({ length: 10 }, (_, i) => new File([`t-${i}`], `doc-${i + 1}.txt`, { type: 'text/plain' }));
+		const texts = Array.from({ length: 8 }, (_, i) => new File([`t-${i}`], `doc-${i + 1}.txt`, { type: 'text/plain' }));
 		const pngs = Array.from({ length: 5 }, (_, i) => new File([`p-${i}`], `img-${i + 1}.png`, { type: 'image/png' }));
 		fireEvent.paste(box, { clipboardData: { files: [...texts, ...pngs], getData: () => '' } });
-		await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(4));
+		await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(2));
 		for (const file of texts) expect(screen.getByText(file.name)).toBeTruthy();
-		expect(screen.queryByText('img-5.png')).toBeNull();
 		expect(screen.getByText('Up to 10 files per message.')).toBeTruthy();
 	});
 
@@ -1401,7 +1393,7 @@ describe('threads', () => {
 		}
 	});
 
-	it('applies remaining ordinary-file capacity at commit time when an existing chip is removed while an image preview loads', async () => {
+	it('applies the room left at commit time when existing chips are removed while an image preview loads', async () => {
 		let finishPng: (() => void) | null = null;
 		const OriginalFileReader = globalThis.FileReader;
 		class DeferredPngReader {
@@ -1435,7 +1427,8 @@ describe('threads', () => {
 			});
 			expect(finishPng).not.toBeNull();
 
-			// Remove an existing file chip while the PNG preview is still loading.
+			// Remove two existing file chips while the PNG preview is still loading.
+			fireEvent.click(screen.getByRole('button', { name: 'Remove file-9.txt' }));
 			fireEvent.click(screen.getByRole('button', { name: 'Remove file-10.txt' }));
 			expect(screen.queryByText('file-10.txt')).toBeNull();
 

@@ -20,15 +20,16 @@ import { isChat, type RunOn, type Session } from '@/lib/api/sessions';
 import type { ModelRoute } from '@/lib/api/plans';
 import { useChatSecrets } from '@/lib/chat-secrets';
 import { queueApi, queuedImageUrl } from '@/lib/api/queue';
-import { type FileAttachment, type ImageAttachment, imageFromBase64, MAX_IMAGES } from '@/lib/attachments';
+import { type FileAttachment, type ImageAttachment, imageFromBase64, picturesBytes } from '@/lib/attachments';
 import { expandCommand } from '@/lib/completion';
 import { elementContext, elementLabel, type InboxItem, takeFromInbox, useInbox } from '@/lib/composer-inbox';
 import { queueQuery, useMessageQueue, useQueueChange } from '@/lib/message-queue';
 import { askToNotify } from '@/lib/notifications';
 import { stateOf } from '@/lib/spaces';
 import { useSessionWake } from '@/lib/wake';
-import { attachmentsOnly, withAttachments } from '../../../core/attachments';
+import { attachmentsOnly, MAX_ATTACHMENTS, MAX_PICTURES_BYTES, PICTURES_NOTE, withAttachments } from '../../../core/attachments';
 import type { QueuedMessage } from '../../../core/queued-messages';
+import { uniqueUploadNames } from '../../../core/upload-name';
 import { taskQueries } from '@/lib/task-queries';
 
 /** Sent when a message is only images, since the agent always gets text. */
@@ -211,7 +212,17 @@ const ComposerCard = memo(function ComposerCard({
 	useSessionWake(sessionId, text.trim().length > 0, isStopped && !working);
 	const blind = images.length > 0 && model !== undefined && !model.vision;
 	const kept = editing ? editing.files.length + editing.images.length + (editing.element ? 1 : 0) : 0;
-	const ready = (text.trim() || attachments.count > 0 || elements.length > 0 || kept > 0) && !blind && !blocked && !sending && !attachments.limitError;
+	const over = editing ? editing.files.length + editing.images.length + attachments.count - MAX_ATTACHMENTS : 0;
+	/** Each element goes as text the agent can search the code with, and as its picture when the model can see. */
+	const pickedParts = (picked: Element[]) => ({
+		context: picked.map(({ element }) => elementContext(element)).join('\n\n'),
+		pictures: model?.vision === false ? [] : picked.flatMap(({ id, element }) => (element.image ? [imageFromBase64(element.image, `${element.tag}.png`, 'image/png', id)] : [])),
+	});
+	const added = editing ? [...images, ...pickedParts(elements).pictures] : [];
+	// Checked here as well as on the server, which sees an edit only once its files are uploaded.
+	const tooLarge = added.length > 0 && editing!.images.reduce((sum, image) => sum + image.size, picturesBytes(added)) > MAX_PICTURES_BYTES;
+	const limitError = tooLarge ? `Remove images to save (${PICTURES_NOTE}).` : over > 0 ? `Remove ${over} file${over === 1 ? '' : 's'} to save (up to ${MAX_ATTACHMENTS} per message).` : attachments.limitError;
+	const ready = (text.trim() || attachments.count > 0 || elements.length > 0 || kept > 0) && !blind && !blocked && !sending && !limitError;
 	const handleTextChange = useCallback(
 		(next: string) => {
 			setText(next);
@@ -237,6 +248,7 @@ const ComposerCard = memo(function ComposerCard({
 		}
 		// Moving on to another one saves this one, and keeps the draft set aside for it.
 		if (ready && edited(editing)) return void saveEdit(editing, message);
+		if (limitError && edited(editing)) return box.current?.focus();
 		attachments.take();
 		secrets.take();
 		show(message, editing.stash);
@@ -290,17 +302,17 @@ const ComposerCard = memo(function ComposerCard({
 		};
 	}, [editingId, sessionId, queryClient, setNotice]);
 
-	const upload = (files: FileAttachment[]) => Promise.all(files.map((file) => api.attachToTask(sessionId, file.file)));
+	/** Named apart from the files of waiting messages, which an upload of the same name would replace. */
+	const upload = (files: FileAttachment[]) => {
+		const waiting = queue.messages.flatMap((message) => message.files.map((file) => file.name));
+		const names = uniqueUploadNames([...waiting, ...files.map((file) => file.name)]).slice(waiting.length);
+		return Promise.all(files.map(({ file }, index) => api.attachToTask(sessionId, file.name === names[index] ? file : new File([file], names[index]!, { type: file.type, lastModified: file.lastModified }))));
+	};
 	// Only a /command waits to read the saved commands, so any other message goes at once.
 	const expand = async (typed: string) => {
 		const saved = typed.startsWith('/') ? await queryClient.fetchQuery({ queryKey: ['commands'], queryFn: api.commands, staleTime: 60_000 }) : { commands: [] };
 		return expandCommand(typed, saved.commands, true);
 	};
-	/** Each element goes as text the agent can search the code with, and as its picture when the model can see. */
-	const pickedParts = (picked: Element[]) => ({
-		context: picked.map(({ element }) => elementContext(element)).join('\n\n'),
-		pictures: model?.vision === false ? [] : picked.flatMap(({ id, element }) => (element.image ? [imageFromBase64(element.image, `${element.tag}.png`, 'image/png', id)] : [])),
-	});
 	const queued = (list: ImageAttachment[]) => list.map(({ data, mimeType, filename }) => ({ data, mimeType, filename }));
 
 	const saveEdit = async (edit: Editing, next?: QueuedMessage) => {
@@ -308,8 +320,7 @@ const ComposerCard = memo(function ComposerCard({
 		setSending('edit');
 		try {
 			const files = await upload(attachments.files);
-			const { context, pictures } = pickedParts(elements);
-			const added = [...images, ...pictures];
+			const { context } = pickedParts(elements);
 			const message = (await expand(typed)) || unsaid({ elements: elements.length + (edit.element ? 1 : 0), images: added.length + edit.images.length, files: files.length + edit.files.length });
 			if (secrets.drafted.length) await secrets.save(secrets.drafted);
 			await changeQueue(() =>
@@ -354,7 +365,7 @@ const ComposerCard = memo(function ComposerCard({
 			const attached = await upload(taken.files);
 			const typedMessage = await expand(typed.trim());
 			const { context, pictures } = pickedParts(picked);
-			const sent = [...taken.images, ...pictures].slice(0, MAX_IMAGES + picked.length);
+			const sent = [...taken.images, ...pictures].slice(0, MAX_ATTACHMENTS + picked.length);
 			// Saved first, so the agent has them as it reads the message.
 			if (keys.length) await secrets.save(keys);
 			if (now) {
@@ -423,9 +434,9 @@ const ComposerCard = memo(function ComposerCard({
 				<DraftedSecrets secrets={secrets} text={text} setText={setText} />
 				<ComposerInput inputRef={box} onModEnter={() => void submit(true)} value={text} onChange={handleTextChange} sessionId={sessionId} onPaste={attachments.onPaste} onPasteText={takesSecrets ? secrets.onPasteText : undefined} placeholder={placeholder} />
 				{sending && queueing && !editing ? <div className="text-small text-(--text-3)">Attaching {sending}…</div> : null}
-				{blocked || editProblem || blind || attachments.limitError || attachments.notice ? (
+				{blocked || editProblem || blind || limitError || attachments.notice ? (
 					<div className={blocked || editProblem ? 'text-small text-(--bad)' : 'text-small text-(--warn)'}>
-						{blocked ?? editProblem ?? (blind ? `${model?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.limitError ?? attachments.notice)}
+						{blocked ?? editProblem ?? (blind ? `${model?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : limitError ?? attachments.notice)}
 					</div>
 				) : null}
 				<div className="flex flex-nowrap items-center gap-1.5 max-sm:gap-1">
