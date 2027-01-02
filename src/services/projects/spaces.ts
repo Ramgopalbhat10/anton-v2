@@ -16,7 +16,7 @@ import { checkAutoModels } from '../models/general.ts';
 import { autoOverrideOf, type AutoOverride, isAutoModel, mergeAuto, NO_AUTO_MODELS } from '../../core/auto-models.ts';
 import { readOutputFile, storedOutputs } from '../artifacts/files.ts';
 import { createSession, deleteSession, getSession, listThreads, present as presentSession, runningKeys, stopSession } from '../tasks/sessions.ts';
-import { copiesIntoThreads, keepThreadFiles } from './space-files.ts';
+import { keepThreadFiles } from './space-files.ts';
 import { deletedThreads, noteDeleted } from './deleted-threads.ts';
 import { readSpaceChannels, writeHomes } from '../../db/space-channels.ts';
 import { isChannelId } from '../../core/space-channels.ts';
@@ -269,7 +269,7 @@ export function launched(threadId: string): void {
 }
 
 async function sendWithPictures(spaceId: string, threadId: string, message: string, model: string): Promise<void> {
-	const [{ images, note }] = await Promise.all([projectPictures(spaceId, threadId, message, model), copiesIntoThreads(spaceId)]);
+	const { images, note } = await projectPictures(spaceId, threadId, message, model);
 	await sendToAgent(threadId, note ? `${message}\n\n${note}` : message, 'coder', images, { fromPerson: true });
 }
 

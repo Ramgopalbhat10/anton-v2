@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENTS, MAX_PICTURES_BYTES } from '../../core/attachments';
+import { base64Bytes, MAX_ATTACHMENTS, MAX_PICTURES_BYTES } from '../../core/attachments';
 
 /** An image picked for the next message: the bytes for the agent, a URL for the preview, and the original File when read from disk/clipboard. */
 export type ImageAttachment = { id: string; filename: string; mimeType: string; data: string; preview: string; file?: File };
@@ -56,21 +56,23 @@ export async function readAttachments(files: File[]): Promise<{ picked: (ImageAt
 	return { picked, rejected: notes.length ? notes.join(' ') : null };
 }
 
-/** Adds the first `room` of `added`. An image that would take the message's pictures past their total size is held as a file. */
-export function hold(before: Held, added: (ImageAttachment | FileAttachment)[], room = Infinity): Held {
+export const picturesBytes = (images: ImageAttachment[]) => images.reduce((sum, image) => sum + base64Bytes(image.data.length), 0);
+
+/** Adds the first `room` of `added`. An image that would take the message's pictures past their total size is held as a file, or, for a chat with no Library to open it from, named in `left`. */
+export function hold(before: Held, added: (ImageAttachment | FileAttachment)[], room = Infinity, library = true): Held & { left: string[] } {
 	const images = [...before.images];
 	const files = [...before.files];
-	const sizeOf = (image: ImageAttachment) => (image.data.length * 3) / 4;
-	let bytes = images.reduce((sum, image) => sum + sizeOf(image), 0);
+	const left: string[] = [];
+	let bytes = picturesBytes(images);
 	for (const item of added.slice(0, Math.max(0, room))) {
 		if (!('data' in item)) files.push(item);
-		else if (bytes + sizeOf(item) > MAX_PICTURES_BYTES) files.push(asFile(imageFile(item), item.id));
-		else {
-			bytes += sizeOf(item);
+		else if (bytes + picturesBytes([item]) <= MAX_PICTURES_BYTES) {
+			bytes += picturesBytes([item]);
 			images.push(item);
-		}
+		} else if (library) files.push(asFile(imageFile(item), item.id));
+		else left.push(item.filename);
 	}
-	return { images, files };
+	return { images, files, left };
 }
 
 /** Images as the agent runtime takes them with a message. */

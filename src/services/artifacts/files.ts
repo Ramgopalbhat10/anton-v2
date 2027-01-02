@@ -480,9 +480,12 @@ export async function uploadOutput(id: string, name: string, bytes: Uint8Array, 
 		return true;
 	};
 	await inOrder(fileTurn(id, path), async () => {
-		const [copied] = await Promise.all([copyToMachine(), saveOutput(id, path, bytes, contentType)]);
+		// Both end before the turn does, even when one fails: a write still going would land over the retry's.
+		const [copied, saved] = await Promise.allSettled([copyToMachine(), saveOutput(id, path, bytes, contentType)]);
+		if (saved.status === 'rejected') throw saved.reason;
+		if (copied.status === 'rejected') throw copied.reason;
 		// A sandbox that started meanwhile may have read the Library before this file was in it.
-		if (!copied) await copyToMachine();
+		if (!copied.value) await copyToMachine();
 	});
 	announce({ kind: 'task', id, what: 'files' });
 	return path;

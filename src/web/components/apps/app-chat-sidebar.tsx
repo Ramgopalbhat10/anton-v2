@@ -99,7 +99,7 @@ export function AppChatSidebar({
 		readSnapshotRef.current = readSnapshot;
 	}, [callTool, readSnapshot]);
 
-	const attachments = useAttachments();
+	const attachments = useAttachments({ library: false });
 	const models = useModels();
 	const agent = useFlueAgent({ url: `/api/agents/incognito/${chatId}` });
 
@@ -109,7 +109,7 @@ export function AppChatSidebar({
 	const chosenModel = models.data?.models.find((item) => item.id === model);
 	const busy = agent.status === 'submitted' || agent.status === 'streaming';
 	const blind = attachments.images.length > 0 && chosenModel !== undefined && !chosenModel.vision;
-	const ready = !sending && !blind && (text.trim().length > 0 || attachments.count > 0);
+	const ready = !sending && !blind && !attachments.limitError && (text.trim().length > 0 || attachments.count > 0);
 	const chatting = agent.messages.length > 0 || busy;
 	const mood = useMascotMood({ busy, waiting: Boolean(approval), stir: text });
 
@@ -259,7 +259,7 @@ export function AppChatSidebar({
 	const send = useCallback(
 		async (override?: string) => {
 			const typed = (override ?? text).trim();
-			if (sending || blind || (!typed && (override !== undefined || attachments.count === 0))) return;
+			if (sending || blind || (override === undefined && attachments.limitError) || (!typed && (override !== undefined || attachments.count === 0))) return;
 			const taken = override !== undefined ? { files: [], images: [] } : attachments.take();
 			if (override === undefined) setText('');
 			setSending(true);
@@ -411,9 +411,9 @@ export function AppChatSidebar({
 							onPaste={attachments.onPaste}
 							placeholder={busy ? 'Add to what Anton is doing' : sharing ? `Ask about ${app.title}…` : 'Ask anything…'}
 						/>
-						{attachments.notice || blind ? (
+						{attachments.limitError || attachments.notice || blind ? (
 							<div className="px-1 text-micro text-(--warn)">
-								{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.notice}
+								{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.limitError ?? attachments.notice}
 							</div>
 						) : null}
 						<div className="flex flex-nowrap items-center gap-1.5">

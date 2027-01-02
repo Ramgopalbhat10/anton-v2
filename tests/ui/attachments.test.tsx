@@ -15,7 +15,7 @@ it('holds images past the total size of a message as files, and still takes a sm
 it('adds only as many as there is room for, and none when a message is over the limit', () => {
 	const added = [picture('a.png', 3), picture('b.png', 3)];
 	expect(hold(NOTHING, added, 1).images).toHaveLength(1);
-	expect(hold(NOTHING, added, -1)).toEqual(NOTHING);
+	expect(hold(NOTHING, added, -1)).toMatchObject(NOTHING);
 });
 
 it('reads the first ten files that fit, in the order picked', async () => {

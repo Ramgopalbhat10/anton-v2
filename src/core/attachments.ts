@@ -8,6 +8,9 @@ export type AttachedFile = { name: string; path: string; size: number; kind: str
 export const MAX_ATTACHMENTS = 10;
 /** All of a message's pictures together: as base64 they stay under the 32 MB Anthropic takes in a request. Images past it go as files. */
 export const MAX_PICTURES_BYTES = 20 * 1024 * 1024;
+export const PICTURES_NOTE = 'up to 20 MB of images per message';
+/** What base64 of this length holds. */
+export const base64Bytes = (length: number) => (length * 3) / 4;
 
 export type AttachmentPlace = 'task' | 'project';
 

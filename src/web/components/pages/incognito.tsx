@@ -45,7 +45,7 @@ function IncognitoComposer({
 }) {
 	const [text, setText] = useState('');
 	const [sending, setSending] = useState(false);
-	const attachments = useAttachments();
+	const attachments = useAttachments({ library: false });
 	const models = useModels();
 	const specifier = choice.model ?? models.data?.default ?? '';
 	const reasoning = choice.reasoning !== undefined ? choice.reasoning : null;
@@ -53,7 +53,7 @@ function IncognitoComposer({
 	const chosenModel = models.data?.models.find((item) => item.id === model);
 	const busy = agent.status === 'submitted' || agent.status === 'streaming';
 	const blind = attachments.images.length > 0 && chosenModel !== undefined && !chosenModel.vision;
-	const ready = !sending && !blind && (text.trim().length > 0 || attachments.count > 0);
+	const ready = !sending && !blind && !attachments.limitError && (text.trim().length > 0 || attachments.count > 0);
 	const mood = useMascotMood({ busy, waiting: false, stir: text });
 
 	async function send() {
@@ -100,9 +100,9 @@ function IncognitoComposer({
 					onPaste={attachments.onPaste}
 					placeholder={busy ? 'Add to what Anton is doing' : 'Ask anything — this chat is never saved'}
 				/>
-				{attachments.notice || blind ? (
+				{attachments.limitError || attachments.notice || blind ? (
 					<div className="px-1 text-micro text-(--warn)">
-						{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.notice}
+						{blind ? `${chosenModel?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.limitError ?? attachments.notice}
 					</div>
 				) : null}
 				<div className="flex flex-nowrap items-center gap-1.5">

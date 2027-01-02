@@ -189,6 +189,18 @@ describe('Message queue', () => {
 		expect(api.queueMessage).not.toHaveBeenCalled();
 	});
 
+	it('keeps the edit open and says why when its images are too large together', async () => {
+		const { box } = setup({ messages: [queued('q1', 'Fix it', { images: [{ id: 'i1', filename: 'a.png', mimeType: 'image/png' }] })], held: null });
+		api.editQueued.mockRejectedValue(new Error('Remove images to save (up to 20 MB of images per message).'));
+		open();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await waitFor(() => expect(box().textContent).toBe('Fix it'));
+		await userEvent.type(box(), ' well{Enter}');
+		expect(await screen.findByText('Not saved: Remove images to save (up to 20 MB of images per message).')).toBeTruthy();
+		expect(box().textContent).toBe('Fix it well');
+		expect(screen.getByRole('button', { name: 'Remove a.png' })).toBeTruthy();
+	});
+
 	it('leaves the message as it was on Escape', async () => {
 		const { box } = setup({ messages: [queued('q1', 'Fix it')], held: null });
 		await userEvent.type(box(), 'my draft');

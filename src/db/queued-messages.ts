@@ -100,6 +100,13 @@ export async function queuedImages(messageId: string): Promise<QueuedImage[]> {
 	return rows.map((row) => ({ id: String(row.id), filename: String(row.filename), mimeType: String(row.mime_type), data: String(row.data) }));
 }
 
+/** How much base64 the named pictures of a message hold. */
+export async function queuedImagesLength(messageId: string, ids: string[]): Promise<number> {
+	const db = await appDb();
+	const sql = 'SELECT COALESCE(SUM(LENGTH(data)), 0) AS total FROM queued_message_images WHERE message_id = ? AND id IN (SELECT value FROM json_each(?))';
+	return Number((await db.execute({ sql, args: [messageId, JSON.stringify(ids)] })).rows[0]!.total);
+}
+
 export async function getQueuedImage(sessionId: string, id: string): Promise<QueuedImage | null> {
 	const db = await appDb();
 	const row = (await db.execute({ sql: 'SELECT * FROM queued_message_images WHERE id = ? AND session_id = ?', args: [id, sessionId] })).rows[0];

@@ -50,25 +50,16 @@ async function liveThreadMachines(spaceId: string): Promise<Machine[]> {
 }
 
 const copyKey = (spaceId: string, path: string) => `${spaceId}/${path}`;
-const copyFailed = (error: unknown) => logProblem('warn', 'Could not copy a project file into a thread', error);
-
-/** Settles once files added so far are in the running threads' machines. */
-export async function copiesIntoThreads(spaceId: string): Promise<void> {
-	await Promise.allSettled([...syncing].flatMap(([key, copy]) => (key.startsWith(copyKey(spaceId, '')) ? [copy] : [])));
-}
 
 export async function uploadSpaceFile(spaceId: string, name: string, bytes: Uint8Array, contentType?: string): Promise<SpaceFile> {
 	await existing(spaceId);
 	if (bytes.length > MAX_UPLOAD_BYTES) throw new InvalidInputError('Files up to 20 MB can be added to the Library.');
 	const path = fileName(name);
-	await new Promise<void>((saved, failed) => {
-		oneAtATime(copyKey(spaceId, path), async () => {
-			await getProviders().store.put(`${prefix(spaceId)}${path}`, bytes, contentType);
-			// Answered here: `copiesIntoThreads` holds a thread's message until its machine has the file.
-			saved();
-			const machines = await liveThreadMachines(spaceId).catch((error: unknown) => (copyFailed(error), []));
-			await Promise.all(machines.map((machine) => writeInto(machine, path, bytes).catch(copyFailed)));
-		}).catch(failed);
+	await oneAtATime(copyKey(spaceId, path), async () => {
+		await getProviders().store.put(`${prefix(spaceId)}${path}`, bytes, contentType);
+		// Waited for, so a running thread asked for the file next finds it.
+		const machines = await liveThreadMachines(spaceId);
+		await Promise.all(machines.map((machine) => writeInto(machine, path, bytes).catch((error: unknown) => logProblem('warn', 'Could not copy a project file into a thread', error))));
 	});
 	announce({ kind: 'space', id: spaceId, what: 'files' });
 	return { path, size: bytes.length, modifiedAt: new Date().toISOString() };

@@ -13,7 +13,7 @@ const { attachmentBlock, splitAttachments, withAttachments } = await import('../
 const { documentText } = await import('../src/services/artifacts/documents.ts');
 const { attachToProject, attachToTask, INLINE_CHARS, projectAttachment, projectPictures, readAttachment } = await import('../src/services/artifacts/attachments.ts');
 const { copyLibrary, deleteOutput, savedOutputs, saveOutput } = await import('../src/services/git/checkpoints.ts');
-const { copiesIntoThreads, readSpaceFileForAgent, removeSpaceFile, uploadSpaceFile } = await import('../src/services/projects/space-files.ts');
+const { readSpaceFileForAgent, removeSpaceFile, uploadSpaceFile } = await import('../src/services/projects/space-files.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const { diskStore } = await import('../src/providers/disk/store.ts');
 const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts');
@@ -29,6 +29,7 @@ const disk = diskStore(path.join(dir, 'objects'));
 let storing = 0;
 let mostAtOnce = 0;
 let storeHeld: Promise<void> | null = null;
+let storeFails = false;
 const store: typeof disk = {
 	...disk,
 	put: async (key, body, type) => {
@@ -36,6 +37,7 @@ const store: typeof disk = {
 		if (isFile) mostAtOnce = Math.max(mostAtOnce, ++storing);
 		try {
 			if (isFile) await storeHeld;
+			if (isFile && storeFails) throw new Error('Storage is down');
 			return await disk.put(key, body, type);
 		} finally {
 			if (isFile) storing -= 1;
@@ -257,24 +259,36 @@ test('a file attached while the sandbox is starting still reaches it', async () 
 	}
 });
 
-test('a project file is saved without waiting for running threads, and a removal goes after the copy', async () => {
+test('a project file is added once every running thread has it, copied to them all at once', async () => {
 	const spaceId = await insertSpace({ name: 'Running', icon: null, goal: '' });
-	await task('running', spaceId);
-	await updateSession('running', { machineState: 'up' });
-	const machine = await machineFor('running');
+	const machines = new Map<string, Machine>();
 	const hold = held();
-	findMachine = async () => (await hold.promise, machine);
-	const inMachine = path.join(machine.root, 'project-files/spec.md');
+	let writing = 0;
+	for (const id of ['running-1', 'running-2']) {
+		await task(id, spaceId);
+		await updateSession(id, { machineState: 'up' });
+		const real = await machineFor(id);
+		machines.set(id, {
+			...real,
+			exec: real.exec.bind(real),
+			writeFile: async (file, bytes) => {
+				writing += 1;
+				await hold.promise;
+				await real.exec(`cat > '${file}'`, { stdin: bytes });
+				return true;
+			},
+		});
+	}
+	findMachine = async (key) => machines.get(key) ?? null;
 	try {
-		await uploadSpaceFile(spaceId, 'spec.md', encode('# Spec'));
-		assert.ok(!existsSync(inMachine), 'answered before the copy');
+		let answered = false;
+		const upload = uploadSpaceFile(spaceId, 'spec.md', encode('# Spec')).then(() => (answered = true));
+		while (writing < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.equal(answered, false, 'a thread asked for the file next would not find it');
 		hold.release();
-		await copiesIntoThreads(spaceId);
-		assert.equal(readFileSync(inMachine, 'utf8'), '# Spec');
-		await uploadSpaceFile(spaceId, 'spec.md', encode('# Spec 2'));
-		await removeSpaceFile(spaceId, 'spec.md');
-		await copiesIntoThreads(spaceId);
-		assert.ok(!existsSync(inMachine));
+		await upload;
+		for (const machine of machines.values()) assert.equal(readFileSync(path.join(machine.root, 'project-files/spec.md'), 'utf8'), '# Spec');
 	} finally {
 		findMachine = async () => null;
 	}
@@ -335,10 +349,42 @@ test('a project file removed while it is being saved stays removed, in the Libra
 		storeHeld = null;
 		hold.release();
 		await Promise.all([upload, removal]);
-		await copiesIntoThreads(spaceId);
 		assert.equal(await store.get(`spaces/${spaceId}/files/gone.md`), null);
 		assert.ok(!existsSync(path.join(machine.root, 'project-files/gone.md')));
 	} finally {
+		findMachine = async () => null;
+	}
+});
+
+test('a failed upload still writing to the sandbox never lands over its retry', async () => {
+	await task('retry');
+	const real = await machineFor('retry');
+	const hold = held();
+	let writes = 0;
+	findMachine = async () => ({
+		...real,
+		exec: real.exec.bind(real),
+		writeFile: async (file, bytes) => {
+			if (++writes === 1) await hold.promise;
+			await real.exec(`cat > '${file}'`, { stdin: bytes });
+			return true;
+		},
+	});
+	storeFails = true;
+	try {
+		const first = assert.rejects(attachToTask('retry', 'same.txt', encode('old')), /Storage is down/);
+		while (!writes) await new Promise((resolve) => setTimeout(resolve, 5));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		storeFails = false;
+		const retry = attachToTask('retry', 'same.txt', encode('new'));
+		await Promise.race([retry, new Promise((resolve) => setTimeout(resolve, 200))]);
+		hold.release();
+		await Promise.all([first, retry]);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.equal(new TextDecoder().decode((await store.get('sessions/retry/outputs/uploads/same.txt'))!), 'new');
+		assert.equal(readFileSync(path.join(real.root, 'outputs/uploads/same.txt'), 'utf8'), 'new');
+	} finally {
+		storeFails = false;
 		findMachine = async () => null;
 	}
 });

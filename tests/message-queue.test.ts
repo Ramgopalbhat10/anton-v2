@@ -163,6 +163,19 @@ test('an open edit holds the next message, and saving sends what it now says', a
 	assert.equal(Number((await (await appDb()).execute('SELECT COUNT(*) AS n FROM queued_message_images')).rows[0]!.n), 0, 'its pictures go with it');
 });
 
+test('an edit whose kept and added pictures are too large together is refused, and the message stays as it was', async () => {
+	const id = await task();
+	const photo = (name: string) => ({ data: 'A'.repeat(6 * 1024 * 1024), mimeType: 'image/png', filename: name });
+	await add(id, 'look', { images: ['a', 'b', 'c', 'd'].map(photo) });
+	const before = (await queue.messageQueue(id)).messages[0]!;
+	const keep = before.images.map((image) => image.id);
+	const edit = { ...nothing, text: 'look again', message: 'look again' };
+	await assert.rejects(queue.editQueued(id, before.id, { ...edit, keepImages: keep, images: ['e', 'f', 'g', 'h'].map(photo) }), /up to 20 MB of images per message/);
+	assert.deepEqual((await queue.messageQueue(id)).messages[0], before);
+	await queue.editQueued(id, before.id, { ...edit, keepImages: keep.slice(0, 3), images: [photo('e')] });
+	assert.deepEqual((await queue.messageQueue(id)).messages[0]!.images.map((image) => image.filename), ['a', 'b', 'c', 'e']);
+});
+
 test('cancelling an edit, or removing the message, lets the queue move', async () => {
 	const id = await task();
 	await add(id, 'a');

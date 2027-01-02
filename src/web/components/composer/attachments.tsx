@@ -1,9 +1,9 @@
 import { File as FileGlyph, FileArchive, FileCode, FileImage, FileSpreadsheet, FileText, type IconComponent, Paperclip, Presentation, X } from '@/lib/icons';
 import { type ClipboardEvent, type DragEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon, IconBtn, Spinner } from '@/components/kit/signal';
-import { type AttachmentRef, MAX_ATTACHMENTS } from '../../../core/attachments';
+import { type AttachmentRef, MAX_ATTACHMENTS, MAX_PICTURES_BYTES, PICTURES_NOTE } from '../../../core/attachments';
 import { uniqueUploadNames } from '../../../core/upload-name';
-import { type FileAttachment, type Held, hold, type ImageAttachment, LIMIT_NOTE, readAttachments, sentAsImage } from '@/lib/attachments';
+import { type FileAttachment, type Held, hold, type ImageAttachment, LIMIT_NOTE, picturesBytes, readAttachments, sentAsImage } from '@/lib/attachments';
 import { cn } from '@/lib/utils';
 
 const EXTENSION_ICONS: Array<[RegExp, IconComponent]> = [
@@ -68,12 +68,16 @@ function uniqueFiles(files: FileAttachment[]): FileAttachment[] {
 }
 
 const NOTHING: Held = { images: [], files: [] };
+const leftOut = (names: string[]) => `Left out ${names.join(', ')}: ${PICTURES_NOTE}.`;
 const roomIn = (held: Held) => MAX_ATTACHMENTS - held.images.length - held.files.length;
 
 export function useAttachments({
+	library = true,
 	initial,
 	onLate,
 }: {
+	/** Off for a chat that keeps no files: an image too many is left out with a notice, as the agent could not open it. */
+	library?: boolean;
 	initial?: Held;
 	/** Gets what finished reading after the composer unmounted, which would otherwise be lost. */
 	onLate?: (read: Held) => void;
@@ -132,19 +136,20 @@ export function useAttachments({
 				setReading((count) => count - pictures);
 			}
 			if (!mounted.current) {
-				if (read.picked.length) late.current?.(hold(NOTHING, read.picked));
+				if (read.picked.length) late.current?.(hold(NOTHING, read.picked, Infinity, library));
 				return;
 			}
 			// Room is counted against the latest queued state, so overlapping reads share it and a slot freed meanwhile is used.
 			setState((before) => {
 				const room = roomIn(before);
-				const held = hold(before, read.picked, room);
+				const held = hold(before, read.picked, room, library);
 				const notes: string[] = before.noticeWave === wave && before.notice ? [before.notice] : [];
 				const addNote = (text: string) => {
 					if (!notes.some((existing) => existing.includes(text))) notes.push(text);
 				};
 				if (read.rejected) addNote(read.rejected);
 				if (read.picked.length > room) addNote(LIMIT_NOTE);
+				if (held.left.length) addNote(leftOut(held.left));
 				return {
 					images: held.images,
 					files: uniqueFiles(held.files),
@@ -153,15 +158,15 @@ export function useAttachments({
 				};
 			});
 		},
-		[],
+		[library],
 	);
 	const addImages = useCallback((added: ImageAttachment[]) => {
 		setState((before) => {
 			const room = roomIn(before);
-			const held = hold(before, added, room);
-			return { images: held.images, files: uniqueFiles(held.files), notice: added.length > room ? LIMIT_NOTE : null, noticeWave: 0 };
+			const held = hold(before, added, room, library);
+			return { images: held.images, files: uniqueFiles(held.files), notice: added.length > room ? LIMIT_NOTE : held.left.length ? leftOut(held.left) : null, noticeWave: 0 };
 		});
-	}, []);
+	}, [library]);
 	const onPaste = useCallback(
 		(event: ClipboardEvent<HTMLElement>) => {
 			const pasted = [...event.clipboardData.files];
@@ -196,10 +201,12 @@ export function useAttachments({
 	/** Puts back both the failed send and any newer attachments, without dropping over-limit items. */
 	const restore = useCallback((taken: Held) => {
 		setState((current) => {
-			const held = hold(NOTHING, [...taken.images, ...current.images, ...taken.files, ...current.files]);
+			const images = [...taken.images, ...current.images];
+			const files = [...taken.files, ...current.files];
+			const held = library ? hold(NOTHING, [...images, ...files]) : { images, files };
 			return { ...current, images: held.images, files: uniqueFiles(held.files) };
 		});
-	}, []);
+	}, [library]);
 	const removeImage = useCallback(
 		(id: string) => setState((current) => ({ ...current, images: current.images.filter((image) => image.id !== id) })),
 		[],
@@ -210,7 +217,7 @@ export function useAttachments({
 	);
 	const count = images.length + files.length;
 	const over = count - MAX_ATTACHMENTS;
-	const limitError = over > 0 ? `Remove ${over} file${over === 1 ? '' : 's'} to send (up to ${MAX_ATTACHMENTS} per message).` : null;
+	const limitError = over > 0 ? `Remove ${over} file${over === 1 ? '' : 's'} to send (up to ${MAX_ATTACHMENTS} per message).` : picturesBytes(images) > MAX_PICTURES_BYTES ? `Remove images to send (${PICTURES_NOTE}).` : null;
 	const full = over >= 0;
 	return useMemo(
 		() => ({
