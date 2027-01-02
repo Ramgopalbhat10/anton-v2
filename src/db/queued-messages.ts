@@ -1,4 +1,5 @@
-import type { AttachedFile } from '../core/attachments.ts';
+import { type AttachedFile, base64Bytes } from '../core/attachments.ts';
+import type { QueuedMessage } from '../core/queued-messages.ts';
 import { appDb } from './client.ts';
 
 type Row = Record<string, unknown>;
@@ -83,13 +84,14 @@ export async function getQueued(sessionId: string, id: string): Promise<QueuedRo
 	return row ? toRow(row) : null;
 }
 
-export async function queuedImageNames(sessionId: string): Promise<Map<string, Array<Omit<QueuedImage, 'data'>>>> {
+/** With each one's size, which `octet_length` gives without reading the picture. */
+export async function queuedImageNames(sessionId: string): Promise<Map<string, QueuedMessage['images']>> {
 	const db = await appDb();
-	const rows = (await db.execute({ sql: 'SELECT id, message_id, filename, mime_type FROM queued_message_images WHERE session_id = ? ORDER BY position', args: [sessionId] })).rows;
-	const byMessage = new Map<string, Array<Omit<QueuedImage, 'data'>>>();
+	const rows = (await db.execute({ sql: 'SELECT id, message_id, filename, mime_type, octet_length(data) AS chars FROM queued_message_images WHERE session_id = ? ORDER BY position', args: [sessionId] })).rows;
+	const byMessage = new Map<string, QueuedMessage['images']>();
 	for (const row of rows) {
 		const id = String(row.message_id);
-		byMessage.set(id, [...(byMessage.get(id) ?? []), { id: String(row.id), filename: String(row.filename), mimeType: String(row.mime_type) }]);
+		byMessage.set(id, [...(byMessage.get(id) ?? []), { id: String(row.id), filename: String(row.filename), mimeType: String(row.mime_type), size: base64Bytes(Number(row.chars)) }]);
 	}
 	return byMessage;
 }
@@ -98,13 +100,6 @@ export async function queuedImages(messageId: string): Promise<QueuedImage[]> {
 	const db = await appDb();
 	const rows = (await db.execute({ sql: 'SELECT * FROM queued_message_images WHERE message_id = ? ORDER BY position', args: [messageId] })).rows;
 	return rows.map((row) => ({ id: String(row.id), filename: String(row.filename), mimeType: String(row.mime_type), data: String(row.data) }));
-}
-
-/** How much base64 the named pictures of a message hold. */
-export async function queuedImagesLength(messageId: string, ids: string[]): Promise<number> {
-	const db = await appDb();
-	const sql = 'SELECT COALESCE(SUM(LENGTH(data)), 0) AS total FROM queued_message_images WHERE message_id = ? AND id IN (SELECT value FROM json_each(?))';
-	return Number((await db.execute({ sql, args: [messageId, JSON.stringify(ids)] })).rows[0]!.total);
 }
 
 export async function getQueuedImage(sessionId: string, id: string): Promise<QueuedImage | null> {

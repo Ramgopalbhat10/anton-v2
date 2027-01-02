@@ -12,7 +12,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { attachmentBlock, splitAttachments, withAttachments } = await import('../src/core/attachments.ts');
 const { documentText } = await import('../src/services/artifacts/documents.ts');
 const { attachToProject, attachToTask, INLINE_CHARS, projectAttachment, projectPictures, readAttachment } = await import('../src/services/artifacts/attachments.ts');
-const { copyLibrary, deleteOutput, savedOutputs, saveOutput } = await import('../src/services/git/checkpoints.ts');
+const { copyLibrary, deleteOutput, saveCheckpoint, savedOutputs, saveOutput } = await import('../src/services/git/checkpoints.ts');
 const { readSpaceFileForAgent, removeSpaceFile, uploadSpaceFile } = await import('../src/services/projects/space-files.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const { diskStore } = await import('../src/providers/disk/store.ts');
@@ -245,11 +245,12 @@ test('a file attached while the sandbox is starting still reaches it', async () 
 	const machine = await machineFor('starting');
 	const hold = held();
 	storeHeld = hold.promise;
-	let looks = 0;
-	findMachine = async () => (++looks === 1 ? null : machine);
+	let up = false;
+	findMachine = async () => (up ? machine : null);
 	try {
 		const sent = attachToTask('starting', 'late.txt', encode('late'));
-		while (!looks || !storing) await new Promise((resolve) => setTimeout(resolve, 5));
+		while (!storing) await new Promise((resolve) => setTimeout(resolve, 5));
+		up = true;
 		storeHeld = null;
 		hold.release();
 		await sent;
@@ -356,33 +357,23 @@ test('a project file removed while it is being saved stays removed, in the Libra
 	}
 });
 
-test('a failed upload still writing to the sandbox never lands over its retry', async () => {
-	await task('retry');
-	const real = await machineFor('retry');
-	const hold = held();
-	let writes = 0;
-	findMachine = async () => ({
-		...real,
-		exec: real.exec.bind(real),
-		writeFile: async (file, bytes) => {
-			if (++writes === 1) await hold.promise;
-			await real.exec(`cat > '${file}'`, { stdin: bytes });
-			return true;
-		},
-	});
-	storeFails = true;
+test('a replacement storage refuses never reaches the sandbox, so the next checkpoint keeps the last good upload', async () => {
+	await task('refused');
+	const machine = await machineFor('refused');
+	await machine.exec(`mkdir -p '${machine.root}/repo' && cd '${machine.root}/repo' && git init -q && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base`);
+	const baseSha = new TextDecoder().decode((await machine.exec(`git -C '${machine.root}/repo' rev-parse HEAD`)).stdout).trim();
+	await updateSession('refused', { baseSha });
+	findMachine = async () => machine;
+	const stored = async () => new TextDecoder().decode((await store.get('sessions/refused/outputs/uploads/same.txt'))!);
 	try {
-		const first = assert.rejects(attachToTask('retry', 'same.txt', encode('old')), /Storage is down/);
-		while (!writes) await new Promise((resolve) => setTimeout(resolve, 5));
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await attachToTask('refused', 'same.txt', encode('good'));
+		storeFails = true;
+		await assert.rejects(attachToTask('refused', 'same.txt', encode('refused')), /Storage is down/);
 		storeFails = false;
-		const retry = attachToTask('retry', 'same.txt', encode('new'));
-		await Promise.race([retry, new Promise((resolve) => setTimeout(resolve, 200))]);
-		hold.release();
-		await Promise.all([first, retry]);
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		assert.equal(new TextDecoder().decode((await store.get('sessions/retry/outputs/uploads/same.txt'))!), 'new');
-		assert.equal(readFileSync(path.join(real.root, 'outputs/uploads/same.txt'), 'utf8'), 'new');
+		assert.equal(await stored(), 'good');
+		await saveCheckpoint('refused', machine);
+		assert.equal(await stored(), 'good');
+		assert.equal(readFileSync(path.join(machine.root, 'outputs/uploads/same.txt'), 'utf8'), 'good');
 	} finally {
 		storeFails = false;
 		findMachine = async () => null;

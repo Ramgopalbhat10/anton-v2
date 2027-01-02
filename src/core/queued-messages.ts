@@ -11,7 +11,7 @@ export type QueuedMessage = {
 	/** It carries an element picked on a page. */
 	element: boolean;
 	files: AttachmentRef[];
-	images: Array<{ id: string; filename: string; mimeType: string }>;
+	images: Array<{ id: string; filename: string; mimeType: string; size: number }>;
 	/** Why it did not go, or may have. */
 	error: string | null;
 	/** On its way to the agent, so it can no longer change. */

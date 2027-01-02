@@ -16,7 +16,6 @@ import {
 	type QueuedRow,
 	queuedImageNames,
 	queuedImages,
-	queuedImagesLength,
 	refuseQueued,
 	sessionsWithQueued,
 	updateQueued,
@@ -113,10 +112,11 @@ async function editable(id: string, messageId: string): Promise<QueuedRow> {
 export async function editQueued(id: string, messageId: string, edit: QueueEdit): Promise<void> {
 	await inTurn(id, async () => {
 		const row = await editable(id, messageId);
-		// Only the server has the kept pictures' sizes. One that adds none is never refused for what it already had.
+		// One that adds none is never refused for what it already had.
 		if (edit.images.length) {
-			const length = edit.images.reduce((sum, image) => sum + image.data.length, await queuedImagesLength(messageId, edit.keepImages));
-			if (base64Bytes(length) > MAX_PICTURES_BYTES) throw new InvalidInputError(`Remove images to save (${PICTURES_NOTE}).`);
+			const kept = ((await queuedImageNames(id)).get(messageId) ?? []).filter((image) => edit.keepImages.includes(image.id));
+			const sizes = [...kept.map((image) => image.size), ...edit.images.map((image) => base64Bytes(image.data.length))];
+			if (sizes.reduce((sum, size) => sum + size, 0) > MAX_PICTURES_BYTES) throw new InvalidInputError(`Remove images to save (${PICTURES_NOTE}).`);
 		}
 		const files = [...row.files.filter((file) => edit.keepFiles.includes(file.path)), ...edit.files];
 		const context = [edit.keepElement ? row.context : '', edit.context].filter(Boolean).join('\n\n');

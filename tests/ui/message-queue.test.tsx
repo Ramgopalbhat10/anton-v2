@@ -173,7 +173,7 @@ describe('Message queue', () => {
 
 	it('edits a queued message in the composer, holding it meanwhile, then gives the draft back', async () => {
 		const file = { name: 'plan.pdf', path: 'uploads/plan.pdf', size: 10, kind: 'PDF', place: 'task' as const };
-		const { box, answers } = setup({ messages: [queued('q1', 'Fix it', { files: [file, { ...file, name: 'old.pdf', path: 'uploads/old.pdf' }], images: [{ id: 'i1', filename: 'a.png', mimeType: 'image/png' }] })], held: null });
+		const { box, answers } = setup({ messages: [queued('q1', 'Fix it', { files: [file, { ...file, name: 'old.pdf', path: 'uploads/old.pdf' }], images: [{ id: 'i1', filename: 'a.png', mimeType: 'image/png', size: 3 }] })], held: null });
 		api.editQueued.mockImplementation(answers({ messages: [queued('q1', 'Fix it well')], held: null }));
 		await userEvent.type(box(), 'my draft');
 		open();
@@ -190,7 +190,7 @@ describe('Message queue', () => {
 	});
 
 	it('keeps the edit open and says why when its images are too large together', async () => {
-		const { box } = setup({ messages: [queued('q1', 'Fix it', { images: [{ id: 'i1', filename: 'a.png', mimeType: 'image/png' }] })], held: null });
+		const { box } = setup({ messages: [queued('q1', 'Fix it', { images: [{ id: 'i1', filename: 'a.png', mimeType: 'image/png', size: 3 }] })], held: null });
 		api.editQueued.mockRejectedValue(new Error('Remove images to save (up to 20 MB of images per message).'));
 		open();
 		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -199,6 +199,51 @@ describe('Message queue', () => {
 		expect(await screen.findByText('Not saved: Remove images to save (up to 20 MB of images per message).')).toBeTruthy();
 		expect(box().textContent).toBe('Fix it well');
 		expect(screen.getByRole('button', { name: 'Remove a.png' })).toBeTruthy();
+	});
+
+	it('checks the pictures fit before it uploads anything, and keeps the edit when you pick another message', async () => {
+		const MB = 1024 * 1024;
+		const images = [1, 2, 3, 4].map((n) => ({ id: `i${n}`, filename: `kept-${n}.png`, mimeType: 'image/png', size: 4.5 * MB }));
+		const report = { name: 'report.txt', path: 'uploads/report.txt', size: 8, kind: 'Text', place: 'task' as const };
+		const { box } = setup({ messages: [queued('q1', 'Fix it', { files: [report], images }), queued('q2', 'Second')], held: null });
+		open();
+		fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+		await waitFor(() => expect(box().textContent).toBe('Fix it'));
+		const files = [new File(['edited'], 'report.txt', { type: 'text/plain' }), new File([new Uint8Array(4.5 * MB)], 'fifth.png', { type: 'image/png' })];
+		fireEvent.paste(box(), { clipboardData: { files, getData: () => '' } });
+		expect(await screen.findByText('Remove images to save (up to 20 MB of images per message).')).toBeTruthy();
+		await userEvent.type(box(), '{Enter}');
+		expect(api.attachToTask).not.toHaveBeenCalled();
+		open();
+		fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
+		expect(box().textContent).toBe('Fix it');
+		expect(screen.getByRole('button', { name: 'Remove fifth.png' })).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'Remove kept-1.png' }));
+		await waitFor(() => expect(screen.queryByText(/Remove images to save/)).toBeNull());
+	});
+
+	it("uploads a new file beside one a waiting message carries, not over it", async () => {
+		const report = { name: 'report.txt', path: 'uploads/report.txt', size: 8, kind: 'Text', place: 'task' as const };
+		const { box } = setup({ messages: [queued('q1', 'Fix it', { files: [report] })], held: null });
+		api.attachToTask.mockImplementation(async (_id: string, file: File) => ({ name: file.name, path: `uploads/${file.name}`, size: file.size, kind: 'Text', text: await file.text(), cut: null }));
+		api.editQueued.mockRejectedValue(new Error('offline'));
+		const attach = () => fireEvent.paste(box(), { clipboardData: { files: [new File(['edited'], 'report.txt', { type: 'text/plain' })], getData: () => '' } });
+		attach();
+		await screen.findByRole('button', { name: 'Remove report.txt' });
+		await userEvent.type(box(), 'another{Enter}');
+		await waitFor(() => expect(api.queueMessage).toHaveBeenCalled());
+		open();
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await waitFor(() => expect(box().textContent).toBe('Fix it'));
+		// Taken off the edit, it still belongs to the message until the edit is saved.
+		fireEvent.click(screen.getByRole('button', { name: 'Remove report.txt' }));
+		attach();
+		await screen.findByRole('button', { name: 'Remove report.txt' });
+		await userEvent.type(box(), '{Enter}');
+		await screen.findByText('Not saved: offline');
+		const uploads = api.attachToTask.mock.calls.map((call) => call[1] as File);
+		expect(uploads.map((file) => file.name)).toEqual(['report-2.txt', 'report-2.txt']);
+		expect(await uploads[1]!.text()).toBe('edited');
 	});
 
 	it('leaves the message as it was on Escape', async () => {

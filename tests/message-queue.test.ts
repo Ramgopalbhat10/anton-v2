@@ -168,6 +168,7 @@ test('an edit whose kept and added pictures are too large together is refused, a
 	const photo = (name: string) => ({ data: 'A'.repeat(6 * 1024 * 1024), mimeType: 'image/png', filename: name });
 	await add(id, 'look', { images: ['a', 'b', 'c', 'd'].map(photo) });
 	const before = (await queue.messageQueue(id)).messages[0]!;
+	assert.deepEqual(before.images.map((image) => image.size), Array(4).fill(4.5 * 1024 * 1024), 'the composer checks an edit before it uploads');
 	const keep = before.images.map((image) => image.id);
 	const edit = { ...nothing, text: 'look again', message: 'look again' };
 	await assert.rejects(queue.editQueued(id, before.id, { ...edit, keepImages: keep, images: ['e', 'f', 'g', 'h'].map(photo) }), /up to 20 MB of images per message/);
