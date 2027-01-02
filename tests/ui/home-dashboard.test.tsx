@@ -162,7 +162,8 @@ describe('home: recap', () => {
 			note({ id: 'f', kind: 'failed', title: 'Fix checks', url: '/agents/f', createdAt: at(startOfToday + 3000) }),
 			...(thisWeek ? [note({ id: 'w', kind: 'done', title: 'Earlier this week', createdAt: thisWeek })] : []),
 			...(thisMonth ? [note({ id: 'mo', kind: 'done', title: 'Earlier this month', createdAt: thisMonth })] : []),
-			note({ id: 'old', kind: 'done', title: 'Last month', createdAt: at(startOfMonth - day) }),
+			// Before this week too: a week that began last month (Mon 28 Dec for Sat 2 Jan) would otherwise count it.
+			note({ id: 'old', kind: 'done', title: 'Last month', createdAt: at(Math.min(startOfMonth, startOfWeek) - day) }),
 		];
 		api.recap.mockImplementation(async (since: string) => ({ events: events.filter((event) => event.createdAt >= since) }));
 		const router = mount([asking]);
