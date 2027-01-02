@@ -1,3 +1,4 @@
+import { unrouted } from './model-route.ts';
 import type { AgentModel } from './types.ts';
 
 /**
@@ -112,6 +113,8 @@ export function mergeAuto(general: AutoModels, own: AutoOverride | null | undefi
 /** Auto needs both writers; the advisor falls back to the strong writer. */
 export const autoReady = (models: AutoModels): boolean => Boolean(models.everyday && models.strong);
 export const advisorOf = (models: AutoModels): AgentModel | null => models.advisor ?? models.strong;
+/** A writer asks the advisor only when it is another model: on the advisor's own model, a consult would ask the writer itself. */
+export const advisesWriter = (advisor: AgentModel | null, writer: string): advisor is AgentModel => advisor !== null && unrouted(advisor.model) !== unrouted(writer);
 
 export function autoStateOf(value: unknown): AutoState | null {
 	if (!value || typeof value !== 'object') return null;

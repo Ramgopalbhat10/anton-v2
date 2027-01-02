@@ -1,5 +1,6 @@
 import { defineTool, useTool } from '@flue/runtime';
 import * as v from 'valibot';
+import { advisesWriter } from '../../../core/auto-models.ts';
 import type { AgentModel } from '../../../core/types.ts';
 import { logProblem } from '../../../core/log.ts';
 import { getProviders } from '../../../providers/index.ts';
@@ -44,7 +45,8 @@ export function useConsult(id: string, advisor: AgentModel, name: string, limit:
 			description: consultDescription(name, limit),
 			input: v.object({ question: v.pipe(v.string(), v.minLength(1), v.maxLength(4_000), v.description('What you want advice on: the decision, what you tried and what you saw')) }),
 			run: async ({ data, signal }) => {
-				if (parseRouted(advisor.model).model === modelFor(id).model) return { output: 'You now run on the advisor\'s own model, so decide yourself.' };
+				// Left unmounted on the advisor's own model; this catches a writer change between the render and the call.
+				if (!advisesWriter(advisor, modelFor(id).model)) return { output: 'You now run on the advisor\'s own model, so decide yourself.' };
 				if (consultsThisReply(id) >= limit) return { output: `You have asked ${limit} times this reply; decide from what you have.` };
 				const text = getProviders().text;
 				const source = forkSource(id);
