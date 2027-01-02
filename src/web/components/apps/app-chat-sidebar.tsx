@@ -13,11 +13,11 @@ import { appBridgeApi } from '@/lib/api/app-bridge';
 import type { AppSummary } from '@/lib/api/apps';
 import type { ModelChoice, ModelRoute } from '@/lib/api/plans';
 import type { AppSnapshot, WebMcpToolDescriptor } from '@/lib/app-webmcp';
-import { deliveredImages, MAX_IMAGES } from '@/lib/attachments';
+import { deliveredImages } from '@/lib/attachments';
 import { onAppBridgeEvent } from '@/lib/live-updates';
 import { useModels } from '@/lib/models';
 import { cn } from '@/lib/utils';
-import { withAgentNote, withAttachments } from '../../../core/attachments';
+import { MAX_ATTACHMENTS, withAgentNote, withAttachments } from '../../../core/attachments';
 import { newIncognitoId } from '../../../core/incognito';
 import { parseRouted } from '../../../core/model-route';
 
@@ -273,7 +273,7 @@ export function AppChatSidebar({
 					const note = await buildContextNote(app, clientId);
 					if (note.trim()) message = withAgentNote(message, note);
 				}
-				await agent.sendMessage(message, { images: deliveredImages(taken.images).slice(0, MAX_IMAGES) });
+				await agent.sendMessage(message, { images: deliveredImages(taken.images).slice(0, MAX_ATTACHMENTS) });
 			} catch (error) {
 				if (override === undefined) {
 					setText((current) => [typed, current].filter(Boolean).join('\n\n'));

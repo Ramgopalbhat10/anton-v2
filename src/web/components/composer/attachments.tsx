@@ -1,9 +1,9 @@
 import { File as FileGlyph, FileArchive, FileCode, FileImage, FileSpreadsheet, FileText, type IconComponent, Paperclip, Presentation, X } from '@/lib/icons';
 import { type ClipboardEvent, type DragEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon, IconBtn, Spinner } from '@/components/kit/signal';
-import type { AttachmentRef } from '../../../core/attachments';
+import { type AttachmentRef, MAX_ATTACHMENTS } from '../../../core/attachments';
 import { uniqueUploadNames } from '../../../core/upload-name';
-import { type FileAttachment, type ImageAttachment, imageFile, MAX_FILES, MAX_IMAGES, readAttachments, sentAsImage } from '@/lib/attachments';
+import { type FileAttachment, type Held, hold, type ImageAttachment, LIMIT_NOTE, readAttachments, sentAsImage } from '@/lib/attachments';
 import { cn } from '@/lib/utils';
 
 const EXTENSION_ICONS: Array<[RegExp, IconComponent]> = [
@@ -67,18 +67,16 @@ function uniqueFiles(files: FileAttachment[]): FileAttachment[] {
 	});
 }
 
-/** `imagesAsFiles` sends all images as files; `overflowImagesAsFiles` previews supported images up to MAX_IMAGES and retains any beyond that as ordinary file attachments. */
+const NOTHING: Held = { images: [], files: [] };
+const roomIn = (held: Held) => MAX_ATTACHMENTS - held.images.length - held.files.length;
+
 export function useAttachments({
-	imagesAsFiles = false,
-	overflowImagesAsFiles = false,
 	initial,
 	onLate,
 }: {
-	imagesAsFiles?: boolean;
-	overflowImagesAsFiles?: boolean;
-	initial?: { images: ImageAttachment[]; files: FileAttachment[] };
+	initial?: Held;
 	/** Gets what finished reading after the composer unmounted, which would otherwise be lost. */
-	onLate?: (read: { images: ImageAttachment[]; files: FileAttachment[] }) => void;
+	onLate?: (read: Held) => void;
 } = {}) {
 	const [state, setState] = useState<{ images: ImageAttachment[]; files: FileAttachment[]; notice: string | null; noticeWave: number }>(() => ({
 		images: initial?.images ?? [],
@@ -116,18 +114,11 @@ export function useAttachments({
 			if (inFlight.current === 0) waveRef.current += 1;
 			const wave = waveRef.current;
 			inFlight.current += 1;
-			const current = latest.current;
-			const order = new Map(list.map((file, index) => [file, index]));
-			const pictures = imagesAsFiles ? 0 : Math.min(list.filter(sentAsImage).length, Math.max(0, MAX_IMAGES - current.images.length));
+			const pictures = list.filter(sentAsImage).slice(0, MAX_ATTACHMENTS).length;
 			setReading((count) => count + pictures);
 			let read: Awaited<ReturnType<typeof readAttachments>>;
 			try {
-				// Retain all ordinary-file candidates through the async image read so file capacity is applied against live state at commit time.
-				read = await readAttachments(
-					list,
-					{ images: MAX_IMAGES - current.images.length, files: list.length },
-					{ imagesAsFiles, overflowImagesAsFiles },
-				);
+				read = await readAttachments(list);
 			} catch {
 				setState((before) => {
 					const msg = 'Could not read the attached files.';
@@ -141,51 +132,34 @@ export function useAttachments({
 				setReading((count) => count - pictures);
 			}
 			if (!mounted.current) {
-				if (read.images.length || read.files.length) late.current?.({ images: read.images, files: read.files });
+				if (read.picked.length) late.current?.(hold(NOTHING, read.picked));
 				return;
 			}
-			// Allocate preview and file slots together against the latest queued state so overlapping reads never drop overflow silently.
+			// Room is counted against the latest queued state, so overlapping reads share it and a slot freed meanwhile is used.
 			setState((before) => {
-				const imageRoom = Math.max(0, MAX_IMAGES - before.images.length);
-				const keptImages = read.images.slice(0, imageRoom);
-				const spilledImages = read.images.slice(keptImages.length);
-				const spilledFiles: FileAttachment[] = overflowImagesAsFiles
-					? spilledImages.map((image) => {
-							const file = imageFile(image);
-							return { id: image.id, file, name: image.filename, size: file.size };
-						})
-					: [];
-				const candidateFiles = [...spilledFiles, ...read.files].sort(
-					(a, b) => (order.get(a.file) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.file) ?? Number.MAX_SAFE_INTEGER),
-				);
-				const fileRoom = Math.max(0, MAX_FILES - before.files.length);
-				const keptFiles = candidateFiles.slice(0, fileRoom);
+				const room = roomIn(before);
+				const held = hold(before, read.picked, room);
 				const notes: string[] = before.noticeWave === wave && before.notice ? [before.notice] : [];
 				const addNote = (text: string) => {
 					if (!notes.some((existing) => existing.includes(text))) notes.push(text);
 				};
 				if (read.rejected) addNote(read.rejected);
-				if (!overflowImagesAsFiles && spilledImages.length > 0) addNote(`Up to ${MAX_IMAGES} images per message.`);
-				if (keptFiles.length < candidateFiles.length) addNote(`Up to ${MAX_FILES} files per message.`);
+				if (read.picked.length > room) addNote(LIMIT_NOTE);
 				return {
-					images: [...before.images, ...keptImages],
-					files: uniqueFiles([...before.files, ...keptFiles]),
+					images: held.images,
+					files: uniqueFiles(held.files),
 					notice: notes.length ? notes.join(' ') : null,
 					noticeWave: notes.length ? wave : 0,
 				};
 			});
 		},
-		[imagesAsFiles, overflowImagesAsFiles],
+		[],
 	);
 	const addImages = useCallback((added: ImageAttachment[]) => {
 		setState((before) => {
-			const room = Math.max(0, MAX_IMAGES - before.images.length);
-			return {
-				...before,
-				images: [...before.images, ...added.slice(0, room)],
-				notice: added.length > room ? `Up to ${MAX_IMAGES} images per message.` : null,
-				noticeWave: 0,
-			};
+			const room = roomIn(before);
+			const held = hold(before, added, room);
+			return { images: held.images, files: uniqueFiles(held.files), notice: added.length > room ? LIMIT_NOTE : null, noticeWave: 0 };
 		});
 	}, []);
 	const onPaste = useCallback(
@@ -220,12 +194,11 @@ export function useAttachments({
 		return taken;
 	}, []);
 	/** Puts back both the failed send and any newer attachments, without dropping over-limit items. */
-	const restore = useCallback((taken: { images: ImageAttachment[]; files: FileAttachment[] }) => {
-		setState((current) => ({
-			...current,
-			images: [...taken.images, ...current.images],
-			files: uniqueFiles([...taken.files, ...current.files]),
-		}));
+	const restore = useCallback((taken: Held) => {
+		setState((current) => {
+			const held = hold(NOTHING, [...taken.images, ...current.images, ...taken.files, ...current.files]);
+			return { ...current, images: held.images, files: uniqueFiles(held.files) };
+		});
 	}, []);
 	const removeImage = useCallback(
 		(id: string) => setState((current) => ({ ...current, images: current.images.filter((image) => image.id !== id) })),
@@ -235,9 +208,10 @@ export function useAttachments({
 		(id: string) => setState((current) => ({ ...current, files: current.files.filter((file) => file.id !== id) })),
 		[],
 	);
-	const limitError = images.length > MAX_IMAGES ? `Remove ${images.length - MAX_IMAGES} image${images.length - MAX_IMAGES === 1 ? '' : 's'} to send (up to ${MAX_IMAGES} per message).` : files.length > MAX_FILES ? `Remove ${files.length - MAX_FILES} file${files.length - MAX_FILES === 1 ? '' : 's'} to send (up to ${MAX_FILES} per message).` : null;
 	const count = images.length + files.length;
-	const full = images.length >= MAX_IMAGES && files.length >= MAX_FILES;
+	const over = count - MAX_ATTACHMENTS;
+	const limitError = over > 0 ? `Remove ${over} file${over === 1 ? '' : 's'} to send (up to ${MAX_ATTACHMENTS} per message).` : null;
+	const full = over >= 0;
 	return useMemo(
 		() => ({
 			images,

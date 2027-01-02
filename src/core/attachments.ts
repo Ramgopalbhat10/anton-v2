@@ -4,6 +4,11 @@
 /** `text` is null when Anton cannot read it as text; `cut` is its full length when `text` was cut. */
 export type AttachedFile = { name: string; path: string; size: number; kind: string; text: string | null; cut: number | null };
 
+/** Images and other files together, for one message. */
+export const MAX_ATTACHMENTS = 10;
+/** All of a message's pictures together: as base64 they stay under the 32 MB Anthropic takes in a request. Images past it go as files. */
+export const MAX_PICTURES_BYTES = 20 * 1024 * 1024;
+
 export type AttachmentPlace = 'task' | 'project';
 
 const OPEN = /<attachment name="([^"]*)" path="([^"]*)" kind="([^"]*)" size="(\d+)"(?: library="project")?>\n?/;
@@ -18,7 +23,7 @@ export function attachmentBlock(file: AttachedFile, place: AttachmentPlace): str
 	const body =
 		file.text === null
 			? / image$/.test(file.kind)
-				? 'An image: given with this message as a picture, or described after it for a model that cannot see.'
+				? 'An image: given with this message as a picture, or described after it for a model that cannot see. With neither there, open it at its path.'
 				: 'Not read as text (an archive or a format Anton does not convert): open the original at its path.'
 			: `${file.text.replaceAll(CLOSE, '<\\/attachment>')}${file.cut ? `\n[Cut at ${file.text.length.toLocaleString('en-US')} of ${file.cut.toLocaleString('en-US')} characters: read the rest with ${read} from offset ${file.text.length}.]` : ''}`;
 	return `${head}\n${body}\n${CLOSE}`;

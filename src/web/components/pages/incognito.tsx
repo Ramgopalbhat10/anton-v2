@@ -2,12 +2,12 @@ import { useFlueAgent } from '@flue/react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowUp, EyeOff, Square, X } from '@/lib/icons';
 import { type FormEvent, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { withAttachments } from '../../../core/attachments';
+import { MAX_ATTACHMENTS, withAttachments } from '../../../core/attachments';
 import { newIncognitoId } from '../../../core/incognito';
 import { parseRouted } from '../../../core/model-route';
 import { api } from '@/lib/api';
 import type { ModelChoice, ModelRoute, Reasoning } from '@/lib/api/plans';
-import { deliveredImages, MAX_IMAGES } from '@/lib/attachments';
+import { deliveredImages } from '@/lib/attachments';
 import { flyFrom } from '@/lib/flight';
 import { cn } from '@/lib/utils';
 import { AttachmentTray, useAttachments } from '@/components/composer/attachments';
@@ -69,7 +69,7 @@ function IncognitoComposer({
 			// Files are read as text for the message and never stored; pictures go as images.
 			const attached = await Promise.all(taken.files.map((file) => api.attachIncognito(file.file.name, file.file)));
 			const base = typed || (taken.images.length && !attached.length ? IMAGE_ONLY : '');
-			await agent.sendMessage(withAttachments(base, attached, 'task'), { images: deliveredImages(taken.images).slice(0, MAX_IMAGES) });
+			await agent.sendMessage(withAttachments(base, attached, 'task'), { images: deliveredImages(taken.images).slice(0, MAX_ATTACHMENTS) });
 		} catch (error) {
 			setText((current) => [typed, current].filter(Boolean).join('\n\n'));
 			attachments.restore(taken);

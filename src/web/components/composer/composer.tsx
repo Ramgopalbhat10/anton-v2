@@ -20,14 +20,14 @@ import { isChat, type RunOn, type Session } from '@/lib/api/sessions';
 import type { ModelRoute } from '@/lib/api/plans';
 import { useChatSecrets } from '@/lib/chat-secrets';
 import { queueApi, queuedImageUrl } from '@/lib/api/queue';
-import { type FileAttachment, type ImageAttachment, imageFromBase64, MAX_IMAGES } from '@/lib/attachments';
+import { type FileAttachment, type ImageAttachment, imageFromBase64 } from '@/lib/attachments';
 import { expandCommand } from '@/lib/completion';
 import { elementContext, elementLabel, type InboxItem, takeFromInbox, useInbox } from '@/lib/composer-inbox';
 import { queueQuery, useMessageQueue, useQueueChange } from '@/lib/message-queue';
 import { askToNotify } from '@/lib/notifications';
 import { stateOf } from '@/lib/spaces';
 import { useSessionWake } from '@/lib/wake';
-import { attachmentsOnly, withAttachments } from '../../../core/attachments';
+import { attachmentsOnly, MAX_ATTACHMENTS, withAttachments } from '../../../core/attachments';
 import type { QueuedMessage } from '../../../core/queued-messages';
 import { taskQueries } from '@/lib/task-queries';
 
@@ -211,7 +211,9 @@ const ComposerCard = memo(function ComposerCard({
 	useSessionWake(sessionId, text.trim().length > 0, isStopped && !working);
 	const blind = images.length > 0 && model !== undefined && !model.vision;
 	const kept = editing ? editing.files.length + editing.images.length + (editing.element ? 1 : 0) : 0;
-	const ready = (text.trim() || attachments.count > 0 || elements.length > 0 || kept > 0) && !blind && !blocked && !sending && !attachments.limitError;
+	const over = editing ? editing.files.length + editing.images.length + attachments.count - MAX_ATTACHMENTS : 0;
+	const limitError = over > 0 ? `Remove ${over} file${over === 1 ? '' : 's'} to save (up to ${MAX_ATTACHMENTS} per message).` : attachments.limitError;
+	const ready = (text.trim() || attachments.count > 0 || elements.length > 0 || kept > 0) && !blind && !blocked && !sending && !limitError;
 	const handleTextChange = useCallback(
 		(next: string) => {
 			setText(next);
@@ -354,7 +356,7 @@ const ComposerCard = memo(function ComposerCard({
 			const attached = await upload(taken.files);
 			const typedMessage = await expand(typed.trim());
 			const { context, pictures } = pickedParts(picked);
-			const sent = [...taken.images, ...pictures].slice(0, MAX_IMAGES + picked.length);
+			const sent = [...taken.images, ...pictures].slice(0, MAX_ATTACHMENTS + picked.length);
 			// Saved first, so the agent has them as it reads the message.
 			if (keys.length) await secrets.save(keys);
 			if (now) {
@@ -423,9 +425,9 @@ const ComposerCard = memo(function ComposerCard({
 				<DraftedSecrets secrets={secrets} text={text} setText={setText} />
 				<ComposerInput inputRef={box} onModEnter={() => void submit(true)} value={text} onChange={handleTextChange} sessionId={sessionId} onPaste={attachments.onPaste} onPasteText={takesSecrets ? secrets.onPasteText : undefined} placeholder={placeholder} />
 				{sending && queueing && !editing ? <div className="text-small text-(--text-3)">Attaching {sending}…</div> : null}
-				{blocked || editProblem || blind || attachments.limitError || attachments.notice ? (
+				{blocked || editProblem || blind || limitError || attachments.notice ? (
 					<div className={blocked || editProblem ? 'text-small text-(--bad)' : 'text-small text-(--warn)'}>
-						{blocked ?? editProblem ?? (blind ? `${model?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : attachments.limitError ?? attachments.notice)}
+						{blocked ?? editProblem ?? (blind ? `${model?.name ?? 'This model'} cannot see images. Pick a model marked Vision to send them.` : limitError ?? attachments.notice)}
 					</div>
 				) : null}
 				<div className="flex flex-nowrap items-center gap-1.5 max-sm:gap-1">

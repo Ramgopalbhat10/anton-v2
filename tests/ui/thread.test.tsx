@@ -576,12 +576,12 @@ describe('Thread', () => {
 		});
 		show(flue, {}, [{ id: 'openrouter/test/model', name: 'Test Model', vendor: 'Test', vision: true, reasoning: [] }]);
 		await waitFor(() => expect(flue.sendMessage).toHaveBeenCalled());
-		for (const id of ['new-0', 'new-1', 'new-2', 'new-3']) addToComposer('s1', { kind: 'image', image: png(id) });
-		await screen.findByRole('button', { name: 'Remove new-3.png' });
+		for (let i = 0; i < 10; i += 1) addToComposer('s1', { kind: 'image', image: png(`new-${i}`) });
+		await screen.findByRole('button', { name: 'Remove new-9.png' });
 		reject(new Error('Mock submission rejected'));
 		expect(await screen.findByRole('button', { name: 'Remove original.png' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Remove new-3.png' })).toBeTruthy();
-		expect(await screen.findByText('Remove 1 image to send (up to 4 per message).')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Remove new-9.png' })).toBeTruthy();
+		expect(await screen.findByText('Remove 1 file to send (up to 10 per message).')).toBeTruthy();
 		expect(screen.getByRole('textbox').textContent).toBe('Review the original screenshot');
 	});
 

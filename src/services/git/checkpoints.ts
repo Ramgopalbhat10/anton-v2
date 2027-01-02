@@ -351,27 +351,48 @@ export async function copyLibrary(machine: Machine, id: string): Promise<void> {
 	);
 }
 
-/** So two saves at once never lose each other's entry. */
 const saving = new Map<string, Promise<unknown>>();
+
+/** Runs `work` once what was asked before it under the same key has ended. */
+export function inOrder<T>(key: string, work: () => Promise<T>): Promise<T> {
+	const next = (saving.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
+	saving.set(key, next);
+	void next.catch(() => undefined).finally(() => {
+		if (saving.get(key) === next) saving.delete(key);
+	});
+	return next;
+}
+
+const listing = new Map<string, { entries: SavedOutput[]; done: Promise<void> }>();
+
+/** One at a time for a task, so two saves at once never lose each other's entry; those waiting for a turn go in one write. */
+function listSaved(id: string, entry: SavedOutput): Promise<void> {
+	const open = listing.get(id);
+	if (open) {
+		open.entries.push(entry);
+		return open.done;
+	}
+	const entries = [entry];
+	const done = inOrder(id, async () => {
+		listing.delete(id);
+		const list = (await savedOutputs(id)).filter((output) => !entries.some((other) => other.path === output.path));
+		await getProviders().store.put(keys.saved(id), JSON.stringify([...list, ...entries]), 'application/json');
+		await forgetOutputIndex(id);
+	});
+	listing.set(id, { entries, done });
+	return done;
+}
 
 /** No machine involved: a task that never started its sandbox has outputs too. */
 export function saveOutput(id: string, path: string, bytes: Uint8Array, contentType?: string): Promise<SavedOutput> {
-	const run = async () => {
-		const { store } = getProviders();
-		const key = keys.output(id, path);
-		await store.put(key, bytes, contentType);
+	const key = keys.output(id, path);
+	// Only saves and deletes of the same file wait for each other, so several files are stored at once.
+	return inOrder(key, async () => {
+		await getProviders().store.put(key, bytes, contentType);
 		const entry: SavedOutput = { path, size: bytes.length, mtimeMs: Date.now(), key };
-		const list = (await savedOutputs(id)).filter((output) => output.path !== path);
-		await store.put(keys.saved(id), JSON.stringify([...list, entry]), 'application/json');
-		await forgetOutputIndex(id);
+		await listSaved(id, entry);
 		return entry;
-	};
-	const next = (saving.get(id) ?? Promise.resolve()).catch(() => undefined).then(run);
-	saving.set(id, next);
-	void next.finally(() => {
-		if (saving.get(id) === next) saving.delete(id);
 	});
-	return next;
 }
 
 /** The machine's own file is the caller's to remove, or the next checkpoint lists it again. */
@@ -390,12 +411,7 @@ export function deleteOutput(id: string, path: string): Promise<void> {
 		}
 		await forgetOutputIndex(id);
 	};
-	const next = (saving.get(id) ?? Promise.resolve()).catch(() => undefined).then(run);
-	saving.set(id, next);
-	void next.finally(() => {
-		if (saving.get(id) === next) saving.delete(id);
-	});
-	return next;
+	return inOrder(keys.output(id, path), () => inOrder(id, run));
 }
 
 export async function readOutput(id: string, path: string): Promise<Uint8Array | null> {

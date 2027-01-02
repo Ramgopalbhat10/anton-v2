@@ -346,30 +346,31 @@ describe('attachments', () => {
 		expect(onSend.mock.calls[0][0]).toContain('uploads/report-2.pdf');
 	});
 
-	it('keeps excess restored images visible and blocks sending until the limit is met', async () => {
+	it('keeps excess restored files visible and blocks sending until the limit is met', async () => {
 		const { box, onSend, client } = setup();
 		client.setQueryData(['models'], { models: [{ ...model, vision: true }], default: model.id });
 		let reject!: (error: Error) => void;
 		api.attachToTask.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
-		paste(box, [...Array.from({ length: 4 }, (_, i) => new File([String(i)], `picture-${i}.png`, { type: 'image/png' })), new File(['x'], 'pending.pdf', { type: 'application/pdf' })]);
+		paste(box, [...Array.from({ length: 9 }, (_, i) => new File([String(i)], `picture-${i}.png`, { type: 'image/png' })), new File(['x'], 'pending.pdf', { type: 'application/pdf' })]);
 		await screen.findByText('pending.pdf');
-		await waitFor(() => expect(screen.getAllByRole('button', { name: /^Remove picture-/ })).toHaveLength(4));
+		await waitFor(() => expect(screen.getAllByRole('button', { name: /^Remove picture-/ })).toHaveLength(9));
 		await userEvent.type(box, 'Check pictures{Enter}');
 		await waitFor(() => expect(api.attachToTask).toHaveBeenCalled());
 		paste(box, [new File(['new'], 'new-picture.png', { type: 'image/png' })]);
 		await screen.findByRole('button', { name: 'Remove new-picture.png' });
 		reject(new Error('offline'));
-		expect(await screen.findByText('Remove 1 image to send (up to 4 per message).')).toBeTruthy();
-		expect(screen.getAllByRole('button', { name: /^Remove .*picture.*png/ })).toHaveLength(5);
+		expect(await screen.findByText('Remove 1 file to send (up to 10 per message).')).toBeTruthy();
+		expect(screen.getAllByRole('button', { name: /^Remove .*picture.*png/ })).toHaveLength(10);
 		expect((screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled).toBe(true);
 		paste(box, [new File(['more'], 'extra.png', { type: 'image/png' })]);
-		await waitFor(() => expect(screen.getAllByRole('button', { name: /^Remove .*picture.*png/ })).toHaveLength(5));
+		await screen.findByText('Remove 1 file to send (up to 10 per message).');
+		expect(screen.queryByRole('button', { name: 'Remove extra.png' })).toBeNull();
 		await userEvent.click(screen.getByRole('button', { name: 'Remove new-picture.png' }));
 		expect((screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled).toBe(false);
 		api.attachToTask.mockResolvedValueOnce({ name: 'pending.pdf', path: 'uploads/pending.pdf', size: 1, kind: 'PDF', text: null, cut: null });
 		await userEvent.click(screen.getByRole('button', { name: 'Send message' }));
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-		expect(onSend.mock.calls[0][1]).toHaveLength(4);
+		expect(onSend.mock.calls[0][1]).toHaveLength(9);
 	});
 
 	it('keeps the files and says why when the upload fails', async () => {

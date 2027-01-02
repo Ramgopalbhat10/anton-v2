@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import type { Machine } from '../src/core/ports.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'anton-attachments-'));
 process.env.ANTON_DATA_DIR = dir;
@@ -11,20 +12,39 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { attachmentBlock, splitAttachments, withAttachments } = await import('../src/core/attachments.ts');
 const { documentText } = await import('../src/services/artifacts/documents.ts');
 const { attachToProject, attachToTask, INLINE_CHARS, projectAttachment, projectPictures, readAttachment } = await import('../src/services/artifacts/attachments.ts');
-const { copyLibrary } = await import('../src/services/git/checkpoints.ts');
-const { readSpaceFileForAgent } = await import('../src/services/projects/space-files.ts');
+const { copyLibrary, deleteOutput, savedOutputs, saveOutput } = await import('../src/services/git/checkpoints.ts');
+const { copiesIntoThreads, readSpaceFileForAgent, removeSpaceFile, uploadSpaceFile } = await import('../src/services/projects/space-files.ts');
 const { setProviders } = await import('../src/providers/index.ts');
 const { diskStore } = await import('../src/providers/disk/store.ts');
 const { localSandboxProvider } = await import('../src/providers/local/sandbox.ts');
 const { upsertProject } = await import('../src/db/projects.ts');
-const { insertSession } = await import('../src/db/sessions.ts');
+const { insertSession, updateSession } = await import('../src/db/sessions.ts');
 const { insertSpace } = await import('../src/db/spaces.ts');
 
 const model = (id: string, vision: boolean) => ({ id, name: id, vendor: 'Test', description: '', createdAt: 0, contextLength: 1000, maxOutput: null, price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, vision, reasoning: [], defaultReasoning: 'off' as const });
 const looked: string[] = [];
+let findMachine: (key: string) => Promise<Machine | null> = async () => null;
+const disk = diskStore(path.join(dir, 'objects'));
+/** How many files' bytes are being stored at once, and a hold on them. */
+let storing = 0;
+let mostAtOnce = 0;
+let storeHeld: Promise<void> | null = null;
+const store: typeof disk = {
+	...disk,
+	put: async (key, body, type) => {
+		const isFile = !key.endsWith('.json');
+		if (isFile) mostAtOnce = Math.max(mostAtOnce, ++storing);
+		try {
+			if (isFile) await storeHeld;
+			return await disk.put(key, body, type);
+		} finally {
+			if (isFile) storing -= 1;
+		}
+	},
+};
 setProviders({
-	sandbox: { name: 'none', find: async () => null } as never,
-	store: diskStore(path.join(dir, 'objects')),
+	sandbox: { name: 'none', find: (key: string) => findMachine(key) } as never,
+	store,
 	git: {} as never,
 	models: { name: 'x', list: async () => [model('x', false), model('sees', true)] },
 	vision: {
@@ -175,4 +195,150 @@ test('images attached to the project go with a thread\'s message as pictures, or
 	// A task's own uploads, and messages with no images, carry nothing more.
 	assert.deepEqual(await projectPictures(spaceId, 't1', withAttachments('x', [logo], 'task'), 'sees'), { images: [], note: '' });
 	assert.deepEqual(await projectPictures(spaceId, 't1', 'Just words', 'sees'), { images: [], note: '' });
+});
+
+const machineFor = async (key: string): Promise<Machine> =>
+	(
+		await localSandboxProvider(path.join(dir, 'machines')).acquire({
+			key,
+			state: null,
+			image: null,
+			baseImage: null,
+			ports: [],
+			resources: { runtime: 'container', cpu: 1, memoryMiB: 1024, idleTimeoutMs: 60_000, lifetimeMs: 60_000, regions: [], allowedDomains: [] },
+		})
+	).machine;
+const task = (id: string, spaceId?: string) => insertSession({ id, projectId: project.id, title: id, model: 'x', reasoning: null, branch: 'main', baseBranch: 'main', baseSha: 'abc', planMode: false, spaceId });
+const held = () => {
+	let release = () => {};
+	const promise = new Promise<void>((resolve) => (release = resolve));
+	return { promise, release };
+};
+
+test('ten files attached at once are stored together, and the Library lists every one', async () => {
+	await task('many');
+	const hold = held();
+	storeHeld = hold.promise;
+	mostAtOnce = 0;
+	const sent = Promise.all(Array.from({ length: 10 }, (_, index) => attachToTask('many', `note-${index}.txt`, encode(`note ${index}`))));
+	while (storing < 10) await new Promise((resolve) => setTimeout(resolve, 5));
+	storeHeld = null;
+	hold.release();
+	const files = await sent;
+	assert.equal(mostAtOnce, 10);
+	assert.deepEqual(files.map((file) => file.text), Array.from({ length: 10 }, (_, index) => `note ${index}`));
+	assert.deepEqual((await savedOutputs('many')).map((output) => output.path).sort(), Array.from({ length: 10 }, (_, index) => `uploads/note-${index}.txt`));
+});
+
+test('a save and a delete of the same file happen in the order asked', async () => {
+	await task('order');
+	await Promise.all([saveOutput('order', 'a.txt', encode('1')), deleteOutput('order', 'a.txt'), saveOutput('order', 'a.txt', encode('2')), saveOutput('order', 'b.txt', encode('b')), deleteOutput('order', 'b.txt')]);
+	assert.deepEqual((await savedOutputs('order')).map((output) => output.path), ['a.txt']);
+	assert.equal(new TextDecoder().decode((await store.get('sessions/order/outputs/a.txt'))!), '2');
+	assert.equal(await store.get('sessions/order/outputs/b.txt'), null);
+});
+
+test('a file attached while the sandbox is starting still reaches it', async () => {
+	await task('starting');
+	const machine = await machineFor('starting');
+	const hold = held();
+	storeHeld = hold.promise;
+	let looks = 0;
+	findMachine = async () => (++looks === 1 ? null : machine);
+	try {
+		const sent = attachToTask('starting', 'late.txt', encode('late'));
+		while (!looks || !storing) await new Promise((resolve) => setTimeout(resolve, 5));
+		storeHeld = null;
+		hold.release();
+		await sent;
+		assert.equal(readFileSync(path.join(machine.root, 'outputs/uploads/late.txt'), 'utf8'), 'late');
+	} finally {
+		findMachine = async () => null;
+	}
+});
+
+test('a project file is saved without waiting for running threads, and a removal goes after the copy', async () => {
+	const spaceId = await insertSpace({ name: 'Running', icon: null, goal: '' });
+	await task('running', spaceId);
+	await updateSession('running', { machineState: 'up' });
+	const machine = await machineFor('running');
+	const hold = held();
+	findMachine = async () => (await hold.promise, machine);
+	const inMachine = path.join(machine.root, 'project-files/spec.md');
+	try {
+		await uploadSpaceFile(spaceId, 'spec.md', encode('# Spec'));
+		assert.ok(!existsSync(inMachine), 'answered before the copy');
+		hold.release();
+		await copiesIntoThreads(spaceId);
+		assert.equal(readFileSync(inMachine, 'utf8'), '# Spec');
+		await uploadSpaceFile(spaceId, 'spec.md', encode('# Spec 2'));
+		await removeSpaceFile(spaceId, 'spec.md');
+		await copiesIntoThreads(spaceId);
+		assert.ok(!existsSync(inMachine));
+	} finally {
+		findMachine = async () => null;
+	}
+});
+
+test('a thread is given up to ten pictures, within the total size a message can carry', async () => {
+	const spaceId = await insertSpace({ name: 'Shots', icon: null, goal: '' });
+	const attach = (name: string, size: number) => attachToProject(spaceId, name, new Uint8Array(size), 'image/png');
+	const small = await Promise.all(Array.from({ length: 11 }, (_, index) => attach(`s${index}.png`, 10)));
+	const names = async (files: typeof small) => (await projectPictures(spaceId, 'many', withAttachments('Look', files, 'project'), 'sees')).images.map((image) => image.filename);
+	assert.deepEqual(await names(small), small.slice(0, 10).map((file) => file.name));
+	const large = await Promise.all(Array.from({ length: 5 }, (_, index) => attach(`l${index}.png`, 4.5 * 1024 * 1024)));
+	assert.deepEqual(await names([...large, small[0]!]), ['l0.png', 'l1.png', 'l2.png', 'l3.png', 's0.png']);
+});
+
+test('the same file uploaded twice at once ends the same in the Library and the sandbox', async () => {
+	await task('twice');
+	const real = await machineFor('twice');
+	const hold = held();
+	let writes = 0;
+	const machine: Machine = {
+		...real,
+		exec: real.exec.bind(real),
+		writeFile: async (file, bytes) => {
+			if (++writes === 1) await hold.promise;
+			await real.exec(`cat > '${file}'`, { stdin: bytes });
+			return true;
+		},
+	};
+	findMachine = async () => machine;
+	try {
+		const first = attachToTask('twice', 'same.txt', encode('first'));
+		while (!writes) await new Promise((resolve) => setTimeout(resolve, 5));
+		const second = attachToTask('twice', 'same.txt', encode('second'));
+		await Promise.race([second, new Promise((resolve) => setTimeout(resolve, 100))]);
+		hold.release();
+		await Promise.all([first, second]);
+		assert.equal(new TextDecoder().decode((await store.get('sessions/twice/outputs/uploads/same.txt'))!), 'second');
+		assert.equal(readFileSync(path.join(real.root, 'outputs/uploads/same.txt'), 'utf8'), 'second');
+	} finally {
+		findMachine = async () => null;
+	}
+});
+
+test('a project file removed while it is being saved stays removed, in the Library and in running threads', async () => {
+	const spaceId = await insertSpace({ name: 'Removed', icon: null, goal: '' });
+	await task('removed', spaceId);
+	await updateSession('removed', { machineState: 'up' });
+	const machine = await machineFor('removed');
+	findMachine = async () => machine;
+	const hold = held();
+	storeHeld = hold.promise;
+	try {
+		const upload = uploadSpaceFile(spaceId, 'gone.md', encode('x'));
+		while (!storing) await new Promise((resolve) => setTimeout(resolve, 5));
+		const removal = removeSpaceFile(spaceId, 'gone.md');
+		await Promise.race([removal, new Promise((resolve) => setTimeout(resolve, 100))]);
+		storeHeld = null;
+		hold.release();
+		await Promise.all([upload, removal]);
+		await copiesIntoThreads(spaceId);
+		assert.equal(await store.get(`spaces/${spaceId}/files/gone.md`), null);
+		assert.ok(!existsSync(path.join(machine.root, 'project-files/gone.md')));
+	} finally {
+		findMachine = async () => null;
+	}
 });
