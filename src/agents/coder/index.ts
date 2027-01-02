@@ -121,7 +121,7 @@ import { useProposePlan } from './tools/plan.ts';
 import { startDeferring, stopDeferring, useDeferredTools } from './tools/deferred.ts';
 import { useReportProblem } from './tools/problems.ts';
 import { useConsult } from './tools/consult.ts';
-import { advisorOf } from '../../core/auto-models.ts';
+import { advisesWriter, advisorOf } from '../../core/auto-models.ts';
 import { autoTaskFor, noteStrike } from '../../services/models/auto.ts';
 import { loadedModels } from '../../services/models/models.ts';
 import { advisesDirectly } from '../../services/models/general.ts';
@@ -291,10 +291,12 @@ export function Coder({ id }: AgentProps) {
 		useDeferredTools(held, leanToolNotes(visual));
 		useReportProblem(id);
 	}
-	// Auto: mounted from the task's first call to its last, after an escalation too, so the tool list never changes.
+	// Auto: mounted while the writer is another model than the advisor. It comes and goes only when the writer changes,
+	// and a new writer rebuilds the prompt cache anyway, so leaving it off costs no cache. On the advisor's own model
+	// (usually the strong writer with no advisor set) a consult could only ask the writer itself.
 	const auto = incognito ? null : autoTaskFor(id);
 	const advisor = auto ? advisorOf(auto.models) : null;
-	if (auto && advisor && auto.models.advisorCalls > 0 && advisesDirectly(advisor.model)) {
+	if (auto && advisesWriter(advisor, model) && auto.models.advisorCalls > 0 && advisesDirectly(advisor.model)) {
 		useConsult(id, advisor, loadedModels().find((info) => info.id === advisor.model)?.name ?? advisor.model, auto.models.advisorCalls);
 	}
 	// An unreachable server leaves its tools out rather than failing the reply.
